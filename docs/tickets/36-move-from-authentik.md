@@ -198,12 +198,13 @@ SAML apps come after 32e, by the ids that 32c keeps.
 
 Read for it in the source of both releases, not run.
 
-**What the login may read.** Two tables in each release, three in all, and of each only the columns that are needed:
+**What the login may read.** Three tables in 2026.11, two in 2026.8, and of each only the columns that are needed:
 
 | Release | Table | Columns |
 |---|---|---|
 | 2026.11 | `authentik_stages_password_passworddevice` | `user_id`, `password`, `password_change_date`, `locked_at` |
-| 2026.8 | `authentik_core_user` | `id`, `password`, `password_change_date` |
+| 2026.8 | `authentik_core_user` | `password`, `password_change_date` |
+| both | `authentik_core_user` | `id`, `uuid` |
 | both | `authentik_stages_authenticator_totp_totpdevice` | `user_id`, `key`, `step`, `t0`, `digits`, `confirmed` |
 
 - The guide has the statements that make it: these rights and no other, read-only by default, one connection at a time, with an end tomorrow. And the one that removes it.
@@ -226,10 +227,14 @@ Read for it in the source of both releases, not run.
 
 **Decided here**
 
-- *A hash counts only with its moment.* A row says whose it is by a mere number, and every authentik has a person 5. With the address of another one, such as a trial, somebody would have got the password of whoever has their number there. authentik's API names the moment at which each password was set, in both releases, and the database has it beside the hash. Where the two differ, nothing of that person is taken, their digits neither, and `changed` names them. Where none agrees, it is another authentik's database, and that is said.
+- *What is read is of the same person.* A row says whose it is by a mere number, and every authentik has a person 5. With the address of another one, such as a trial, somebody would have got the password or the digits of whoever has their number there. authentik gives everybody a random id (`uuid`), its API names it and the database has it, in both releases. So it is compared first, for everybody: where it differs, or the person is gone, nothing of theirs is asked for and `changed` names them. Where it agrees for nobody, it is another authentik's database, and that is said.
+- *A password is the one that authentik spoke of.* The API names the moment at which it was set, and the database has it beside the hash. Where the two differ, nothing of that person is taken, their digits neither, and `changed` names them too.
+- *The database that authentik runs on, and never a copy or a backup.* An older copy has the same ids. It still has the password of somebody from whom it was taken since, because authentik keeps the moment when it makes one unusable, and the key of an app that was removed. Nothing in either says so, so Hallkeep cannot tell. The statements in `docs/moving` say it, and the guide of 36d says it where the address is asked for.
 - *Only those who come are asked for.* No hash of somebody disabled, of a program or of anybody else is ever read.
-- *What a login can do is asked of Postgres itself:* a superuser, one that may make logins, databases, schemas or tables, copy the server, pass over the rules for rows or has the rights of another login; every table, view and sequence that it may write to; every column that it may read beside those that are needed; every function that runs with the rights of whoever made it. What everybody may (`PUBLIC`) counts, since it is its own too, and is told as that. What an extension brought is passed over. That everybody may make tables, as in the schema `public` of a database from before Postgres 15, is no refusal and is told in `everybody_may`: authentik's own login can live by that right, and whoever took it back to get past a refusal could stop authentik's next update.
+- *What a login can do is asked of Postgres itself:* a superuser, one that may make logins, databases, schemas or tables, copy the server, pass over the rules for rows or has the rights of another login; every table, view and sequence with which it may do more than read, `MAINTAIN` from Postgres 17 on too; every column that it may read beside those that are needed; every function that runs with the rights of whoever made it. What everybody may (`PUBLIC`) counts, since it is its own too, and is told as that. What an extension brought is passed over. That everybody may make tables, as in the schema `public` of a database from before Postgres 15, is no refusal and is told in `everybody_may`: authentik's own login can live by that right, and whoever took it back to get past a refusal could stop authentik's next update.
 - *A table that hides rows is refused,* since those people would look as if they had no password. So is a view in its place, a column of another type, and a second organization in a schema of its own.
+- *A login counts as what it came in as.* A setting of its own can make it another one as it comes in, and one word makes it itself again. So the name in the address is what is judged, and one that becomes another is refused.
+- *Nothing in the environment leads elsewhere.* The driver goes to `PGHOSTADDR` whatever the host is, so `localhost` was somewhere else and the password went there in the clear. It is refused when it is set. Of the others that the driver reads, the address and the code set the host, the port, the name, the login, the password, the way and what we are called. `PGSSLROOTCERT`, `PGSSLCERT` and `PGSSLKEY` say whom to trust and who we are, and `PGOPTIONS` is as a setting of the login: whatever it does, the questions about the login are asked after it.
 - *TLS with a certificate that is checked, or this machine.* There is no yes to anything between: a database that is closed to the outside, as in most Compose files, comes to this machine with `ssh -L`. An authority of one's own goes into `PGSSLROOTCERT`.
 - *Whoever is locked there comes locked, and never by a hash.* `locked` names them. Their hash is not even asked for, nor their digits. The lock is on the password alone there and a new password does not end it, only an admin does. 2026.8 does not lock.
 - *Digits come* only as Hallkeep asks for them: six, every half minute, by a key of 20 bytes. Others are named as `Differ`.
@@ -240,9 +245,13 @@ Read for it in the source of both releases, not run.
 
 **Tried:** both releases by `scripts/test-authentik`. Two people get a password in a real authentik, the login is made by the statements, and Hallkeep takes that password by the hash that was read and refuses another. The digits that Hallkeep works out from the key are taken by authentik. authentik's own login is refused, and so is ours once it is removed.
 
-By hand, a Postgres with TLS: read with its authority in `PGSSLROOTCERT`, refused without it and under a name that its certificate does not have. The tests have only the refusal of one without TLS.
+By hand, a Postgres with TLS: read with its authority in `PGSSLROOTCERT`, refused without it and under a name that its certificate does not have. The tests have that too, with a server that speaks only the TLS of one.
+
+**What the first review found** (2026-12-27): the digits of somebody without a password came by the number alone; `PGHOSTADDR`; `MAINTAIN`; a superuser that becomes a small login as it comes in; an older copy. And nothing noticed when a certificate was not checked, or when the reading could write. All of it is above, with a test for each but the copy.
 
 **Not tried:** an authentik behind PgBouncer.
+
+**Decided for whoever is locked there** (2026-12-27): they stay behind and are named. When an owner chooses it, they are brought and turned off here, so that no letter lets them in, and an admin turns them on when that is settled.
 
 **For 36d:** which forms Hallkeep can check is known in `keys` (PBKDF2-SHA256 up to 1,500,000 rounds; authentik makes 1,000,000). The yes rests on `set_at`, and `read` is called again after it.
 

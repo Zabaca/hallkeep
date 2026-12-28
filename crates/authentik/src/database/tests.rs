@@ -18,7 +18,8 @@ const TABLES: [(&str, &str, &str); 2] = [
     (
         "2026.11.1",
         include_str!("../../../../docs/moving/login-2026.11.sql"),
-        "CREATE TABLE authentik_core_user (id serial PRIMARY KEY, username text NOT NULL);
+        "CREATE TABLE authentik_core_user (id serial PRIMARY KEY, uuid uuid NOT NULL UNIQUE,
+            username text NOT NULL DEFAULT '');
         CREATE TABLE authentik_stages_password_passworddevice (id serial PRIMARY KEY,
             user_id integer NOT NULL UNIQUE, password varchar(128) NOT NULL,
             password_change_date timestamptz NOT NULL, failed_attempts integer NOT NULL DEFAULT 0,
@@ -27,14 +28,22 @@ const TABLES: [(&str, &str, &str); 2] = [
     (
         "2026.8.7",
         include_str!("../../../../docs/moving/login-2026.8.sql"),
-        "CREATE TABLE authentik_core_user (id serial PRIMARY KEY, username text NOT NULL DEFAULT '',
-            password varchar(128) NOT NULL, password_change_date timestamptz NOT NULL);",
+        "CREATE TABLE authentik_core_user (id serial PRIMARY KEY, uuid uuid NOT NULL UNIQUE,
+            username text NOT NULL DEFAULT '', password varchar(128) NOT NULL DEFAULT '',
+            password_change_date timestamptz NOT NULL DEFAULT to_timestamp(1790000000));",
     ),
 ];
 const DIGITS_TABLE: &str = "CREATE TABLE authentik_stages_authenticator_totp_totpdevice (
     id serial PRIMARY KEY, user_id integer NOT NULL, name text NOT NULL DEFAULT '',
     confirmed boolean NOT NULL DEFAULT true, key varchar(80) NOT NULL, step smallint NOT NULL DEFAULT 30,
     t0 bigint NOT NULL DEFAULT 0, digits smallint NOT NULL DEFAULT 6);";
+/// Everybody that a test speaks of, each with the id that `the_id_of` gives.
+const PEOPLE_THERE: &str = "INSERT INTO authentik_core_user (id, uuid)
+    SELECT id, lpad(to_hex(id), 32, '0')::uuid FROM generate_series(1, 40) AS id;";
+
+fn the_id_of(person: i64) -> Uuid {
+    Uuid::from_u128(person.unsigned_abs().into())
+}
 
 /// A database as authentik would have it, and a login as docs/moving makes it.
 struct There {
@@ -64,6 +73,7 @@ impl There {
         });
         there.run(tables).await;
         there.run(DIGITS_TABLE).await;
+        there.run(PEOPLE_THERE).await;
         there.run(statements).await;
         let came_of_it = tokio::spawn(test(there.clone())).await;
         run(&server, &format!("DROP DATABASE {name} WITH (FORCE)")).await;
@@ -83,16 +93,30 @@ impl There {
     }
 
     async fn has_password(&self, person: i64, hash: &str, moment: OffsetDateTime) {
-        let into = if self.version.starts_with("2026.11") {
-            "authentik_stages_password_passworddevice (user_id"
+        let moment = format!("to_timestamp({})", moment.unix_timestamp());
+        let gives = if self.version.starts_with("2026.11") {
+            format!(
+                "INSERT INTO authentik_stages_password_passworddevice (user_id, password, password_change_date)
+                VALUES ({person}, '{hash}', {moment})"
+            )
         } else {
-            "authentik_core_user (id"
+            format!(
+                "UPDATE authentik_core_user SET password = '{hash}', password_change_date = {moment}
+                WHERE id = {person}"
+            )
         };
-        self.run(&format!(
-            "INSERT INTO {into}, password, password_change_date) VALUES ({person}, '{hash}', to_timestamp({}))",
-            moment.unix_timestamp()
-        ))
-        .await;
+        self.run(&gives).await;
+    }
+
+    /// Each has an app that shows digits.
+    async fn have_digits(&self, people: &[i64]) {
+        for person in people {
+            self.run(&format!(
+                "INSERT INTO authentik_stages_authenticator_totp_totpdevice (user_id, key)
+                VALUES ({person}, '{KEY}')"
+            ))
+            .await;
+        }
     }
 
     fn database(&self) -> Database {
@@ -116,7 +140,7 @@ impl There {
             let known_as = KnownAs {
                 hashed: String::new(),
                 number: TheirPerson(number),
-                uuid: Uuid::nil(),
+                uuid: the_id_of(number),
                 login: format!("person{number}"),
                 address: String::new(),
                 upn: None,
@@ -238,7 +262,41 @@ async fn whoever_is_locked_there_is_named_and_nothing_of_theirs_is_read() {
     .await;
 }
 
-/// The number alone would give somebody the password of whoever has that number in another authentik.
+/// Somebody without a password has no moment either, and the number alone is somebody else's in a trial.
+#[tokio::test]
+async fn whatever_is_read_is_of_the_same_person_and_not_of_the_same_number() {
+    for at in [0, 1] {
+        There::with(at, |there| async move {
+            // The admin is the same in both, and so is whoever was there when the trial was made of it.
+            there.has_password(1, HASH, moment()).await;
+            there.has_password(2, HASH, moment()).await;
+            there.have_digits(&[1, 2, 3, 4]).await;
+            there
+                .run(
+                    "UPDATE authentik_core_user SET uuid = gen_random_uuid() WHERE id IN (2, 3);
+                    DELETE FROM authentik_core_user WHERE id = 5",
+                )
+                .await;
+            let read = there.read().await.unwrap();
+            assert!(read.passwords.keys().eq([&TheirPerson(1)]));
+            assert!(read.digits.keys().eq([&TheirPerson(1), &TheirPerson(4)]));
+            let not_theirs = [2, 3, 5].map(TheirPerson);
+            assert_eq!(read.changed, BTreeSet::from(not_theirs));
+
+            // Nobody is the same, whether or not anybody has a password.
+            for people in [2..3, 3..4, 2..4, 5..6] {
+                let read = there.database().read(&there.moving(people)).await;
+                assert_eq!(read.unwrap_err(), NotOpened::OfAnother);
+            }
+            // Nobody comes, which is no sign of anything.
+            let read = there.database().read(&there.moving(1..1)).await.unwrap();
+            assert!(read.digits.is_empty() && read.changed.is_empty());
+        })
+        .await;
+    }
+}
+
+/// What somebody proves themselves with is not the one that authentik spoke of any more.
 #[tokio::test]
 async fn a_hash_counts_only_with_the_moment_that_authentik_names() {
     for at in [0, 1] {
@@ -267,9 +325,9 @@ async fn a_hash_counts_only_with_the_moment_that_authentik_names() {
             let read = there.database().read(&moving).await.unwrap();
             assert!(read.passwords.keys().eq([&TheirPerson(1)]));
 
-            // Of nobody it is the one.
-            let another = there.database().read(&there.moving(2..3)).await;
-            assert_eq!(another.unwrap_err(), NotOpened::OfAnother);
+            // It is the same authentik all the same, also when everybody changed theirs.
+            let read = there.database().read(&there.moving(2..3)).await.unwrap();
+            assert_eq!(read.changed, BTreeSet::from([TheirPerson(2)]));
         })
         .await;
     }
@@ -290,17 +348,20 @@ async fn a_login_that_can_do_more_is_refused() {
             ("CREATE ROLE hallkeep_import_another; GRANT hallkeep_import_another TO hallkeep_import", "DROP ROLE hallkeep_import_another", "it has the rights of another login too"),
             ("GRANT pg_read_server_files TO hallkeep_import", "REVOKE pg_read_server_files FROM hallkeep_import", "it has the rights of another login too"),
             ("GRANT CREATE ON SCHEMA more TO hallkeep_import", "REVOKE CREATE ON SCHEMA more FROM hallkeep_import", "it may make tables"),
-            ("GRANT INSERT ON more.of_it TO hallkeep_import", "REVOKE INSERT ON more.of_it FROM hallkeep_import", "it may write to more.of_it"),
-            ("GRANT TRUNCATE ON more.of_it TO hallkeep_import", "REVOKE TRUNCATE ON more.of_it FROM hallkeep_import", "it may write to more.of_it"),
-            ("GRANT UPDATE (name) ON more.of_it TO hallkeep_import", "REVOKE UPDATE (name) ON more.of_it FROM hallkeep_import", "it may write to more.of_it"),
-            ("GRANT UPDATE (password) ON authentik_stages_password_passworddevice TO hallkeep_import", "REVOKE UPDATE (password) ON authentik_stages_password_passworddevice FROM hallkeep_import", "it may write to public.authentik_stages_password_passworddevice"),
-            ("GRANT USAGE ON SEQUENCE more.count TO hallkeep_import", "REVOKE USAGE ON SEQUENCE more.count FROM hallkeep_import", "it may write to more.count"),
+            ("GRANT INSERT ON more.of_it TO hallkeep_import", "REVOKE INSERT ON more.of_it FROM hallkeep_import", "it may do more than read more.of_it"),
+            ("GRANT TRUNCATE ON more.of_it TO hallkeep_import", "REVOKE TRUNCATE ON more.of_it FROM hallkeep_import", "it may do more than read more.of_it"),
+            // From Postgres 17 on.
+            ("GRANT MAINTAIN ON more.of_it TO hallkeep_import", "REVOKE MAINTAIN ON more.of_it FROM hallkeep_import", "it may do more than read more.of_it"),
+            ("GRANT MAINTAIN ON more.of_it TO PUBLIC", "REVOKE MAINTAIN ON more.of_it FROM PUBLIC", "everybody may do more than read more.of_it (PUBLIC)"),
+            ("GRANT UPDATE (name) ON more.of_it TO hallkeep_import", "REVOKE UPDATE (name) ON more.of_it FROM hallkeep_import", "it may do more than read more.of_it"),
+            ("GRANT UPDATE (password) ON authentik_stages_password_passworddevice TO hallkeep_import", "REVOKE UPDATE (password) ON authentik_stages_password_passworddevice FROM hallkeep_import", "it may do more than read public.authentik_stages_password_passworddevice"),
+            ("GRANT USAGE ON SEQUENCE more.count TO hallkeep_import", "REVOKE USAGE ON SEQUENCE more.count FROM hallkeep_import", "it may do more than read more.count"),
             ("GRANT SELECT (name) ON more.of_it TO hallkeep_import", "REVOKE SELECT (name) ON more.of_it FROM hallkeep_import", "it may read more.of_it.name"),
             // By everybody's rights, which are this one's too.
             ("GRANT SELECT ON more.seen TO PUBLIC", "REVOKE SELECT ON more.seen FROM PUBLIC", "everybody may read more.seen.one (PUBLIC)"),
-            ("GRANT DELETE ON more.of_it TO PUBLIC", "REVOKE DELETE ON more.of_it FROM PUBLIC", "everybody may write to more.of_it (PUBLIC)"),
-            ("GRANT UPDATE (name) ON more.of_it TO PUBLIC", "REVOKE UPDATE (name) ON more.of_it FROM PUBLIC", "everybody may write to more.of_it (PUBLIC)"),
-            ("GRANT UPDATE ON SEQUENCE more.count TO PUBLIC", "REVOKE UPDATE ON SEQUENCE more.count FROM PUBLIC", "everybody may write to more.count (PUBLIC)"),
+            ("GRANT DELETE ON more.of_it TO PUBLIC", "REVOKE DELETE ON more.of_it FROM PUBLIC", "everybody may do more than read more.of_it (PUBLIC)"),
+            ("GRANT UPDATE (name) ON more.of_it TO PUBLIC", "REVOKE UPDATE (name) ON more.of_it FROM PUBLIC", "everybody may do more than read more.of_it (PUBLIC)"),
+            ("GRANT UPDATE ON SEQUENCE more.count TO PUBLIC", "REVOKE UPDATE ON SEQUENCE more.count FROM PUBLIC", "everybody may do more than read more.count (PUBLIC)"),
             // Everybody may run a function, unless somebody says otherwise.
             ("CREATE FUNCTION more.all_of_it() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM more.of_it'", "DROP FUNCTION more.all_of_it()", "everybody may use the rights of another by more.all_of_it (PUBLIC)"),
             ("CREATE FUNCTION more.all_of_it() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM more.of_it'; REVOKE EXECUTE ON FUNCTION more.all_of_it() FROM PUBLIC; GRANT EXECUTE ON FUNCTION more.all_of_it() TO hallkeep_import", "DROP FUNCTION more.all_of_it()", "it may use the rights of another by more.all_of_it"),
@@ -336,6 +397,55 @@ async fn a_login_that_can_do_more_is_refused() {
     .await;
 }
 
+/// A setting of the login's own makes it a small one, and one word makes it the great one again.
+#[tokio::test]
+async fn a_login_counts_as_what_it_came_in_as() {
+    There::with(0, |there| async move {
+        there.has_password(1, HASH, moment()).await;
+        there
+            .run(
+                "CREATE ROLE hallkeep_import_small;
+                GRANT USAGE ON SCHEMA public TO hallkeep_import_small;
+                GRANT SELECT (id, uuid) ON authentik_core_user TO hallkeep_import_small;
+                GRANT SELECT (user_id, password, password_change_date, locked_at)
+                    ON authentik_stages_password_passworddevice TO hallkeep_import_small;
+                GRANT SELECT (user_id, key, step, t0, digits, confirmed)
+                    ON authentik_stages_authenticator_totp_totpdevice TO hallkeep_import_small",
+            )
+            .await;
+        let superuser = "it is a superuser";
+        let another = "it becomes another login as it comes in";
+        let has = "it has the rights of another login too";
+        for (sets, said) in [
+            ("SUPERUSER; ALTER ROLE hallkeep_import SET role = hallkeep_import_small", vec![superuser]),
+            ("SUPERUSER; ALTER ROLE hallkeep_import SET session_authorization = hallkeep_import_small", vec![superuser]),
+            ("NOSUPERUSER; GRANT hallkeep_import_small TO hallkeep_import; ALTER ROLE hallkeep_import SET role = hallkeep_import_small", vec![another, has]),
+        ] {
+            there.run(&format!("ALTER ROLE hallkeep_import {sets}")).await;
+            let refused = there.read().await.err();
+            there.run("ALTER ROLE hallkeep_import RESET ALL").await;
+            let said = said.into_iter().map(str::to_owned).collect();
+            assert_eq!(refused, Some(NotOpened::CanDoMore(said)), "{sets}");
+        }
+        there.run("DROP OWNED BY hallkeep_import_small; DROP ROLE hallkeep_import_small").await;
+    })
+    .await;
+}
+
+/// Also by a login that may write, and that has no setting of its own against it.
+#[tokio::test]
+async fn nothing_can_be_written_while_it_is_read() {
+    There::with(0, |there| async move {
+        let mut connection = there.admin.connect().await.unwrap();
+        let mut within = begin(&mut connection).await.unwrap();
+        let writes = sqlx::query("CREATE TABLE public.of_ours (id integer)");
+        let error = NotOpened::from(writes.execute(&mut *within).await.unwrap_err());
+        // read_only_sql_transaction
+        assert_eq!(error, NotOpened::Fails("25006".to_owned()));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn what_is_not_as_it_was_is_refused() {
     let passwords = "authentik_stages_password_passworddevice";
@@ -362,6 +472,11 @@ async fn what_is_not_as_it_was_is_refused() {
                 format!("REVOKE SELECT (locked_at) ON {passwords} FROM hallkeep_import"),
                 format!("GRANT SELECT (locked_at) ON {passwords} TO hallkeep_import"),
                 NotOpened::MayNotRead { table: passwords, column: "locked_at" },
+            ),
+            (
+                "REVOKE SELECT (uuid) ON authentik_core_user FROM hallkeep_import".to_owned(),
+                "GRANT SELECT (uuid) ON authentik_core_user TO hallkeep_import".to_owned(),
+                NotOpened::MayNotRead { table: PEOPLE, column: "uuid" },
             ),
             // It would hide everybody, and they would look as if they had no password.
             (
@@ -653,6 +768,7 @@ fn every_refusal_has_a_code_and_says_what_to_do() {
         NotOpened::NoAddress,
         NotOpened::PasswordInAddress,
         NotOpened::Unreachable,
+        NotOpened::LedElsewhere("PGHOSTADDR"),
         NotOpened::NotSafe,
         NotOpened::LoginRefused,
         NotOpened::NoDatabase,
@@ -675,4 +791,123 @@ fn every_refusal_has_a_code_and_says_what_to_do() {
             "{refusal}"
         );
     }
+}
+
+/// Runs one test again in a process of its own, since the driver reads the environment of the whole one.
+fn again_with(name: &str, environment: &[(&str, &str)]) {
+    let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+    again.args(["--exact", &format!("database::tests::{name}")]);
+    let again = again.envs(environment.iter().copied()).output().unwrap();
+    let said = String::from_utf8_lossy(&again.stdout);
+    assert!(
+        again.status.success() && said.contains("1 passed"),
+        "{said}\n{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+}
+
+fn nobody() -> Moving {
+    Moving {
+        version: "2026.11.1".to_owned(),
+        people: BTreeMap::new(),
+        disabled: BTreeMap::new(),
+        groups: BTreeMap::new(),
+        apps: BTreeMap::new(),
+        gates: Vec::new(),
+        left: Vec::new(),
+    }
+}
+
+/// `localhost` would be somewhere else with it, and the password would go there in the clear.
+#[tokio::test]
+async fn the_environment_leads_to_no_other_address() {
+    if std::env::var_os("PGHOSTADDR").is_none() {
+        for address in ["127.0.0.1", "192.0.2.1", "anything"] {
+            let environment = [("PGHOSTADDR", address)];
+            again_with("the_environment_leads_to_no_other_address", &environment);
+        }
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for host in ["localhost", "db.example.com"] {
+        let address = format!("postgres://hallkeep_import@{host}:{port}/authentik");
+        let database = Database::at(&address, Secret::new("not asked for".to_owned())).unwrap();
+        let refused = database.read(&nobody()).await.unwrap_err();
+        assert_eq!(refused, NotOpened::LedElsewhere("PGHOSTADDR"));
+    }
+    assert!(listener.accept().is_err(), "somebody came");
+}
+
+/// A certificate counts only from an authority that this machine trusts, and only under its own name.
+#[tokio::test]
+async fn a_certificate_is_checked_before_anything_is_said() {
+    const KEY_OF_IT: &str = "HALLKEEP_TEST_KEY_OF_THE_DATABASE";
+    let Ok(key) = std::env::var(KEY_OF_IT) else {
+        let made = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+        let (certificate, key) = (made.cert.pem(), made.signing_key.serialize_pem());
+        let another = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+        let another = another.cert.pem();
+        for (trusted, by_name) in [(&certificate, "yes"), (&another, "no")] {
+            let environment = [
+                (KEY_OF_IT, key.as_str()),
+                ("HALLKEEP_TEST_CERTIFICATE", certificate.as_str()),
+                ("HALLKEEP_TEST_IS_TRUSTED", by_name),
+                ("PGSSLROOTCERT", trusted.as_str()),
+            ];
+            again_with(
+                "a_certificate_is_checked_before_anything_is_said",
+                &environment,
+            );
+        }
+        return;
+    };
+    let certificate = std::env::var("HALLKEEP_TEST_CERTIFICATE").unwrap();
+    let is_trusted = std::env::var("HALLKEEP_TEST_IS_TRUSTED").unwrap() == "yes";
+    for (host, comes_in) in [("localhost", is_trusted), ("127.0.0.1", false)] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heard = tokio::spawn(hears(listener, certificate.clone(), key.clone()));
+        let address = format!("postgres://hallkeep_import@{host}:{port}/authentik");
+        let password = Secret::new("not asked for".to_owned());
+        let mut database = Database::at(&address, password).unwrap();
+        // As if it were on another machine, where TLS alone is not enough.
+        database.is_here = false;
+        let refused = database.read(&nobody()).await.unwrap_err();
+        let expected = if comes_in {
+            // It breaks off as soon as it has heard who comes.
+            NotOpened::Unreachable
+        } else {
+            NotOpened::NotSafe
+        };
+        assert_eq!(refused, expected, "{host}");
+        assert_eq!(heard.await.unwrap(), comes_in, "{host}");
+    }
+}
+
+/// A Postgres as far as its TLS, and whether anybody said anything to it behind that.
+async fn hears(listener: tokio::net::TcpListener, certificate: String, key: String) -> bool {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_rustls::rustls::ServerConfig;
+    use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+
+    let certificate = CertificateDer::from_pem_slice(certificate.as_bytes()).unwrap();
+    let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap();
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate], key)
+        .unwrap();
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let mut asks_for_tls = [0; 8];
+    stream.read_exact(&mut asks_for_tls).await.unwrap();
+    stream.write_all(b"S").await.unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let Ok(mut stream) = acceptor.accept(stream).await else {
+        return false;
+    };
+    matches!(stream.read(&mut [0; 64]).await, Ok(some) if some > 0)
 }

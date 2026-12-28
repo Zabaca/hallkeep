@@ -26,6 +26,8 @@ zeroize.workspace = true
 axum.workspace = true
 hallkeep-keys.workspace = true
 proptest.workspace = true
+rcgen = { workspace = true, features = ["pem"] }
+tokio-rustls.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

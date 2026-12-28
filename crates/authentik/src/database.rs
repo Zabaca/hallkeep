@@ -6,7 +6,11 @@
 //! back and not wiped.
 //!
 //! **Nobody gets somebody else's.** Whom a row belongs to is a mere number, which another authentik has
-//! too. So it counts only when the moment beside it is the one that authentik names for that person.
+//! too. So nothing is read of anybody whose random id is not the one that authentik names for that number.
+//!
+//! **An older copy of the same authentik has the same ids.** Most of what changed since is told by the
+//! moment of the password, but not that somebody's password or app was taken away. So it has to be the
+//! database that authentik runs on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -14,9 +18,10 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgRow, PgSslMode};
-use sqlx::{ConnectOptions, Connection, PgConnection, Row};
+use sqlx::{ConnectOptions, Connection, PgConnection, Postgres, Row, Transaction};
 use time::OffsetDateTime;
 use url::{Host, Url};
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::left::seen;
@@ -29,6 +34,9 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const MOST: i64 = 200_000;
 /// How many tables a refusal names.
 const NAMED: usize = 5;
+
+const PEOPLE: &str = "authentik_core_user";
+const PEOPLE_COLUMNS: &[(&str, &str)] = &[("id", "integer"), ("uuid", "uuid")];
 
 const DIGITS: &str = "authentik_stages_authenticator_totp_totpdevice";
 const DIGITS_COLUMNS: &[(&str, &str)] = &[
@@ -43,6 +51,7 @@ const DIGITS_COLUMNS: &[(&str, &str)] = &[
 /// Where a release keeps passwords.
 struct Layout {
     table: &'static str,
+    /// Beside those of `PEOPLE`.
     columns: &'static [(&'static str, &'static str)],
     passwords: &'static str,
 }
@@ -61,9 +70,8 @@ const SINCE_2026_11: Layout = Layout {
 };
 
 const IN_2026_8: Layout = Layout {
-    table: "authentik_core_user",
+    table: PEOPLE,
     columns: &[
-        ("id", "integer"),
         ("password", "character varying(128)"),
         ("password_change_date", "timestamp with time zone"),
     ],
@@ -88,7 +96,9 @@ impl Layout {
                 .iter()
                 .map(move |(name, kind)| (table, *name, *kind))
         };
-        of(self.table, self.columns).chain(of(DIGITS, DIGITS_COLUMNS))
+        of(PEOPLE, PEOPLE_COLUMNS)
+            .chain(of(self.table, self.columns))
+            .chain(of(DIGITS, DIGITS_COLUMNS))
     }
 }
 
@@ -196,7 +206,8 @@ pub struct Proofs {
     pub passwords: BTreeMap<TheirPerson, Password>,
     /// Each that somebody finished setting up.
     pub digits: BTreeMap<TheirPerson, Vec<Digits>>,
-    /// Their password is from another moment than authentik said, so nothing of theirs is here.
+    /// authentik and this database do not say the same of them, so nothing of theirs is here: their password
+    /// is from another moment, they are gone, or their number is somebody else's.
     pub changed: BTreeSet<TheirPerson>,
     /// authentik takes their password no more, after too many wrong ones or by an admin's word. Its hash is
     /// not even asked for, nor are their digits.
@@ -215,6 +226,8 @@ pub enum NotOpened {
     PasswordInAddress,
     #[error("No database answers there, or it broke off.")]
     Unreachable,
+    #[error("{0} is set here, and it leads to another address than the one that was given.")]
+    LedElsewhere(&'static str),
     #[error(
         "The way to this database is not safe: it offers no TLS, or a certificate that this machine does not trust."
     )]
@@ -240,7 +253,7 @@ pub enum NotOpened {
     #[error("There are {0} of {1} in this database, and not one.")]
     NotOne(usize, &'static str),
     #[error(
-        "No password in this database is from the moment that authentik names for it, so it is the database of another one."
+        "Nobody who comes from this authentik is in this database, so it is the database of another one."
     )]
     OfAnother,
     #[error("There is more in it than Hallkeep reads.")]
@@ -258,6 +271,7 @@ impl NotOpened {
             Self::NoAddress => "authentik_database_address_wrong",
             Self::PasswordInAddress => "authentik_database_password_in_address",
             Self::Unreachable => "authentik_database_unreachable",
+            Self::LedElsewhere(_) => "authentik_database_led_elsewhere",
             Self::NotSafe => "authentik_database_not_safe",
             Self::LoginRefused => "authentik_database_login_refused",
             Self::NoDatabase => "authentik_database_not_found",
@@ -284,6 +298,9 @@ impl NotOpened {
             Self::Unreachable => {
                 "See whether it can be reached from this machine. A database that is closed to the outside can be brought here with ssh -L."
             }
+            Self::LedElsewhere(_) => {
+                "Take it out of the environment, and give the address of the database itself."
+            }
             Self::NotSafe => {
                 "Name your own authority's certificate in PGSSLROOTCERT, or bring the database to this machine with ssh -L."
             }
@@ -302,7 +319,7 @@ impl NotOpened {
                 "Hallkeep reads an installation with one organization, in one schema."
             }
             Self::OfAnother => {
-                "Give the database that this authentik uses. If it is that one, somebody changed the passwords meanwhile: read both again."
+                "Give the database that this authentik runs on, and not that of a trial."
             }
             Self::TooMuch => "Tell us how many people there are.",
             Self::TooLong => "Try again when less is going on there.",
@@ -396,6 +413,11 @@ impl Database {
     }
 
     async fn open(&self) -> Result<PgConnection, NotOpened> {
+        // The driver goes there whatever the host is, also with what is meant for this machine alone. All
+        // else that it takes from the environment is set below, or leads nowhere else.
+        if std::env::var_os("PGHOSTADDR").is_some_and(|there| !there.is_empty()) {
+            return Err(NotOpened::LedElsewhere("PGHOSTADDR"));
+        }
         let options = PgConnectOptions::new_without_pgpass()
             .host(&self.host)
             .port(self.port)
@@ -415,19 +437,8 @@ impl Database {
     async fn read_with(&self, layout: &Layout, moving: &Moving) -> Result<Proofs, NotOpened> {
         let mut connection = self.open().await?;
         let read = async {
-            // Both tables as they are at one moment, and nothing can be written, whatever goes wrong here.
-            let mut within = connection
-                .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                .await?;
-            for limit in [
-                // So that only Postgres's own functions decide what this login can do.
-                "SET LOCAL search_path = pg_catalog",
-                "SET LOCAL lock_timeout = '10s'",
-                "SET LOCAL statement_timeout = '60s'",
-            ] {
-                sqlx::query(limit).execute(&mut *within).await?;
-            }
-            let everybody_may = can_do_no_more(&mut within, layout).await?;
+            let mut within = begin(&mut connection).await?;
+            let everybody_may = can_do_no_more(&mut within, layout, &self.login).await?;
             let schema = is_as_known(&mut within, layout).await?;
             sqlx::query("SELECT set_config('search_path', quote_ident($1), true)")
                 .bind(schema)
@@ -446,12 +457,29 @@ impl Database {
     }
 }
 
+/// All tables as they are at one moment, and nothing can be written, whatever goes wrong here.
+async fn begin(connection: &mut PgConnection) -> Result<Transaction<'_, Postgres>, NotOpened> {
+    let mut within = connection
+        .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .await?;
+    for limit in [
+        // So that only Postgres's own functions decide what this login can do.
+        "SET LOCAL search_path = pg_catalog",
+        "SET LOCAL lock_timeout = '10s'",
+        "SET LOCAL statement_timeout = '60s'",
+    ] {
+        sqlx::query(limit).execute(&mut *within).await?;
+    }
+    Ok(within)
+}
+
 /// Refuses a login that somebody took because it was at hand. What everybody may read, write or run counts
 /// too, and is told as that. That everybody may make tables does not, since authentik can live by it: it is
 /// given back, to be told.
 async fn can_do_no_more(
     within: &mut PgConnection,
     layout: &Layout,
+    login: &str,
 ) -> Result<Vec<String>, NotOpened> {
     let itself = "SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, \
         EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid) AS in_another, \
@@ -460,15 +488,22 @@ async fn can_do_no_more(
         has_database_privilege('public', current_database(), 'CREATE') AS all_make_schemas, \
         EXISTS (SELECT FROM pg_namespace WHERE has_schema_privilege(pg_namespace.oid, 'CREATE') \
             AND NOT has_schema_privilege('public', pg_namespace.oid, 'CREATE') \
-            AND nspname !~ '^pg_(toast_)?temp_') AS makes_tables \
-        FROM pg_roles WHERE rolname = current_user";
-    let itself = sqlx::query(itself).fetch_one(&mut *within).await?;
+            AND nspname !~ '^pg_(toast_)?temp_') AS makes_tables, \
+        current_user <> rolname OR session_user <> rolname AS is_another, \
+        current_setting('server_version_num')::integer >= 170000 AS knows_maintain \
+        FROM pg_roles WHERE rolname = $1";
+    // By the name it came in with. A setting of its own can make it another one, and it can go back.
+    let itself = sqlx::query(itself).bind(login);
+    let itself = itself.fetch_optional(&mut *within).await?;
+    let becomes_another = "it becomes another login as it comes in";
+    let itself = itself.ok_or_else(|| NotOpened::CanDoMore(vec![becomes_another.to_owned()]))?;
     // A superuser may do all that follows, and naming it helps nobody.
     if itself.try_get("rolsuper")? {
         return Err(NotOpened::CanDoMore(vec!["it is a superuser".to_owned()]));
     }
     let mut can = Vec::new();
     for (what, called) in [
+        ("is_another", becomes_another),
         ("rolcreaterole", "it may make logins"),
         ("rolcreatedb", "it may make databases"),
         ("rolreplication", "it may copy the whole server"),
@@ -481,11 +516,15 @@ async fn can_do_no_more(
             can.push(called.to_owned());
         }
     }
+    // To name one that a server does not know is an error.
+    let mut beside_reading = "INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER".to_owned();
+    if itself.try_get("knows_maintain")? {
+        beside_reading.push_str(", MAINTAIN");
+    }
     // What an extension brought is not authentik's, and everybody may read some of it.
     let writes = "SELECT nspname || '.' || relname AS called, CASE relkind \
             WHEN 'S' THEN has_sequence_privilege('public', pg_class.oid, 'USAGE, UPDATE') ELSE \
-            has_table_privilege('public', pg_class.oid, \
-                'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') \
+            has_table_privilege('public', pg_class.oid, $2) \
             OR has_any_column_privilege('public', pg_class.oid, 'INSERT, UPDATE, REFERENCES') \
             END AS as_all \
         FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace \
@@ -498,13 +537,13 @@ async fn can_do_no_more(
             WHEN 'r' THEN true WHEN 'p' THEN true WHEN 'v' THEN true \
             WHEN 'm' THEN true WHEN 'f' THEN true ELSE false END \
         AND CASE relkind WHEN 'S' THEN true ELSE \
-            has_table_privilege(pg_class.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') \
+            has_table_privilege(pg_class.oid, $2) \
             OR has_any_column_privilege(pg_class.oid, 'INSERT, UPDATE, REFERENCES') END \
         ORDER BY 1 LIMIT $1";
     let most = i64::try_from(NAMED).unwrap_or(i64::MAX);
-    let writes = sqlx::query(writes).bind(most).fetch_all(&mut *within);
-    for row in writes.await? {
-        can.push(may("write to", &row)?);
+    let writes = sqlx::query(writes).bind(most).bind(beside_reading);
+    for row in writes.fetch_all(&mut *within).await? {
+        can.push(may("do more than read", &row)?);
     }
     let (tables, columns): (Vec<_>, Vec<_>) = layout
         .all()
@@ -568,7 +607,7 @@ fn may(what: &str, row: &PgRow) -> Result<String, NotOpened> {
 /// The schema of the tables, when each is there once and has every column as it is written here.
 async fn is_as_known(within: &mut PgConnection, layout: &Layout) -> Result<String, NotOpened> {
     let mut schemas = BTreeSet::new();
-    for table in [layout.table, DIGITS] {
+    for table in BTreeSet::from([PEOPLE, layout.table, DIGITS]) {
         // One that hides rows would look as if people had no password.
         let there = "SELECT nspname::text AS schema, relkind = 'r' AND NOT relrowsecurity AS plain, \
             has_schema_privilege(pg_namespace.oid, 'USAGE') AS opens \
@@ -617,8 +656,30 @@ async fn proofs(
     layout: &Layout,
     moving: &Moving,
 ) -> Result<Proofs, NotOpened> {
-    let who: Vec<i64> = moving.people.keys().map(|person| person.0).collect();
-    let mut proofs = Proofs::default();
+    let all: Vec<i64> = moving.people.keys().map(|person| person.0).collect();
+    let people = "SELECT id::bigint AS person, uuid FROM authentik_core_user WHERE id = ANY ($1)";
+    let rows = sqlx::query(people).bind(&all).fetch_all(&mut *within);
+    let mut ids = BTreeMap::new();
+    for row in rows.await? {
+        ids.insert(
+            TheirPerson(row.try_get("person")?),
+            row.try_get::<Uuid, _>("uuid")?,
+        );
+    }
+    let is_the_same = |id: &TheirPerson| {
+        let person = moving.people.get(id);
+        person.is_some_and(|person| ids.get(id) == Some(&person.known_as.uuid))
+    };
+    let (same, others): (BTreeSet<_>, BTreeSet<_>) =
+        moving.people.keys().copied().partition(is_the_same);
+    if same.is_empty() && !others.is_empty() {
+        return Err(NotOpened::OfAnother);
+    }
+    let who: Vec<i64> = same.iter().map(|person| person.0).collect();
+    let mut proofs = Proofs {
+        changed: others,
+        ..Proofs::default()
+    };
     let rows = sqlx::query(layout.passwords).bind(&who).bind(MOST);
     let rows = rows.fetch_all(&mut *within).await?;
     is_all(&rows)?;
@@ -639,9 +700,6 @@ async fn proofs(
             let password = Password { hash, form, set_at };
             proofs.passwords.insert(person, password);
         }
-    }
-    if !rows.is_empty() && proofs.changed.len() == rows.len() {
-        return Err(NotOpened::OfAnother);
     }
     let rows = "SELECT user_id::bigint AS person, key, step, t0, digits \
         FROM authentik_stages_authenticator_totp_totpdevice \
