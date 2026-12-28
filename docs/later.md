@@ -226,3 +226,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | For an app that is here already at the same address `saml read` prints an `add` that is refused (`saml_address_taken`), where `saml change` is what helps | Older than PR 177 | PR 177 |
 | The example for `saml/metadata` in `openapi.json` shows the note `nobody_has_access`, which that call never gives | The example | PR 177 |
 | An agent can add an app with `answers_anyway` on without a person's word, since nobody has it yet; whether whoever then gives access is told of it was not tried | The organization's own rules hold with it on or off | PR 177 |
+| A host of the front check that an ended organization had is taken for the 30 days, and `free-host` says "nobody keeps it from anyone" | The way out is to bring it back, free it and end it again; say so, or free it with the end | PR 178 |
+| `name_taken` does not tell the operator that an ended organization has the name | In the command only, never in the API | PR 178 |
+| An app of an ended organization still shows a stranger "Sign in to open Wiki", as an app does that is off; R53 reads as if nothing told | Words of R53 | PR 178 |
