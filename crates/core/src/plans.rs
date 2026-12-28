@@ -17,8 +17,9 @@ use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
     FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
     MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole, NewFrontCheck, NewGroup,
-    OrganizationId, Permission, PlanId, Role, RoleId, Rules, RulesChange, RulesFault, Settings,
-    SettingsChange, Storage,
+    NewSamlApp, NewSamlKey, OrganizationId, Permission, PlanId, Role, RoleId, Rules, RulesChange,
+    RulesFault, SamlAddress, SamlAttribute, SamlCertificate, SamlChange, SamlConnection, SamlDoes,
+    SamlNamingChange, SamlSigned, Settings, SettingsChange, Storage,
 };
 
 mod effort;
@@ -166,6 +167,9 @@ pub struct WantedApp {
     pub roles: Option<Vec<WantedAppRole>>,
     pub access: Option<Vec<WantedAccess>>,
     pub front_check: Option<WantedFrontCheck>,
+    /// It uses SAML, and nothing of OpenID Connect is said beside this.
+    #[serde(default)]
+    pub saml: Option<Box<WantedSaml>>,
     /// What the template that the file names says of the app. It counts only when the app is made:
     /// for one that is there it changes nothing and is compared with nothing.
     #[serde(default)]
@@ -197,6 +201,48 @@ impl WantedApp {
             .or_else(|| of.tell_sign_out_address.clone());
         made.needs_full_name = made.needs_full_name.or(of.needs_full_name);
         Cow::Owned(made)
+    }
+}
+
+/// How an app uses SAML. With it a new app is made.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedSaml {
+    pub spot: Spot,
+    pub id: Option<At<String>>,
+    pub addresses: Option<At<Vec<SamlAddress>>>,
+    pub certificates: Option<At<Vec<SamlCertificate>>>,
+    pub checks_requests: Option<At<bool>>,
+    pub naming: Option<At<SamlNamingChange>>,
+    pub attributes: Option<At<Vec<SamlAttribute>>>,
+    pub signed: Option<SamlSigned>,
+    pub answers_anyway: Option<bool>,
+    /// It is a word about one moment, so it counts only when the app is made or gets another id or address.
+    pub another_account: bool,
+}
+
+impl WantedSaml {
+    /// What of it differs from how the app is connected.
+    pub fn change(&self, was: &SamlConnection) -> SamlChange {
+        fn differs<T: Clone + PartialEq>(said: Option<&T>, was: &T) -> Option<T> {
+            said.filter(|said| *said != was).cloned()
+        }
+        fn is<T>(said: Option<&At<T>>) -> Option<&T> {
+            said.map(|said| &said.is)
+        }
+        let naming = is(self.naming.as_ref()).map(|said| was.naming.changed(said));
+        let id = differs(is(self.id.as_ref()), &was.id);
+        let addresses = differs(is(self.addresses.as_ref()), &was.addresses);
+        SamlChange {
+            another_account: self.another_account && (id.is_some() || addresses.is_some()),
+            id,
+            addresses,
+            certificates: differs(is(self.certificates.as_ref()), &was.certificates),
+            checks_requests: differs(is(self.checks_requests.as_ref()), &was.checks_requests),
+            naming: differs(naming.as_ref(), &was.naming),
+            attributes: differs(is(self.attributes.as_ref()), &was.attributes),
+            signed: differs(self.signed.as_ref(), &was.signed),
+            answers_anyway: differs(self.answers_anyway.as_ref(), &was.answers_anyway),
+        }
     }
 }
 
@@ -308,9 +354,19 @@ pub struct OwnApp {
     /// The hash of its secret.
     pub secret: Option<[u8; 32]>,
     pub front_check: Option<FrontCheckThere>,
+    pub said: SamlSaid,
     /// The other organizations that it is open to, as this one knows them. Who has access there is
     /// theirs to know.
     pub open_to: Vec<Mention<OrganizationId>>,
+}
+
+/// What people said of an app that uses SAML, of which no file says anything. With either it keeps its id.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SamlSaid {
+    /// Somebody has an id of their own there.
+    pub has_own_ids: bool,
+    /// It is another account at its service than another app with its id.
+    pub another_account: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,7 +447,10 @@ pub enum Step {
     RemoveApp(AppId),
     EndFrontCheck(AppId),
     AddApp(AppId, NewApp),
+    AddSamlApp(AppId, Box<NewSamlApp>),
     ChangeApp(AppId, AppChange),
+    /// Only what differs.
+    ChangeSaml(AppId, Box<SamlChange>),
     NewSecret(AppId, [u8; 32]),
     AddAppRole(AppId, RoleId, NewAppRole),
     ChangeAppRole(AppId, RoleId, AppRoleChange),
@@ -429,7 +488,9 @@ impl Step {
             Self::RemoveApp(_)
             | Self::EndFrontCheck(_)
             | Self::AddApp(..)
+            | Self::AddSamlApp(..)
             | Self::ChangeApp(..)
+            | Self::ChangeSaml(..)
             | Self::NewSecret(..)
             | Self::AddAppRole(..)
             | Self::ChangeAppRole(..)
@@ -469,6 +530,8 @@ impl Step {
             | Self::AddGroup(..)
             | Self::ChangeGroup(..)
             | Self::AddApp(..)
+            | Self::AddSamlApp(..)
+            | Self::ChangeSaml(..)
             | Self::AddAppRole(..)
             | Self::ChangeAppRole(..)
             | Self::AddFrontCheck(..)
@@ -501,25 +564,27 @@ impl Step {
             Self::RemoveApp(_) => 4,
             Self::EndFrontCheck(_) => 5,
             Self::AddApp(..) => 6,
-            Self::ChangeApp(..) => 7,
-            Self::NewSecret(..) => 8,
-            Self::AddAppRole(..) => 9,
-            Self::ChangeAppRole(..) => 10,
-            Self::ChangeFrontCheck(..) => 11,
-            Self::AddFrontCheck(..) => 12,
-            Self::NewProxyKey(..) => 13,
-            Self::AddMembers(..) => 14,
-            Self::GiveAccess(..) => 15,
-            Self::GiveRole(..) => 16,
+            Self::AddSamlApp(..) => 7,
+            Self::ChangeApp(..) => 8,
+            Self::ChangeSaml(..) => 9,
+            Self::NewSecret(..) => 10,
+            Self::AddAppRole(..) => 11,
+            Self::ChangeAppRole(..) => 12,
+            Self::ChangeFrontCheck(..) => 13,
+            Self::AddFrontCheck(..) => 14,
+            Self::NewProxyKey(..) => 15,
+            Self::AddMembers(..) => 16,
+            Self::GiveAccess(..) => 17,
+            Self::GiveRole(..) => 18,
             // In the order in which a sign-in that begins looks at them (`let_in` in the migrations), or
             // the two could wait for each other.
-            Self::TakeAccess(..) => 17,
-            Self::RemoveAppRole(..) => 18,
-            Self::RemoveGroup(_) => 19,
-            Self::TakeMembers(..) => 20,
-            Self::ChangeRules(_) => 21,
-            Self::TakeRole(..) => 22,
-            Self::ChangePerson(..) => 23,
+            Self::TakeAccess(..) => 19,
+            Self::RemoveAppRole(..) => 20,
+            Self::RemoveGroup(_) => 21,
+            Self::TakeMembers(..) => 22,
+            Self::ChangeRules(_) => 23,
+            Self::TakeRole(..) => 24,
+            Self::ChangePerson(..) => 25,
         }
     }
 }
@@ -598,6 +663,17 @@ pub struct PlanEntry {
 
 /// How many are named of those whom something happens to, where there is no room for all.
 pub const MOST_NAMED: usize = 20;
+
+/// What it brings with it that an app with SAML is made or connected in another way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlPlanned {
+    /// None for a new one, which gets its id when it is made.
+    pub app: Option<AppId>,
+    pub name: String,
+    pub title: String,
+    /// How many people it is about only the database knows, and that changes with everybody who signs in.
+    pub does: SamlDoes,
+}
 
 /// Some people. All of them are named, unless a plan has more of them than there is room for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -678,6 +754,21 @@ pub struct Planned {
     pub seen: BTreeMap<String, String>,
 }
 
+impl Planned {
+    /// The changes of apps with SAML that can mean something for people of whom only the database knows.
+    pub fn to_count(&self) -> Vec<(AppId, SamlChange)> {
+        let steps = self.steps.iter().filter_map(|step| match step {
+            Step::ChangeSaml(id, change)
+                if change.addresses.is_some() || change.naming.is_some() =>
+            {
+                Some((*id, (**change).clone()))
+            }
+            _ => None,
+        });
+        steps.collect()
+    }
+}
+
 /// How those whom a text names stand to those of the text of that file that was applied last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -717,6 +808,8 @@ pub struct Tells {
     pub made: Vec<AppMade>,
     #[serde(default)]
     pub outlasting: Vec<Outlasting>,
+    #[serde(default)]
+    pub saml: Vec<SamlPlanned>,
     /// New apps that nobody can open yet, though they are on.
     #[serde(default)]
     pub without_access: Vec<String>,
@@ -742,6 +835,20 @@ impl Tells {
     /// Whether nothing is left to do of it, for other organizations neither.
     pub fn is_nothing(&self) -> bool {
         self.changes.is_empty() && self.elsewhere.is_empty()
+    }
+
+    /// Whether it makes an app that uses SAML, for which the organization has to have a key.
+    pub fn adds_saml(&self) -> bool {
+        let mut changes = self.changes.iter();
+        changes.any(|entry| (entry.does, entry.kind, entry.by_saml) == (Does::Add, Kind::App, true))
+    }
+
+    /// The same with how many people it was about when `then` was made, which makes it no other plan.
+    pub fn counted_as(&mut self, then: &Self) {
+        for (one, then) in self.saml.iter_mut().zip(&then.saml) {
+            one.does.moves = then.does.moves;
+            one.does.renamed = then.does.renamed;
+        }
     }
 
     /// Why it was not done when it took too long. A plan that only takes away has no part to do first
@@ -836,6 +943,16 @@ pub enum Misfit {
     NoAddress,
     /// It is something of OpenID Connect, and the app uses SAML.
     UsesSaml,
+    /// The other way round.
+    UsesOidc,
+    /// A new app that uses SAML has to have this.
+    NeededForSaml,
+    /// Requests are to be signed, and there is no certificate to hold them against.
+    NoSamlCertificate,
+    /// See [`crate::SamlFailure::IdFixed`].
+    SamlIdFixed,
+    /// This other app has the same id and one of these addresses, before the plan or after it.
+    SamlAddressTaken(String),
     /// Whether an app is public is decided when it is added.
     PublicNeverChanges,
     PublicHasNoSecret,
@@ -895,6 +1012,16 @@ pub trait Plans: Storage {
         &self,
         by: &Acting,
         plan: PlanId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Plan, Self::Error>> + Send;
+
+    /// The same for a plan that [adds an app with SAML](Tells::adds_saml), with the organization's first key for
+    /// that. It is dropped if there is one.
+    fn apply_plan_with_key(
+        &self,
+        by: &Acting,
+        plan: PlanId,
+        key: &NewSamlKey,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Plan, Self::Error>> + Send;
 

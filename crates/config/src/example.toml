@@ -87,6 +87,25 @@ proxy_networks = ["192.0.2.0/24"]  # From where the proxy has to ask. [] when th
 refuse_sent_headers = true         # Whether a visitor who sends Hallkeep's own headers is refused.
 proxy_key = { file = "/run/secrets/wiki-proxy-key" }
 
+# An app that uses SAML. What it has to be told of Hallkeep: "hallkeep app show notes".
+[apps.notes]
+title = "Notes"
+access = ["staff"]
+
+[apps.notes.saml]
+id = "https://notes.example.com"   # What the app calls itself, as it stands in its settings or metadata.
+# Where it takes answers, the usual one first. A number is only for an app that asks by it.
+addresses = [{ address = "https://notes.example.com/saml", number = 0 }]
+certificates = []                  # What it signs its requests with, each whole, in PEM. They are public.
+checks_requests = false            # Whether each request has to be signed with one of them.
+# "persistent" goes with "permanent_id", the id that never changes. The last two are for few apps.
+naming = { format = "email", from = "address", within = "", meant_for = "" }
+# From "permanent_id", "address", "name", "given_name", "family_name", "groups" or "roles".
+attributes = [{ name = "displayName", from = "name" }]
+signed = "both"                    # Also "answer" or "assertion", which is what is said of the person.
+answers_anyway = false             # Whether people get in also where it asks for more than they have.
+another_account = false            # With true, its people are its own, whichever other app has its id.
+
 # The first and last name of somebody who belongs here, by their address or their id, for apps that
 # want the two. Nobody is added or removed by this. "" takes one away.
 [people."ada@example.com"]

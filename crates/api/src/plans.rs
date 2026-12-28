@@ -7,8 +7,8 @@ use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, MembershipId,
-    NamesThen, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
-    without_marks,
+    NamesThen, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, SamlSetup,
+    Thing, Wanted, without_marks,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -23,6 +23,7 @@ use crate::description::Shape;
 use crate::fields::{Read, flag, shortened, text, wrong};
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 use crate::route::{Answer, Call};
+use crate::saml::{AS_THE_APP_SAYS, unfit};
 use crate::shown::Note;
 use crate::{App, Route, Storage, rules};
 
@@ -178,8 +179,9 @@ pub struct PlanShown {
     effects: Vec<EffectShown>,
     /// What stays as it is, and is only done with `allow_remove`.
     left: Vec<PlannedChange>,
-    /// Each new app that signs people in itself, with what it has to be told of Hallkeep. Empty until the
-    /// plan was applied. An app that has only a front check needs none of this.
+    /// Each new app that uses OpenID Connect, with what it has to be told of Hallkeep. Empty until the plan was
+    /// applied. An app that has only a front check needs none of this, and for one that uses SAML a note says
+    /// where it is.
     new_apps: Vec<NewAppShown>,
     /// What else there is to know, with what to do about it.
     notes: Vec<Note>,
@@ -443,7 +445,9 @@ impl PlanShown {
                 "When a way to sign in goes or a second step is asked for, tell people beforehand, so that they add what they need.",
             ));
         }
-        notes.extend(words::of_new_apps(&tells));
+        let is_done = plan.applied_at.is_some();
+        notes.extend(words::of_saml(&tells, is_done));
+        notes.extend(words::of_new_apps(&tells, is_done));
         if tells.needs_owner && plan.applied_at.is_none() && asked_by != Role::Owner {
             notes.push(Note::new(
                 "owner_needed",
@@ -684,10 +688,10 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         None => call.desks.making.place(&call.by).await?,
     };
     let (mut effort, waits) = Effort::within(READS_LONGEST);
-    let issuer = call.issuer.clone();
+    let (issuer, saml) = (call.issuer.clone(), call.saml.clone());
     let read = move || {
         let file = hallkeep_config::read_within(&sent, &name, Some(&issuer), &mut effort);
-        let wanted = with_secrets(file.map_err(of_faults)?, secrets)?;
+        let wanted = with_secrets(file.map_err(of_faults)?, secrets, &*saml)?;
         Ok::<_, Problem>(Wanted {
             allow_remove,
             takes_over,
@@ -740,9 +744,13 @@ fn no_plan(error: impl Into<Failure>) -> Problem {
     failed(why)
 }
 
-/// The file with the hashes of the secrets that it refers to.
-fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wanted, Problem> {
-    let mut hashes = BTreeMap::new();
+/// The file with the hashes of the secrets that it refers to, and with the certificates that it has.
+fn with_secrets(
+    file: File,
+    mut secrets: BTreeMap<String, String>,
+    saml: &dyn SamlSetup,
+) -> Result<Wanted, Problem> {
+    let (mut hashes, mut certificates) = (BTreeMap::new(), BTreeMap::new());
     let (mut faults, mut count) = (Vec::new(), 0);
     let mut wrong = |fault: Fault| {
         count += 1;
@@ -756,6 +764,22 @@ fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wan
                 hashes.insert(one.at.clone(), hash);
             }
             Err(fault) => wrong(fault),
+        }
+    }
+    for one in &file.certificates {
+        match saml.certificate(&one.text) {
+            Ok(certificate) => {
+                certificates.insert(one.at.clone(), certificate);
+            }
+            Err(why) => wrong(words::at(
+                Fault::new(
+                    &one.at,
+                    Code::ValueWrong,
+                    why,
+                    "Give the certificate itself, in PEM, with its first and its last line.",
+                ),
+                one.spot,
+            )),
         }
     }
     for at in secrets.keys() {
@@ -778,13 +802,32 @@ fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wan
             .collect();
         unknown.insert(kind.begins(), hashes.map_err(Problem::failed)?);
     }
-    Ok(file.with_hashes(
+    let wanted = file.with_hashes(
         |one| hashes.get(&one.at).copied(),
         |kind| {
             let next = unknown.get_mut(kind.begins()).and_then(Vec::pop);
             next.unwrap_or_default()
         },
-    ))
+        |one| certificates.get(&one.at).cloned(),
+    );
+    let (mut faults, mut count) = (Vec::new(), 0);
+    for app in &wanted.apps {
+        let Some(wanted) = &app.saml else {
+            continue;
+        };
+        for (spot, why) in unfit(wanted, saml) {
+            count += 1;
+            if faults.len() < MOST_FAULTS {
+                let at = format!("apps.{}.saml.{}", app.name, why.field);
+                let fault = Fault::new(at, Code::ValueWrong, why.detail, AS_THE_APP_SAYS);
+                faults.push(words::at(fault, spot));
+            }
+        }
+    }
+    if count > 0 {
+        return Err(in_file(faults, count));
+    }
+    Ok(wanted)
 }
 
 /// The first of these places in the file, and how many more there are.
@@ -817,7 +860,18 @@ async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("plan", PlanId::from_uuid, Thing::Plan)?;
     // Before the organization is held for it.
     let place = call.desks.applying.place(&call.by).await?;
-    let applied = call.storage.apply_plan(&call.by, id, call.now).await;
+    let plan = call.storage.plan(&call.by, id, call.now).await;
+    let plan = plan.map_err(|error| not_applied(no_plan(error)))?;
+    // The key is made beforehand, since that can take a second and nobody is to wait for it.
+    let applied = if plan.applied_at.is_none() && plan.tells.adds_saml() {
+        let key = crate::saml_keys::new_key(&call).await?;
+        let storage = &call.storage;
+        storage
+            .apply_plan_with_key(&call.by, id, &key, call.now)
+            .await
+    } else {
+        call.storage.apply_plan(&call.by, id, call.now).await
+    };
     let plan = applied.map_err(|error| not_applied(no_plan(error)))?;
     shown(place, &call, plan, None).await
 }

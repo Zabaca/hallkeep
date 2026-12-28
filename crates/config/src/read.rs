@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AppId, At, Effort, Holder, MembershipId, Method, NoAddress, Role, RulesChange, Spot, Wanted,
-    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
-    WantedOrganization, WantedPerson, WantedRole, WantedRules, Who, mail_address,
+    AppId, At, Effort, Holder, MembershipId, Method, NoAddress, Role, RulesChange, SamlCertificate,
+    Spot, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup,
+    WantedOpenedApp, WantedOrganization, WantedPerson, WantedRole, WantedRules, Who, mail_address,
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -16,6 +16,8 @@ use crate::shape::{self, Takes, WAYS};
 use crate::templates::{self, Filled, NotMade};
 use crate::values::{self, FEWER_ADDRESSES, FEWER_NETWORKS, MOST_ADDRESSES, MOST_NETWORKS, twice};
 use crate::{LONGEST, LONGEST_NAME};
+
+mod saml;
 
 /// How many faults are told, with the first in the file before the others. The rest are counted.
 const TOLD: usize = 20;
@@ -77,6 +79,19 @@ pub struct File {
     /// What it asks for, but for the secrets that it refers to.
     pub wanted: Wanted,
     pub secrets: Vec<SecretRef>,
+    /// Those of apps that use SAML, in the order in which each app has them.
+    pub certificates: Vec<CertificateText>,
+}
+
+/// A certificate in a file, as it stands there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CertificateText {
+    /// Its place, such as `apps.wiki.saml.certificates[0]`.
+    pub at: String,
+    pub spot: Spot,
+    /// The app, by its short name.
+    pub app: String,
+    pub text: String,
 }
 
 /// Where a secret is kept that a file does not hold.
@@ -116,12 +131,19 @@ impl SecretKind {
 
 impl File {
     /// Puts the hash of a secret where the file refers to it, and of one that nobody knows where a
-    /// secret may be needed and the file has none.
+    /// secret may be needed and the file has none. And each certificate into its app: one for which there is
+    /// none is left out, so whoever calls this has said before what is wrong with it.
     pub fn with_hashes(
         mut self,
         hash: impl Fn(&SecretRef) -> Option<[u8; 32]>,
         mut unknown: impl FnMut(SecretKind) -> [u8; 32],
+        certificate: impl Fn(&CertificateText) -> Option<SamlCertificate>,
     ) -> Wanted {
+        let mut certificates: HashMap<_, Vec<_>> = HashMap::new();
+        for one in &self.certificates {
+            let of_app = certificates.entry(&*one.app).or_default();
+            of_app.extend(certificate(one));
+        }
         let secrets = self.secrets.iter();
         let secrets: HashMap<_, _> = secrets.map(|one| ((&*one.app, one.kind), one)).collect();
         let of = |app: &str, kind| {
@@ -134,6 +156,10 @@ impl File {
         for app in &mut self.wanted.apps {
             app.secret = of(&app.name, SecretKind::App);
             app.unknown_secret = unknown(SecretKind::App);
+            let saml = app.saml.as_mut();
+            if let Some(all) = saml.and_then(|saml| saml.certificates.as_mut()) {
+                all.is = certificates.remove(&*app.name).unwrap_or_default();
+            }
             if let Some(front_check) = &mut app.front_check {
                 front_check.proxy_key = of(&app.name, SecretKind::ProxyKey);
                 front_check.unknown_key = unknown(SecretKind::ProxyKey);
@@ -166,6 +192,7 @@ pub fn read_within(
         faults: Vec::new(),
         count: 0,
         secrets: Vec::new(),
+        certificates: Vec::new(),
     };
     reader.name(name);
     if text.len() > LONGEST {
@@ -221,6 +248,7 @@ pub fn read_within(
     Ok(File {
         wanted,
         secrets: reader.secrets,
+        certificates: reader.certificates,
     })
 }
 
@@ -272,6 +300,7 @@ struct Reader<'t> {
     faults: Vec<Fault>,
     count: usize,
     secrets: Vec<SecretRef>,
+    certificates: Vec<CertificateText>,
 }
 
 /// How many letters begin in some bytes.
@@ -975,6 +1004,7 @@ impl<'t> Reader<'t> {
 
     fn app(&mut self, name: &str, mut part: Part<'_>) -> Option<WantedApp> {
         let good = self.own_name(name, &part);
+        let saml = self.saml(name, &mut part);
         let front_check = self.table(&mut part, "front_check", "apps.*.front_check");
         let front_check = front_check.map(|part| self.front_check(name, part));
         let public = self.flag(&mut part, "public");
@@ -1053,6 +1083,7 @@ impl<'t> Reader<'t> {
             roles: self.app_roles(&mut part),
             access: self.access(&mut part),
             front_check,
+            saml,
             of_template,
         };
         self.done(part);

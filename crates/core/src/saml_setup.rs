@@ -4,6 +4,7 @@
 
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
@@ -72,7 +73,7 @@ pub struct SamlMetadata {
 }
 
 /// What becomes of those whom two apps with one id know, when one of the two gets another address.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlMove {
     /// Of so many apps it was said that they are another account than this one, and no longer is.
     pub apps: u32,
@@ -84,7 +85,7 @@ pub struct SamlMove {
 }
 
 /// What a change of how an app is connected brings with it, for whoever changes it to read before and after.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlDoes {
     pub moves: SamlMove,
     /// The other apps that have the id which this one gets, by their titles. They count as one app then.

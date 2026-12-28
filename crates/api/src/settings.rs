@@ -70,8 +70,8 @@ fn one(change: &Change) -> (String, Option<String>) {
         "second_step" => return alone("No second step is asked of anyone."),
         NEED_APPROVAL if on => return alone("Agents ask a person before a risky change."),
         NEED_APPROVAL => return alone("Agents make risky changes without asking anyone."),
-        "saml.attribute" => return told(from, to),
-        "saml.name_from" => {
+        "saml.attribute" | "saml.attributes" => return told(from, to),
+        "saml.name_from" | "saml.naming.from" => {
             let now = format!("It knows people by {}.", source(to));
             return (now, Some(source(from)));
         }
@@ -82,6 +82,11 @@ fn one(change: &Change) -> (String, Option<String>) {
         "saml.answers_anyway" if on => {
             return alone(
                 "If it asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless the organization's own rules ask for it.",
+            );
+        }
+        "saml.another_account" => {
+            return alone(
+                "It is another account at its service than the other apps with its id, with people of its own.",
             );
         }
         "saml.answers_anyway" => {
@@ -153,12 +158,12 @@ fn one(change: &Change) -> (String, Option<String>) {
         "saml.person_id" => "What they are called there",
         "saml.id" => "What it calls itself",
         "saml.addresses" => "Where people are sent after signing in",
-        "saml.address_numbers" => "The numbers of these addresses",
+        "saml.address_numbers" | "saml.addresses.number" => "The numbers of these addresses",
         "saml.certificates" => "The certificates that it signs its requests with",
         "saml.checks_requests" => "A request that it did not sign is refused",
-        "saml.name_format" => "The kind of name that it is told people have",
-        "saml.name_within" => "Within what a name stands for one person",
-        "saml.name_meant_for" => "For whom the names are",
+        "saml.name_format" | "saml.naming.format" => "The kind of name that it is told people have",
+        "saml.name_within" | "saml.naming.within" => "Within what a name stands for one person",
+        "saml.name_meant_for" | "saml.naming.meant_for" => "For whom the names are",
         "enabled" if on => return alone("It is turned on."),
         "enabled" => return alone("It is turned off, so nobody can open it."),
         "pkce_required" => "It has to prove that it began the sign-in itself (PKCE)",
@@ -354,6 +359,22 @@ mod tests {
             let in_file = said(name, "true", "false");
             assert_eq!(said(&format!("oidc.{name}"), "true", "false"), in_file);
             assert!(!in_file.starts_with(&name.replace('_', " ")), "{in_file}");
+        }
+    }
+
+    #[test]
+    fn a_setting_of_saml_is_said_the_same_by_either_name() {
+        for (in_log, in_file) in [
+            ("attribute", "attributes"),
+            ("address_numbers", "addresses.number"),
+            ("name_format", "naming.format"),
+            ("name_from", "naming.from"),
+            ("name_within", "naming.within"),
+            ("name_meant_for", "naming.meant_for"),
+        ] {
+            let by = |name| said(&format!("saml.{name}"), "a=name", "a=address");
+            assert_eq!(by(in_log), by(in_file));
+            assert!(!by(in_file).starts_with("saml "), "{}", by(in_file));
         }
     }
 
