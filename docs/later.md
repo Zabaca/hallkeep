@@ -106,3 +106,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | With wrong counts (3 rows on 500 pages) `app_sessions_open_since` is read from end to end when a code is given or taken, 983,000 rows, 0.2 s | Slow until Postgres counts again | PR 135 |
 | The field for the reason of a no says "The agent reads this", and not that all who can look here do and that the log keeps it; a reason typed with a no that fails otherwise is lost | Somebody writes more than they would have | PR 138 |
 | One debug test, `each_risky_change_waits_for_a_person`, needs 1.8 of a test thread's 2 MB; a release of the program needs a tenth. Whoever sees it overflow boxes the next thing | A red run that looks like a crash | PR 138 |
+| In an app's settings a long help text squeezes the label beside it to one letter a line at 1440 px (the tick for the ID token) | The label cannot be read | PR 123 |
