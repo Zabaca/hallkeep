@@ -88,6 +88,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32e:** when an agent asks for another SAML key, the log says "asked for an approval (stops sign in)", the raw word, since that sentence expects an app. It names the organization's SAML sign-in instead.
 - **32e:** a key for one app cannot make an organization's first SAML key, so it cannot turn its own app to SAML. That stays so, and the refusal says what to do: a person, or an agent for all apps, makes the key once.
 - **32g, from the review of 32e-3:** an id that is given to somebody and that Hallkeep never heard of rests on the admin's word alone. So the page says to look at the app whose it is there, before the yes.
+- **32g, from 35's part 3:** any app with SAML is not in the picker. `?open=new-app.any-saml` says today "Hallkeep knows no app of this name that it can add.", with a way back: the console reads the list of templates, which leaves the general ones out, and `GET .../templates/any-saml` answers with its settings and blanks. Its two blanks and what goes into the app are what `apps/saml/AddBySaml.tsx` shows for the nine; it needs a name asked first, and its own title does not read in "Add ..." and "Put these into ...".
 - **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
 - **32f:** going over is offered only with the sentence that each app has to have the new certificate first, and names the apps that somebody was given.
 - **32e-2, from the review of 32e-1:** who is still in is said wherever somebody acts on it when a person leaves. `hallkeep app remove` answers "Nobody can sign in to it any more" and `hallkeep access remove` says nothing of it; the agents' `person_leaves` says that "every sign-in of theirs to an app" ends; `explain.rs` in `api` says of an app that was turned off "which ends every sign-in to it". None of that is so with SAML.
@@ -326,7 +327,7 @@ answers_anyway = false
 - With it a new app is made, and `id` and `addresses` have to be there. In an app that is there, what the file does not say stays. Beside a field of OpenID Connect or a template it is refused, and an app never goes from the one way to the other.
 - An export writes all of it. Applied again it changes nothing; elsewhere it makes the app, whose own settings page then needs the values of that Hallkeep.
 - A plan says and refuses what `saml/check` does, from the same code, and waits for a person where the API waits.
-- **`another_account = true`** counts only in a plan that makes the app or changes its id or addresses. It is a word about a moment: if it held for good, a third app with the same id would be set apart without anybody saying so. An export leaves it out and has a comment where it was said.
+- **`another_account = true`** counts only in a plan that makes the app or changes its id or addresses. It is a word about a moment: if it held for good, a third app with the same id would be set apart without anybody saying so. An export leaves it out and has a comment where it was said, and one at the other app.
 - Not in a file: the organization's keys, and the ids that people have at an app.
 
 **`answers_anyway`, "do not hold this app to what it asks for".** Some apps ask for a way of signing in, or for a kind of name, that nobody here can meet, and cannot be told not to. Today such an app is told no and nobody gets in. With this on:
@@ -360,7 +361,126 @@ Built 2026-12-28, on 32e-3. Migration 0034.
 | transient, also with persistent after it | said before that nobody gets in, and so it is | in |
 | none (it asks for transient then) | said before that nobody may get in, and so it is | in |
 
-**Left:** files, plans and exports, on the joined 32e-2. An explained sign-in says what to set also after somebody has set it (32f).
+**Left:** files, plans and exports (part two, below). An explained sign-in says what to set also after somebody has set it (32f).
+
+## Result of 32e-4, part two
+
+Built 2026-12-28, on part one. No migration.
+
+- **`[apps.NAME.saml]`** in a file has all that the API has, by the same names. With it a new app is made, off if the file says so; in one that is there, only what differs is changed, in the one entry of the plan that the app has. What does not go with it (OpenID Connect, a template, a front check) is told by its name, six of the settings of OpenID Connect at the line of the app's table as before, and a private key is refused before anything is sent.
+- **An export** writes all of it, so the same organization comes out of its file again, also where the app was removed. A word of two accounts and ids that people have there are in comments.
+- **A plan says what `saml/check` says,** app by app and with what to write into the file: whose id it shares, a word of two accounts that ends, who is called something else. How many people that is, is counted when the plan is made and again when it is applied, since it changes with everybody who signs in; a plan is not outdated by it.
+- **What does not fit is told with its line,** everything at once: an id or address that is missing, no certificate for requests that are to be checked, an id that is fixed, an address that another app has before the plan or after it, and each value that the API would refuse.
+- **An agent waits** with a plan where it waits with the change alone, since both go through the same place in the store. A plan that is only tried leaves nothing, not even a key.
+- **The first key** is made with the plan that adds the first such app, before the organization is held. The answer then says where the values for the app's own settings are (`saml_app_to_be_told`).
+- **`hallkeep saml read`** says beside `--name-from permanent_id` that an app with people from another login server may take each for somebody new, and how to give them their ids from before; and that the metadata is read again once the app asks for another kind of name.
+- **Whoever is asked for a yes to removing an app that people came to by SAML,** and the agent that asks, read that whoever is in it stays in until the app ends that itself.
+
+**Decided here**
+
+- **`another_account` is a change of its own in the plan** (`saml.another_account`), so whoever reads it sees that it is said. Once applied, the file cannot say it later, and the note then names the change by itself.
+- **An address that moves between two apps with one id takes two plans.** Each step is done by itself, so the plan names the app that still has it.
+
+**Found on the way:** a yes to an agent's plan that made the organization's first key for SAML did nothing, since that key has another id each time and so the change was never the one that was shown. The key now counts among what is made (`Event::made`), and `approvals::an_app_with_saml_from_a_file_is_made_by_a_persons_yes` holds it.
+
+**From the first round:** the word of two accounts was kept only against apps that were there already, so it was lost when the app that says it came first by its name, or when the other one got the id in the same plan. A plan now says it once all of its apps have their ids, and only then writes down who shares an id with whom. No note says "the same app" of two of which either says otherwise, nor that a word ends that the plan says again. The question on the approval page says "have the id of an app before it, as another account" where that is so.
+
+**Tried:** the model of `config` with files by chance that have apps with SAML (`any_file`), against Postgres (`saml::in_a_plan`), and through the API from export to export (`api::parts::plans`).
+
+**Not checked:** a real app from a file (32h). The mutants. Of the store's suite only what is about SAML, approvals and plans ran here.
+
+**Left:** that a plan is told one note for each app, however many it adds with one id.
+
+## 32f on paper
+
+Written 2026-12-28, before anything was built.
+
+**What somebody meets today,** by reading the code:
+
+- Each fault in what an app sent by SAML has one answer: "How to mend this for an app that uses SAML is not explained yet."
+- Two pages show a reference that `hallkeep explain` then does not find: the app knows somebody else by the same name, and the app would be told too much. The store looks for four kinds of entries, and theirs are not among them (`KINDS` in `store/src/explain.rs`).
+- Asked by person and app, it says that somebody would get in, also where the app knows somebody else by their name, or knows people by an address and has none of theirs.
+- "Robin got into Wiki" is said once an answer was sent. By SAML nobody here knows whether the app took it.
+- An app with SAML cannot be tried.
+
+### Part one, explaining
+
+**The log says which refusal it was.** Today 14 refusals and more become three faults and a sentence, and an explanation cannot go by a sentence. So the entry `app_request_refused` gets a field `saml` with a code that never changes. It is in the details of the entry, so it needs no migration. An entry from before has none and is explained as today. The step and the code of the fault stay what they are, for programs that go by them. `Wrong::refused` names each refusal, and its "anything else" goes: a new one then does not compile before it has its words.
+
+| `saml` | What is said to do | Who |
+|---|---|---|
+| `not_signed` | Have the app sign its requests, or stop checking them (`hallkeep saml change APP --checks-requests false`) | the app's keeper, or an admin |
+| `wrong_signature` | Look first whether the certificate in the app's own settings is another one than Hallkeep has. Only then give it that one (`hallkeep saml change APP --certificate FILE`) | an admin |
+| `unfit_signature` | Have the app sign with RSA and SHA-256, the one way that is taken | the app's keeper |
+| `signed_inside` | Only a request by redirect is checked: send it so, or stop checking | the app's keeper, or an admin |
+| `too_old`, `not_yet` | Open the app again. If it goes on, a clock is wrong: the time here is said beside it | the app's keeper |
+| `for_another_address` | The app has another sign-in address than ours, which is shown | the app's keeper |
+| `several_apps` | Several apps have this id: have this one name its address in the request | the app's keeper |
+| `another_binding` | Have the app ask for its answer by POST | the app's keeper |
+| `asks_for_someone` | Have the app leave the person out of its request (`Subject`) | the app's keeper |
+| `no_issuer`, `unfit_id`, `another_version`, `too_long`, `unreadable` | What the app or its library sends wrong, one sentence each | the app's keeper |
+| `email_names`, `persistent_names`, `other_names`, `name_meant_for`, `way_not_met`, `way_not_there` | What was asked for and not got then, and what to do as the app is set up now | the app's keeper |
+
+- **To stop checking** is offered with what it means: from then on anybody can begin a sign-in in the app's name. The answer still goes only to the app's own addresses.
+- **An address that the app does not have** is told beside the nearest one, as for OpenID Connect and by the same functions (`compare`). A command is there only for the same host, port and scheme, and only when the log has the address whole. It names all addresses, since they take the place of those that are there. Beside it stands that anybody can have sent this.
+- **Two new causes,** at the step "answered":
+  - `name_of_someone_else`: whose name it was, as far as the entry says it. Two ways out, with their commands: it is the same person (`hallkeep saml give-id` with `--was`), or it is not, and they need another id there. Whose it was in another organization is not said, only that nobody here can give it.
+  - `told_too_much`: send fewer groups or roles.
+- **Asked by person and app,** the store also looks up what they would be called there, by the function that a sign-in uses, and writes nothing. Somebody else's name is said as above. For an address that is missing it says only the condition: "Wiki knows people by their address. Whoever has not shown one, or does not want it told, does not get in." Which of the two it is stays with the person (ADR 0002).
+- **"Got into"** becomes "was last sent to Wiki with an answer", with "whether Wiki let them in is not known here". Refusal R17 holds for such an app as well: once somebody was sent to it with an answer as it is set now, no command makes it less strict or gives it another address (decided by the lead after the first review).
+- **Going over to another key** names the apps that somebody was given: in the command's answer, the API's and the question to the person who says yes. Ten by name and the rest as a number.
+- **`is_too_much`** measures with letters that take the most room in XML (`docs/later.md`, from PR 148). Otherwise `told_too_much` is a page 500 without an entry in just the case that it is for.
+
+### Part two, trying
+
+`hallkeep try APP` prints `/saml/ORGANIZATION/try/APP` for such an app, and with `--sent ADDRESS` the very request that the app sent by redirect.
+
+- **For whom:** `decide_trying`, as for OpenID Connect. Everybody else gets one answer, whether there is such an app or not.
+- **What the page has:** the first thing that is wrong with the request. Otherwise the address that the answer goes to, what they would be called and of which kind, each attribute with its values, how they signed in as the app would read it, which parts are signed and by which certificate, and what stands in their own way or in that of others.
+- **What it does not know** stands there too: whether the app has our certificate, and whether it takes the answer.
+- **Nothing comes of it.** No answer is made for the page, not even one that is hidden: a signed answer is a way in for whoever has it. No name is remembered, no id of a request is used up, no sign-in to the app and no entry is made.
+- **Of a request that was pasted** the age is not held against it, since it is always old by then, and the page says so. One from the future is.
+- A request by POST cannot be pasted. The page and `--help` say it.
+
+**Tests that come first,** each seen to fail:
+
+- For each code: the app sends that request, `hallkeep explain` is asked with the reference from the page, and what it says is done. Then the same person gets in.
+- Every command that is printed goes through a shell, as in ticket 18.
+- An admin of an organization that the app is open to reads neither whose name it was nor what the app sent.
+- A row beside R2's and R49's: after trying, the tables of sign-ins, names, requests and the log are as before, and no page has an answer in it. A stranger, a member and an admin of another organization get the same page as for an app that does not exist.
+- The new address keeps the limits of `strangers.rs`.
+
+**Not here:** the console (32g), which needs from this the codes and the link for trying. Certificates that have ended, or our own id given as the app's (`docs/later.md`): `saml/check` could say it, and that is a change of its own.
+
+**Size:** two pull requests, about 550 and 450 lines without tests.
+
+**Decided with the lead,** 2026-12-28: 0035 stays empty. Somebody without an address leaves no entry. To stop checking requests is offered as the last way, for `not_signed` and `signed_inside` alone, and never for `wrong_signature`: there somebody may really be sending requests in the app's name, and that is said. What an entry quotes of a request stands as text, and in a command only where it is plain.
+
+## Result of 32f, part one
+
+Built 2026-12-28, on 32e-4. Migration 0068, an index; 0035 stays empty.
+
+- **Each of the 23 refusals of a request has a code** in the log (`saml` in `app_request_refused`), and `hallkeep explain` says for each what is wrong, who mends it and how, with a command where one does it. An entry from before says that the app is to be opened again, for a new one.
+- **To stop checking requests** is the last way, for `not_signed` and `signed_inside`, with what it means. For `wrong_signature` it says that somebody else may be sending requests in the app's name, how to see that the certificate is the app's, and the command that gives it.
+- **An address that the app does not have** is told beside the nearest one. The command with it is there only for the same place, and names every address that the app has.
+- **Anybody can write a link that asks for something in an app's name.** So as soon as somebody was sent to an app with an answer as it is set now, an explanation by person or by reference has no command that makes it less strict, calls people something else there or adds an address. It says that people are sent there as it is set, that a link can cause this, and what the two sides are set to, for whoever sees it each time that somebody begins in the app itself: an app can have been opened from Hallkeep's own page alone so far. `set_at` of the app is moved by each change of how it is connected, so what was before that does not count. Opening the app to another organization is no such change, and a sign-in that is over counts as well (0068 finds those of an app: 0 rows in place of 1,043,901 on the large database). When it was somebody of the organization's own is said with the time, and of another organization without.
+- **What an explanation says of a setting is of now.** The log has what was asked for and what the app was set up to get then, and nothing of what to do. An old reference says that it is mended once the kind of name, the address or its number, or the setting fits. For whom names are meant (`name_meant_for`) is not written down, so there it says to open the app again if that was changed.
+- **Three new causes:** `name_of_someone_else`, with both ways out as commands; `address_needed`, which says the condition alone; `told_too_much`. All three are also found when somebody asks by person and app, without anything being written. For the last an answer about nobody, dated 1970, is signed, measured and thrown away (`SamlSetup::is_too_much`), and only for somebody with more than 200 groups or roles at an app that is told of them.
+- **"Was last sent to Wiki with an answer"** stands where it said that somebody got in, since the app says nothing back.
+- **Going over to another key** names the first ten apps that need the certificate, and how many more there are: in the answer and in the question to whoever says yes.
+- **`is_too_much`** measures the longest id with the letter that takes the most room, so such an answer is refused before the app counts as opened, and has its entry.
+- **An admin of an organization that the app is only open to** reads that the app sent something that does not hold. Neither what it was, nor what the app was told, nor whose name it was in another organization.
+
+**Decided here**
+
+- **Whether the way is open now is left open** (`now` is null) where it cannot be known: what another organization's app would call somebody, and whether an answer is too long where the key does not open.
+- **An agent that gives somebody a name that was somebody else's waits for a person,** as before. The explanation prints the command all the same.
+
+**Tried:** for each code the app sends that request to the running program, the explanation is asked for by the reference on the page, what it says is done, and the same person gets in (`saml::saml_explained`). What there is to change here is typed, what was refused is sent once more and gets in, and the same reference is read again. Twenty-seven lines that decide what is said to whom were broken one at a time, and each was caught.
+
+**Not checked:** a real app (32h). The console, which shows none of it yet (32g). The mutants.
+
+**Left:** asked by person and app about an app of another organization, it does not say what they would be called there. Explaining somebody who is in thousands of groups can take longer than a request may (`too_much_to_read`), as before.
 
 ## Result of 32e-2
 
@@ -410,3 +530,29 @@ Built 2026-12-28, on 32e-2.
 **Not checked:** the metadata of a real service at its address (32h). The printed commands in PowerShell itself; a Unix shell reads them in a test. The mutants of the new files.
 
 **Left:** for 32e-4 what the table says. A person's id at an app is in no file; it is said for one person at a time.
+
+## Result of 32h
+
+Built 2026-12-28. Nothing in the program was changed: none of the three programs found a wrong answer of ours.
+
+- **`scripts/test-saml-apps`** starts a Hallkeep from the image and one whole program of others beside it, both over https by an authority of that run. Each is added by the very command that `hallkeep saml read` prints for the metadata at the app's address, and gets ours from our address. Then real browsers go through it: from the app, from my apps, somebody who was not chosen, a new certificate with both in between, one that the app was not told of (it has to let nobody in, or its signature check would be worth nothing), and the app turned off and on.
+- **SimpleSAMLphp 2.5.6 and mod_auth_mellon 0.19.1** run at the end of `scripts/test-saml`: about a minute for both, and all of it 4 min 26 s on a busy Mac with the image there already. mellon signs its requests, which are checked, and has two apps under one id, each with people of its own.
+- **GitLab CE 19.7.0** runs once a week (`.github/workflows/gitlab.yml`, and by the sweep when the timer did not come), in some ten minutes. The name id is the permanent id; address and name arrive; `external_groups` reads our groups in the free edition; somebody with an account from before gets it, but only where GitLab is told to join by address.
+- **GitHub Enterprise** by its two pages: `saml::github_is_told_what_its_pages_ask_for`, with our template's own connection.
+- All images and the release of SimpleSAMLphp are fixed by digest. mod_auth_mellon and Apache come from Debian's packages of the day.
+
+**Found, all theirs**
+
+- **mod_auth_mellon asks for a new name at each sign-in (`transient`) as long as its metadata says nothing of names,** which is how `mellon_create_metadata` makes it. Nobody gets in then, and Apache says "Unauthorized" and no more. `saml read` warns of just that beforehand, and `hallkeep explain` names it with the remedy: a `NameIDFormat` in the app's metadata. It reads our metadata only at a start or a reload.
+- **SimpleSAMLphp's page says that it asks for `transient` unless told otherwise. It does not:** nothing in its request speaks of names, and it works as it comes. It takes our metadata from a file, which somebody has to fetch anew for a new certificate.
+- **GitLab's page has room for one certificate alone** (`idp_cert_fingerprint`), so everybody is out while the key is changed. `idp_cert_multi`, which the page does not name, takes both. This and the three `omniauth_` settings that new and older accounts need are in `templates/apps/gitlab.json` now.
+
+- **GitLab's joining by address (`omniauth_auto_link_saml_user`) gives an account to whoever has its address next.** Tried with somebody new at the address of somebody who had left here: they came into that account, although it was joined to the other's permanent id, and GitLab wrote theirs over it. Without the setting they are told that there is an account already, and whoever was joined before still gets in. So it is for the move alone, which the guide says now, and accounts of people who left are blocked in GitLab: then it lets nobody in, joining or not. Hallkeep cannot see any of this.
+
+**`Origin: null` with the answer** (left by 32d): none of the three minds. The page stays as it is.
+
+**Not checked:** GitHub itself. Groups at GitLab that need its paid edition. The same id at two apps with SimpleSAMLphp and GitLab. How long the judge takes on GitHub's machines, and whether GitLab fits there.
+
+**Left:** whoever is invited to an address that somebody had before reads "No app here will know you from before". An app that goes by the address does, as GitLab above.
+
+Somebody whom mellon turns away reads no reference to give to an admin, since the status that the app is told carries no message. `StatusMessage` could have it.

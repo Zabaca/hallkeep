@@ -81,6 +81,15 @@ impl Provisioning for Store {
             let was = tx.provisioned(id).await?;
             let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
             let mut known = 0;
+            // Whether nights put right is nothing that anybody was shown.
+            let shown = |of: &Connection| Connection {
+                puts_right: false,
+                ..of.clone()
+            };
+            let is_another = change.token.is_some()
+                || was
+                    .as_ref()
+                    .is_some_and(|was| shown(&was.connection) != shown(&becomes));
             if let Some(was) = was {
                 if changes.is_empty() {
                     return Ok((tx, was));
@@ -93,6 +102,9 @@ impl Provisioning for Store {
             }
             tx.save_connection(id, &becomes, change.token.as_ref())
                 .await?;
+            if is_another {
+                tx.take_yeses_back(id).await?;
+            }
             // One that had stopped can go on, and has much to catch up with.
             tx.begin_finds(tx.organization(), Some(id), None).await?;
             tx.count_app_change(id).await?;
@@ -352,7 +364,7 @@ impl Tx<InOrganization> {
         Ok(version)
     }
 
-    async fn provisioned(&mut self, app: AppId) -> Result<Option<ProvisionedApp>> {
+    pub(crate) async fn provisioned(&mut self, app: AppId) -> Result<Option<ProvisionedApp>> {
         let row = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, a.version, c.address, c.ways, c.closing,
                 c.puts_right, c.agreed_at, c.stopped,
@@ -383,7 +395,7 @@ impl Tx<InOrganization> {
 
     /// Whoever keeps something of an account does it one after the other, and the connection stays until then.
     /// Gives back at which place it is.
-    async fn hold_connection(&mut self, app: AppId) -> Result<Uuid> {
+    pub(crate) async fn hold_connection(&mut self, app: AppId) -> Result<Uuid> {
         let held = sqlx::query_scalar(
             "SELECT place FROM provisioning WHERE organization_id = $1 AND app_id = $2
             FOR NO KEY UPDATE",
@@ -419,7 +431,8 @@ impl Tx<InOrganization> {
 
     /// The token that is there stays when none is given. The yes was to what the app had at its address, and
     /// whatever stopped it can have been put right by another address, token or way. With another token it can be
-    /// another app at the same address, unless nothing is known of the one before.
+    /// another app at the same address. When an account is known it is looked for there first, and otherwise nothing can
+    /// tell, so it takes another yes.
     async fn save_connection(
         &mut self,
         app: AppId,
@@ -434,7 +447,10 @@ impl Tx<InOrganization> {
             ON CONFLICT (organization_id, app_id) DO UPDATE SET address = excluded.address,
                 token = excluded.token, ways = excluded.ways, closing = excluded.closing,
                 puts_right = excluded.puts_right,
-                agreed_at = CASE WHEN c.address = excluded.address THEN c.agreed_at END,
+                agreed_at = CASE WHEN c.address = excluded.address
+                    AND (c.token = excluded.token AND c.stopped IS DISTINCT FROM 'new_token'
+                        OR EXISTS (SELECT FROM app_accounts k WHERE k.organization_id = $1
+                            AND k.app_id = $2 AND k.account_id IS NOT NULL)) THEN c.agreed_at END,
                 stopped = CASE
                     WHEN c.address = excluded.address AND c.agreed_at IS NOT NULL
                         AND (c.token <> excluded.token OR c.stopped = 'new_token')
@@ -450,6 +466,15 @@ impl Tx<InOrganization> {
         .bind(ways(is)?)
         .bind(is.closing.as_str())
         .bind(is.puts_right)
+        .execute(self.connection())
+        .await?;
+        // What was shown was worked out with the connection as it was.
+        sqlx::query(
+            "DELETE FROM provisioning_previews
+            WHERE organization_id = $1 AND app_id = $2 AND agreed_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
         .execute(self.connection())
         .await?;
         Ok(())
@@ -813,7 +838,8 @@ mod tests {
             token: Some(SealedToken(vec![4])),
             ..ConnectionChange::default()
         };
-        assert_eq!(change(other).await, State::On);
+        assert_eq!(change(other).await, State::SettingUp);
+        fixture.database.run(agreed).await;
         assert!(!stop(&before).await);
         let is = found().await;
         assert_eq!(is.state, State::On);
@@ -834,7 +860,8 @@ mod tests {
             assert!(!stop(&wrong).await);
         }
 
-        // Each of what it can have stopped for lets it go on, and nothing else does.
+        // Each of what it can have stopped for lets it go on, and nothing else does. With another token it is set up
+        // again, since nobody is known in there by whom it could be told that it is the same one.
         let goes_on = [
             ConnectionChange {
                 token: Some(SealedToken(vec![5])),
@@ -855,7 +882,14 @@ mod tests {
             };
             assert_eq!(change(nights(true)).await, stopped);
             assert_eq!(change(nights(false)).await, stopped);
-            assert_eq!(change(again).await, State::On);
+            let is_another = again.token.is_some();
+            let becomes = if is_another {
+                State::SettingUp
+            } else {
+                State::On
+            };
+            assert_eq!(change(again).await, becomes);
+            fixture.database.run(agreed).await;
         }
         // With another address it is another app, or another part of it, to which nobody has said yes.
         assert!(stop(&found().await).await);
@@ -1102,8 +1136,10 @@ mod tests {
         let robins = account(robin, Some("1"), &["robin@example.com", "robin"]);
         store.keep_account(own, app, &at, &robins).await.unwrap();
         let shown = format!(
-            "INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts)
-            VALUES ('{own}', '{app}', gen_random_uuid(), sha256('a'::bytea), '{{}}')"
+            "INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts, agreed_by, agreed_at)
+            SELECT '{own}', '{app}', gen_random_uuid(), sha256('a'::bytea), '{{}}', one.by,
+                CASE WHEN one.by IS NOT NULL THEN now() END
+            FROM (VALUES (NULL), ('{kim}'::uuid)) one (by)"
         );
         fixture.database.run(&shown).await;
 
@@ -1125,7 +1161,8 @@ mod tests {
         // One that was made with the token of before is kept.
         let kims = account(kim, Some("2"), &["kim@example.com"]);
         assert_eq!(store.keep_account(own, app, &at, &kims).await, Ok(None));
-        assert_eq!(count().await, "2 1");
+        // What was shown was worked out with the connection as it was, and so was what somebody has said yes to.
+        assert_eq!(count().await, "2 0");
 
         let is = change(moved(ELSEWHERE)).await;
         assert_eq!((is.state, is.known, is.forgotten), (State::SettingUp, 0, 2));

@@ -1,0 +1,519 @@
+use hallkeep_core::provisioning::{ConnectionChange, Line, Provisioning, SealedToken, Stopped};
+use hallkeep_core::{
+    AppChange, ApprovalFailure, Doing, Jobs, Management, Risk, Role, Whose, Work, decide_key,
+};
+use time::Duration;
+
+use super::*;
+use crate::manage::tests::{app, inside, key};
+use crate::testing::{Fixture, Side as Of};
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
+
+fn old<T>() -> Result<T> {
+    Err(ProvisioningFailure::PreviewOld.into())
+}
+
+/// Reads who is there as if the app had an account for each that is as this says.
+async fn keep(store: &Store, side: &Of, kinds: &[(MembershipId, Kind)]) -> PreviewId {
+    let of = (side.organization, side.app);
+    let there = store.who_is_to_read(of.0, of.1).await.unwrap();
+    let kind = |id| {
+        let kind = kinds.iter().find(|(member, _)| *member == id);
+        kind.map_or(Kind::Make, |(_, kind)| *kind)
+    };
+    let line = |one: &ToRead| Line {
+        member: Some((one.known.member, one.side)),
+        kind: kind(one.known.member),
+        step: Some("{\"is\": \"a step\"}".to_owned()),
+    };
+    let nobodys = Line {
+        member: None,
+        kind: Kind::OfNobody,
+        step: Some("{\"account\": \"kim@example.org\"}".to_owned()),
+    };
+    let new = NewPreview {
+        print: [7; 32],
+        asked_by: Some(side.admin.membership.as_uuid()),
+        unread: 2,
+        left_out: vec!["left out".to_owned()],
+        lines: there.iter().map(line).chain([nobodys]).collect(),
+    };
+    let with = store.connection_of(of.0, of.1).await.unwrap().unwrap();
+    assert_eq!(store.keep_preview(of, &with, &new).await, Ok(true));
+    let by = Acting::operator(side.organization);
+    let look = store.last_look(&by, &Ref::Id(side.app)).await.unwrap();
+    look.last.unwrap().id
+}
+
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    let (store, by, side) = (walk.store, walk.by, walk.side);
+    let id = keep(store, side, &[]).await;
+    let agreed = store
+        .agree_to_preview(by, &Ref::Id(side.app), id, Part::Usual, now())
+        .await;
+    walk.did("agree_to_preview", agreed).await;
+}
+
+struct Setup {
+    fixture: Fixture,
+    by: Acting,
+    app: Ref<AppId>,
+}
+
+impl Setup {
+    async fn new() -> Self {
+        let fixture = Fixture::create().await;
+        let by = inside(&fixture.store, &fixture.a, &fixture.a.admin).await;
+        let app = Ref::Id(fixture.a.app);
+        Self { fixture, by, app }
+    }
+
+    fn a(&self) -> &Of {
+        &self.fixture.a
+    }
+
+    async fn keep(&self, kinds: &[(MembershipId, Kind)]) -> PreviewId {
+        keep(&self.fixture.store, self.a(), kinds).await
+    }
+
+    async fn agree(&self, id: PreviewId, part: Part) -> Result<()> {
+        self.agree_at(id, part, now()).await
+    }
+
+    async fn agree_at(&self, id: PreviewId, part: Part, at: OffsetDateTime) -> Result<()> {
+        let store = &self.fixture.store;
+        store
+            .agree_to_preview(&self.by, &self.app, id, part, at)
+            .await
+    }
+
+    async fn value(&self, sql: &str) -> String {
+        self.fixture.database.value(sql).await
+    }
+
+    /// What waits beside each person, by name.
+    async fn beside(&self) -> String {
+        self.value(
+            "SELECT string_agg(m.name || ': ' || coalesce((SELECT string_agg(k, ' ')
+                FROM jsonb_object_keys(waits) k), 'nothing'), ', ' ORDER BY m.name)
+            FROM app_accounts k JOIN memberships m ON m.id = k.membership_id
+            WHERE k.wanted > 0",
+        )
+        .await
+    }
+}
+
+/// Refusal R40. A yes is to what somebody saw. When that is not what would be done any more, nothing is agreed to.
+#[tokio::test]
+async fn a_yes_to_what_is_no_longer_so_is_none() {
+    let setup = Setup::new().await;
+    let (store, a) = (&setup.fixture.store, setup.a());
+    let nothing_was_agreed = async || {
+        let agreed = "SELECT (SELECT count(*) FROM provisioning WHERE agreed_at IS NOT NULL)
+            + (SELECT count(*) FROM provisioning_previews WHERE agreed_at IS NOT NULL)
+            + (SELECT count(*) FROM provisioning_steps WHERE agreed_at IS NOT NULL)
+            + (SELECT count(*) FROM app_accounts WHERE waits IS NOT NULL)
+            + (SELECT count(*) FROM audit_log WHERE kind = 'accounts_agreed')";
+        assert_eq!(setup.value(agreed).await, "0");
+    };
+
+    // One that never was, one of another organization, and one that is seen an hour later.
+    assert_eq!(setup.agree(PreviewId::new(), Part::Usual).await, old());
+    let elsewhere = keep(store, &setup.fixture.b, &[]).await;
+    assert_eq!(setup.agree(elsewhere, Part::Usual).await, old());
+    let id = setup.keep(&[]).await;
+    let later = now() + SHOWN_FOR + Duration::minutes(1);
+    assert_eq!(setup.agree_at(id, Part::Usual, later).await, old());
+
+    // Somebody went, and somebody came.
+    let group = Ref::Id(a.group);
+    let robin = a.member.membership;
+    store
+        .remove_from_group(&setup.by, &group, robin)
+        .await
+        .unwrap();
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+    let id = setup.keep(&[]).await;
+    store.add_to_group(&setup.by, &group, robin).await.unwrap();
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+
+    // Whatever is changed of the connection takes it away, also when it is only what closing is.
+    let id = setup.keep(&[]).await;
+    let change = ConnectionChange {
+        closing: Some(hallkeep_core::provisioning::Closing::Delete),
+        ..ConnectionChange::default()
+    };
+    let changed = store.change_provisioning(&setup.by, &setup.app, None, &change);
+    changed.await.unwrap();
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+
+    // The next one takes its place.
+    let id = setup.keep(&[]).await;
+    let next = setup.keep(&[]).await;
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+    // Nothing else is agreed to before the first yes.
+    assert_eq!(setup.agree(next, Part::Deletions).await, old());
+
+    let stop = "UPDATE provisioning SET stopped = 'token_refused'";
+    setup.fixture.database.run(stop).await;
+    let stopped = ProvisioningFailure::HasStopped(Stopped::TokenRefused);
+    assert_eq!(setup.agree(next, Part::Usual).await, Err(stopped.into()));
+    let asked = store.ask_for_preview(&setup.by, &setup.app).await;
+    assert_eq!(asked, Err(stopped.into()));
+    nothing_was_agreed().await;
+
+    let go_on = "UPDATE provisioning SET stopped = NULL";
+    setup.fixture.database.run(go_on).await;
+    assert_eq!(setup.agree(next, Part::Usual).await, Ok(()));
+    assert_eq!(setup.agree(next, Part::Usual).await, old());
+}
+
+/// Refusal R40. Whoever has to be looked at waits on, and so does whoever would lose their account for good.
+#[tokio::test]
+async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (admin, robin, shared) = (&a.admin, &a.member, &a.shared);
+    let kinds = [
+        (admin.membership, Kind::Asks),
+        (robin.membership, Kind::Delete),
+        (shared.membership, Kind::Match),
+    ];
+    let id = setup.keep(&kinds).await;
+    // What is deleted is no part of an app that nobody has said yes to.
+    assert_eq!(setup.agree(id, Part::Deletions).await, old());
+    setup.agree(id, Part::Usual).await.unwrap();
+    assert_eq!(
+        setup.beside().await,
+        "admin: step, member: step, shared: agreed"
+    );
+    // It is rounded to a second.
+    let is_for_a_day = "SELECT abs((waits -> 'agreed' ->> 'until')::bigint - extract(epoch FROM waits_since) - 86400)
+        <= 1 FROM app_accounts WHERE waits ? 'agreed'";
+    assert_eq!(setup.value(is_for_a_day).await, "true");
+    let looks = "SELECT count(*) FROM jobs WHERE kind = 'find_accounts' AND done_at IS NULL";
+    assert_ne!(setup.value(looks).await, "0");
+
+    setup.agree(id, Part::Deletions).await.unwrap();
+    assert_eq!(
+        setup.beside().await,
+        "admin: step, member: agreed, shared: agreed"
+    );
+    assert_eq!(setup.agree(id, Part::Deletions).await, old());
+    let log = "SELECT string_agg(details::text, ' ' ORDER BY id) FROM audit_log
+        WHERE kind = 'accounts_agreed'";
+    let log = setup.value(log).await;
+    assert!(log.contains(r#""counts": {"match": 1}"#), "{log}");
+    assert!(log.contains(r#""counts": {"delete": 1}"#), "{log}");
+    assert!(!log.contains("example.org"));
+}
+
+/// Refusal R40. Each has to be looked at, so the yes covers nobody by name. It is one all the same, and counts once.
+#[tokio::test]
+async fn a_yes_that_covers_nobody_yet_counts_once() {
+    let setup = Setup::new().await;
+    let there = setup
+        .fixture
+        .store
+        .who_is_to_read(setup.a().organization, setup.a().app);
+    let there = there.await.unwrap();
+    let kinds: Vec<_> = there
+        .iter()
+        .map(|one| (one.known.member, Kind::Asks))
+        .collect();
+    let id = setup.keep(&kinds).await;
+    assert_eq!(setup.agree(id, Part::Usual).await, Ok(()));
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+    let log = "SELECT string_agg(details ->> 'counts', ' ') FROM audit_log WHERE kind = 'accounts_agreed'";
+    assert_eq!(setup.value(log).await, "{}");
+}
+
+/// Refusal R26. Whose each account in an app is, an agent does not say, also where agents do everything else at once.
+/// It may have the list read, and gets no address out of it.
+#[tokio::test]
+async fn an_agents_yes_waits_for_a_person_and_it_sees_nobody_from_elsewhere() {
+    let setup = Setup::new().await;
+    let (store, a) = (&setup.fixture.store, setup.a());
+    let free = "UPDATE organizations SET agents_need_approval = false";
+    setup.fixture.database.run(free).await;
+    let agent = async |hash: u8, apps: Option<Vec<Ref<AppId>>>| {
+        let mut new = key(&format!("agent-{hash}"), [hash; 32]);
+        new.may_end_sooner = true;
+        new.apps = apps;
+        store.add_key(&setup.by, &new, None, now()).await.unwrap();
+        let agent = decide_key(store, [hash; 32], now()).await;
+        agent.unwrap().unwrap()
+    };
+    let id = setup.keep(&[(a.member.membership, Kind::Asks)]).await;
+    let by = agent(1, None).await;
+    let agreed = store.agree_to_preview(&by, &setup.app, id, Part::Usual, now());
+    let Err(Error::Management(hallkeep_core::Failure::Approval(ApprovalFailure::Waits(asked)))) =
+        agreed.await
+    else {
+        panic!("it was done")
+    };
+    assert_eq!(asked.risks, [Risk::ChangesAppAccounts].into());
+    assert_eq!(asked.needs, Role::Admin);
+    let agreed = "SELECT count(*) FROM provisioning WHERE agreed_at IS NOT NULL";
+    assert_eq!(setup.value(agreed).await, "0");
+
+    let lines = store.preview_lines(&by, &setup.app, id, 0, 100).await;
+    let lines = lines.unwrap();
+    assert_eq!(lines[0].kind, Kind::Asks);
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.step.is_none() && line.member.is_some())
+    );
+    let look = store.last_look(&by, &setup.app).await.unwrap();
+    let last = look.last.unwrap();
+    assert_eq!(last.counts[&Kind::OfNobody], 1);
+    assert_eq!((last.unread, last.left_out), (2, 1));
+    // A person sees whose they are, page by page.
+    let all = store.preview_lines(&setup.by, &setup.app, id, 0, 100);
+    let all = all.await.unwrap();
+    assert_eq!(all.len(), lines.len() + 1);
+    assert!(all.iter().all(|line| line.step.is_some()));
+    let last = all.last().unwrap();
+    assert_eq!((last.kind, last.member.as_ref()), (Kind::OfNobody, None));
+    let rest = store.preview_lines(&setup.by, &setup.app, id, last.place, 1);
+    assert_eq!(rest.await.unwrap(), std::slice::from_ref(last));
+    // Not by the name of another app, and not from another organization.
+    let there = inside(store, &setup.fixture.b, &setup.fixture.b.admin).await;
+    let own = Ref::Id(setup.fixture.b.app);
+    let theirs = store.preview_lines(&there, &own, id, 0, 100);
+    assert_eq!(theirs.await, Ok(Vec::new()));
+
+    assert_eq!(store.ask_for_preview(&by, &setup.app).await, Ok(()));
+    // A key that is for another app alone has none of this one read.
+    let another = store.add_app(&setup.by, &app(), None, now()).await;
+    let another = another.unwrap();
+    let by = agent(2, Some(vec![Ref::Id(another.into_inner().id)])).await;
+    let asked = store.ask_for_preview(&by, &setup.app).await;
+    assert_eq!(asked, Err(ApprovalFailure::OtherApps.into()));
+}
+
+/// It is asked for once, whoever asks, and what goes wrong is said until it is there.
+#[tokio::test]
+async fn a_list_is_asked_for_once_and_says_what_is_wrong() {
+    let setup = Setup::new().await;
+    let (store, a) = (&setup.fixture.store, setup.a());
+    setup.fixture.database.run("DELETE FROM jobs").await;
+    for _ in 0..2 {
+        store.ask_for_preview(&setup.by, &setup.app).await.unwrap();
+    }
+    let look = async || {
+        let look = store.last_look(&setup.by, &setup.app).await.unwrap();
+        look.under_way
+    };
+    assert_eq!(look().await.unwrap().trouble, None);
+    let soon = now() + Duration::seconds(5);
+    let jobs = store.take_jobs(&Doing::default(), soon).await.unwrap();
+    let [job] = jobs.as_slice() else {
+        panic!("one is enough")
+    };
+    let asked_by = Some(a.admin.membership.as_uuid());
+    assert_eq!(job.work, Work::ReadAccounts { asked_by });
+    assert_eq!(job.whose, Whose::Organization(a.organization));
+    let why = "The app does not answer.";
+    let failed = store.job_failed(job, hallkeep_core::Met::Silence, why, now());
+    failed.await.unwrap();
+    assert_eq!(look().await.unwrap().trouble.as_deref(), Some(why));
+    store.job_done(job, now()).await.unwrap();
+    assert_eq!(look().await, None);
+
+    // Of an app that is not connected there is nothing to read.
+    let gone = store.remove_provisioning(&setup.by, &setup.app, None);
+    gone.await.unwrap();
+    let asked = store.ask_for_preview(&setup.by, &setup.app).await;
+    assert_eq!(asked, Err(ProvisioningFailure::NotConnected.into()));
+}
+
+/// What was read with a connection is of that connection. One that Hallkeep reads by itself takes away none that
+/// somebody may be looking at.
+#[tokio::test]
+async fn what_was_read_before_a_change_is_not_kept() {
+    let setup = Setup::new().await;
+    let (store, a) = (&setup.fixture.store, setup.a());
+    let of = (a.organization, a.app);
+    let with = store.connection_of(of.0, of.1).await.unwrap().unwrap();
+    let by_itself = NewPreview {
+        print: [1; 32],
+        asked_by: None,
+        unread: 0,
+        left_out: Vec::new(),
+        lines: Vec::new(),
+    };
+    let id = setup.keep(&[]).await;
+    assert_eq!(store.keep_preview(of, &with, &by_itself).await, Ok(true));
+    assert_eq!(setup.agree(id, Part::Usual).await, Ok(()));
+
+    let closing = ConnectionChange {
+        closing: Some(hallkeep_core::provisioning::Closing::Delete),
+        ..ConnectionChange::default()
+    };
+    let token = ConnectionChange {
+        token: Some(SealedToken(vec![9])),
+        ..ConnectionChange::default()
+    };
+    for change in [closing, token] {
+        let with = store.connection_of(of.0, of.1).await.unwrap().unwrap();
+        let changed = store.change_provisioning(&setup.by, &setup.app, None, &change);
+        changed.await.unwrap();
+        assert_eq!(store.keep_preview(of, &with, &by_itself).await, Ok(false));
+    }
+}
+
+/// Each statement has four seconds. An app can have 20,000 accounts, and as many can be nobody's here. Nothing says to
+/// Postgres how many rows there are, since they were written a moment ago.
+#[tokio::test]
+async fn a_yes_for_twenty_thousand_is_in_time() {
+    let setup = Setup::new().await;
+    let (store, a) = (&setup.fixture.store, setup.a());
+    let fill = format!(
+        "CREATE TABLE public.many AS SELECT gen_random_uuid() AS person, gen_random_uuid() AS member
+            FROM generate_series(1, 20000);
+        INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT member, '{0}', person, 'Many', member || '@example.com' FROM public.many;
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT '{0}', '{1}', member FROM public.many",
+        a.organization, a.group
+    );
+    setup.fixture.database.run(&fill).await;
+    let of = (a.organization, a.app);
+    let there = store.who_is_to_read(of.0, of.1).await.unwrap();
+    assert!(there.len() > 20_000);
+    let line = |member| Line {
+        member,
+        kind: member.map_or(Kind::OfNobody, |_| Kind::Match),
+        step: Some("{}".to_owned()),
+    };
+    let theirs = there
+        .iter()
+        .map(|one| line(Some((one.known.member, one.side))));
+    let new = NewPreview {
+        print: [7; 32],
+        asked_by: None,
+        unread: 0,
+        left_out: Vec::new(),
+        lines: theirs
+            .chain(std::iter::repeat_n(line(None), 20_000))
+            .collect(),
+    };
+    let with = store.connection_of(of.0, of.1).await.unwrap().unwrap();
+    assert_eq!(store.keep_preview(of, &with, &new).await, Ok(true));
+    let look = store.last_look(&setup.by, &setup.app).await.unwrap();
+    let id = look.last.unwrap().id;
+    assert_eq!(setup.agree(id, Part::Usual).await, Ok(()));
+    let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
+    assert_eq!(setup.value(agreed).await, there.len().to_string());
+    let change = ConnectionChange {
+        closing: Some(hallkeep_core::provisioning::Closing::Delete),
+        ..ConnectionChange::default()
+    };
+    let changed = store.change_provisioning(&setup.by, &setup.app, None, &change);
+    changed.await.unwrap();
+    assert_eq!(setup.value(agreed).await, "0");
+}
+
+/// Refusal R40. What was read, and every yes to it, is of one address with its path, one token, one way of closing and
+/// one answer to whether both names are needed. What concerns none of it takes nothing away.
+#[tokio::test]
+async fn a_yes_is_to_the_connection_that_was_looked_at() {
+    use hallkeep_core::provisioning::{Closing, ExternalIds, Ways};
+    for what in ["nights", "path", "token", "closing", "ways", "names"] {
+        let mut change = ConnectionChange::default();
+        match what {
+            "nights" => change.puts_right = Some(true),
+            "path" => change.address = Some("https://wiki.example.com/scim/two".to_owned()),
+            "closing" => change.closing = Some(Closing::Delete),
+            "ways" => {
+                change.ways = Some(Ways {
+                    external_ids: ExternalIds::NotKept,
+                    ..Ways::default()
+                });
+            }
+            _ => {}
+        }
+        if matches!(what, "path" | "token") {
+            change.token = Some(SealedToken(vec![9]));
+        }
+        let setup = Setup::new().await;
+        let (store, a) = (&setup.fixture.store, setup.a());
+        let id = setup
+            .keep(&[
+                (a.member.membership, Kind::Delete),
+                (a.admin.membership, Kind::Match),
+            ])
+            .await;
+        setup.agree(id, Part::Usual).await.unwrap();
+        if what == "names" {
+            let change = AppChange {
+                needs_full_name: Some(true),
+                ..AppChange::default()
+            };
+            let changed = store.change_app(&setup.by, &setup.app, None, &change, now());
+            changed.await.unwrap();
+        } else {
+            let changed = store.change_provisioning(&setup.by, &setup.app, None, &change);
+            changed.await.unwrap();
+        }
+        // As if it had been said yes to again.
+        let on = "UPDATE provisioning SET agreed_at = now(), stopped = NULL";
+        setup.fixture.database.run(on).await;
+        let stays = what == "nights";
+        let agreed = if stays { "agreed" } else { "step" };
+        assert_eq!(
+            setup.beside().await,
+            format!("admin: {agreed}, member: step, shared: {agreed}"),
+            "{what}"
+        );
+        let expected = if stays { Ok(()) } else { old() };
+        assert_eq!(setup.agree(id, Part::Deletions).await, expected, "{what}");
+    }
+}
+
+/// Refusal R40. Neither while it is not known whether a new token leads to the same app, nor before the app is on.
+#[tokio::test]
+async fn a_yes_counts_only_for_an_app_that_is_known_to_be_the_same() {
+    let setup = Setup::new().await;
+    let robin = setup.a().member.membership;
+    let id = setup.keep(&[(robin, Kind::Delete)]).await;
+    let state = async |sql: &str| {
+        let sql = format!("SET session_replication_role = replica; UPDATE provisioning SET {sql}");
+        setup.fixture.database.run(&sql).await;
+    };
+    state("agreed_at = now(), stopped = 'new_token'").await;
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+    state("stopped = NULL").await;
+    setup.agree(id, Part::Usual).await.unwrap();
+    for not_on in [
+        "agreed_at = NULL",
+        "agreed_at = now(), stopped = 'new_token'",
+    ] {
+        state(not_on).await;
+        assert_eq!(setup.agree(id, Part::Deletions).await, old(), "{not_on}");
+    }
+    state("agreed_at = now(), stopped = NULL").await;
+    assert_eq!(setup.agree(id, Part::Deletions).await, Ok(()));
+}
+
+/// Refusal R40. A key for one app reads the lines of that one, whichever preview it names.
+#[tokio::test]
+async fn the_lines_of_a_preview_are_read_with_its_own_app() {
+    let setup = Setup::new().await;
+    let store = &setup.fixture.store;
+    let id = setup.keep(&[]).await;
+    let another = store.add_app(&setup.by, &app(), None, now()).await.unwrap();
+    let another = Ref::Id(another.into_inner().id);
+    let of = async |app: &Ref<AppId>| {
+        let lines = store.preview_lines(&setup.by, app, id, 0, 100).await;
+        lines.unwrap().len()
+    };
+    assert_ne!(of(&setup.app).await, 0);
+    assert_eq!(of(&another).await, 0);
+}

@@ -715,6 +715,32 @@ impl Tx<InOrganization> {
     }
 }
 
+impl Tx<System> {
+    /// Asks the same in the scope of each organization, and comes back, all in one trip. One that has ended has no
+    /// answer. It is not refused as at the door, or all others in the same trip would have none either.
+    pub(crate) async fn of_each_organization(
+        &mut self,
+        organizations: &BTreeSet<Uuid>,
+        question: impl Fn(Uuid) -> String,
+    ) -> Result<Vec<PgRow>> {
+        let mut asked = String::new();
+        for id in organizations {
+            let there: Settings = InOrganization::new(OrganizationId::from_uuid(*id)).into();
+            // A UUID cannot hold a quote.
+            asked += &format!(
+                "{}; SELECT asked.* FROM ({}) asked WHERE NOT EXISTS (SELECT FROM organization_ends
+                    WHERE organization_id = '{id}' AND taken_back_at IS NULL); ",
+                there.sql(),
+                question(*id)
+            );
+        }
+        let back: Settings = self.scope.into();
+        asked += &back.sql();
+        let found = sqlx::raw_sql(AssertSqlSafe(asked));
+        Ok(found.fetch_all(&mut *self.inner).await?)
+    }
+}
+
 impl Tx<Joining> {
     pub(crate) fn both(&self) -> (Uuid, Uuid) {
         (self.scope.0.as_uuid(), self.scope.1.as_uuid())
@@ -1507,6 +1533,74 @@ mod tests {
         }
         assert_eq!(trips[0], trips[1]);
         assert!(trips[0].iter().all(|trips| (5..40).contains(trips)));
+    }
+
+    /// What is asked in each organization in turn leaves the transaction in the scope that it was in,
+    /// and not in that of whichever organization came last.
+    #[tokio::test]
+    async fn after_asking_in_each_organization_the_scope_is_as_before() {
+        let fixture = Fixture::create().await;
+        let others = "WITH made AS (
+                INSERT INTO organizations (id, name, title)
+                VALUES (gen_random_uuid(), 'one', 'One'), (gen_random_uuid(), 'two', 'Two') RETURNING id)
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+            SELECT gen_random_uuid(), made.id, i.id, 'wiki', 'Wiki' FROM made, issuers i";
+        fixture.database.run(others).await;
+        let found = fixture.store.system(System::FindApp, |mut tx| async move {
+            const APPS: &str = "SELECT organization_id FROM apps ORDER BY id";
+            let before: Vec<Uuid> = sqlx::query_scalar(APPS).fetch_all(tx.connection()).await?;
+            let asked = before.iter().copied().collect();
+            let question = |id| format!("SELECT FROM organizations WHERE id = '{id}'");
+            tx.of_each_organization(&asked, question).await?;
+            let after: Vec<Uuid> = sqlx::query_scalar(APPS).fetch_all(tx.connection()).await?;
+            Ok((tx, (before, after)))
+        });
+        let (before, after) = found.await.unwrap();
+        assert!(before.len() >= 2);
+        assert_eq!(before, after);
+    }
+
+    /// Whoever has begun to sign in is told whose the app is, and strangers ask at one moment about apps of
+    /// any number of organizations. Each trip to Postgres counts, so there are as many for two of them
+    /// as for very many, and each app gets the title of its own.
+    #[tokio::test]
+    async fn the_owners_of_apps_of_many_organizations_take_no_more_trips_than_of_two() {
+        let mut trips = Vec::new();
+        for count in [2, 400] {
+            let fixture = Fixture::create().await;
+            let others = format!(
+                "WITH made AS (
+                    INSERT INTO organizations (id, name, title)
+                    SELECT gen_random_uuid(), 'many-' || n, 'Organization ' || n
+                    FROM generate_series(1, {count}) n RETURNING id, title)
+                INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT gen_random_uuid(), made.id, i.id, 'wiki', made.title FROM made, issuers i"
+            );
+            fixture.database.run(others).await;
+            let apps: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT a.id, o.title::text FROM hallkeep.apps a
+                JOIN hallkeep.organizations o ON o.id = a.organization_id
+                WHERE o.name LIKE 'many-%'",
+            )
+            .fetch_all(fixture.database.pool())
+            .await
+            .unwrap();
+            assert_eq!(apps.len(), count);
+            let server = fixture.database.url().parse().unwrap();
+            let proxy = Proxy::start(&server).await;
+            let store = proxy.store(&fixture, Duration::from_secs(10)).await;
+            let asked = apps
+                .iter()
+                .map(|(app, _)| hallkeep_core::AppId::from_uuid(*app));
+            let begun = proxy.trips.load(SeqCst);
+            let found = store.app_owners(asked.collect()).await.unwrap();
+            trips.push(proxy.trips.load(SeqCst) - begun);
+            assert_eq!(found.len(), count);
+            for (app, title) in apps {
+                assert_eq!(found[&hallkeep_core::AppId::from_uuid(app)], title);
+            }
+        }
+        assert_eq!(trips[0], trips[1]);
     }
 
     /// Stands between the program and Postgres, and can be taken away.

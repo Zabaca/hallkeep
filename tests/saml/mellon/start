@@ -1,0 +1,11 @@
+#!/bin/sh
+# Makes the keys and the metadata of both apps, fetches what Hallkeep says of itself, and starts Apache.
+set -eu
+mkdir -p /srv/app/made
+cd /srv/app/made
+for one in one two; do
+  mellon_create_metadata "https://$APP_HOST/" "https://$APP_HOST/$one/mellon" >/dev/null
+  for kind in key cert xml; do mv ./*."$kind" "../$one.$kind"; done
+done
+/fetch
+exec apache2ctl -D FOREGROUND

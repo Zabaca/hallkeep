@@ -22,6 +22,7 @@ mod key_ring;
 mod keys;
 mod links;
 mod mail;
+mod memory;
 mod moving;
 mod outgoing;
 mod owner_key;
@@ -31,6 +32,7 @@ mod proxies;
 mod ready;
 mod serve;
 mod server;
+mod sockets;
 #[cfg(test)]
 mod strangers;
 

@@ -1,6 +1,6 @@
 //! From what a file asks for and what is there to what has to be done.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write;
 
 use time::OffsetDateTime;
@@ -10,17 +10,19 @@ use super::opens::openings;
 use super::{
     About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
     KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, Outlasting, OwnApp, People,
-    PlanEntry, PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, TemplateLeft, There,
-    Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
-    WantedOrganization, WantedPerson, WantedRole, WantedRules, Who,
+    PlanEntry, PlanFailure, PlanFault, Planned, SamlPlanned, SamlSaid, Setup, Spot, Step, Tells,
+    TemplateLeft, There, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
+    WantedGroup, WantedOpenedApp, WantedOrganization, WantedPerson, WantedRole, WantedRules,
+    WantedSaml, Who,
 };
 use crate::manage::Setter;
 use crate::{
     AccessId, App, AppChange, AppConnection, AppId, AppRole, AppRoleChange, AppRow, Change,
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered,
     MOST_APP_ROLES, MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck,
-    NewGroup, OidcConnection, OrganizationFailure, OrganizationId, Role, RoleId, RulesFault,
-    Settings, SettingsChange, back_address, highest, within_makers,
+    NewGroup, NewSamlApp, OidcConnection, OrganizationFailure, OrganizationId, Role, RoleId,
+    RulesFault, SamlChange, SamlConnection, SamlDoes, Settings, SettingsChange, back_address,
+    highest, saml, within_makers,
 };
 
 /// How many names a fault gives to choose from.
@@ -76,6 +78,7 @@ pub fn work_out(
         named: BTreeSet::new(),
         seen: BTreeMap::new(),
         looked: BTreeSet::new(),
+        answered_at: Vec::new(),
         faults: Misfits::default(),
         room: Room(Some(MOST_SAID)),
         effort,
@@ -112,6 +115,8 @@ pub fn work_out(
         }
     }
     work.hosts();
+    work.answer_addresses();
+    work.same_ids();
     for app in &wanted.opened_apps {
         work.opened_app(app);
     }
@@ -155,6 +160,8 @@ struct Work<'a> {
     seen: BTreeMap<String, String>,
     /// The groups and the apps that were looked at already.
     looked: BTreeSet<Mark>,
+    /// The apps with SAML that get another id or address, and where the file says so.
+    answered_at: Vec<(AppId, Spot, String)>,
     faults: Misfits,
     /// What is left of what the plan can say.
     room: Room,
@@ -230,13 +237,45 @@ fn or_none(text: &str) -> Option<String> {
     Some(text.to_owned()).filter(|text| !text.is_empty())
 }
 
-/// The names of settings as they are in a file, which has no part for the connection.
+/// The names of settings as they are in a file, which has no part for OpenID Connect.
 fn as_in_file(changes: Vec<Change>) -> Vec<Change> {
-    let named = changes.into_iter().map(|change| Change {
-        field: change.field.trim_start_matches("oidc.").to_owned(),
-        ..change
+    let named = changes.into_iter().map(|change| {
+        let field = match change.field.as_str() {
+            saml::field::NUMBERS => "saml.addresses.number".to_owned(),
+            saml::field::ATTRIBUTE => "saml.attributes".to_owned(),
+            field => match field.strip_prefix("saml.name_") {
+                Some(name) => format!("saml.naming.{name}"),
+                None => field.trim_start_matches("oidc.").to_owned(),
+            },
+        };
+        Change { field, ..change }
     });
     named.collect()
+}
+
+/// That it is another account, as a setting of its own: no connection holds it.
+fn another_account(is_said: bool) -> Option<Change> {
+    is_said.then(|| Change {
+        field: "saml.another_account".to_owned(),
+        from: String::new(),
+        to: "true".to_owned(),
+    })
+}
+
+/// Whether an app that takes answers as `was` takes them has to be changed too, or tells its people apart by
+/// something else, or is told less of them.
+fn stops_with_saml(was: &SamlConnection, is: &SamlConnection) -> bool {
+    was.id != is.id
+        || was.signed != is.signed
+        || was.naming != is.naming
+        || (!was.checks_requests && is.checks_requests)
+        || (was.answers_anyway && !is.answers_anyway)
+        || !was.addresses.iter().all(|one| is.has_address(&one.address))
+        || !was
+            .certificates
+            .iter()
+            .all(|one| is.certificates.contains(one))
+        || !was.attributes.iter().all(|one| is.attributes.contains(one))
 }
 
 fn place_of_group(name: &str) -> String {
@@ -819,7 +858,9 @@ impl Work<'_> {
     /// Whether an app or its proxy cannot do any more what it could before. A single change that does this
     /// goes in turn with the others, so [`Step::takes_away`] does not count it.
     fn stops_something(&self, step: &Step) -> bool {
-        let (Step::ChangeApp(id, _) | Step::ChangeFrontCheck(id, _)) = step else {
+        let (Step::ChangeApp(id, _) | Step::ChangeSaml(id, _) | Step::ChangeFrontCheck(id, _)) =
+            step
+        else {
             return false;
         };
         let (was, is) = (self.was.apps.get(id), self.is.apps.get(id));
@@ -834,6 +875,10 @@ impl Work<'_> {
             // Another host and other networks count by themselves, so this is what has changed.
             let check = is.front_check.as_ref();
             return check.is_some_and(|there| there.check.refuse_sent_headers);
+        }
+        if let Step::ChangeSaml(..) = step {
+            let both = was.app.saml().zip(is.app.saml());
+            return both.is_some_and(|(was, is)| stops_with_saml(was, is));
         }
         let (Some(was), Some(is)) = (was.app.oidc(), is.app.oidc()) else {
             return false;
@@ -904,6 +949,7 @@ impl Work<'_> {
                         .then_some((*id, There::SignInChanges))
                 }
             },
+            Step::ChangeSaml(id, _) => Some((*id, There::SignInChanges)),
             Step::RemoveAppRole(id, role) => {
                 let role = self.was.apps.get(id)?.roles.get(role)?;
                 Some((*id, There::LoseRole(role.name.clone())))
@@ -915,7 +961,10 @@ impl Work<'_> {
             | Step::NewProxyKey(id, _) => Some((*id, There::SignInChanges)),
             // One that is new is open to nobody else yet. A role that is new was given to nobody, and
             // whoever has one that gets another name keeps it.
-            Step::AddApp(..) | Step::AddAppRole(..) | Step::ChangeAppRole(..)
+            Step::AddApp(..)
+            | Step::AddSamlApp(..)
+            | Step::AddAppRole(..)
+            | Step::ChangeAppRole(..)
             // Each organization gives access to its own people and groups alone, and has rules, roles and
             // a log of its own.
             | Step::ChangeSettings(_)
@@ -1072,7 +1121,10 @@ impl Work<'_> {
         let at = place_of_app(&wanted.name);
         let id = match found {
             Found::New(id) => {
-                self.new_app(&wanted.when_made(), id, &at);
+                match &wanted.saml {
+                    Some(saml) => self.new_saml_app(wanted, saml, id, &at),
+                    None => self.new_app(&wanted.when_made(), id, &at),
+                }
                 id
             }
             Found::There(id) => {
@@ -1179,6 +1231,200 @@ impl Work<'_> {
         }
     }
 
+    /// One that uses SAML. As with any other, what is wrong is told together.
+    fn new_saml_app(&mut self, wanted: &WantedApp, saml: &WantedSaml, id: AppId, at: &str) {
+        let at_saml = format!("{at}.saml");
+        for (name, is_said) in [
+            ("id", saml.id.is_some()),
+            ("addresses", saml.addresses.is_some()),
+        ] {
+            if !is_said {
+                self.fault(
+                    saml.spot,
+                    &format!("{at_saml}.{name}"),
+                    Misfit::NeededForSaml,
+                );
+            }
+        }
+        let unsaid = SamlConnection::unsaid();
+        let (connection, others) = unsaid.changed(&saml.change(&unsaid));
+        self.saml_fits(id, saml, None, &connection, &at_saml);
+        let new = NewSamlApp {
+            name: wanted.name.clone(),
+            title: wanted.title.clone().unwrap_or_else(|| wanted.name.clone()),
+            launch_address: wanted.launch_address.as_deref().and_then(or_none),
+            needs_full_name: wanted.needs_full_name.unwrap_or(false),
+            connection,
+            another_account: saml.another_account,
+        };
+        let usual = App {
+            id,
+            name: new.name.clone(),
+            title: new.title.clone(),
+            enabled: true,
+            version: 1,
+            grants: 0,
+            created_at: self.now,
+            launch_address: None,
+            needs_full_name: false,
+            connection: AppConnection::Saml(Box::new(new.connection.clone())),
+        };
+        let (app, mut changes) = usual.changed(&AppChange {
+            enabled: wanted.enabled,
+            launch_address: Some(new.launch_address.clone()),
+            needs_full_name: Some(new.needs_full_name),
+            ..AppChange::default()
+        });
+        let mut numbers = new.connection.addresses.iter();
+        let is_numbered = numbers.any(|one| one.number.is_some());
+        let others = others.into_iter();
+        changes.extend(others.filter(|one| is_numbered || one.field != saml::field::NUMBERS));
+        changes.extend(another_account(saml.another_account));
+        let entry = PlanEntry {
+            changes: as_in_file(changes),
+            by_saml: true,
+            ..entry(Does::Add, Kind::App, at.to_owned(), &new.name, &new.title)
+        };
+        self.tells.saml.push(SamlPlanned {
+            app: None,
+            name: new.name.clone(),
+            title: new.title.clone(),
+            does: SamlDoes::default(),
+        });
+        let organization = self.was.settings.organization.id;
+        self.is.apps.insert(id, there(app, None, organization));
+        self.tell(Step::AddSamlApp(id, Box::new(new)), entry);
+        if wanted.enabled == Some(false) {
+            let off = AppChange {
+                enabled: Some(false),
+                ..AppChange::default()
+            };
+            self.steps.push(Step::ChangeApp(id, off));
+            self.turned_off(id, true);
+        }
+    }
+
+    /// Whether an app can be connected like this beside what else is there. Each setting by itself was looked
+    /// at before, by what reads certificates and addresses.
+    fn saml_fits(
+        &mut self,
+        id: AppId,
+        saml: &WantedSaml,
+        was: Option<&SamlConnection>,
+        is: &SamlConnection,
+        at: &str,
+    ) {
+        if is.checks_requests && is.certificates.is_empty() {
+            let said = saml.checks_requests.as_ref().map(|one| one.spot);
+            let said = said.or(saml.certificates.as_ref().map(|one| one.spot));
+            let spot = said.unwrap_or(saml.spot);
+            self.fault(
+                spot,
+                &format!("{at}.certificates"),
+                Misfit::NoSamlCertificate,
+            );
+        }
+        let is_new_id = was.is_none_or(|was| was.id != is.id);
+        let own = self.was.apps.get(&id).and_then(|there| there.own.as_ref());
+        let said = own.map_or(SamlSaid::default(), |own| own.said);
+        if let Some(new) = saml.id.as_ref()
+            && is_new_id
+            && (said.has_own_ids || said.another_account)
+        {
+            self.fault(new.spot, &format!("{at}.id"), Misfit::SamlIdFixed);
+        }
+        let is_at = was.is_some_and(|was| was.addresses == is.addresses);
+        if !is_new_id && is_at {
+            return;
+        }
+        let spot = saml.addresses.as_ref().map(|one| one.spot);
+        let spot = spot.or(saml.id.as_ref().map(|one| one.spot));
+        let spot = spot.unwrap_or(saml.spot);
+        self.answered_at.push((id, spot, format!("{at}.addresses")));
+    }
+
+    /// Two apps with one id have no address in common. Each step is done by itself, so what another app gives up
+    /// in the same plan, or goes with, is still taken.
+    fn answer_addresses(&mut self) {
+        let mut held: HashMap<(&str, &str), Vec<(AppId, &str)>> = HashMap::new();
+        for apps in [&self.is.apps, &self.was.apps] {
+            for (id, there) in apps {
+                let own = there.own.as_ref();
+                let Some(saml) = own.and_then(|own| own.app.saml()) else {
+                    continue;
+                };
+                self.effort.spend(1 + saml.addresses.len());
+                for one in &saml.addresses {
+                    let who = held.entry((&saml.id, &one.address)).or_default();
+                    who.push((*id, &there.row.name.name));
+                }
+            }
+        }
+        let mut taken = Vec::new();
+        for (id, spot, at) in std::mem::take(&mut self.answered_at) {
+            let own = self.is.apps.get(&id).and_then(|there| there.own.as_ref());
+            let Some(saml) = own.and_then(|own| own.app.saml()) else {
+                continue;
+            };
+            let mut addresses = saml.addresses.iter();
+            let by = addresses.find_map(|one| {
+                let mut who = held.get(&(&*saml.id, &*one.address))?.iter();
+                who.find(|(other, _)| *other != id)
+            });
+            taken.extend(by.map(|(_, name)| (spot, at, (*name).to_owned())));
+        }
+        for (spot, at, by) in taken {
+            self.fault(spot, &at, Misfit::SamlAddressTaken(by));
+        }
+    }
+
+    /// Says of each app that gets an id which other apps have it in the end, and count as the same one. Two are
+    /// two accounts when either says so.
+    fn same_ids(&mut self) {
+        self.effort.spend(self.is.apps.len());
+        let mut by_id: HashMap<&str, Vec<(AppId, &str)>> = HashMap::new();
+        for (id, there) in &self.is.apps {
+            let own = there.own.as_ref();
+            if let Some(saml) = own.and_then(|own| own.app.saml()) {
+                let apps = by_id.entry(&saml.id).or_default();
+                apps.push((*id, &there.row.name.title));
+            }
+        }
+        let apart: HashSet<AppId> = self
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::AddSamlApp(id, new) if new.another_account => Some(*id),
+                Step::ChangeSaml(id, change) if change.another_account => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let mut told: HashMap<&str, Vec<String>> = HashMap::new();
+        for step in &self.steps {
+            let (id, saml_id) = match step {
+                Step::AddSamlApp(id, new) if !apart.contains(id) => (id, &new.connection.id),
+                Step::ChangeSaml(id, change) if !apart.contains(id) => match &change.id {
+                    Some(saml_id) => (id, saml_id),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let others = by_id.get(saml_id.as_str()).into_iter().flatten();
+            let others = others.filter(|(other, _)| other != id && !apart.contains(other));
+            let size = others.clone().map(|(_, title)| AROUND + title.len()).sum();
+            // Each of many apps with one id would name all the others.
+            if !self.room.take(size) {
+                return;
+            }
+            let titles = others.map(|(_, title)| (*title).to_owned()).collect();
+            let app = self.is.apps.get(id);
+            told.extend(app.map(|there| (&*there.row.name.name, titles)));
+        }
+        for one in &mut self.tells.saml {
+            one.does.same_id = told.remove(&*one.name).unwrap_or_default();
+        }
+    }
+
     fn turned_off(&mut self, id: AppId, off: bool) {
         let now = self.now;
         if let Some(there) = self.is.apps.get_mut(&id) {
@@ -1254,6 +1500,10 @@ impl Work<'_> {
         if oidc.is_none() && self.is_of_oidc(wanted, at) {
             return;
         }
+        if let Some(saml) = wanted.saml.as_ref().filter(|_| oidc.is_some()) {
+            self.fault(saml.spot, &format!("{at}.saml"), Misfit::UsesOidc);
+            return;
+        }
         let public = oidc.is_some_and(|oidc| oidc.public);
         if let Some(of) = &wanted.of_template {
             // One with SAML has no addresses that a file could change.
@@ -1301,8 +1551,27 @@ impl Work<'_> {
             tell_sign_out_address: wanted.tell_sign_out_address.as_deref().map(or_none),
             needs_full_name: wanted.needs_full_name,
         };
-        let (becomes, changes) = app.changed(&change);
+        let (mut becomes, mut changes) = app.changed(&change);
         let (name, title) = (becomes.name.clone(), becomes.title.clone());
+        let is_changed = !changes.is_empty();
+        let connects = wanted.saml.as_ref().zip(app.saml());
+        let connects = connects.map(|(saml, was)| (saml, was, saml.change(was)));
+        let connects = connects.filter(|(.., change)| *change != SamlChange::default());
+        let mut connected = None;
+        if let Some((saml, was, change)) = connects {
+            let (is, others) = was.changed(&change);
+            self.saml_fits(id, saml, Some(was), &is, &format!("{at}.saml"));
+            changes.extend(others);
+            changes.extend(another_account(change.another_account));
+            self.tells.saml.push(SamlPlanned {
+                app: Some(id),
+                name: name.clone(),
+                title: title.clone(),
+                does: SamlDoes::default(),
+            });
+            becomes.connection = AppConnection::Saml(Box::new(is));
+            connected = Some(change);
+        }
         if !changes.is_empty() {
             // What is as it is says nothing, or turning an app off that is off would take something.
             let change = AppChange {
@@ -1324,7 +1593,13 @@ impl Work<'_> {
                     own.app = becomes;
                 }
             }
-            self.tell(Step::ChangeApp(id, change), entry);
+            if is_changed {
+                self.steps.push(Step::ChangeApp(id, change));
+            }
+            if let Some(connected) = connected {
+                self.steps.push(Step::ChangeSaml(id, Box::new(connected)));
+            }
+            self.tell_of(entry);
         }
         if let Some(new) = wanted.secret.as_ref().filter(|new| Some(new.is) != secret)
             && !public
@@ -2121,12 +2396,16 @@ fn added(id: AppId, new: &NewApp, here: OrganizationId, now: OffsetDateTime) -> 
     if let Some(oidc) = app.oidc_mut() {
         oidc.pkce_required = new.pkce_required;
     }
+    there(app, new.secret, here)
+}
+
+fn there(app: App, secret: Option<[u8; 32]>, here: OrganizationId) -> AppThere {
     AppThere {
         row: AppRow {
             name: Mention {
-                id,
-                name: new.name.clone(),
-                title: new.title.clone(),
+                id: app.id,
+                name: app.name.clone(),
+                title: app.title.clone(),
             },
             owner: here,
             disabled_at: None,
@@ -2134,8 +2413,9 @@ fn added(id: AppId, new: &NewApp, here: OrganizationId, now: OffsetDateTime) -> 
         },
         own: Some(OwnApp {
             app,
-            secret: new.secret,
+            secret,
             front_check: None,
+            said: SamlSaid::default(),
             open_to: Vec::new(),
         }),
         owner_title: None,

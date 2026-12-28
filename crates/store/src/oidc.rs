@@ -169,6 +169,19 @@ impl Connections for Store {
             .await
     }
 
+    async fn last_chosen(&self, person: PersonId, app: AppId) -> Result<Option<OrganizationId>> {
+        self.as_person(person, |mut tx| async move {
+            let sql = "SELECT chosen FROM last_chosen WHERE person_id = $1 AND app_id = $2";
+            let chosen: Option<Uuid> = sqlx::query_scalar(sql)
+                .bind(person.as_uuid())
+                .bind(app.as_uuid())
+                .fetch_optional(tx.connection())
+                .await?;
+            Ok((tx, chosen.map(OrganizationId::from_uuid)))
+        })
+        .await
+    }
+
     async fn is_origin_of_an_app(&self, origin: &str) -> Result<bool> {
         let origin = origin.to_owned();
         let is = self.together(|store| &store.pages.origins, origin, Self::origins);
@@ -216,6 +229,8 @@ impl Connections for Store {
             let (session, sid) = session.ok_or(Error::Reference)?;
             tx.create_subject(granted.app_owner()).await?;
             tx.create_code(granted, session, code).await?;
+            tx.came_through(granted.app().id, granted.place().organization)
+                .await?;
             let event = Event::AppOpened {
                 app: granted.app().clone(),
                 scopes: code.scopes.clone(),
@@ -511,9 +526,21 @@ pub(crate) const SET_AT: &str = "greatest(a.set_at,
 /// What another organization than the app's own may read of a request that was wrong.
 fn without_what_is_the_apps(event: &Event) -> Event {
     let mut event = event.clone();
-    if let Event::AppRequestRefused { sent, allowed, .. } = &mut event {
+    if let Event::AppRequestRefused {
+        sent,
+        allowed,
+        told_app,
+        saml,
+        ..
+    } = &mut event
+    {
         *sent = None;
         allowed.clear();
+        // An app with SAML is told no words of ours. They are for whoever looks after it, and say how it is
+        // set up.
+        if saml.take().is_some() {
+            *told_app = None;
+        }
     }
     event
 }
@@ -704,6 +731,21 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
+    /// For the next time that they are asked which organization to open the app through.
+    async fn came_through(&mut self, app: AppId, organization: OrganizationId) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO last_chosen (person_id, app_id, chosen) VALUES ($1, $2, $3)
+            ON CONFLICT (person_id, app_id) DO UPDATE SET chosen = EXCLUDED.chosen
+                WHERE last_chosen.chosen <> EXCLUDED.chosen",
+        )
+        .bind(self.person())
+        .bind(app.as_uuid())
+        .bind(organization.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     async fn create_code(
         &mut self,
         granted: &Granted,
@@ -886,6 +928,7 @@ mod tests {
                 allowed: Vec::new(),
                 asked_at,
                 told_app: None,
+                saml: None,
             };
             let expected = app.filter(|_| fails).map(|app| app.id);
             assert_eq!(failed_with_a_code(&event), expected, "{event:?}");
@@ -2162,6 +2205,7 @@ mod tests {
             allowed: vec!["y".to_owned()],
             asked_at: None,
             told_app: None,
+            saml: None,
         };
         let owner = Some(fixture.a.organization);
         let (me, other) = (fixture.a.member.person, fixture.b.member.person);

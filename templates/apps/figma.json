@@ -39,8 +39,9 @@
           { "name": "displayName", "from": "name" }
         ]
       },
+      "once_added": "Let members log in by any method while you try it. Making SAML SSO mandatory comes last, once you have signed in through Hallkeep.",
       "where": {
-        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider. Let members log in by any method while you set it up: making SAML SSO mandatory comes last, once you have signed in through Hallkeep."
+        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider."
       },
       "settings": [
         { "field": "IdP Entity ID", "value": "{saml_issuer}" },

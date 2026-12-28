@@ -68,6 +68,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         mailer,
         outgoing,
         letters_at_once,
+        open_connections,
     } = started;
     let store = opened.store();
     let set_up = Arc::new(Notify::new());
@@ -104,7 +105,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         let _ = writeln!(io::stdout(), "{}", about_setup_link(&link));
     }
     let limits = Limits {
-        open: most_open(),
+        open: most_open(open_connections),
         ..LIMITS
     };
     let places = Places::of(letters_at_once);
@@ -157,6 +158,7 @@ struct Started {
     mailer: Mailer,
     outgoing: Outgoing,
     letters_at_once: usize,
+    open_connections: Option<u32>,
 }
 
 /// Everything that can keep Hallkeep from starting.
@@ -189,6 +191,7 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
         mailer: config.mailer,
         outgoing: config.outgoing,
         letters_at_once: config.letters_at_once,
+        open_connections: config.open_connections,
     })
 }
 

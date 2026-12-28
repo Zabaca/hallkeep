@@ -146,7 +146,11 @@ impl<S: Storage> App<S> {
             lately,
             rules,
         } = shown.map_err(stored_or_missing::<S>)?;
-        let list: MoveList = serde_json::from_str(&shown.shown).map_err(Problem::failed)?;
+        // Another version made it. It is asked for anew, since a yes to it brings nobody.
+        let list = serde_json::from_str(&shown.shown).ok();
+        let list: MoveList = list
+            .filter(|list: &MoveList| list.page == MoveList::PAGE)
+            .ok_or(Problem::NotFound)?;
         let frame = Frame::of(here);
         let around = Around {
             old: host(&list.from).to_owned(),

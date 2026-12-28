@@ -4,8 +4,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    Acting, Event, Failure, NewSamlKey, OrganizationId, Permission, SamlKey, SamlKeyFailure,
-    SamlKeyId, SamlKeyState, SamlKeys, SamlLogins, SealedSamlKey, shown_fingerprint,
+    Acting, AppId, Event, Failure, Mention, NewSamlKey, OrganizationId, Permission,
+    SAML_APPS_NAMED, SamlGiven, SamlKey, SamlKeyFailure, SamlKeyId, SamlKeyState, SamlKeys,
+    SamlLogins, SealedSamlKey, shown_fingerprint,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -78,6 +79,14 @@ impl SamlLogins for Store {
         self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
             let keys = tx.sign_with_saml_key(&taking, by, key, now).await?;
             Ok((tx, keys, Ended::no_access()))
+        })
+        .await
+    }
+
+    async fn saml_given(&self, by: &Acting) -> Result<SamlGiven> {
+        self.read(by, |mut tx| async move {
+            let given = tx.saml_given().await?;
+            Ok((tx, given))
         })
         .await
     }
@@ -189,9 +198,40 @@ impl Tx<InOrganization> {
             expires_at: beside.ends_at,
             back: beside.state == SamlKeyState::Former,
             since: beside.since,
+            given: Some(self.saml_given().await?),
         };
         self.record(by.actor(), &event).await?;
         self.saml_keys_there().await
+    }
+
+    /// The apps that use SAML and that somebody has, or ever had.
+    async fn saml_given(&mut self) -> Result<SamlGiven> {
+        let rows = sqlx::query(
+            "SELECT p.id, p.name::text AS name, p.title, count(*) OVER () AS all
+            FROM saml_connections c
+            JOIN apps p ON p.organization_id = $1 AND p.id = c.app_id
+            WHERE c.organization_id = $1 AND (p.given_at IS NOT NULL
+                OR EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = p.id)
+                OR EXISTS (SELECT FROM app_organizations o
+                    WHERE o.app_id = p.id AND o.served_organization_id <> $1))
+            ORDER BY p.title, p.id LIMIT $2",
+        )
+        .bind(self.organization())
+        .bind(i64::try_from(SAML_APPS_NAMED).unwrap_or(i64::MAX))
+        .fetch_all(self.connection())
+        .await?;
+        let all: i64 = rows.first().map_or(Ok(0), |row| row.try_get("all"))?;
+        let mut apps = Vec::new();
+        for row in &rows {
+            apps.push(Mention {
+                id: AppId::from_uuid(row.try_get("id")?),
+                name: row.try_get("name")?,
+                title: row.try_get("title")?,
+            });
+        }
+        let all = usize::try_from(all).unwrap_or(usize::MAX);
+        let more = all.saturating_sub(apps.len());
+        Ok(SamlGiven { apps, more })
     }
 
     async fn end_saml_key(
@@ -554,12 +594,16 @@ mod tests {
         };
         assert_eq!(asked.risks, BTreeSet::from([Risk::StopsSignIn]));
         assert_eq!(asked.needs, Role::Admin);
+        // Whoever says yes reads which apps have to have the certificate by then.
+        let given = store.saml_given(&by).await.unwrap();
+        assert!(!given.apps.is_empty() && given.more == 0, "{given:?}");
         let told = |new: &NewSamlKey, back, since| Event::SamlKeyActivated {
             key: new.id,
             fingerprint: shown_fingerprint(digest(&SHA256, &new.certificate).as_ref()),
             expires_at: new.ends_at,
             back,
             since,
+            given: Some(given.clone()),
         };
         assert_eq!(asked.events, [told(&two, false, at)]);
         // The log has no app to name here.
@@ -584,6 +628,38 @@ mod tests {
         };
         assert_eq!(back.events, [told(&one, true, at)]);
         store.end_saml_key(&by, one.id).await.unwrap();
+    }
+
+    /// Apps that nobody was ever given let nobody in as it is, and of many the first ten have their names.
+    #[tokio::test]
+    async fn of_the_apps_that_need_the_certificate_ten_are_named() {
+        let fixture = empty().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let was = store.saml_given(&by).await.unwrap();
+        let more = format!(
+            "SET session_replication_role = replica;
+            WITH made AS (INSERT INTO apps (id, issuer_id, organization_id, name, title, given_at)
+                SELECT gen_random_uuid(), gen_random_uuid(), '{0}', 'z' || n, 'Z' || lpad(n::text, 2, '0'),
+                    CASE WHEN n < 13 THEN now() END
+                FROM generate_series(1, 14) n RETURNING id)
+            INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests,
+                name_format, name_from, signed)
+            SELECT '{0}', id, 'https://z.example.com/' || id, false, 'email', 'address', 'both' FROM made",
+            a.organization
+        );
+        database.run(more).await;
+        let given = store.saml_given(&by).await.unwrap();
+        assert_eq!(given.apps.len(), 10);
+        assert_eq!(given.more, was.apps.len() + 2);
+        let titles: Vec<_> = given.apps.iter().map(|app| app.title.as_str()).collect();
+        assert!(titles.is_sorted(), "{titles:?}");
+        assert!(!titles.contains(&"Z13"), "{titles:?}");
+        // Those of another organization are nobody's business here.
+        let theirs = admin(&fixture, &fixture.b).await;
+        let theirs = store.saml_given(&theirs).await.unwrap();
+        assert!(!theirs.apps.is_empty());
+        assert!(theirs.apps.iter().all(|app| !given.apps.contains(app)));
     }
 
     /// What a person said yes to was done meanwhile, or cannot be done any more. They are told which, and

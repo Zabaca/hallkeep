@@ -449,8 +449,11 @@ async fn after_a_new_token_nothing_is_done_before_the_app_is_known_to_be_the_sam
         setup.a().member.membership,
     );
     let store = setup.store();
-    // Nobody is known in there yet, so there is nothing to tell it by, and nothing to be wrong about.
-    assert_eq!(setup.connect(token(2)).await, State::On);
+    // Nobody is known in there yet, so nothing can tell whether it is the same one, and somebody has to say yes again.
+    assert_eq!(setup.connect(token(2)).await, State::SettingUp);
+    assert_eq!(setup.found().await, NOBODY);
+    let again = "UPDATE provisioning SET agreed_at = now()";
+    setup.fixture.database.run(again).await;
     setup.keep_said(robin, "7", None).await;
     let with = async || store.connection_of(own, app).await.unwrap().unwrap();
     let before = with().await;
@@ -484,6 +487,16 @@ async fn after_a_new_token_nothing_is_done_before_the_app_is_known_to_be_the_sam
     assert_eq!(setup.found().await, NOBODY);
     // What is known stays for whoever gives the right one after all.
     assert_eq!(setup.has("7").await, "member");
+
+    // The account goes while it is not known yet whose the token is, so nothing will tell any more.
+    let goes = "UPDATE provisioning SET agreed_at = now(), stopped = 'new_token';
+        UPDATE app_accounts SET account_id = NULL, other_id = NULL";
+    setup.fixture.database.run(goes).await;
+    let ways = ConnectionChange {
+        ways: Some(Ways::default()),
+        ..ConnectionChange::default()
+    };
+    assert_eq!(setup.connect(ways).await, State::SettingUp);
 }
 
 /// A later version adds a way, and a row from before does not have it.
@@ -521,7 +534,11 @@ async fn a_connection_from_before_there_was_a_setting_is_stopped_as_well() {
         .await
         .unwrap();
     assert_eq!(setup.found().await, NOBODY);
-    assert_eq!(setup.connect(token(9)).await, State::On);
+    let ways = ConnectionChange {
+        ways: Some(Ways::default()),
+        ..ConnectionChange::default()
+    };
+    assert_eq!(setup.connect(ways).await, State::On);
     assert_eq!(setup.found().await, ["settle Robin"]);
 }
 
@@ -561,11 +578,11 @@ async fn an_app_that_did_not_answer_for_a_day_is_given_up_for_all_who_wait() {
     let settled = Settled {
         side: Settles::Have,
         account: None,
-        waits: Some("{\"given_up\": \"No answer.\"}".to_owned()),
+        waits: Some("{\"given_up\": {\"why\": \"No answer.\"}}".to_owned()),
     };
     let given_up = store.give_up_settling(&jobs[0], of_app, &was, &settled, true, now);
     assert!(given_up.await.unwrap());
-    let waits = "SELECT count(*) FILTER (WHERE waits ->> 'given_up' = 'No answer.') || ' '
+    let waits = "SELECT count(*) FILTER (WHERE waits #>> '{given_up,why}' = 'No answer.') || ' '
         || count(*) FILTER (WHERE waits IS NULL) FROM app_accounts";
     assert_eq!(setup.value(waits).await, "2 1");
     // They wait for a person, or until something changes, and not for the next hour.
@@ -686,7 +703,7 @@ async fn nothing_is_given_up_that_has_changed_since() {
     let given_up = Settled {
         side: was.should.side(),
         account: None,
-        waits: Some("{\"given_up\": \"It is silent.\"}".to_owned()),
+        waits: Some("{\"given_up\": {\"why\": \"It is silent.\"}}".to_owned()),
     };
     let gives_up = async |was: &ToSettle| {
         let of = (a.organization, a.app);

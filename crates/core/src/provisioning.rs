@@ -17,9 +17,13 @@ use crate::saml::words;
 use crate::{Acting, AppId, Change, MembershipId, Mention, OrganizationId, Ref, Storage};
 
 mod everybody;
+mod previews;
 mod settling;
 
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
+pub use previews::{
+    AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,
+};
 pub use settling::{Found, MADE_LATE, Settled, ShouldBe, Side, ToSettle};
 
 /// How an app does what the standard leaves open. What is left out is as most apps have it.
@@ -134,7 +138,7 @@ words!(
         AddressRefused = "address_refused",
         Redirect = "redirect",
         NotScim = "not_scim",
-        /// Its list takes longer to read than there is time for.
+        /// Its list takes longer to read than there is time for, or never ends.
         TooSlow = "too_slow",
     }
 );
@@ -430,6 +434,11 @@ pub enum ProvisioningFailure {
     TokenAgain,
     /// Nothing can be asked there.
     AddressUnfit,
+    /// Nothing is asked of the app until its connection was changed.
+    HasStopped(Stopped),
+    /// What somebody says yes to is not what would be done by now: it is older than [`SHOWN_FOR`], got a yes before,
+    /// or the connection or who can open the app has changed. It has to be read anew.
+    PreviewOld,
 }
 
 /// The apps in which Hallkeep looks after accounts, as the store keeps them.
@@ -447,7 +456,7 @@ pub trait Provisioning: Storage {
     /// With another address it is being set up again, since the yes was to what the app at the one before had.
     /// With another host all that was known of the accounts is forgotten as well, as when it is removed. One that
     /// had stopped goes on. With another token it is seen first whether the accounts that are known are there
-    /// ([`State::NewToken`]).
+    /// ([`State::NewToken`]). When none is known it is being set up again.
     fn change_provisioning(
         &self,
         by: &Acting,
@@ -493,8 +502,8 @@ pub trait Provisioning: Storage {
     /// Notes an address before the app is told it for this person. Afterwards would be too late: the app can
     /// have it, and the program be stopped before it wrote that down.
     ///
-    /// `is_unsure` says that an account is about to be made at an app that keeps no id of ours. If nobody hears
-    /// whether it was, nothing in it says whose it is, so that has to be known as well.
+    /// `is_unsure` says that an account is about to be made. If nobody hears whether it was, the app can still make it
+    /// when nobody waits for it any more, so that has to be known as well.
     ///
     /// When the app is at another place by now than it was `found_with`, nothing is noted, and it is
     /// [`ProvisioningFailure::NotConnected`]. So it is with [`Provisioning::keep_account`].

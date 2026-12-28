@@ -256,6 +256,30 @@ async fn one_that_has_ended_is_as_one_that_never_was_for_whoever_names_it() {
     }
 }
 
+/// Refusal: an app that names an organization in its request learns no more of one that has ended than of an id that
+/// nobody has, also from somebody who belongs to it.
+#[tokio::test]
+async fn an_app_that_names_one_that_has_ended_names_nobody() {
+    let fixture = Fixture::create().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    fixture
+        .open_app(a.app, a.organization, b.organization)
+        .await;
+    let (person, session) = (b.shared.person, b.shared.session);
+    let named = async |organization: OrganizationId| {
+        let decided = decide_access(store, person, a.app, Some(organization), session, now());
+        match decided.await.unwrap() {
+            Decision::Refused(refused) => format!("{:?}", refused.reason),
+            _ => "gets in".to_owned(),
+        }
+    };
+    let nobody = named(OrganizationId::new()).await;
+    let before = named(b.organization).await;
+    assert_ne!(before, nobody);
+    end(&fixture, b).await;
+    assert_eq!(named(b.organization).await, nobody);
+}
+
 /// Refusal: the program of an app is kept out of a customer that has ended, as out of one that was never made for it.
 #[tokio::test]
 async fn an_app_does_not_act_for_a_customer_that_has_ended() {
@@ -510,7 +534,7 @@ async fn it_is_brought_back_as_it_was_and_not_after_30_days() {
     let owner = owns(&fixture, a, &a.shared).await;
     let off = format!(
         "INSERT INTO apps (id, organization_id, issuer_id, name, title, disabled_at)
-        SELECT gen_random_uuid(), '{}', id, 'off-before', 'Off', now() - interval '1 day' FROM issuers",
+        SELECT gen_random_uuid(), '{}', id, 'off-before', 'Off', now() - interval '60 days' FROM issuers",
         a.organization
     );
     database.run(off).await;
@@ -660,6 +684,8 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
     for (purpose, table) in places {
         assert!(found(purpose, table).await > 0, "{table}");
     }
+    let owners = store.clone().app_owners(vec![a.app, b.app]).await;
+    assert_eq!(owners.unwrap().len(), 2);
     let before = [ground(a.app).await, ground(b.app).await];
     assert!(!before.contains(&"none".to_owned()), "{before:?}");
 
@@ -668,6 +694,10 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
         assert_eq!(found(purpose, table).await, 0, "{table}");
     }
     assert_eq!([ground(a.app).await, ground(b.app).await], ["none", "none"]);
+    // Two are asked for in one trip, by two visitors, and the other one's still gets its answer.
+    let owners = store.clone().app_owners(vec![a.app, b.app]).await;
+    let owners: Vec<_> = owners.unwrap().into_keys().collect();
+    assert_eq!(owners, [b.app]);
 
     let operator = Acting::operator(a.organization);
     let back = store.bring_back(&operator).await;

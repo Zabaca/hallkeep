@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SessionRow, Sorted, Words, origin_of,
+    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -68,7 +68,8 @@ pub enum Risk {
     /// rights. Everybody there becomes somebody else, or somebody can do more.
     ChangesWhoIsWho,
     /// What becomes of people's accounts in an app is said anew: they are looked after at another host, deleted
-    /// and not closed, put right with nobody looking, or told apart by something else.
+    /// and not closed, put right with nobody looking, or told apart by something else. Or somebody says yes to what
+    /// would be done with them.
     ChangesAppAccounts,
     /// Another address is shown for someone, or a recovery begins: by the two together somebody else gets
     /// in as them.
@@ -157,7 +158,8 @@ pub struct ForGood {
     /// Of how many people an account there is known, or an address by which there can be one. People said yes to
     /// it, or it is found again only for those who are still here: nobody closes the account of whoever has left.
     pub accounts: usize,
-    /// Whether one of these accounts is known by its id. Only with that a yes to it is kept, which goes too.
+    /// Whether one of these accounts is known by its id. A yes to a known account goes too then. A yes to what a
+    /// preview showed is not counted, since a person can say it again.
     pub accounts_known: bool,
 }
 
@@ -267,6 +269,8 @@ impl Event {
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
+            // Accounts that are there become the people's whose address is in them.
+            Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             // Whoever the real app knew by the others, it knows by this one.
             Self::SamlIdShared { .. } => Some(Risk::ChangesWhoIsWho),
             Self::OrganizationChanged { changes } => {
@@ -404,7 +408,8 @@ impl Event {
     pub fn takes_over(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
-            Self::SamlIdShared { .. } => true,
+            // It is the first and only look at whose account is whose in the app, or at what is deleted.
+            Self::SamlIdShared { .. } | Self::AccountsAgreed { .. } => true,
             _ => false,
         }
     }
@@ -420,6 +425,9 @@ impl Event {
             }
             // People come to the app until it goes, and the yes is to what it takes along.
             Self::AppRemoved { for_good, .. } => *for_good = for_good.kinds(),
+            Self::SamlKeyActivated {
+                given: Some(given), ..
+            } => given.more = 0,
             _ => {}
         }
         if let Self::AppChanged { changes, .. } = &mut same {
@@ -611,6 +619,7 @@ impl Event {
             | Self::SamlNameRefused { app, .. }
             | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
+            | Self::AccountsAgreed { app, .. }
             | Self::SignedUp { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
@@ -639,6 +648,8 @@ impl Event {
             Self::AgentAdded { agent, .. } => Some(agent.id.as_uuid()),
             Self::KeyMade { key, .. } => Some(key.as_uuid()),
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
+            // The first one is made with the first app that uses SAML.
+            Self::SamlKeyAdded { key } => Some(key.as_uuid()),
             Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
@@ -660,8 +671,6 @@ pub struct Did {
     pub lately: usize,
     /// Who has the apps that it is about.
     pub reach: BTreeMap<AppId, Reach>,
-    /// Whether somebody was ever given an app that uses SAML. None when nobody looked.
-    pub saml_given: Option<bool>,
     /// What whoever it invites is to be called, where that was given. The log does not have it.
     pub names_given: Vec<String>,
 }
@@ -685,7 +694,8 @@ impl Did {
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let risk = event.risk()?;
         // Nobody signs in with a key while nobody has an app that knows it.
-        if matches!(event, Event::SamlKeyActivated { .. }) && self.saml_given == Some(false) {
+        let nobody = SamlGiven::default();
+        if matches!(event, Event::SamlKeyActivated { given: Some(given), .. } if *given == nobody) {
             return None;
         }
         // Whether anybody had the others is not known of those that are gone, and this one is often new.
@@ -1702,6 +1712,7 @@ mod tests {
                     expires_at: OffsetDateTime::UNIX_EPOCH,
                     back: false,
                     since: OffsetDateTime::UNIX_EPOCH,
+                    given: None,
                 },
                 Some(Risk::StopsSignIn),
                 admin,
@@ -1932,6 +1943,7 @@ mod tests {
             saml_id: "https://wiki.example.com".to_owned(),
             answers_to: Vec::new(),
             attributes: Vec::new(),
+            set_up: None,
             others: vec![crate::SamlAppBefore {
                 app: app.clone(),
                 now: crate::SamlAppNow::Removed,
@@ -1948,19 +1960,24 @@ mod tests {
         assert!(shared(0).takes_over());
         assert_eq!(shared(7).without_counts(), shared(0));
 
-        let over = Event::SamlKeyActivated {
+        let over = |given| Event::SamlKeyActivated {
             key: crate::SamlKeyId::new(),
             fingerprint: "AB:CD".to_owned(),
             expires_at: OffsetDateTime::UNIX_EPOCH,
             back: false,
             since: OffsetDateTime::UNIX_EPOCH,
+            given,
         };
-        for (saml_given, risk) in [(None, stops), (Some(true), stops), (Some(false), None)] {
-            let did = Did {
-                saml_given,
-                ..Did::default()
-            };
-            assert_eq!(did.risk_of(&over), risk);
+        let one = SamlGiven {
+            apps: vec![app.clone()],
+            more: 0,
+        };
+        for (given, risk) in [
+            (None, stops),
+            (Some(one), stops),
+            (Some(SamlGiven::default()), None),
+        ] {
+            assert_eq!(Did::default().risk_of(&over(given)), risk);
         }
     }
 
@@ -2008,6 +2025,19 @@ mod tests {
         let known = |many: &str| of(vec![change("provisioning.known", many, "0")]);
         assert_eq!(known("3").without_counts(), known("4").without_counts());
         assert_ne!(known("3").without_counts(), of(Vec::new()));
+        // Whose each account there is, a person says, also where agents do everything else at once.
+        let agreed = Event::AccountsAgreed {
+            app: app.clone(),
+            preview: crate::PreviewId::new(),
+            part: provisioning::Part::Usual,
+            counts: BTreeMap::new(),
+        };
+        let new = Did {
+            events: vec![Event::AppAdded { app: app.clone() }, agreed.clone()],
+            ..Did::default()
+        };
+        assert_eq!(new.risks(), waits.into_iter().collect());
+        assert!(agreed.takes_over());
         // None hides behind another.
         let both = of(vec![
             change("launch_address", "", there),
@@ -2183,6 +2213,8 @@ mod tests {
         let (plan, file) = (PlanId::new(), "main".to_owned());
         let applied = Event::PlanApplied { plan, file };
         assert_eq!(applied.made(), Some(plan.as_uuid()));
+        let key = crate::SamlKeyId::new();
+        assert_eq!(Event::SamlKeyAdded { key }.made(), Some(key.as_uuid()));
         let removed = Event::AppRemoved {
             app,
             for_good: ForGood::default(),

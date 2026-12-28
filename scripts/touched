@@ -173,6 +173,11 @@ place() {
       need everything
       need judge containers
       ;;
+    # With whole apps of others, which it runs too.
+    scripts/test-saml-apps | scripts/try-certificates)
+      need everything
+      need judge saml
+      ;;
     scripts/test-saml | scripts/test-outside | scripts/test-scim | scripts/test-authentik)
       need everything
       need judge "${file#scripts/test-}"
@@ -206,6 +211,11 @@ place() {
       ;;
     tests/browser/journeys/* | tests/browser/journeys.config.ts) need judge journeys ;;
     tests/browser/library/* | tests/browser/library.config.ts | packages/js/*) need library ;;
+    # A whole GitLab, once a week: .github/workflows/gitlab.yml.
+    tests/browser/saml/gitlab.spec.ts | tests/saml/gitlab.yaml) need source ;;
+    tests/browser/saml/* | tests/browser/apps/common.ts | tests/browser/apps/compose.yaml | tests/browser/apps/Caddyfile)
+      need judge saml
+      ;;
     # By hand, with apps that others wrote: scripts/try-app.
     tests/browser/apps/*) need source ;;
     tests/browser/*.spec.ts) if [ -e "$file" ]; then need page "${file#tests/browser/}"; else all_pages; fi ;;

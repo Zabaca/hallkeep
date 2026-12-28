@@ -13,8 +13,8 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AppId, Change, Granted, Listed, MembershipId, Mention, Named, NewSamlKey, NotKept,
-    Once, OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, SamlDoes, Storage,
+    Acting, AppId, Change, Event, Granted, Listed, MembershipId, Mention, Named, NewSamlKey,
+    NotKept, Once, OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, SamlDoes, Storage,
     manage::Setter, shown_fingerprint,
 };
 
@@ -56,6 +56,8 @@ pub(crate) use words;
 
 words!(
     /// What kind of name an app is told that it gets.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
     SamlNameFormat {
         /// The app knows what to expect.
         Unspecified = "unspecified",
@@ -78,6 +80,17 @@ words!(
     }
 );
 
+impl SamlNameFormat {
+    /// How apps and their documentation call it, as the end of a long name.
+    pub fn in_the_standard(self) -> &'static str {
+        match self {
+            Self::Unspecified => "unspecified",
+            Self::Email => "emailAddress",
+            Self::Persistent => "persistent",
+        }
+    }
+}
+
 impl SamlNameAsked {
     /// Whether an app that asks for this is content with what it is set up to get.
     pub fn is_met_by(self, format: SamlNameFormat) -> bool {
@@ -93,6 +106,8 @@ impl SamlNameAsked {
 words!(
     /// Where what people are called at an app comes from. For whoever has an id from elsewhere at the app, it
     /// is that one, whichever of these is set.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
     SamlNameFrom {
         /// The address that the organization shows of them, once they have shown that it is theirs.
         Address = "address",
@@ -104,6 +119,8 @@ words!(
 words!(
     /// What an attribute is filled from. There is no fixed text among these: apps give rights by attributes,
     /// and such a text would be a way to give them to everybody.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
     SamlSource {
         PermanentId = "permanent_id",
         /// As in [`SamlNameFrom::Address`].
@@ -122,6 +139,8 @@ words!(
 
 words!(
     /// Which parts of an answer are signed.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
     SamlSigned {
         Both = "both",
         Answer = "answer",
@@ -140,8 +159,61 @@ pub struct SamlNaming {
     pub meant_for: Option<String>,
 }
 
+/// What was said of the names. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlNamingChange {
+    pub format: Option<SamlNameFormat>,
+    pub from: Option<SamlNameFrom>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "said")]
+    pub within: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "said")]
+    pub meant_for: Option<Option<String>>,
+}
+
+/// None that was said is another one than nothing that was said, which is left out.
+mod said {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[expect(clippy::ref_option, reason = "serde hands it over like this")]
+    pub fn serialize<S: Serializer>(
+        said: &Option<Option<String>>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
+        said.as_ref().and_then(Option::as_ref).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Option<Option<String>>, D::Error> {
+        Option::deserialize(from).map(Some)
+    }
+}
+
+impl SamlNaming {
+    /// The names as they become. Where they come from somewhere else and nobody said of what kind they are, they
+    /// are of the kind that goes with that.
+    #[must_use]
+    pub fn changed(&self, change: &SamlNamingChange) -> Self {
+        let from = change.from.unwrap_or(self.from);
+        let usual = match from {
+            _ if from == self.from => self.format,
+            SamlNameFrom::Address => SamlNameFormat::Email,
+            SamlNameFrom::PermanentId => SamlNameFormat::Persistent,
+        };
+        let either = |said: &Option<Option<String>>, was: &Option<String>| {
+            said.as_ref().unwrap_or(was).clone()
+        };
+        Self {
+            format: change.format.unwrap_or(usual),
+            from,
+            within: either(&change.within, &self.within),
+            meant_for: either(&change.meant_for, &self.meant_for),
+        }
+    }
+}
+
 /// Where an app takes answers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlAddress {
     pub address: String,
     /// What its metadata calls it by.
@@ -184,7 +256,7 @@ fn ip_server(ip: IpAddr) -> String {
 }
 
 /// One that an app signs its requests with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlCertificate {
     pub der: Vec<u8>,
     /// SHA-256 over it, by which people tell one from another.
@@ -192,7 +264,7 @@ pub struct SamlCertificate {
 }
 
 /// What an app is told of a person beside their name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlAttribute {
     /// As the app wants it.
     pub name: String,
@@ -259,6 +331,25 @@ pub(crate) mod field {
 }
 
 impl SamlConnection {
+    /// One of which nothing was said yet, with what is usual for the rest.
+    pub fn unsaid() -> Self {
+        Self {
+            id: String::new(),
+            addresses: Vec::new(),
+            certificates: Vec::new(),
+            checks_requests: false,
+            naming: SamlNaming {
+                format: SamlNameFormat::Email,
+                from: SamlNameFrom::Address,
+                within: None,
+                meant_for: None,
+            },
+            attributes: Vec::new(),
+            signed: SamlSigned::Both,
+            answers_anyway: false,
+        }
+    }
+
     /// The connection as it becomes, and each setting that differs from what it is now.
     pub fn changed(&self, change: &SamlChange) -> (Self, Vec<Change>) {
         let mut becomes = self.clone();
@@ -334,6 +425,27 @@ impl SamlConnection {
         (becomes, changes)
     }
 
+    /// That an app which is connected so can be taken for `others`.
+    pub fn shares_id(
+        &self,
+        app: Mention<AppId>,
+        others: Vec<SamlAppBefore>,
+        set_up: Option<SamlSetUp>,
+    ) -> Event {
+        Event::SamlIdShared {
+            app,
+            saml_id: self.id.clone(),
+            answers_to: self
+                .addresses
+                .iter()
+                .map(|one| one.address.clone())
+                .collect(),
+            attributes: self.attributes.iter().map(SamlAttribute::shown).collect(),
+            others,
+            set_up: set_up.map(Box::new),
+        }
+    }
+
     /// Whether the app has this address, as the text it is.
     pub fn has_address(&self, address: &str) -> bool {
         self.addresses.iter().any(|one| one.address == address)
@@ -374,6 +486,72 @@ pub struct SamlApp {
     /// Counts the changes to the app and its connection.
     pub version: i64,
     pub connection: SamlConnection,
+}
+
+/// What an app was set up as when it was added, beside what [`Event::SamlIdShared`] says by itself. Whoever is
+/// asked to allow it reads all of this, and their yes is to no other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlSetUp {
+    pub launch_address: Option<String>,
+    pub needs_full_name: bool,
+    /// Of the addresses, in their order.
+    pub numbers: Vec<Option<u16>>,
+    /// The fingerprints of the certificates that it signs its requests with.
+    pub certificates: Vec<String>,
+    pub checks_requests: bool,
+    pub name_format: String,
+    pub name_from: String,
+    pub name_within: Option<String>,
+    pub name_meant_for: Option<String>,
+    pub signed: String,
+    pub answers_anyway: bool,
+}
+
+impl SamlSetUp {
+    pub fn of(new: &NewSamlApp) -> Self {
+        // Each by its name, so that a setting which comes later cannot be left out here unseen. The ones
+        // that are not taken stand in the event itself, or in the entry that the app was added.
+        let NewSamlApp {
+            name: _,
+            title: _,
+            launch_address,
+            needs_full_name,
+            connection,
+            another_account: _,
+        } = new;
+        let SamlConnection {
+            id: _,
+            addresses,
+            certificates,
+            checks_requests,
+            naming,
+            attributes: _,
+            signed,
+            answers_anyway,
+        } = connection;
+        let SamlNaming {
+            format,
+            from,
+            within,
+            meant_for,
+        } = naming;
+        let certificates = certificates.iter();
+        Self {
+            launch_address: launch_address.clone(),
+            needs_full_name: *needs_full_name,
+            numbers: addresses.iter().map(|one| one.number).collect(),
+            certificates: certificates
+                .map(|one| shown_fingerprint(&one.fingerprint))
+                .collect(),
+            checks_requests: *checks_requests,
+            name_format: format.as_str().to_owned(),
+            name_from: from.as_str().to_owned(),
+            name_within: within.clone(),
+            name_meant_for: meant_for.clone(),
+            signed: signed.as_str().to_owned(),
+            answers_anyway: *answers_anyway,
+        }
+    }
 }
 
 /// One to add.

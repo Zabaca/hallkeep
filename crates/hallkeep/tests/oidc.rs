@@ -1774,8 +1774,10 @@ async fn a_request_is_taken_up_to_a_length() {
     let got = answer(&browser.get(&done).await);
     assert!(got["state"] == longest && got.contains_key("code"));
 
-    for length in [2049, 6000, 17_000] {
-        let path = app.asking(&[("state", &":".repeat(length))]);
+    // The last is more than all of an address may be, and in signs that stay as long in it: a longer one is
+    // refused by the server itself, as a head without an end.
+    for (length, sign) in [(2049, ":"), (6000, ":"), (17_000, "a")] {
+        let path = app.asking(&[("state", &sign.repeat(length))]);
         let got = answer(&server.browser().get(&path).await);
         assert_eq!(got["error"], "invalid_request");
         let detail = &got["error_description"];
@@ -2216,6 +2218,9 @@ async fn someone_in_two_organizations_chooses_through_which() {
     let page = browser.get(&to).await;
     assert_eq!(page.status, 200, "{}", page.body);
     assert!(page.body.contains("Where do you want to open Wiki?"));
+    let line = "This is the sign-in at <bdi>login.example.com</bdi>. It is for <bdi>Wiki</bdi>, an app \
+        of <bdi>Northwind Dental</bdi>.";
+    assert!(page.body.contains(line), "{}", page.body);
     assert!(page.body.contains("Northwind Dental"));
     assert!(!page.body.contains("<Dental>"));
     assert!(
@@ -2247,6 +2252,638 @@ async fn someone_in_two_organizations_chooses_through_which() {
 
     app.code(&browser.get(&choice).await);
     assert_eq!(browser.get(&choice).await.status, 410);
+}
+
+/// An app can name the organization, by the id that the claim `organization` says. Then nobody chooses,
+/// also where nothing may be shown, and no other one in the address of a page of ours takes its place.
+#[tokio::test]
+async fn an_app_names_the_organization_that_it_is_opened_through() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let north = server
+        .database
+        .value("SELECT organization_id FROM apps")
+        .await;
+    let named = ("organization", south.as_str());
+    let claimed = r#"{"id_token": {"organization": null}}"#;
+    for asks in [
+        &[named][..],
+        &[named, ("prompt", "none")],
+        &[named, ("claims", claimed)],
+    ] {
+        let code = app.code(&browser.get(&app.asking(asks)).await);
+        let tokens = app.tokens(&server, &code).await;
+        let id = claims(&server, &app, &tokens["id_token"], "JWT").await;
+        assert_eq!(id["organization"]["id"], south.as_str(), "{id}");
+        assert_eq!(id["organization"]["name"], "southwind", "{id}");
+    }
+
+    // As a form it is kept, and goes on by a page of ours.
+    let form = app.asks(&[named]);
+    let to = send(&mut browser, "/oauth/authorize", &form).await.onward();
+    assert!(to.ends_with(&format!("&through={south}&only=1")), "{to}");
+    let to = to.replace(&south, &north);
+    let code = app.code(&browser.get(&to).await);
+    let tokens = app.tokens(&server, &code).await;
+    let id = claims(&server, &app, &tokens["id_token"], "JWT").await;
+    assert_eq!(id["organization"]["id"], south.as_str(), "{id}");
+
+    // What it asks of whoever comes is asked, and of nobody else's.
+    let strict = r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}'
+        WHERE name = 'southwind'"#;
+    server.database.run(strict).await;
+    let quiet = browser.get(&app.asking(&[named, ("prompt", "none")])).await;
+    assert_eq!(app.error(&quiet), "interaction_required");
+    let refused = browser.get(&app.asking(&[named])).await.onward();
+    assert!(refused.starts_with("/no-access?"), "{refused}");
+    assert!(refused.contains(&south), "{refused}");
+    let page = browser.get(&refused).await;
+    assert!(page.body.contains("asks for another way to sign in"));
+}
+
+/// Refusal R21: an app can name any organization. One that the person is no member of, one that there is
+/// none of, one that does not have the app and one that they have left all answer alike, and Hallkeep does
+/// as much for each, so that how long it takes says no more than the answer.
+#[tokio::test]
+async fn a_named_organization_that_opens_nothing_says_not_why() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let left = second_organization(&server, &app).await;
+    server
+        .database
+        .run(format!(
+            "INSERT INTO organizations (id, name, title)
+            VALUES (gen_random_uuid(), 'eastwind', 'Eastwind'),
+                (gen_random_uuid(), 'westwind', 'Westwind');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE o.name = 'eastwind';
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
+            FROM organizations o, people p WHERE o.name = 'westwind';
+            UPDATE memberships SET ended_at = now() WHERE organization_id = '{left}'"
+        ))
+        .await;
+    let id = |name: &str| format!("SELECT id FROM organizations WHERE name = '{name}'");
+    let not_theirs = server.database.value(&id("eastwind")).await;
+    let without_the_app = server.database.value(&id("westwind")).await;
+    let none = hallkeep_core::OrganizationId::new().to_string();
+    let all = [&not_theirs, &none, &without_the_app, &left];
+    // With nothing named they get in, so that each no is about the one that was named.
+    app.code(&browser.get(&app.asking(&[("prompt", "none")])).await);
+
+    let written = |number: String| {
+        format!(
+            "SELECT coalesce(string_agg(concat_ws(' ', CASE
+                WHEN organization_id IS NULL THEN 'nobody'
+                WHEN organization_id = (SELECT organization_id FROM apps) THEN 'owner'
+                ELSE 'named' END, kind, details ->> 'reason'), ', '
+                ORDER BY organization_id NULLS FIRST), '')
+            FROM audit_log WHERE reference = '{number}'"
+        )
+    };
+    let mut quiet = Vec::new();
+    for organization in all {
+        let asks = [("organization", organization.as_str()), ("prompt", "none")];
+        let page = browser.get(&app.asking(&asks)).await;
+        let error = app.error(&page);
+        let detail = app.answer(&page)["error_description"].clone();
+        let (words, number) = detail.split_once(" Reference ").unwrap();
+        let log = server
+            .database
+            .value(&written(number[..9].to_owned()))
+            .await;
+        quiet.push((error, words.to_owned(), log));
+    }
+    let same = (
+        "access_denied".to_owned(),
+        "The app does not open for this person.".to_owned(),
+        "nobody app_refused not_a_member, owner app_refused not_a_member".to_owned(),
+    );
+    assert_eq!(quiet, vec![same; all.len()]);
+
+    let mut shown = Vec::new();
+    for organization in all {
+        let asks = [("organization", organization.as_str())];
+        let to = browser.get(&app.asking(&asks)).await.onward();
+        assert!(to.starts_with("/no-access?request="), "{to}");
+        assert!(to.contains(organization.as_str()), "{to}");
+        let page = browser.get(&to).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert!(page.body.contains("You do not have access to Wiki"));
+        let (_, after) = to.split_once("request=").unwrap();
+        let (_, number) = page.body.split_once("give them this number: ").unwrap();
+        let body = page.body.replace(organization.as_str(), "THE ORGANIZATION");
+        let body = body.replace(&after[..36], "THE REQUEST");
+        shown.push(body.replace(&number[..9], "THE NUMBER"));
+    }
+    for one in &shown[1..] {
+        assert_eq!(one, &shown[0]);
+    }
+}
+
+/// An app goes on naming the organization. So the page of a yes that another one gave is shown only where
+/// its button opens the app.
+#[tokio::test]
+async fn a_yes_of_another_organization_is_no_way_into_the_one_that_is_named() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    server.database.run("DELETE FROM access").await;
+    let to = browser
+        .get(&app.asking(&[("organization", &south)]))
+        .await
+        .onward();
+    let page = browser.get(&to).await;
+    let (_, asked) = to.split_once('?').unwrap();
+    let form = format!("form={}&{asked}", page.form_token());
+    browser.submit("/no-access/ask", form).await;
+    let give = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+        WHERE organization_id <> '{south}'",
+        app.id
+    );
+    server.database.run(give).await;
+    let page = browser.get(&to).await;
+    if page.body.contains("Wiki is open to you") {
+        let (_, link) = page
+            .body
+            .split_once(&format!("href=\"{ISSUER}/oauth"))
+            .unwrap();
+        let link = link.split_once('"').unwrap().0.replace("&#38;", "&");
+        app.code(&browser.get(&format!("/oauth{link}")).await);
+    }
+}
+
+/// What the page says is what would come of the app's own request.
+#[tokio::test]
+async fn trying_a_connection_says_nothing_false_of_a_named_organization() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let none = hallkeep_core::OrganizationId::new().to_string();
+    for (named, opens) in [(&south, true), (&none, false)] {
+        let asks = [("organization", named.as_str())];
+        let trial = app.asking(&asks).replace("/oauth/authorize", "/oauth/try");
+        let page = browser.get(&trial).await.body;
+        // The other one that they are in, which the app would not be told.
+        assert!(!page.contains("northwind-dental"), "{page}");
+        assert!(opens || !page.contains("you get in"), "{page}");
+    }
+}
+
+/// Asking for access where the app named an organization asks for it in that one: that the app opens through
+/// another is no yes to it, and the asking reaches somebody.
+#[tokio::test]
+async fn access_is_asked_for_in_the_organization_that_the_app_names() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let taken = format!("DELETE FROM access WHERE organization_id = '{south}'");
+    server.database.run(taken).await;
+    let asks = app.asking(&[("organization", &south)]);
+    let to = browser.get(&asks).await.onward();
+    let page = browser.get(&to).await;
+    assert!(page.body.contains("You do not have access to Wiki"));
+    assert!(page.body.contains("Ask for access"), "{}", page.body);
+    let (_, asked) = to.split_once('?').unwrap();
+    let form = format!("form={}&{asked}", page.form_token());
+    browser.submit("/no-access/ask", form).await;
+    let page = browser.get(&to).await;
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+    let waits = format!("SELECT count(*) FROM access_requests WHERE organization_id = '{south}'");
+    until("the asking is passed on there", async || {
+        server.database.value(&waits).await == "1"
+    })
+    .await;
+    let everywhere = "SELECT count(*) FROM access_requests";
+    assert_eq!(server.database.value(everywhere).await, "1");
+
+    // Given in the other one again, it is no yes to what they asked for.
+    server
+        .database
+        .run(format!(
+            "DELETE FROM access; INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+            WHERE organization_id <> '{south}'",
+            app.id
+        ))
+        .await;
+    let page = browser.get(&to).await;
+    assert!(!page.body.contains("the answer is yes"), "{}", page.body);
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+
+    server
+        .database
+        .run(format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+            WHERE organization_id = '{south}'",
+            app.id
+        ))
+        .await;
+    let page = browser.get(&to).await;
+    assert!(page.body.contains("Wiki is open to you"), "{}", page.body);
+    let (_, link) = page
+        .body
+        .split_once(&format!("href=\"{ISSUER}/oauth"))
+        .unwrap();
+    let link = link.split_once('"').unwrap().0.replace("&#38;", "&");
+    app.code(&browser.get(&format!("/oauth{link}")).await);
+}
+
+/// "You asked" stands where the one that the app names was asked, and at another they can ask.
+#[tokio::test]
+async fn what_was_asked_of_others_is_not_waited_for_in_a_named_organization() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let north = "SELECT id FROM organizations WHERE name <> 'southwind'";
+    let north = server.database.value(north).await;
+    server.database.run("DELETE FROM access").await;
+    let waits = |organization: &str| {
+        format!(
+            "SELECT coalesce(string_agg(id::text, ','), '') FROM access_requests
+            WHERE organization_id = '{organization}'"
+        )
+    };
+    // Where asking led them, after they asked there.
+    let ask = async |browser: &mut Browser, organization: &str| {
+        let asks = app.asking(&[("organization", organization)]);
+        let to = browser.get(&asks).await.onward();
+        let page = browser.get(&to).await;
+        assert!(page.body.contains("Ask for access"), "{}", page.body);
+        let (_, asked) = to.split_once('?').unwrap();
+        let form = format!("form={}&{asked}", page.form_token());
+        browser.submit("/no-access/ask", form).await;
+        to
+    };
+    let at_south = ask(&mut browser, &south).await;
+    until("south is asked", async || {
+        !server.database.value(&waits(&south)).await.is_empty()
+    })
+    .await;
+    let first = server.database.value(&waits(&south)).await;
+    assert_eq!(server.database.value(&waits(&north)).await, "");
+
+    let at_north = ask(&mut browser, &north).await;
+    until("north is asked", async || {
+        !server.database.value(&waits(&north)).await.is_empty()
+    })
+    .await;
+    // South is not asked a second time, and both are waited for.
+    assert_eq!(server.database.value(&waits(&south)).await, first);
+    for to in [&at_south, &at_north] {
+        let page = browser.get(to).await;
+        assert!(
+            page.body.contains("You asked for <b>Wiki</b>"),
+            "{}",
+            page.body
+        );
+    }
+
+    // A no is of the one that said it, and holds there, whatever is asked in between.
+    server
+        .database
+        .run(format!(
+            "DELETE FROM access_requests WHERE organization_id = '{south}';
+            UPDATE asked_access SET answered_at = now(), reason = 'Not this month'
+            WHERE named = '{south}'"
+        ))
+        .await;
+    let page = browser.get(&at_south).await;
+    assert!(page.body.contains("Not this month"), "{}", page.body);
+    assert!(!page.body.contains("Ask for access"), "{}", page.body);
+    let page = browser.get(&at_north).await;
+    assert!(!page.body.contains("Not this month"), "{}", page.body);
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+    ask(
+        &mut browser,
+        &hallkeep_core::OrganizationId::new().to_string(),
+    )
+    .await;
+    let page = browser.get(&at_south).await;
+    assert!(page.body.contains("Not this month"), "{}", page.body);
+    assert!(!page.body.contains("Ask for access"), "{}", page.body);
+
+    // Asked without a name, it is asked of each that they are in then, and not of one that they join later.
+    server
+        .database
+        .run("DELETE FROM asked_access; DELETE FROM access_requests")
+        .await;
+    let chooses = browser.get(&app.asking(&[])).await.onward();
+    let page = browser.get(&chooses).await;
+    let (_, asked) = chooses.split_once('?').unwrap();
+    let form = format!("form={}&{asked}", page.form_token());
+    browser.submit("/no-access/ask", form).await;
+    until("both are asked", async || {
+        let both = "SELECT count(*) FROM access_requests";
+        server.database.value(both).await == "2"
+    })
+    .await;
+    server
+        .database
+        .run(
+            "INSERT INTO organizations (id, name, title)
+            VALUES (gen_random_uuid(), 'westwind', 'Westwind');
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
+            FROM organizations o, people p WHERE o.name = 'westwind';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE o.name = 'westwind'",
+        )
+        .await;
+    let page = browser.get(&at_south).await;
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+    let west = "SELECT id FROM organizations WHERE name = 'westwind'";
+    let west = server.database.value(west).await;
+    ask(&mut browser, &west).await;
+    until("west is asked", async || {
+        !server.database.value(&waits(&west)).await.is_empty()
+    })
+    .await;
+}
+
+/// A no holds for a week where it was said, with its reason, whatever they ask of another meanwhile: whoever
+/// said it was told so.
+#[tokio::test]
+async fn a_no_holds_for_a_week_whatever_is_asked_of_another_organization() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let north = "SELECT id FROM organizations WHERE name <> 'southwind'";
+    let north = server.database.value(north).await;
+    let mut browser = colleague(&server).await;
+    let waits = |organization: &str| {
+        format!("SELECT count(*) FROM access_requests WHERE organization_id = '{organization}'")
+    };
+    let mut ask = async |organization: &str| {
+        let asks = app.asking(&[("organization", organization)]);
+        let to = browser.get(&asks).await.onward();
+        let page = browser.get(&to).await;
+        let (_, asked) = to.split_once('?').unwrap();
+        let form = format!("form={}&{asked}", page.form_token());
+        browser.submit("/no-access/ask", form).await;
+        browser.get(&to).await.body
+    };
+    ask(&north).await;
+    until("north is asked", async || {
+        server.database.value(waits(&north)).await == "1"
+    })
+    .await;
+    let requests = "/api/v1/organizations/northwind-dental/access-requests";
+    let all = owner.get(requests).await.json();
+    let id = all["items"][0]["id"].as_str().unwrap();
+    let no = json!({ "reason": "The licences are used up" });
+    let declined = owner.post(&format!("{requests}/{id}/decline"), &no).await;
+    assert_eq!(declined.status, 200, "{}", declined.body);
+    assert!(ask(&north).await.contains("The licences are used up"));
+
+    ask(&south).await;
+    until("south is asked", async || {
+        server.database.value(waits(&south)).await == "1"
+    })
+    .await;
+    let page = ask(&north).await;
+    assert!(page.contains("The licences are used up"), "{page}");
+    assert_eq!(server.database.value(waits(&north)).await, "0");
+}
+
+/// "They see that you ask" stands only as long as they do.
+#[tokio::test]
+async fn nobody_waits_where_what_they_asked_is_over() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let north = "SELECT id FROM organizations WHERE name <> 'southwind'";
+    let north = server.database.value(north).await;
+    server.database.run("DELETE FROM access").await;
+    let mut look = async |organization: &str, asks_too: bool| {
+        let asks = app.asking(&[("organization", organization)]);
+        let to = browser.get(&asks).await.onward();
+        let page = browser.get(&to).await;
+        if asks_too {
+            let (_, asked) = to.split_once('?').unwrap();
+            let form = format!("form={}&{asked}", page.form_token());
+            browser.submit("/no-access/ask", form).await;
+        }
+        page.body
+    };
+    // The page and the list of the admins say the same of south, on each of these days.
+    let waits = format!(
+        "SELECT count(*) FROM access_requests WHERE organization_id = '{south}' AND expires_at > now()"
+    );
+    let later = |days: u32| {
+        let back = format!(
+            "created_at = created_at - interval '{days} days',
+            expires_at = expires_at - interval '{days} days'"
+        );
+        format!(
+            "SET session_replication_role = replica;
+            UPDATE asked_access SET {back}; UPDATE access_requests SET {back}"
+        )
+    };
+    look(&south, true).await;
+    until("south is asked", async || {
+        server.database.value(&waits).await == "1"
+    })
+    .await;
+    server.database.run(later(29)).await;
+    look(&north, true).await;
+    let all = "SELECT count(*) FROM access_requests";
+    until("north is asked", async || {
+        server.database.value(all).await == "2"
+    })
+    .await;
+    assert!(look(&south, false).await.contains("they see that you ask"));
+    server.database.run(later(2)).await;
+    assert_eq!(server.database.value(&waits).await, "0");
+    let page = look(&south, false).await;
+    assert!(!page.contains("they see that you ask"), "{page}");
+}
+
+/// A yes of one organization says nothing where another is named, and opening the app through the one leaves
+/// what was asked of the other. Whoever joins an organization that they asked before can ask it.
+#[tokio::test]
+async fn what_one_organization_answers_leaves_what_was_asked_of_another() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let north = "SELECT id FROM organizations WHERE name <> 'southwind'";
+    let north = server.database.value(north).await;
+    server.database.run("DELETE FROM access").await;
+    let west = hallkeep_core::OrganizationId::new().to_string();
+    let ask = async |browser: &mut Browser, organization: &str| {
+        let asks = app.asking(&[("organization", organization)]);
+        let to = browser.get(&asks).await.onward();
+        let page = browser.get(&to).await;
+        assert!(page.body.contains("Ask for access"), "{}", page.body);
+        let (_, asked) = to.split_once('?').unwrap();
+        let form = format!("form={}&{asked}", page.form_token());
+        browser.submit("/no-access/ask", form).await;
+        to
+    };
+    let at_north = ask(&mut browser, &north).await;
+    let at_south = ask(&mut browser, &south).await;
+    let at_west = ask(&mut browser, &west).await;
+    let passed = "SELECT count(*) FROM asked_access WHERE passed_on_at IS NOT NULL";
+    until("all are passed on", async || {
+        server.database.value(passed).await == "3"
+    })
+    .await;
+
+    server
+        .database
+        .run(format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+            WHERE organization_id = '{north}'",
+            app.id
+        ))
+        .await;
+    let page = browser.get(&at_south).await;
+    assert!(!page.body.contains("open to you"), "{}", page.body);
+    assert!(!page.body.contains("the answer is yes"), "{}", page.body);
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+
+    assert!(
+        browser
+            .get(&at_north)
+            .await
+            .body
+            .contains("Wiki is open to you")
+    );
+    app.code(&browser.get(&app.asking(&[("organization", &north)])).await);
+    let page = browser.get(&at_south).await;
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+
+    // West was none when it was asked, so nobody there has it.
+    assert!(
+        browser
+            .get(&at_west)
+            .await
+            .body
+            .contains("You asked for <b>Wiki</b>")
+    );
+    server
+        .database
+        .run(format!(
+            "INSERT INTO organizations (id, name, title)
+            VALUES ('{west}', 'westwind', 'Westwind');
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
+            FROM organizations o, people p WHERE o.name = 'westwind';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE o.name = 'westwind'"
+        ))
+        .await;
+    ask(&mut browser, &west).await;
+    let waits = format!("SELECT count(*) FROM access_requests WHERE organization_id = '{west}'");
+    until("west is asked", async || {
+        server.database.value(&waits).await == "1"
+    })
+    .await;
+
+    // Left and back again: what they asked went when they left, so they can ask anew.
+    let of_west = format!("organization_id = '{west}'");
+    server
+        .database
+        .run(format!(
+            "UPDATE memberships SET ended_at = now() WHERE {of_west}"
+        ))
+        .await;
+    let page = browser.get(&at_west).await;
+    assert!(page.body.contains("You asked for <b>Wiki</b>"));
+    // As joining again does it, which notes when they came back.
+    server
+        .database
+        .run(format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = NULL, came_back_at = now() WHERE {of_west}"
+        ))
+        .await;
+    assert!(browser.get(&at_west).await.body.contains("Ask for access"));
+}
+
+/// What they last came through is first where they are asked, for them alone. They are asked all the same.
+#[tokio::test]
+async fn what_someone_last_came_through_is_offered_first() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let mut colleague = colleague(&server).await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+
+    async fn offered(browser: &mut Browser, app: &App) -> (String, Vec<String>) {
+        let to = browser.get(&app.asking(&[])).await.onward();
+        let page = browser.get(&to).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert!(page.body.contains("Where do you want to open Wiki?"));
+        let links = page.body.split("through=").skip(1);
+        (to, links.map(|link| link[..36].to_owned()).collect())
+    }
+    let (_, theirs) = offered(&mut colleague, &app).await;
+    let (to, at_first) = offered(&mut browser, &app).await;
+    assert_eq!(at_first.len(), 2);
+    let [one, other] = [at_first[0].clone(), at_first[1].clone()];
+    app.code(&browser.get(&format!("{to}&through={other}")).await);
+    let (to, then) = offered(&mut browser, &app).await;
+    assert_eq!(then, [other.clone(), one.clone()]);
+    app.code(&browser.get(&format!("{to}&through={one}")).await);
+    let (_, then) = offered(&mut browser, &app).await;
+    assert_eq!(then, [one.clone(), other.clone()]);
+    // Somebody else's choice is theirs: what Robin takes puts nothing first for Kim.
+    let (to, _) = offered(&mut browser, &app).await;
+    app.code(&browser.get(&format!("{to}&through={}", theirs[1])).await);
+    assert_eq!(offered(&mut browser, &app).await.1[0], theirs[1]);
+    assert_eq!(offered(&mut colleague, &app).await.1, theirs);
+
+    // One that the app named counts as well.
+    let named = [("organization", other.as_str())];
+    app.code(&browser.get(&app.asking(&named)).await);
+    let (_, then) = offered(&mut browser, &app).await;
+    assert_eq!(then, [other.clone(), one.clone()]);
+    // It is never taken without a word.
+    let quiet = browser.get(&app.asking(&[("prompt", "none")])).await;
+    assert_eq!(app.error(&quiet), "interaction_required");
+    assert!([one, other].contains(&south));
 }
 
 /// Refusal R21: an app takes a group's name for what it is in the organization that owns it. Another
@@ -2684,4 +3321,35 @@ async fn a_code_says_that_an_address_is_theirs_only_where_the_page_named_it() {
         done.body
     );
     assert_eq!(server.database.value(said).await, "southwind");
+}
+
+/// Nobody was asked by what was asked of an organization that is not theirs, so it holds back nothing else.
+#[tokio::test]
+async fn what_nobody_was_asked_holds_nothing_back() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let mut browser = colleague(&server).await;
+    let ask = async |browser: &mut Browser, named: &[(&str, &str)]| {
+        let to = browser.get(&app.asking(named)).await.onward();
+        let page = browser.get(&to).await;
+        let (_, asked) = to.split_once('?').unwrap();
+        let form = format!("form={}&{asked}", page.form_token());
+        browser.submit("/no-access/ask", form).await;
+        page.body
+    };
+    let elsewhere = hallkeep_core::OrganizationId::new().to_string();
+    ask(&mut browser, &[("organization", &elsewhere)]).await;
+    let passed = "SELECT count(*) FROM asked_access WHERE passed_on_at IS NOT NULL";
+    until("it is passed on", async || {
+        server.database.value(passed).await == "1"
+    })
+    .await;
+    let page = ask(&mut browser, &[]).await;
+    assert!(!page.contains("they see that you ask"), "{page}");
+    let waits = "SELECT count(*) FROM access_requests";
+    until("their own organization is asked", async || {
+        server.database.value(waits).await == "1"
+    })
+    .await;
 }

@@ -127,19 +127,37 @@ impl Tx<InOrganization> {
         Ok(ended.rows_affected() == 1)
     }
 
+    /// With `is_given_up`, whoever waits for a person goes on waiting for the same. And whether it was given up or the
+    /// app refused: a deletion that waits for a person's word goes on waiting, and a yes to one is a question again.
+    /// Without that nothing would say later that the account is deleted by such a word alone. Of anything else the step
+    /// is kept, since the account that somebody was asked about, or said yes to, need not be known otherwise
+    /// (`Undone` of the crate `scim`).
     async fn write_settled(
         &mut self,
         app: AppId,
         member: MembershipId,
         settled: &Settled,
+        is_given_up: bool,
     ) -> Result<()> {
         sqlx::query(
-            "UPDATE app_accounts SET
+            "UPDATE app_accounts k SET
                 seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb),
-                seen_at = now(), waits = $6::jsonb,
-                waits_since = CASE WHEN $6::jsonb IS NULL THEN NULL
-                    WHEN waits = $6::jsonb THEN waits_since ELSE now() END
-            WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
+                seen_at = now(), waits = n.waits,
+                waits_since = CASE WHEN n.waits IS NULL THEN NULL
+                    WHEN k.waits = n.waits THEN waits_since ELSE now() END
+            FROM (SELECT membership_id, CASE
+                    WHEN $7 AND waits ?| ARRAY['step', 'may_be_there'] THEN waits
+                    WHEN NOT ($7 OR coalesce($6::jsonb ? 'refused', false)) THEN $6::jsonb
+                    WHEN waits #>> '{step,close,how}' = 'delete' OR waits ? 'may_be_there' THEN waits
+                    WHEN waits #>> '{agreed,step,close,how}' = 'delete'
+                        THEN jsonb_build_object('step', waits #> '{agreed,step}')
+                    ELSE (SELECT jsonb_object_agg(what, undone || jsonb_build_object('step', coalesce(
+                            waits -> 'step', waits #> '{agreed,step}', waits #> '{refused,step}',
+                            waits #> '{given_up,step}')))
+                        FROM jsonb_each($6::jsonb) AS new (what, undone)) END AS waits
+                FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3) n
+            WHERE k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = n.membership_id",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -147,6 +165,7 @@ impl Tx<InOrganization> {
         .bind(settled.side.as_str())
         .bind(&settled.account)
         .bind(&settled.waits)
+        .bind(is_given_up)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -275,7 +294,7 @@ impl Store {
             // What happens after this is counted, so it is read first.
             let row = sqlx::query(
                 "SELECT wanted, account_id, known_as, other_id, unsure_since,
-                    clock_timestamp() AS read_at
+                    waits::text, clock_timestamp() AS read_at
                 FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
             .bind(tx.organization())
@@ -316,6 +335,7 @@ impl Store {
                 should,
                 known: known_account(&row, member)?,
                 unsure_since: row.try_get("unsure_since")?,
+                waits: row.try_get("waits")?,
                 wanted: row.try_get("wanted")?,
                 read_at: row.try_get("read_at")?,
             };
@@ -344,7 +364,7 @@ impl Store {
             }
             // When it is another copy's by now, that one says what came of it.
             if let (true, Some(settled)) = (tx.end_job(job, now).await?, settled) {
-                tx.write_settled(app, member, settled).await?;
+                tx.write_settled(app, member, settled, false).await?;
             }
             Ok((tx, true))
         })
@@ -395,7 +415,7 @@ impl Store {
                 Some(_) => {}
             }
             if tx.end_job(job, now).await? {
-                tx.write_settled(app, member, settled).await?;
+                tx.write_settled(app, member, settled, true).await?;
             }
             // Those that nobody has taken since.
             let others: Vec<Uuid> = sqlx::query_scalar(
@@ -418,7 +438,7 @@ impl Store {
                     ..settled.clone()
                 };
                 let other = MembershipId::from_uuid(other);
-                tx.write_settled(app, other, &settled).await?;
+                tx.write_settled(app, other, &settled, true).await?;
             }
             Ok((tx, true))
         })
@@ -439,10 +459,11 @@ impl Store {
     ) -> Result<bool> {
         self.in_organization(owner, |mut tx| async move {
             tx.hold_connection_at(app, was.with.place).await?;
-            let (id, is_new) = match found {
-                Found::Made(id) => (Some(id), true),
-                Found::There(id) => (Some(id), false),
-                Found::Gone => (None, false),
+            let (id, is_new, known_as) = match found {
+                Found::Made(id) => (Some(id), true, &[][..]),
+                Found::There(id) => (Some(id), false, &[][..]),
+                Found::Agreed(id, known_as) => (Some(id), false, known_as),
+                Found::Gone => (None, false, &[][..]),
             };
             let member = was.known.member;
             let held = tx.hold_accounts(app, member, id).await?;
@@ -462,7 +483,8 @@ impl Store {
             }
             sqlx::query(
                 "UPDATE app_accounts SET account_id = $4,
-                    unsure_since = CASE WHEN $5 THEN unsure_since END,
+                    known_as = last_names(known_as || $5),
+                    unsure_since = CASE WHEN $6 THEN unsure_since END,
                     other_id = CASE WHEN account_id = $4 THEN other_id END
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
@@ -470,6 +492,7 @@ impl Store {
             .bind(app.as_uuid())
             .bind(member.as_uuid())
             .bind(id)
+            .bind(known_as)
             .bind(was.can_come_late())
             .execute(tx.connection())
             .await?;

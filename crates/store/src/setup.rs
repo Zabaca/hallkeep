@@ -1368,11 +1368,15 @@ mod tests {
 
     /// Brings an empty database to where it was before one of the migrations.
     async fn migrate_before(version: i64, url: &str) {
+        migrate_only(|one| one < version, url).await;
+    }
+
+    async fn migrate_only(which: impl Fn(i64) -> bool, url: &str) {
         let mut connection = connect(&options(url).unwrap(), PATIENCE).await.unwrap();
         let mut before = migrations();
         before.migrations = before
             .iter()
-            .filter(|one| one.version < version)
+            .filter(|one| which(one.version))
             .cloned()
             .collect();
         connection
@@ -1380,6 +1384,37 @@ mod tests {
             .await
             .unwrap();
         before.run(&mut connection).await.unwrap();
+    }
+
+    /// Migration 0050 came to main after some with a higher number. Where they ran first the walls are the same as in
+    /// a new database, also where one of them made a table for an organization, with the policies for its removal.
+    #[tokio::test]
+    async fn the_walls_are_the_same_whether_the_end_of_an_organization_came_first_or_last() {
+        let walls = "SELECT string_agg(concat_ws(' ', polrelid::regclass, polname, polcmd,
+                pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)), E'\\n'
+                ORDER BY polrelid::regclass::text, polname)
+            FROM pg_policy WHERE polrelid::regclass::text NOT LIKE '%came_first'";
+        let mut found = Vec::new();
+        for is_last in [false, true] {
+            let login = TestLogin::create("").await;
+            let database = TestDatabase::create_for(&login).await;
+            let url = database.url_as(&login);
+            if is_last {
+                migrate_only(|one| one != 50, &url).await;
+                let table = "SET search_path = hallkeep;
+                    CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);
+                    CREATE POLICY removal_reads ON came_first FOR SELECT USING (true);
+                    CREATE POLICY removal_removes ON came_first FOR DELETE USING (true);
+                    DO $$ BEGIN EXECUTE format('ALTER TABLE came_first OWNER TO %I',
+                        (SELECT relowner::regrole::text FROM pg_class WHERE oid = 'organizations'::regclass));
+                    END $$";
+                superuser(&database, table.to_owned()).await;
+            }
+            open(&url).await.unwrap();
+            found.push(database.value(walls).await);
+        }
+        assert!(found[0].contains("removal_removes"));
+        assert_eq!(found[0], found[1]);
     }
 
     /// Nobody noted whether they had said that an address is theirs. Whoever joined with it had.

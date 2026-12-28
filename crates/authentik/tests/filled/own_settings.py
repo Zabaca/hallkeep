@@ -1,5 +1,5 @@
-# Run inside authentik ("ak shell") after LOGIN, NAME and ADMIN: whoever that is changes their own name on the page
-# that authentik has for it. With an ADMIN, that one does it while acting as them.
+# Run inside authentik ("ak shell") after LOGIN, NAME and ADMIN: whoever that is changes their own name and
+# language on the page that authentik has for it. With an ADMIN, that one does it while acting as them.
 from authentik.core.models import User
 from authentik.root.middleware import SessionMiddleware
 from django.test import Client
@@ -16,7 +16,7 @@ if ADMIN:
 page = "/api/v3/flows/executor/default-user-settings-flow/?query="
 asked = client.get(page, follow=True).json()
 answers = {field["field_key"]: field.get("initial_value") or "" for field in asked.get("fields", [])}
-answers |= {"component": asked["component"], "name": NAME}
+answers |= {"component": asked["component"], "name": NAME, "attributes.settings.locale": "de"}
 answer = client.post(page, answers, content_type="application/json", follow=True)
 person.refresh_from_db()
 print("RENAMED" if person.name == NAME else f"{said} {asked} {answer.content}")

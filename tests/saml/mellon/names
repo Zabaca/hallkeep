@@ -1,0 +1,5 @@
+#!/bin/sh
+# Has both apps ask for people by their address. Nothing in the metadata that mellon_create_metadata makes says how
+# they are to be called, and then mellon asks for a new name at each sign-in.
+format=urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress
+exec sed -i "s#<AssertionConsumerService #<NameIDFormat>$format</NameIDFormat>&#" /srv/app/one.xml /srv/app/two.xml
