@@ -953,11 +953,13 @@ pub fn did(event: &Event) -> String {
                     app(one)
                 )
             } else {
-                format!(
-                    "set up {}, which can be taken for {}",
-                    app(one),
-                    each.join(" and ")
-                )
+                let mut accounts = others.iter().map(|other| other.account);
+                let how = if accounts.all(|one| one == SamlAccount::AnotherId) {
+                    "gets its answers at the same server as"
+                } else {
+                    "can be taken for"
+                };
+                format!("set up {}, which {how} {}", app(one), each.join(" and "))
             }
         }
         // 10b
