@@ -196,6 +196,9 @@ pub struct Details {
     group: Option<Short>,
     #[schema(nullable = false)]
     organization: Option<Short>,
+    /// The organization that whoever signs up to the app becomes a member of.
+    #[schema(nullable = false)]
+    into: Option<Short>,
     /// Who was put in the group or taken out of it, whose membership ended, or who it is about.
     #[schema(nullable = false)]
     member: Option<Who>,

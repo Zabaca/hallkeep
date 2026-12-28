@@ -69,10 +69,11 @@ pub struct SignUpToOpen {
 #[derive(Serialize, ToSchema)]
 pub struct SignUp {
     app: Short,
+    #[schema(example = true)]
     open: bool,
     /// Since when they can. Null while they cannot.
     #[serde(with = "time::serde::rfc3339::option")]
-    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2026-08-23T09:30:00Z")]
     since: Option<OffsetDateTime>,
     /// Where whoever signs up belongs. Null until it was turned on for the first time.
     #[schema(required = true)]
@@ -108,7 +109,7 @@ fn needs_owner() -> Problem {
         "owner",
         Code::FieldMissing,
         "The first time, somebody has to own the organization of those who sign up. Nothing was changed.",
-        "Add \"owner\" with the email address of who that is, such as \"robin@example.com\". It can be your own.",
+        "Add \"owner\" with the email address of who that is. It can be your own.",
     )
     .as_problem()
 }
