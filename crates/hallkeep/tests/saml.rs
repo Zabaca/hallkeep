@@ -97,6 +97,19 @@ async fn connect(server: &Server, name: &str, change: impl FnOnce(&mut SamlConne
     }
 }
 
+/// It is told the first and the last name, each by itself.
+fn by_both_names(connection: &mut SamlConnection) {
+    let told = [
+        ("first", SamlSource::GivenName),
+        ("last", SamlSource::FamilyName),
+    ];
+    let told = told.map(|(name, from)| SamlAttribute {
+        name: name.to_owned(),
+        from,
+    });
+    connection.attributes = told.to_vec();
+}
+
 fn by_address(connection: &mut SamlConnection) {
     connection.naming.format = SamlNameFormat::Email;
     connection.naming.from = SamlNameFrom::Address;
@@ -709,18 +722,7 @@ async fn what_is_not_kept_of_a_request_is_in_the_log() {
 async fn an_app_reads_the_first_and_the_last_name_that_are_there() {
     let server = Server::start().await;
     let (mut browser, _) = server.set_up().await;
-    let app = connect(&server, "Wiki", |connection| {
-        let told = [
-            ("first", SamlSource::GivenName),
-            ("last", SamlSource::FamilyName),
-        ];
-        let told = told.map(|(name, from)| SamlAttribute {
-            name: name.to_owned(),
-            from,
-        });
-        connection.attributes = told.to_vec();
-    })
-    .await;
+    let app = connect(&server, "Wiki", by_both_names).await;
     for (given, family) in [
         (Some("Robin"), Some("Vega")),
         (None, Some("Vega")),
@@ -737,6 +739,54 @@ async fn an_app_reads_the_first_and_the_last_name_that_are_there() {
             let there = attribute.map(|(_, after)| within(after, "AttributeValue").unwrap());
             assert_eq!(there, value, "{said}");
         }
+    }
+}
+
+/// What somebody is called at another organization is never told to an app, also where the one that they came
+/// through has nothing to say.
+#[tokio::test]
+async fn no_app_reads_what_somebody_is_called_at_another_organization() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", by_both_names).await;
+    const THERE: &str = "00000000-0000-7000-8000-0000000000b0";
+    let also_there = format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{THERE}', 'there', 'There');
+        INSERT INTO memberships (id, organization_id, person_id, address, name, given_name, family_name)
+            SELECT '{THERE}', '{THERE}', person_id, address, 'Roberta Elsewhere', 'Roberta',
+                'Elsewhere' FROM memberships;
+        INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            VALUES ('{}', '{}', '{THERE}')",
+        app.organization, app.saml.app.id
+    );
+    server.database.run(also_there).await;
+    let here = format!(
+        "UPDATE memberships SET name = 'Robin Here', given_name = NULL, family_name = 'Here'
+        WHERE organization_id = '{}'",
+        app.organization
+    );
+    server.database.run(here).await;
+
+    let said = app.answer(&browser.get(&app.asking("", "")).await).said;
+    assert!(said.contains(">Here<"), "{said}");
+    for not in ["Roberta", "Elsewhere", "Robin", "Name=\"first\""] {
+        assert!(!said.contains(not), "{not}: {said}");
+    }
+
+    // The other way round: the app is this organization's, and they come through the other one.
+    let through = format!(
+        "DELETE FROM access;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES ('{THERE}', '{THERE}', '{}', '{THERE}');
+        UPDATE memberships SET given_name = NULL WHERE id = '{THERE}';
+        UPDATE memberships SET given_name = 'Robin' WHERE id <> '{THERE}'",
+        app.saml.app.id
+    );
+    server.database.run(through).await;
+    let said = app.answer(&browser.get(&app.asking("", "")).await).said;
+    assert!(said.contains(">Elsewhere<"), "{said}");
+    for not in ["Robin", ">Here<", "Roberta", "Name=\"first\""] {
+        assert!(!said.contains(not), "{not}: {said}");
     }
 }
 
