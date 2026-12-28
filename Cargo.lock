@@ -1373,6 +1373,7 @@ dependencies = [
  "hallkeep-saml-sign-in",
  "hallkeep-signin",
  "hallkeep-store",
+ "hallkeep-visits",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -1576,6 +1577,7 @@ dependencies = [
  "base64 0.23.1",
  "hallkeep-core",
  "hallkeep-keys",
+ "hallkeep-visits",
  "proptest",
  "serde",
  "serde_json",
@@ -1627,14 +1629,18 @@ dependencies = [
 name = "hallkeep-saml-sign-in"
 version = "0.0.0"
 dependencies = [
+ "axum",
  "base64 0.23.1",
  "hallkeep-core",
  "hallkeep-keys",
  "hallkeep-saml",
+ "hallkeep-visits",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "time",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1701,6 +1707,20 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "hallkeep-visits"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

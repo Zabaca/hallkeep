@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::library::{self, Told};
-use crate::request::is_id;
+use crate::request::{Comparison, WantedWay, is_id};
 use crate::{Refusal, Registered, Signer, text};
 
 /// How long an app may take to read an answer.
@@ -58,6 +58,37 @@ pub struct Attribute<'a> {
     pub values: Vec<&'a str>,
 }
 
+/// What a class of ways to sign in is called that says nothing.
+pub const UNSPECIFIED: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified";
+
+/// How somebody signed in, beside how the app asked them to. There is no answer without it, so nobody
+/// answers an app that asked for a second factor as if it had not.
+#[derive(Clone, Copy, Debug)]
+pub struct Way<'a> {
+    /// [`Wants::way`](crate::Wants::way), or None for a sign-in that began here.
+    pub asked: Option<&'a WantedWay>,
+    /// The classes that what the person proved belongs to, each as an address.
+    pub proven: &'a [&'a str],
+}
+
+impl<'a> Way<'a> {
+    /// The class that the answer names. An app that asks for one takes no other name for it, so it is the
+    /// very one, and never one that is stronger. None if the person did not sign in like that.
+    ///
+    /// Which way is stronger than one that the app names is not said by the standard, so no way counts as
+    /// better, and for the others the app has to have named one that was proven.
+    pub fn class(&self) -> Option<&'a str> {
+        let Some(asked) = self.asked else {
+            return Some(UNSPECIFIED);
+        };
+        if asked.comparison == Comparison::Better {
+            return None;
+        }
+        let mut classes = asked.classes.iter().map(String::as_str);
+        classes.find(|class| *class == UNSPECIFIED || self.proven.contains(class))
+    }
+}
+
 /// Which parts are signed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Signed {
@@ -77,6 +108,7 @@ pub struct Answer<'a> {
     pub ids: Ids,
     pub now: OffsetDateTime,
     pub signed_in_at: OffsetDateTime,
+    pub way: Way<'a>,
     /// When the app should ask again, for the apps that heed it.
     pub until: Option<OffsetDateTime>,
     pub person: Called<'a>,
@@ -147,6 +179,7 @@ impl Answer<'_> {
         if self.ids.answer == self.ids.assertion {
             return Err(Refusal::SameIds);
         }
+        let class = self.way.class().ok_or(Refusal::AnotherWay)?;
         let person = &self.person;
         if !text::is_name(person.name) {
             return Err(Refusal::UnfitName);
@@ -181,6 +214,7 @@ impl Answer<'_> {
             ends: self.now + COUNTS_FOR,
             // Two clocks may have written the two.
             signed_in_at: self.signed_in_at.min(self.now),
+            class,
             until: self.until,
             person: *person,
             attributes,

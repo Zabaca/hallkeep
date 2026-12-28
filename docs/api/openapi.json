@@ -2050,6 +2050,7 @@
               "saml_key_ended",
               "saml_person_id_changed",
               "saml_name_refused",
+              "saml_answer_too_long",
               "saml_id_shared"
             ],
             "examples": [
@@ -10982,6 +10983,7 @@
                 "saml_key_ended",
                 "saml_person_id_changed",
                 "saml_name_refused",
+                "saml_answer_too_long",
                 "saml_id_shared"
               ],
               "type": "string"
@@ -11223,6 +11225,7 @@
                 "saml_key_ended",
                 "saml_person_id_changed",
                 "saml_name_refused",
+                "saml_answer_too_long",
                 "saml_id_shared"
               ],
               "type": "string"

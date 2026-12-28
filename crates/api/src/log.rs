@@ -9,8 +9,8 @@ use futures_util::stream;
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed,
-    OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SamlAccount, SecondStep,
-    SignInRefusal, Thing, Through, ToldApp, decide_inside,
+    NotKept, OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SamlAccount,
+    SecondStep, SignInRefusal, Thing, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -656,7 +656,10 @@ pub fn did(event: &Event) -> String {
         ),
         Event::PasskeyAdded => "added a passkey".to_owned(),
         Event::AppOpened {
-            app: one, email, ..
+            app: one,
+            email,
+            not_kept,
+            ..
         } => {
             let more = match email {
                 None | Some(EmailTold::Told) => "",
@@ -667,7 +670,20 @@ pub fn did(event: &Event) -> String {
                     ", which asked for their address. Whether it was told one is not said here, since that can show which addresses somebody has elsewhere"
                 }
             };
-            format!("was signed in to {}{more}", app(one))
+            let not_kept: Vec<_> = not_kept
+                .iter()
+                .map(|one| match one {
+                    NotKept::Limits => "limits on the answer",
+                    NotKept::AttributeSet => "one set of attributes of several",
+                })
+                .collect();
+            let not_kept = if not_kept.is_empty() {
+                String::new()
+            } else {
+                let asked = not_kept.join(" and ");
+                format!(". It asked for {asked}, which Hallkeep does not keep to")
+            };
+            format!("was signed in to {}{more}{not_kept}", app(one))
         }
         Event::AppRequestRefused {
             app: one,
@@ -828,6 +844,10 @@ pub fn did(event: &Event) -> String {
                 app(one)
             )
         }
+        Event::SamlAnswerTooLong { app: one } => format!(
+            "could not open {}: with all their groups and roles, what it is told of them is longer than an app takes. Have it told fewer of them",
+            app(one)
+        ),
         Event::SamlIdShared {
             app: one, others, ..
         } => {
@@ -1531,6 +1551,7 @@ mod tests {
             email,
             sign_in: None,
             with: Vec::new(),
+            not_kept: Vec::new(),
         };
         for (event, said) in [
             (

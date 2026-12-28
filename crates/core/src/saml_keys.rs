@@ -11,7 +11,7 @@ use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{Acting, OrganizationId, SamlKeyId, Storage};
+use crate::{Acting, AppId, OrganizationId, SamlKeyId, Storage};
 
 /// So long before a certificate ends, somebody is told. Each app has to be told of the next one by hand.
 pub const SAML_KEY_TOLD_AHEAD: Duration = Duration::days(60);
@@ -60,6 +60,15 @@ impl fmt::Debug for SealedSamlKey {
     }
 }
 
+fn login_at(organization: OrganizationId) -> String {
+    format!("/saml/{organization}")
+}
+
+/// Where somebody opens an app with SAML from a page of ours, without having been at the app.
+pub fn saml_app_opens_at(owner: OrganizationId, app: AppId) -> String {
+    format!("{}/open/{app}", login_at(owner))
+}
+
 /// What apps know an organization's login by, all of it from one moment. The store puts it together from
 /// one organization's rows, and nobody can exchange a part of it afterwards.
 ///
@@ -88,7 +97,7 @@ impl SamlKeys {
     ) -> Self {
         Self {
             organization,
-            id: format!("{origin}/saml/{organization}"),
+            id: format!("{origin}{}", login_at(organization)),
             active,
             beside,
         }
