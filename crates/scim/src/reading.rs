@@ -517,8 +517,7 @@ mod tests {
             "a".repeat(LONGEST_ANSWER)
         );
         assert_eq!(read(&long), Some(Fault::TooMuch));
-        // Shorter, and it would take a hundred times its length (refusal R54). A full page of real accounts
-        // is read.
+        // Shorter, with too much in it (refusal R54). A full page of real accounts is read.
         let made = format!(
             r#"{{"totalResults":0,"a":[{}1]}}"#,
             r#"{"":0},"#.repeat(40_000)

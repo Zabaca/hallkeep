@@ -196,7 +196,7 @@ mod tests {
         assert!(!nested(100_000));
     }
 
-    /// Refusal R54. It would take a hundred times its length.
+    /// Refusal R54.
     #[test]
     fn what_takes_too_much_once_it_is_read_does_not_read() {
         let with = |times: usize| format!(r#"{{"a":[{}1]}}"#, r#"{"":0},"#.repeat(times));

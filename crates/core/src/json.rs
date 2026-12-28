@@ -1,6 +1,5 @@
-//! How much memory JSON takes once it is read. An object of eight letters takes some 650 bytes, so a short
-//! text can take a hundred times its length. That is worked out before anything is read, by whoever reads
-//! what somebody else wrote.
+//! How much memory JSON takes once it is read, which its length does not say. It is worked out before
+//! anything is read, by whoever reads what somebody else wrote.
 
 /// An object with something in it has room for eleven fields from the first.
 const OF_AN_OBJECT: usize = 650;

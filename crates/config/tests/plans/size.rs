@@ -347,8 +347,7 @@ fn who_gains_an_app_is_looked_at_only_for_a_plan() {
     assert!(looked < 20 * apps, "{looked}");
 }
 
-/// Refusal R54. Read into values, each of these takes a hundred to six hundred times its length, and two
-/// at once would end the program. The place is where it is too much, and nothing after it is looked at.
+/// Refusal R54. The place is where it is too much, and nothing after it is looked at.
 #[test]
 fn a_file_with_too_much_in_it_is_refused_before_it_is_read() {
     let list = |one: &str| until_full("a = [".to_owned(), "]", |_| one.to_owned()).0;

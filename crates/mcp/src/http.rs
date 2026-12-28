@@ -22,8 +22,7 @@ use crate::{Storage, authorizes_as, resource, token};
 
 /// The longest that an agent may send. A plan of a configuration file is the largest thing.
 const LONGEST: usize = 2 * 1024 * 1024;
-/// Bytes that the values in it may take beside its texts, as at the API. The library keeps them up to three
-/// times at once.
+/// Bytes that the values in it may take beside its texts, as at the API.
 const MOST_TAKEN: usize = 20 * 64 * 1024;
 /// Of what a program sends to get tokens.
 const LONGEST_FORM: usize = 16 * 1024;
@@ -299,7 +298,7 @@ mod tests {
         }
     }
 
-    /// Refusal R54. The library would keep two hundred times the length of the second.
+    /// Refusal R54.
     #[tokio::test]
     async fn a_call_with_too_much_in_it_is_not_read() {
         let send = async |sent: String| {

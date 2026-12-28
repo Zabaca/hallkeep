@@ -26,10 +26,9 @@ const KEPT: usize = 1000;
 /// How many bytes are counted at most to say in which column something is.
 const BLOCK: usize = 256;
 const SPLIT: &str = "Split it into several files: each can set its own part of the organization.";
-/// Tables in a file. Each takes more than 1,000 bytes once it is read, and two letters are enough to begin
-/// one. A file of the greatest length with nothing but small groups has 35,000 (docs/numbers.md).
+/// Tables in a file, which take more than anything else in it. A file of the greatest length with nothing but small groups has 35,000 (docs/numbers.md).
 const MOST_TABLES: usize = 70_000;
-/// Words, signs and ends of lines, of some 100 bytes each. People with a role each in an app, on one line,
+/// Words, signs and ends of lines. People with a role each in an app, on one line,
 /// are 300,000.
 const MOST_PIECES: usize = 400_000;
 
@@ -246,7 +245,7 @@ pub fn read_within(
 }
 
 /// Where a file has more in it than is read, by its parts and not by its length. It is looked at piece by
-/// piece, and nothing is kept, since a file can take 500 times its length once it is read.
+/// piece, and nothing is kept.
 fn too_much(text: &str) -> Option<usize> {
     let (mut tables, mut pieces) = (0, 0);
     let mut begins_line = true;
