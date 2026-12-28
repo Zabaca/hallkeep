@@ -639,7 +639,7 @@ async fn a_new_token_before_anybody_is_known_takes_another_yes() {
 
 /// Refusal R40. A yes to an account came to nothing, and Robin, who is still here, has another address by now. The preview
 /// asks about that account, as Robin's turn does, and does not say that another one is made. When Robin leaves it is
-/// still known.
+/// still known. That is so where the app's list leaves the account out, too.
 #[tokio::test]
 async fn whoever_is_here_with_a_question_is_shown_with_it() {
     for quirks in [STRICT, LIKE_SLACK, KEEPS_NO_ID] {
@@ -664,9 +664,16 @@ async fn whoever_is_here_with_a_question_is_shown_with_it() {
         let asked = world.robins().await.unwrap();
         assert_eq!(asked.account().unwrap().id.as_str(), id, "{what}");
 
+        let hides = Hides {
+            peer: &peer,
+            id: &id,
+            denies: false,
+            lists: false,
+        };
+        let (_, kind, step) = world.shown(&hides).await;
+        assert_eq!((kind, step.as_ref()), (Kind::Asks, asked.step()), "{what}");
         let (preview, kind, step) = world.shown(&peer).await;
-        assert_ne!(kind, Kind::Make, "{what}");
-        assert_eq!(step.as_ref(), asked.step(), "{what}");
+        assert_eq!((kind, step.as_ref()), (Kind::Asks, asked.step()), "{what}");
         let lines = world.lines(preview).await;
         let nobodys = lines.iter().filter(|line| line.member.is_none());
         assert_eq!(nobodys.count(), 0, "{what}");

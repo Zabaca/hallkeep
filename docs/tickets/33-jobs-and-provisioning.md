@@ -395,9 +395,9 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Not checked:** a real app; the reading through `Outgoing`; memory with eight lists of the largest size.
 
-## Result of 33d-2, as far as it is
+## Result of 33d-2
 
-**There is:** who waits, the yes to one and to many, and "this is Kim's now". **Not begun:** the limit on deletions in a day, why an app refused a deletion, and the daily look.
+**There is:** who waits, the yes to one and to many, and "this is Kim's now". **33d-3 has the rest,** since this came near 1,500 lines: the limit on deletions in a day, why an app refused a deletion, and the daily look.
 
 | | |
 |---|---|
@@ -410,9 +410,11 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **A yes by name is to what somebody waits with, and not to a line of a preview.** A list can say less than the account does, and would ask the same for ever. The print is of all that is kept of the question, so with anything in it changed the yes is refused (`question_outdated`).
 - **Alone** is answered whatever names somebody else here. The rest goes together when the yes means the same for all.
 - **"This is Kim's now" is an answer to Kim's question,** `SomebodyElses` or `SeveralPeople` with one other person. Robin loses the account in the moment when Kim is written down as having it, and not with the yes: else Robin's own job would find it by our id again. Until then Robin's jobs leave it alone, closing too, for as long as the yes counts.
+- **A yes for one ends what was said of the same account for everybody else.** Their yes becomes a question again and is not dropped: a deletion that waited for a word would otherwise be done without one, should the later yes run out. Nobody can answer that question while the later yes counts. Once the account is known as Kim's it is gone, and of several accounts the rest is still asked about. Whoever is at work on it for Robin reads `wanted` right before each request that writes, so it stops there. What the app has been sent before that is done.
+- **The preview asks what a turn asks,** also of somebody who is here and whose earlier question no address leads to any more. One rule says so for both (`asked_about`).
 - **Two whom the organization shows with one address** get no such answer. Whatever was said, both would lead to the account again.
 - **In an app that keeps our first id for good, Robin gets no second account,** since the app could not tell the two apart. Robin waits, with Kim named. Whoever has left does not wait for it.
 - **Whoever leaves after a yes to an account with an id from elsewhere is out of it,** also before our id took its place.
 - **A leaver's account with an id from elsewhere that nobody said yes to** is closed by hand in the app: nobody can answer it here.
 
-**Tried:** each kind of app, with the answer to every request lost once. 27 guards were taken out one at a time, and each made a test fail.
+**Tried:** each kind of app, with the answer to every request lost once. 37 guards were taken out one at a time, and each made a test fail. With 5,000 people who wait, a look for who else was asked about one account takes 10 ms.
