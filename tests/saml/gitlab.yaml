@@ -1,0 +1,19 @@
+# The whole of GitLab in one container, without the parts that signing in does not need.
+services:
+  app:
+    image: gitlab/gitlab-ce:19.7.0-ce.0@sha256:ee679d1bf127f7494bf39b8028193b4fab2dc71705856c19fc6f78ef94fc3716
+    mem_limit: 8g
+    shm_size: 256m
+    environment:
+      # The settings that the test writes. They are read again whenever GitLab is told to.
+      GITLAB_OMNIBUS_CONFIG: from_file '/given/gitlab.rb'
+    volumes:
+      - ${TRIES}/given:/given:ro
+      - app-config:/etc/gitlab
+      - app-logs:/var/log/gitlab
+      - app:/var/opt/gitlab
+
+volumes:
+  app:
+  app-config:
+  app-logs:

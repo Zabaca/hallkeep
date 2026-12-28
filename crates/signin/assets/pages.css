@@ -236,24 +236,25 @@ code {
 /* What somebody else wrote never looks like the words around it, or a title could say them itself.
    Letters alone will not do it, since some are drawn thin whatever weight is asked for: each title
    also stands on a ground of its own, which goes on over a line break. The first of these is the
-   address, which nobody else wrote. */
+   address, which nobody else wrote. The ground takes no room, or long titles would push the answer
+   off a phone's screen. */
 .line bdi {
   color: var(--ink);
   font-weight: 600;
 }
 .line bdi ~ bdi {
-  /* More room than this at both ends, and long titles push the answer off a phone's screen. */
-  padding-inline: 0.1em;
-  border: 1px solid transparent;
   border-radius: var(--radius-s);
   background: var(--rule);
+  box-shadow: 0 0 0 0.15em var(--rule);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-/* A ground is dropped where the colours are forced, and an edge stays. */
+/* A ground and its shadow are dropped where the colours are forced, and an edge stays. */
 @media (forced-colors: active) {
   .line bdi ~ bdi {
-    border-color: CanvasText;
+    /* Nearly square, or the corners would cross the first and the last letter. */
+    border-radius: 2px;
+    outline: 1px solid CanvasText;
   }
 }
 .last p:empty + .line {

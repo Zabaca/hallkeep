@@ -128,12 +128,12 @@ test("no title can pass for Hallkeep's own words in the last line", async ({
     const line = page.locator(".line");
     // So a title is set apart by what is drawn around the letters, and not by the letters alone.
     const around = (one: Element) => {
-      const { backgroundColor, borderTopStyle, borderTopColor } = getComputedStyle(one);
+      const { backgroundColor, outlineStyle, outlineColor } = getComputedStyle(one);
       // Clear is any colour of which nothing shows: where colours are forced it need not be black.
       const seen = (colour: string) => !/^rgba\(.*, 0\)$/.test(colour);
       return {
         ground: seen(backgroundColor),
-        edge: borderTopStyle !== "none" && seen(borderTopColor),
+        edge: outlineStyle !== "none" && seen(outlineColor),
       };
     };
     for (const forcedColors of ["none", "active"] as const) {

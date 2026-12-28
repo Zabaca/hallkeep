@@ -1,11 +1,13 @@
 //! The audit log: who did what, and when.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
+use hallkeep_core::provisioning::{Kind, Part};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
@@ -356,6 +358,15 @@ pub struct Details {
     /// addresses. This app itself is among them when it got another id than the one that it had people under.
     #[schema(nullable = false)]
     others: Option<Vec<AppBefore>>,
+    // 33
+    /// Which of an app's lists of accounts it was that somebody said yes to.
+    #[schema(nullable = false)]
+    preview: Option<Uuid>,
+    /// `usual`, or `deletions` for the accounts that are deleted for good, which take a yes of their own.
+    #[schema(nullable = false, example = "usual")]
+    part: Option<String>,
+    #[schema(nullable = false)]
+    counts: Option<AgreedCounts>,
     // 40
     /// The app that an organization was made for, as a customer of whoever has the app.
     #[schema(nullable = false)]
@@ -378,8 +389,8 @@ pub struct GoneForGood {
     /// Of how many people an account there is known, or an address by which there can be one.
     #[schema(example = 0)]
     accounts: usize,
-    /// Whether one of these accounts is known by its id. Any yes that was given to one goes too then. Without it
-    /// there is none.
+    /// Whether one of these accounts is known by its id. A yes to a known account goes too then. A yes to what a
+    /// preview showed is not counted, since a person can say it again.
     #[schema(example = false)]
     accounts_known: bool,
 }
@@ -468,6 +479,28 @@ pub struct AppBefore {
     /// `another_id` when its id is another one, so that only an address is the same.
     #[schema(example = "same")]
     account: String,
+}
+
+/// How many accounts in an app a yes is to, by what becomes of them. What there is none of is left out.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct AgreedCounts {
+    #[schema(nullable = false, example = 40)]
+    make: Option<u32>,
+    /// It was there, and becomes the one of whoever has its address.
+    #[serde(rename = "match")]
+    #[schema(nullable = false)]
+    a_match: Option<u32>,
+    #[schema(nullable = false)]
+    change: Option<u32>,
+    #[schema(nullable = false)]
+    turn_off: Option<u32>,
+    /// For good.
+    #[schema(nullable = false)]
+    delete: Option<u32>,
+    /// It is as it should be.
+    #[schema(nullable = false)]
+    fits: Option<u32>,
 }
 
 #[derive(ToSchema)]
@@ -777,6 +810,30 @@ fn answered(approved: bool, of: &Answered) -> String {
     )
 }
 
+/// What a yes to the accounts in an app covers, as it is counted there.
+pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
+    let each = counts.iter().map(|(kind, many)| {
+        let (one, more) = match kind {
+            Kind::Make => ("is made", "are made"),
+            Kind::Match => ("is there and becomes theirs", "are there and become theirs"),
+            Kind::Change => ("is changed", "are changed"),
+            Kind::TurnOff => ("is turned off", "are turned off"),
+            Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
+            Kind::Fits => ("stays as it is", "stay as they are"),
+            Kind::Asks | Kind::NotTold | Kind::OfOthers | Kind::OfNobody => {
+                ("is left alone", "are left alone")
+            }
+        };
+        count(usize::try_from(*many).unwrap_or(usize::MAX), one, more)
+    });
+    let each: Vec<_> = each.collect();
+    if each.is_empty() {
+        "none so far".to_owned()
+    } else {
+        listed(&each)
+    }
+}
+
 /// What someone did, after their name.
 pub fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
@@ -1065,6 +1122,22 @@ pub fn did(event: &Event) -> String {
                 format!("set up {}, which {how} {}", app(one), each.join(" and "))
             }
         }
+        // 33
+        Event::AccountsAgreed {
+            app: one,
+            part,
+            counts,
+            ..
+        } => match part {
+            Part::Usual => format!(
+                "had the accounts in {} looked after: {}",
+                app(one),
+                accounts(counts)
+            ),
+            Part::Deletions => {
+                format!("had accounts in {} deleted: {}", app(one), accounts(counts))
+            }
+        },
         // 10b
         Event::TriesRefused {
             what,
