@@ -293,9 +293,15 @@ pub enum AppCommand {
         id: String,
     },
     /// Remove an app, and all access to it. Adding it again gives it another client id and secret.
+    ///
+    /// When something goes with it that nobody can make again, such as the ids by which it knows people, the
+    /// command says what, removes nothing and ends with exit code 10.
     Remove {
         /// Its short name or its id
         app: String,
+        /// Remove it with what goes for good, which the command says without this
+        #[arg(long)]
+        for_good: bool,
         #[command(flatten)]
         version: Version,
     },

@@ -554,7 +554,7 @@ impl<'a> Work<'a> {
             return Err(PlanFailure::Changed(Vec::new()).into());
         };
         self.ended
-            .push(tx.remove_apps(taking, self.by, &apps).await?);
+            .push(tx.remove_apps(taking, self.by, &apps, None).await?);
         Ok(true)
     }
 

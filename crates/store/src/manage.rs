@@ -453,6 +453,7 @@ impl Tx<InOrganization> {
         _: &TakingAway,
         by: &Acting,
         apps: &[Mention<AppId>],
+        known: Option<&ForGood>,
     ) -> Result<Ended> {
         let ids = each(apps, |app| app.id);
         self.hold_saml_sign_ins(&ids).await?;
@@ -476,6 +477,12 @@ impl Tx<InOrganization> {
         .await?;
         // While nobody can get an id there or come in by SAML any more, and nothing more is known of an account.
         let mut for_good = self.lost_with(&ids).await?;
+        if let Some(known) = known
+            && let Some(goes) = for_good.values().find(|goes| goes.has_more_than(known))
+            && !self.is_shown_first()
+        {
+            return Err(Failure::GoesForGood(*goes).into());
+        }
         // Their people there lose them as well.
         let others = self.others_served(&ids).await?.into_iter();
         let closed = others.filter_map(|(id, there, organization)| {
@@ -778,10 +785,17 @@ impl Management for Store {
         }
     }
 
-    async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
+    async fn remove_app_knowing(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        known: Option<&ForGood>,
+    ) -> Result<App> {
         self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
             let app = tx.app_to_change(app, version).await?;
-            let ended = tx.remove_apps(&taking, by, &[app_named(&app)]).await?;
+            let named = [app_named(&app)];
+            let ended = tx.remove_apps(&taking, by, &named, known).await?;
             Ok((tx, app, ended))
         })
         .await

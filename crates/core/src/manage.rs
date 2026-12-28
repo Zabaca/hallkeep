@@ -519,6 +519,9 @@ pub enum Failure {
     Gone,
     /// The change was meant for an earlier version than this one.
     VersionOld(i64),
+    /// So much goes for good with an app that is to be removed, and not all of it is of a kind that whoever removes
+    /// it knew of.
+    GoesForGood(ForGood),
     /// The app cannot keep a secret.
     AppIsPublic,
     /// An app without a secret has to use PKCE.
@@ -701,6 +704,18 @@ pub trait Management: Storage<Error: Into<Failure>> {
         by: &Acting,
         app: &Ref<AppId>,
         version: Option<i64>,
+    ) -> impl Future<Output = Result<App, Self::Error>> + Send {
+        self.remove_app_knowing(by, app, version, None)
+    }
+
+    /// The same for whoever knows what goes for good with it. When something of another kind goes too, nothing is
+    /// removed, and it is [`Failure::GoesForGood`]. An agent that has to ask asks for all of it.
+    fn remove_app_knowing(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        known: Option<&ForGood>,
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
 
     /// Puts another secret in the place of the app's, which stops working.

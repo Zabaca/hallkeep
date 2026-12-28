@@ -290,6 +290,86 @@ async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
     }
 }
 
+/// Where agents do what they do without asking, whoever says what they know of removes an app with that and with
+/// nothing else, however much of it there is by then. Where they ask, a person reads all of it.
+#[tokio::test]
+async fn an_app_goes_only_with_what_is_known_to_go_for_good() {
+    let nothing = ForGood::default();
+    let ids = ForGood { ids: 1, ..nothing };
+    let saml = ForGood {
+        saml: true,
+        ..nothing
+    };
+    let told = ForGood {
+        accounts: 1,
+        ..nothing
+    };
+    let accounts = ForGood {
+        accounts_known: true,
+        ..told
+    };
+    let place = Place::with(&["app"]).await;
+    let store = &place.fixture.store;
+    place.fixture.agents_need_no_approval().await;
+    let app = Ref::Name("app".to_owned());
+    let remove = async |known: &ForGood| {
+        let removed = store.remove_app_knowing(&place.by, &app, None, Some(known));
+        removed.await.map(drop)
+    };
+    let refused = |goes| Err(Failure::GoesForGood(goes).into());
+    let both = ForGood { saml: true, ..ids };
+    for (kept, goes, too_little) in [
+        (&[Kept::Brought(0)][..], ids, &[nothing, saml, accounts][..]),
+        (&[Kept::Saml], both, &[nothing, ids, saml]),
+    ] {
+        place.keep("app", kept).await;
+        for known in too_little {
+            assert_eq!(remove(known).await, refused(goes), "{known:?}");
+        }
+    }
+    place.keep("app", &[Kept::Brought(37)]).await;
+    assert!(place.is_there("app").await);
+    assert_eq!(remove(&both).await, Ok(()));
+    assert!(!place.is_there("app").await);
+
+    // An account that is known is more than an address that was told, and not the other way round.
+    let again = Place::with(&["one", "two", "three"]).await;
+    again.fixture.agents_need_no_approval().await;
+    let remove = async |app: &str, known: Option<&ForGood>| {
+        let app = Ref::Name(app.to_owned());
+        let store = &again.fixture.store;
+        let removed = store.remove_app_knowing(&again.by, &app, None, known);
+        removed.await.map(drop)
+    };
+    again.keep("one", &[Kept::Accounts, Kept::Told]).await;
+    again.keep("two", &[Kept::Accounts, Kept::Known(0)]).await;
+    assert_eq!(remove("one", Some(&nothing)).await, refused(told));
+    assert_eq!(remove("one", Some(&accounts)).await, Ok(()));
+    assert_eq!(remove("two", Some(&told)).await, refused(accounts));
+    // Whoever says nothing of it is not stopped, and neither is whoever has nothing to know.
+    assert_eq!(remove("two", None).await, Ok(()));
+    assert_eq!(remove("three", Some(&nothing)).await, Ok(()));
+
+    let asks = Place::with(&["app"]).await;
+    let store = &asks.fixture.store;
+    let person = owner(&asks.fixture).await;
+    asks.keep("app", &[Kept::Brought(0)]).await;
+    for known in [nothing, ids] {
+        let removed = store.remove_app_knowing(&asks.by, &app, None, Some(&known));
+        let asked = waits(removed.await.map(drop));
+        assert_eq!(asked.risks, [Risk::LosesForGood].into());
+    }
+    let asked = waits(asks.remove(&asks.by, "app").await);
+    let waiting = store.ask(&asks.by, &to_ask(asked.clone()), now()).await;
+    let allowed = store.with_yes(Yes {
+        approval: waiting.unwrap().id,
+        by: person,
+        seen: asked.seen,
+    });
+    let removed = allowed.remove_app_knowing(&asks.by, &app, None, Some(&nothing));
+    assert!(removed.await.is_ok());
+}
+
 /// Refusal R26. Whoever applies a plan was told what goes for good. When something of another kind goes too by then, the plan is
 /// to be read again. How much it is changes all the time, and an app that stays loses nothing.
 #[tokio::test]

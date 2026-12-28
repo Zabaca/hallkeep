@@ -168,6 +168,21 @@ impl ForGood {
         ids == 0 && !saml && accounts == 0 && !accounts_known
     }
 
+    /// Whether something goes of a kind that is not among these. How much of each is no matter.
+    pub fn has_more_than(&self, known: &Self) -> bool {
+        let Self {
+            ids,
+            saml,
+            accounts,
+            accounts_known,
+        } = known.kinds();
+        let goes = self.kinds();
+        goes.ids > ids
+            || goes.saml && !saml
+            || goes.accounts > accounts
+            || goes.accounts_known && !accounts_known
+    }
+
     /// Of what there is something, without how much.
     pub fn kinds(self) -> Self {
         let Self {

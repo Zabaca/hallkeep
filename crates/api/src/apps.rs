@@ -19,10 +19,10 @@ use crate::access::{LackingNames, lacking_names};
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::flag;
-use crate::log::GoneForGood;
+use crate::log::{GoneForGood, known_kinds};
 use crate::plans::words::named;
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Route, SEARCH, page, search};
+use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, page, search};
 use crate::shown::{List, Note};
 use crate::templates::{InTheApp, from_template};
 use crate::{Storage, rules};
@@ -84,7 +84,13 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppShown>(),
             remove,
         )
-        .more("Nobody can sign in to it any more. Adding it again gives it another client id and secret. What else goes, and nobody can make again, is in \"for_good\" of the app: read it first. With any of that an agent's request waits for a person, and a person needs a sign-in from the last 15 minutes. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .more("Nobody can sign in to it any more. Adding it again gives it another client id and secret. What else goes, and nobody can make again, is in \"for_good\" of the app: read it first, and send the kinds of it that you read. With any of that an agent's request waits for a person, and a person needs a sign-in from the last 15 minutes. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .filtered(&[Parameter {
+            name: "for_good",
+            what: "The kinds of what goes for good that you know of, by the names of the fields that are not 0 or false in the app's `for_good`, with commas between them. When something of another kind goes too, nothing is removed, and the answer is `goes_for_good`. Empty when you know of none. Without it the app goes with whatever there is. An agent that has to ask waits for a person all the same.",
+            example: "ids,saml",
+            takes: Takes::Text,
+        }])
         .versioned(),
         Route::inside(
             Method::POST,
@@ -790,9 +796,13 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(answer(app.map_err(failed)?, &call, file, for_good).await)
 }
 
-async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+async fn remove<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
-    let app = call.storage.remove_app(&call.by, &wanted, call.version);
+    let known = call.query.may("for_good", known_kinds);
+    std::mem::take(&mut call.query).done(Some(()))?;
+    let app = call
+        .storage
+        .remove_app_knowing(&call.by, &wanted, call.version, known.as_ref());
     Ok(Answer::of(&AppShown::from(app.await.map_err(failed)?)))
 }
 
