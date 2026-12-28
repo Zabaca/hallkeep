@@ -427,13 +427,14 @@ mod tests {
 
     use hallkeep_core::{
         AppChange, Approvals, Asked, Decision, Failure, GrantFilter, Holder, Management,
-        MembershipId, Organizations, Page, Permission, Ref, Risk, SamlAddress, SamlApp, SamlApps,
-        SamlChange, SamlFailure, SamlOpened, SamlSource, Thing, Yes, decide_access,
+        MembershipId, Organizations, Page, Permission, Plans, Ref, Risk, SamlAddress, SamlApp,
+        SamlApps, SamlChange, SamlFailure, SamlOpened, SamlSource, Thing, Yes, decide_access,
     };
     use sqlx::{AssertSqlSafe, Connection, Executor};
     use std::time::Duration;
     use tokio::sync::Barrier;
 
+    use super::super::in_a_plan::moves;
     use super::super::tests::{
         ANSWERS, BEGUN_HERE, add, admin, connection, filled, granted, new, now, opened, shown,
         waits,
@@ -1100,6 +1101,7 @@ mod tests {
             "change",
             "another name",
             "another account",
+            "a plan",
             "removal",
             "closing",
             "giving up",
@@ -1124,6 +1126,12 @@ mod tests {
                     a.organization, member.membership
                 )
             };
+            let mut plan = None;
+            if what == "a plan" {
+                fixture.database.run("DELETE FROM oidc_connections").await;
+                let to = "https://notes.example.com/new";
+                plan = Some(moves(store, &by, a, to).await.id);
+            }
             let mut holder = fixture.database.superuser().await;
             holder.execute(AssertSqlSafe(hold(comes))).await.unwrap();
             let one = granted(store, a.app, comes).await;
@@ -1145,6 +1153,9 @@ mod tests {
                                 }
                             });
                         removed.await.unwrap();
+                    }
+                    "a plan" => {
+                        store.apply_plan(&by, plan.unwrap(), now()).await.unwrap();
                     }
                     "another name" => {
                         let renamed = AppChange {

@@ -178,7 +178,8 @@ fn saml_app(picks: &mut Picks<'_>, file: &mut String, name: &str, groups: &[&str
     }
     if picks.one_in(3) {
         let all = picks.some(&["name", "address", "groups"]);
-        let one = |from: &str| format!("{{ name = \"{}\", from = \"{from}\" }}", &from[..1]);
+        let one =
+            |from: &str| format!("{{ name = \"{}\", from = \"{from}\" }}", from.split_at(1).0);
         let _ = writeln!(file, "attributes = {}", list(all.into_iter().map(one)));
     }
     if picks.one_in(3) {

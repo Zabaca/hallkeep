@@ -26,6 +26,8 @@ use crate::tries::ToNote;
 
 #[cfg(test)]
 mod by_chance;
+#[cfg(test)]
+mod in_a_plan;
 mod names;
 mod same_id;
 
@@ -870,7 +872,7 @@ impl Tx<AsPerson> {
 }
 
 #[cfg(test)]
-pub(crate) use tests::every_change;
+pub(crate) use tests::{every_change, key as key_of};
 
 #[cfg(test)]
 mod tests {
@@ -944,7 +946,7 @@ mod tests {
         }
     }
 
-    fn key(organization: OrganizationId) -> NewSamlKey {
+    pub(crate) fn key(organization: OrganizationId) -> NewSamlKey {
         NewSamlKey {
             organization,
             id: SamlKeyId::new(),

@@ -1002,19 +1002,21 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// What is new in what it tells is what was made. What was asked for is kept while somebody may still be
+    /// What is new in what it tells is what was made, and how many people the change of an app with SAML was
+    /// about in the end. What was asked for is kept while somebody may still be
     /// asked for a yes to it, who has to be told whether anything of it is left to do. When a yes applies it,
     /// that yes is marked afterwards and forgets it then, if nobody else waits: see [`Tx::forget_applied`].
     async fn plan_applied(&mut self, id: PlanId, tells: &Tells, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
             "UPDATE plans SET used_at = $3, wanted = CASE WHEN waits_until > $3 THEN wanted END,
-                changes = changes || jsonb_build_object('made', $4::jsonb)
+                changes = changes || jsonb_build_object('made', $4::jsonb, 'saml', $5::jsonb)
             WHERE organization_id = $1 AND id = $2",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
         .bind(now)
         .bind(Json(&tells.made))
+        .bind(Json(&tells.saml))
         .execute(self.connection())
         .await?;
         Ok(())
