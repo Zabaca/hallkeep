@@ -855,6 +855,35 @@ async fn an_app_that_goes_by_the_address_gets_the_persons_own_or_nobody() {
     assert_ne!(page.status, 200, "{}", page.body);
 }
 
+/// Refusal R43. Whoever runs an outside login could sign in as them: they are neither asked whether an address is
+/// theirs nor shown it on the way to an app.
+#[tokio::test]
+async fn whoever_came_by_an_outside_login_alone_is_not_asked_for_an_address() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let by_name = connect(&server, "Wiki", by_address).await;
+    let told = connect(&server, "Notes", |connection| {
+        connection.attributes = vec![SamlAttribute {
+            name: "mail".to_owned(),
+            from: SamlSource::Address,
+        }];
+    })
+    .await;
+    let outside = "SET session_replication_role = replica;
+        UPDATE person_emails SET verified_at = now();
+        UPDATE memberships SET address_said = false;
+        UPDATE organizations SET rules = '{\"methods\": [\"passkey\", \"outside_login\"], \"second_step\": false}';
+        DELETE FROM session_proofs;
+        INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
+            SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.id, now() FROM sessions s, organizations o";
+    server.database.run(outside).await;
+    let page = browser.get(&by_name.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.header("location"));
+    assert!(!page.body.contains("robin@"), "{}", page.body);
+    let page = browser.get(&told.asking("", "")).await;
+    assert!(!told.answer(&page).said.contains("robin@example.com"));
+}
+
 /// The same where an app is told the address beside a name of ours. It goes on without it when they say so.
 #[tokio::test]
 async fn an_app_that_is_only_told_the_address_opens_without_it() {

@@ -679,7 +679,9 @@ impl Tx<AsPerson> {
         let profile = self.profile(owner, through).await?;
 
         let mut there = self.in_organization(owner).await?;
-        there.hold_saml_connection(granted.app().id).await?;
+        there
+            .hold_saml_connection(granted.app().id, granted.place().organization)
+            .await?;
         let app = match there.saml_app(&Ref::Id(granted.app().id)).await {
             Ok(app) => app,
             // Somebody has just removed it, or its connection.

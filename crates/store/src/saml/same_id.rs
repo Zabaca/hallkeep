@@ -3,8 +3,8 @@
 //! there before says what the first one is told, and an agent waits for a person with that (ticket 32d).
 
 use hallkeep_core::{
-    Acting, AppId, Event, Mention, SamlAccount, SamlAppBefore, SamlAppNow, SamlAttribute,
-    SamlConnection,
+    Acting, AppId, Event, Mention, OrganizationId, SamlAccount, SamlAppBefore, SamlAppNow,
+    SamlAttribute, SamlConnection,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -21,7 +21,22 @@ impl Tx<InOrganization> {
     /// Before both there is a queue for each app, because Postgres lets any number share a row past whoever waits
     /// to have it alone. Somebody could open the app over and over, and nobody would get to change it. In the
     /// queue, who comes after [`Tx::hold_saml_sign_ins`] waits behind it.
-    pub(super) async fn hold_saml_connection(&mut self, app: AppId) -> Result<()> {
+    ///
+    /// The queue of those who come `from` one organization is before that one. Whoever waits there, because it
+    /// gives the app up, is not yet in the app's, where everybody else would wait behind them.
+    pub(super) async fn hold_saml_connection(
+        &mut self,
+        app: AppId,
+        from: OrganizationId,
+    ) -> Result<()> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended(
+                concat_ws(' ', 'saml app', $1::uuid::text, 'from', $2::uuid::text), 0))",
+        )
+        .bind(app.as_uuid())
+        .bind(from.as_uuid())
+        .execute(self.connection())
+        .await?;
         sqlx::query(
             "SELECT pg_advisory_xact_lock_shared(hashtextextended('saml app ' || $1::uuid::text, 0))",
         )
@@ -42,14 +57,32 @@ impl Tx<InOrganization> {
     }
 
     /// Waits for whoever is on their way in to one of these apps by SAML. Whoever comes later waits until this
-    /// transaction ends. It is asked for before anything of the app that they hold. The app can be another
-    /// organization's, when it is given up here.
+    /// transaction ends. It is asked for before anything of the app that they hold.
     pub(crate) async fn hold_saml_sign_ins(&mut self, apps: &[AppId]) -> Result<()> {
         sqlx::query(
             "SELECT pg_advisory_xact_lock(hashtextextended('saml app ' || app::text, 0))
             FROM (SELECT app FROM unnest($1::uuid[]) AS app ORDER BY app OFFSET 0) AS apps",
         )
         .bind(each(apps, |app| app.as_uuid()))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// The same for those alone who come from this organization, before the app is closed to it or given up by it.
+    /// That can take long, and one organization is not to keep another's people out meanwhile.
+    pub(crate) async fn hold_saml_sign_ins_from(
+        &mut self,
+        apps: &[AppId],
+        from: OrganizationId,
+    ) -> Result<()> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended(
+                concat_ws(' ', 'saml app', app::text, 'from', $2::uuid::text), 0))
+            FROM (SELECT app FROM unnest($1::uuid[]) AS app ORDER BY app OFFSET 0) AS apps",
+        )
+        .bind(each(apps, |app| app.as_uuid()))
+        .bind(from.as_uuid())
         .execute(self.connection())
         .await?;
         Ok(())
@@ -678,6 +711,22 @@ mod tests {
         );
     }
 
+    /// The app of the first organization is open to the second as well, and to its member.
+    async fn open_to_b(fixture: &Fixture) {
+        let (a, b) = (&fixture.a, &fixture.b);
+        let opened = format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{}', '{app}', '{there}');
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                VALUES (gen_random_uuid(), '{there}', '{app}', '{}')",
+            a.organization,
+            b.member.membership,
+            app = a.app,
+            there = b.organization,
+        );
+        fixture.database.run(opened).await;
+    }
+
     /// Postgres lets any number share a row past whoever waits to have it alone. Somebody who opened the app over
     /// and over would keep an admin from changing it, or from removing it, for as long as they like.
     #[tokio::test]
@@ -694,13 +743,13 @@ mod tests {
             let (a, store) = (&fixture.a, &patient(&fixture.store));
             let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
             let there = admin(&fixture, &fixture.b).await;
-            // Open to the other organization as well, which gives it up.
-            let opened = format!(
-                "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-                VALUES ('{}', '{}', '{}')",
-                a.organization, a.app, fixture.b.organization
-            );
-            fixture.database.run(opened).await;
+            open_to_b(&fixture).await;
+            // Whoever gives it up waits for their own alone.
+            let comes = if what == "giving up" {
+                &fixture.b.member
+            } else {
+                &a.member
+            };
             // Both can come, and each stops at their own name until the test lets them go on.
             let hold = |member: &Member| {
                 format!(
@@ -711,12 +760,9 @@ mod tests {
                 )
             };
             let mut holder = fixture.database.superuser().await;
-            holder
-                .execute(AssertSqlSafe(hold(&a.member)))
-                .await
-                .unwrap();
-            let one = granted(store, a.app, &a.member).await;
-            let another = granted(store, a.app, &a.member).await;
+            holder.execute(AssertSqlSafe(hold(comes))).await.unwrap();
+            let one = granted(store, a.app, comes).await;
+            let another = granted(store, a.app, comes).await;
 
             let is_changed = std::cell::Cell::new(false);
             let first = store.open_by_saml(one, BEGUN_HERE, now());
@@ -779,11 +825,54 @@ mod tests {
             assert!(matches!(first, Ok(SamlOpened::Opened(_))), "{what}");
             let is_told = match what {
                 "removal" => matches!(second, SamlOpened::AddressGone),
-                "closing" => matches!(second, SamlOpened::Changed),
+                "closing" | "giving up" => matches!(second, SamlOpened::Changed),
                 _ => !matches!(second, SamlOpened::AddressGone | SamlOpened::Changed),
             };
             assert!(is_told, "{what}: {second:?}");
         }
+    }
+
+    /// Giving an app up can take long, and an organization can do it over and over. Those of the app's own
+    /// organization come in meanwhile, and it is changed, also while somebody of the other one waits to come in.
+    #[tokio::test]
+    async fn an_organization_that_gives_an_app_up_keeps_nobody_else_out() {
+        let fixture = shown().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &patient(&fixture.store));
+        let (by, there) = (admin(&fixture, a).await, admin(&fixture, b).await);
+        open_to_b(&fixture).await;
+        let theirs = granted(store, a.app, &b.member).await;
+        // It stops in the middle, when it has told everything and closes the app.
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; SELECT FROM hallkeep.app_organizations
+            WHERE app_id = '{}' AND served_organization_id = '{}' FOR KEY SHARE",
+            a.app, b.organization
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+
+        let is_given_up = std::cell::Cell::new(false);
+        let gives_up = async {
+            store.give_up_app(&there, a.app).await.unwrap();
+            is_given_up.set(true);
+        };
+        let waits = async {
+            fixture.database.until_waiting(1, || false).await;
+            store.open_by_saml(theirs, BEGUN_HERE, now()).await.unwrap()
+        };
+        let others = async {
+            fixture.database.until_waiting(2, || false).await;
+            let own = granted(store, a.app, &a.member).await;
+            let came = store.open_by_saml(own, BEGUN_HERE, now());
+            let came = within_a_minute("somebody of the app's own organization", came).await;
+            assert!(matches!(came, Ok(SamlOpened::Opened(_))), "{came:?}");
+            let (app, change) = (Ref::Id(a.app), answers_at("https://notes.example.com/new"));
+            let changed = store.change_saml_app(&by, &app, None, &change);
+            within_a_minute("its admin", changed).await.unwrap();
+            assert!(!is_given_up.get());
+            holder.close().await.unwrap();
+        };
+        let ((), theirs, ()) = tokio::join!(gives_up, waits, others);
+        assert_eq!(theirs, SamlOpened::Changed);
     }
 
     /// The same as it comes in life: ten connections of one person, without a pause, and an admin who does all
