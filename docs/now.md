@@ -2,7 +2,7 @@
 
 **Lead: after a compaction read [your rules](../.claude/agents/lead.md) before anything else,** "A finding: now or later" above all. The owner watches a progress page in the lead's Scratch: at each spawn, verdict and merge its `words.json` gets (`../hallkeep-wt/lead-tools/hk-words.py`) the plain name and the state, and after a new session its `update.ts` is started again.
 
-Rewritten by the lead at each step. Git wins where they disagree.
+Rewritten by the lead at each step. Git wins where they disagree. After a new session every agent is written to by the id of its record (`ls -t subagents/agent-*.jsonl` in the session's folder) and goes on with all it knew; tell each where it was, since letters that waited are lost, and start the lead's four background tasks again.
 
 **Stages 1 to 3 are on main but for what the third fresh look found (26c). The private trial, 27, runs. Stage 4 is being built, and of stage 5 what stands alone.** What is merged and has nothing left is in [the plan](plan.md) and in git.
 
