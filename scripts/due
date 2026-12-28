@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Is it time for a workflow again on main? Yes, when none of its runs began within so many hours. The run
+# that asks does not count, and neither does one that was cancelled. Needs gh.
+#
+#   scripts/due mutants.yml 24
+set -euo pipefail
+
+workflow="$1"
+hours="$2"
+last="$(gh run list --workflow "$workflow" --branch main --limit 50 --json databaseId,createdAt,conclusion --jq "
+  [.[] | select(.conclusion != \"cancelled\" and .databaseId != ${GITHUB_RUN_ID:-0}) | .createdAt | fromdate] | max // 0")"
+ago=$((($(date +%s) - last) / 3600))
+if [ "$last" -eq 0 ]; then
+  echo "$workflow has never run on main."
+elif [ "$ago" -lt "$hours" ]; then
+  echo "$workflow began $ago hours ago, and is due after $hours."
+  exit 1
+else
+  echo "$workflow began $ago hours ago, so it is due."
+fi
