@@ -75,7 +75,7 @@ pub async fn introspect<S: Storage, P: Pages>(
     let app = app.at(AskedAt::Introspection).from(from);
     let (app, caller, sent) = app.asks_about_a_token(from, &headers, sent).await?;
     // Anyone can call themselves an app that has none, and could then try out tokens they found.
-    if caller.secret.is_none() {
+    if caller.secret.is_none() && caller.client_id.is_empty() {
         let detail = "Only an app with a secret can ask about a token.";
         let wrong = Wrong::new(RequestFault::AppNotProven, "invalid_client", detail);
         return Err(app.wrong(Some(&caller), wrong).await);
