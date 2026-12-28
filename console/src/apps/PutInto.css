@@ -28,3 +28,20 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The button stays beside the line that opens it. */
+.put-value:has(> .put-long) {
+  align-items: flex-start;
+}
+.put-long {
+  min-width: 0;
+}
+.put-long > summary {
+  cursor: pointer;
+}
+/* A line of a certificate has 64 characters, and fits a desk in one. */
+.put-long > code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}

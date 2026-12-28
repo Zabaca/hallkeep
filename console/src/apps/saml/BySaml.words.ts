@@ -16,6 +16,16 @@ const parts: Record<string, string> = {
 };
 
 export const words = {
+  connect: (app: string) => `Put these into ${app}`,
+  added: (app: string) =>
+    `${app} is added here, so it can be tried now. Give access to whoever tries it first, under “Who can use it”.`,
+  last: (app: string) => `Last, in ${app}`,
+  shared: "Another app has the same id",
+  own: (app: string) =>
+    `If ${app} is another account at the service, with people of its own, say so before anybody opens it. It cannot be taken back.`,
+  another: "It is another account",
+  saying: "Saying so…",
+  said: (app: string) => `${app} counts as another account now, with people of its own.`,
   title: "Connection by SAML",
   label: "How it is connected",
   id: "What the app calls itself (entity ID)",

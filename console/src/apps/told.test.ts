@@ -8,6 +8,7 @@ const said = (value: string | null, secret: boolean) => ({
   settings: [{ field: "one", value, secret, optional: false, note: null }],
   first: [],
   notes: [],
+  once_added: null,
   tried: true,
   version: "1",
 });

@@ -404,6 +404,10 @@ const HELD: &[(&str, Held)] = &[
         "explain::last_came",
         Not("someone who may ask why, about an app of their organization, in turn"),
     ),
+    (
+        "explain::last_answered",
+        Not("someone who may ask why, about an app of their organization, in turn"),
+    ),
     ("tokens::forget_salts", Not("the program itself")),
     ("sessions::to_sign_out", Together(&[SIGN_OUT])),
     (

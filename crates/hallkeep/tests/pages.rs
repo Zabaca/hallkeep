@@ -417,17 +417,17 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
             (400, "request_unreadable")
         );
     }
-    // The longest there may be is 64 KB.
-    let fits = json!({ "form": form, "data": { "request": "a".repeat(60_000) } });
+    // The longest there may be is 16 KB.
+    let fits = json!({ "form": form, "data": { "request": "a".repeat(15_000) } });
     assert_eq!(browser.post("/sign-in/start", &fits).await.status, 200);
-    let long = json!({ "form": form, "data": { "request": "a".repeat(70_000) } });
+    let long = json!({ "form": form, "data": { "request": "a".repeat(17_000) } });
     let answer = browser.post("/sign-in/start", &long).await;
     assert_eq!(
         (answer.status, answer.code().as_str()),
         (413, "request_too_long")
     );
     // Nor from a page that lost its script.
-    let long = format!("form={form}&request={}", "a".repeat(70_000));
+    let long = format!("form={form}&request={}", "a".repeat(17_000));
     let answer = browser.submit("/sign-in", long).await;
     assert_eq!(answer.status, 413);
     let mut plain = browser.clone().with("content-type", "text/plain");

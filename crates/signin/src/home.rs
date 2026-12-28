@@ -358,10 +358,9 @@ pub async fn no_access<S: Storage>(
     };
     let is_not_given = why == NoAccess::NotGiven;
     let takes = match is_not_given {
-        true => app.storage.takes_people(wanted.id).await,
-        false => Ok(None),
+        true => app.takes_new(wanted.id, &asked).await?,
+        false => None,
     };
-    let takes = takes.map_err(Problem::stored::<S>)?;
     let by_owner = match &takes {
         Some(_) => app.storage.goes_by_owner(person, wanted.id).await,
         None => Ok(false),
@@ -369,6 +368,9 @@ pub async fn no_access<S: Storage>(
     let by_owner = by_owner.map_err(Problem::stored::<S>)?;
     let takes_new = takes.is_some() && !by_owner;
     let by_owner = takes.filter(|_| by_owner).map(|takes| takes.owner_title);
+    // The app names the organization. That it is open to them through another is then neither a yes to say
+    // here nor a way on.
+    let said_yes = said_yes && !(is_not_given && asked.named().is_some());
     if is_not_given && said_yes {
         // It is open to them through another organization than the one that they came through.
         let onward = onward(&request.continue_at, id, None);

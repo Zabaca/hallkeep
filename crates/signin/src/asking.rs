@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
     AppId, AskedFor, AskedId, AskedState, Decision, HomeApp, Mention, Reason, Session, Try,
-    decide_access, few_words, may_ask, waits_for_most,
+    decide_access, few_words, may_ask, standing, waits_for_most,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -86,7 +86,7 @@ impl<S: Storage> App<S> {
         if !session.has_own_sign_in() {
             return None;
         }
-        let before = all.iter().find(|one| one.app == app.id);
+        let before = standing(all, app.id, asked.named(), now);
         Some(Ask::of(&app.title, before, all, asked.fields(), now))
     }
 
@@ -110,9 +110,12 @@ impl<S: Storage> App<S> {
         let of = |one: &AskedFor| {
             let fields = vec![("asked", one.id.to_string())];
             let ask = Ask::of(&one.title, Some(one), &all, fields, now);
+            // Not while another asking for it holds them back.
+            let may = ask.may && may_ask(&all, one.app, one.named, now);
             let opens = open.iter().find(|app| app.id == one.app);
             Ask {
                 opens_at: opens.and_then(|app| app.launch_address.clone()),
+                may,
                 ..ask
             }
         };
@@ -158,7 +161,14 @@ pub async fn ask<S: Storage>(
         let why = few_words(&why);
         let noted = app
             .storage
-            .ask_for_access(person, wanted.id, &wanted.title, why.as_deref(), now)
+            .ask_for_access(
+                person,
+                wanted.id,
+                &wanted.title,
+                why.as_deref(),
+                asked.named(),
+                now,
+            )
             .await;
         noted.map_err(Problem::stored::<S>)?;
     }
@@ -190,10 +200,10 @@ pub async fn ask_again<S: Storage>(
     let all = app.storage.asked_for(person).await;
     let all = all.map_err(Problem::stored::<S>)?;
     let before = all.iter().find(|one| one.id == id);
-    if let Some(before) = before.filter(|one| may_ask(&all, one.app, now)) {
-        let noted = app
-            .storage
-            .ask_for_access(person, before.app, &before.title, None, now);
+    if let Some(before) = before.filter(|one| may_ask(&all, one.app, one.named, now)) {
+        let noted =
+            app.storage
+                .ask_for_access(person, before.app, &before.title, None, before.named, now);
         noted.await.map_err(Problem::stored::<S>)?;
     }
     Ok(back)

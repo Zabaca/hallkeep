@@ -57,8 +57,10 @@ pub use trial::{TrialFault, TrialPage};
 
 use hashing::Hashing;
 
-/// More than any of these pages sends: the largest is a new passkey.
-const LONGEST_BODY: usize = 64 * 1024;
+/// More than any of these pages sends (refusal R55): the most is a reason of 500 letters that take twelve
+/// signs each in a form, a list of some hundred agents to end, or a new passkey. What is read of a form with
+/// very many names in it takes many times its length.
+const LONGEST_BODY: usize = 16 * 1024;
 
 /// What the pages need of the database.
 pub trait Storage:

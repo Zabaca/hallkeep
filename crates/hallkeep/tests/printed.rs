@@ -36,6 +36,7 @@ crates/hallkeep/src/links.rs: hallkeep invitation send-again {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
+crates/hallkeep/src/moving.rs: --authentik-database {}
 
 # A host of a front check: letters, digits, dots, hyphens and a port (`values::host`).
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
@@ -53,7 +54,6 @@ crates/cli/src/run.rs: --profile {name}
 crates/store/src/setup.rs: hallkeep in this database belongs to {owner}, and the login {login}
 
 # Short names, ids, versions, references and words of Hallkeep's own.
-console/src/apps/Picker.words.ts: hallkeep app templates ${name}
 console/src/apps/as-text.ts: --group ${to.group}
 console/src/apps/as-text.ts: --person ${to.person}
 console/src/apps/as-text.ts: --role ${role}
@@ -101,7 +101,9 @@ crates/cli/src/problem.rs: hallkeep offer make {app}
 crates/cli/src/problem.rs: hallkeep person departure {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
+crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
 crates/cli/src/run.rs: --blank {blank_name}
+crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep app add --template {name}
 crates/cli/src/run.rs: hallkeep access list --app {}
@@ -119,6 +121,8 @@ crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
 crates/hallkeep/src/links.rs: --organization {}
 crates/hallkeep/src/links.rs: hallkeep key create --owner --organization {name}
+crates/hallkeep/src/moving.rs: --move {id}
+crates/hallkeep/src/moving.rs: --organization {}
 crates/mcp/src/requests.rs: hallkeep app close {app}
 crates/mcp/src/requests.rs: hallkeep app new-secret {app}
 crates/mcp/src/requests.rs: hallkeep app opened-to {app}

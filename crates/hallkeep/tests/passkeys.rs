@@ -98,6 +98,49 @@ async fn a_new_passkey_that_lies_is_not_kept() {
     );
 }
 
+/// Refusal R55. All of it is right and signed, so what refuses it is its length: what is made of it when it is
+/// read can take many times that.
+#[tokio::test]
+async fn a_passkey_that_says_too_much_is_refused() {
+    let server = Server::start().await;
+    let mut new = Passkey::new();
+    for (says, browser_says, status) in [(4097, 0, 422), (0, 4097, 422), (4096, 4096, 200)] {
+        (new.says, new.browser_says) = (says, browser_says);
+        let mut browser = server.browser();
+        let link = server.setup_link();
+        let answer = browser.make(&link, support::owner(), &mut new).await;
+        assert_eq!(
+            answer.status, status,
+            "{says} {browser_says} {}",
+            answer.body
+        );
+    }
+    for (says, browser_says) in [(1025, 0), (0, 4097)] {
+        (new.says, new.browser_says) = (says, browser_says);
+        let answer = refused(&server, &mut new).await;
+        let entry = noted(&server, &answer).await;
+        assert_eq!(entry, "sign_in_refused passkey_failed true");
+    }
+    (new.says, new.browser_says) = (1024, 4096);
+    let answer = server.browser().sign_in("/sign-in", &mut new).await;
+    assert_eq!(answer.onward(), "/");
+}
+
+/// Refusal R55. A form with very many names takes many times its length when it is read.
+#[tokio::test]
+async fn a_form_has_an_end() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let mut browser = server.browser();
+    let form = browser.get("/sign-in/password").await.form_token();
+    for (length, status) in [(16 * 1024, 422), (16 * 1024 + 1, 413)] {
+        let mut sent = format!("form={form}&more=");
+        sent.push_str(&"a".repeat(length - sent.len()));
+        let page = browser.submit("/sign-in/password", sent).await;
+        assert_eq!(page.status, status, "{length}");
+    }
+}
+
 /// A second person, with a passkey of their own.
 async fn second_person(server: &Server, passkey: &mut Passkey) {
     let own = &passkey.handle;

@@ -74,12 +74,7 @@ impl Place {
     /// Opens the app as anybody can, which leads to signing in. Gives the way there.
     async fn opens_notes(&self, browser: &mut Browser) -> String {
         let app = self.value("SELECT md5('notes')::uuid").await;
-        let asked = format!(
-            "/oauth/authorize?client_id={app}&redirect_uri=https%3A%2F%2Fnotes.example.com%2Fcallback\
-            &response_type=code&scope=openid+email&state=s&nonce=n&code_challenge_method=S256\
-            &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-        );
-        browser.get(&asked).await.onward()
+        browser.get(&request_of(&app)).await.onward()
     }
 
     /// The page to sign up, by the link on the page to sign in.
@@ -129,6 +124,15 @@ impl Place {
         let to = page.header("location");
         page.status == 303 && to.starts_with("https://notes.example.com/callback?code=")
     }
+}
+
+/// What the app sends whoever opens it to.
+fn request_of(app: &str) -> String {
+    format!(
+        "/oauth/authorize?client_id={app}&redirect_uri=https%3A%2F%2Fnotes.example.com%2Fcallback\
+        &response_type=code&scope=openid+email&state=s&nonce=n&code_challenge_method=S256\
+        &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    )
 }
 
 fn digits_in(letter: &str) -> Option<String> {
@@ -188,6 +192,49 @@ async fn somebody_new_signs_up_and_is_in_the_app() {
     let on = later.fill_in(&to, &[("code", &digits)]).await.onward();
     assert!(Place::is_opened(&mut later, &on).await, "{on}");
     assert_eq!(place.value(THERE).await, "robin.new@example.com true");
+}
+
+/// Refusal: signing up leads into the customers' organization alone. An app that names another one is told of
+/// nobody who came in by that, and its page to sign in does not offer it.
+#[tokio::test]
+async fn whoever_signs_up_gets_into_no_other_organization_that_the_app_names() {
+    let place = Place::open().await;
+    let id = |title: &str| format!("SELECT id FROM organizations WHERE title = '{title}'");
+    let ours = place.value(&id("Northwind Dental")).await;
+    let customers = place.value(&id("Customers of Notes")).await;
+    for (named, address, is_in) in [(&ours, KIM, false), (&customers, "sam@example.com", true)] {
+        let mut new = place.server.browser();
+        let app = place.value("SELECT md5('notes')::uuid").await;
+        let sign_in = format!("{}&organization={named}", request_of(&app));
+        let sign_in = new.get(&sign_in).await.onward();
+        let page = new.get(&sign_in).await;
+        let request = sign_in.split_once("request=").unwrap().1;
+        let sign_up = format!("/sign-up?request={}", request.split('&').next().unwrap());
+        assert_eq!(page.body.contains("/sign-up?"), is_in, "{}", page.body);
+        // By its address, which anybody can write.
+        let digits_at = new
+            .fill_in(&sign_up, &[("address", address)])
+            .await
+            .onward();
+        let digits = place.digits(address, 0).await;
+        let name = new.fill_in(&digits_at, &[("code", &digits)]).await.onward();
+        let on = new.fill_in(&name, &[("name", "Sam Ito")]).await.onward();
+        if is_in {
+            assert!(Place::is_opened(&mut new, &on).await, "{on}");
+            continue;
+        }
+        let refused = new.get(&on).await.onward();
+        assert!(refused.starts_with("/no-access?"), "{refused}");
+        let page = new.get(&refused).await;
+        assert!(
+            page.body.contains("You do not have access to Notes"),
+            "{}",
+            page.body
+        );
+        assert!(!page.body.contains("can sign up to"), "{}", page.body);
+        let codes = "SELECT count(*) FROM auth_codes";
+        assert_eq!(place.value(codes).await, "0");
+    }
 }
 
 /// Otherwise the organization would have no owner, and their invitation would say that they belong there already.
