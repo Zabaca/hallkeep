@@ -1,6 +1,6 @@
 //! What a file is read as, and what is said of one that is wrong.
 
-use hallkeep_core::{Holder, Method, Role, Who};
+use hallkeep_core::{Holder, Method, Role, WantedApp, Who};
 use serde_json::Value;
 use toml::de::{DeTable, DeValue};
 
@@ -150,7 +150,9 @@ fn a_secret_is_put_where_the_file_refers_to_it() {
 #[test]
 fn an_app_of_a_template_is_the_app_that_hand_would_write() {
     let app = |text: &str| {
-        let mut app = good(text).wanted.apps.remove(0);
+        let app = good(text).wanted.apps.remove(0);
+        let mut app = app.when_made().into_owned();
+        app.of_template = None;
         // Where it was said is all that differs.
         app.spot = Default::default();
         app.public
@@ -176,6 +178,17 @@ groups_in_id_token = true
 offline_access = true
 "#;
     assert_eq!(app(short), app(long));
+    // What the template says is kept apart from what the file says, which is nothing here: for an
+    // app that is there it counts for nothing.
+    let read = good(short).wanted.apps.remove(0);
+    let of_template = read.of_template.clone();
+    let nothing = WantedApp {
+        spot: read.spot,
+        name: "grafana".to_owned(),
+        of_template,
+        ..WantedApp::default()
+    };
+    assert_eq!(read, nothing);
     let own = "title = \"Graphs\"\nredirect_addresses = [\"https://graphs.example.com/back\"]\n";
     let own = app(&format!("{short}{own}"));
     assert_eq!(own.title.as_deref(), Some("Graphs"));

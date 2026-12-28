@@ -67,7 +67,8 @@ access = [
 admin = "Admin"
 editor = { title = "Editor", renamed_from = "writer" }
 
-# An app that Hallkeep knows. The template says the rest, and what is said here counts before it.
+# An app that Hallkeep knows. The template says the rest when the app is made, and never after; what
+# is said here counts before it.
 # "hallkeep app templates" lists them, with what each asks for.
 [apps.photos]
 template = "immich"

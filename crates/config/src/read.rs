@@ -978,27 +978,13 @@ impl<'t> Reader<'t> {
         let front_check = self.table(&mut part, "front_check", "apps.*.front_check");
         let front_check = front_check.map(|part| self.front_check(name, part));
         let public = self.flag(&mut part, "public");
-        // What the template says stands for whatever is not said here.
         let of = self.template(&mut part);
-        let public = public.or_else(|| of.as_ref().map(|of| of.says(of.is.add.public)));
         let is_public = public.as_ref().is_some_and(|public| public.is);
         let most = (MOST_ADDRESSES, FEWER_ADDRESSES);
         let rule = |sent: &str| values::address(sent, is_public);
         let may_be_sent = |sent: &str| values::redirect_address(sent, is_public);
         let redirect_addresses = self.texts(&mut part, "redirect_addresses", most, may_be_sent);
         let logout_addresses = self.texts(&mut part, "logout_addresses", most, rule);
-        let redirect_addresses = redirect_addresses.or_else(|| {
-            let of = of.as_ref()?;
-            let list = &of.is.add.redirect_addresses;
-            let good = self.all_held(of.spot, &part.at, list, may_be_sent)?;
-            Some(of.says(good))
-        });
-        let logout_addresses = logout_addresses.or_else(|| {
-            let of = of.as_ref()?;
-            let list = of.is.add.logout_addresses.as_ref()?;
-            let good = self.all_held(of.spot, &part.at, list, rule)?;
-            Some(of.says(good))
-        });
         if let Some(list) = &redirect_addresses
             && list.is.is_empty()
             && front_check.is_none()
@@ -1012,8 +998,6 @@ impl<'t> Reader<'t> {
             );
         }
         let pkce_required = self.flag(&mut part, "pkce_required");
-        let pkce_required =
-            pkce_required.or_else(|| of.as_ref().map(|of| of.says(of.is.add.pkce_required)));
         if let Some(pkce) = pkce_required.as_ref().filter(|pkce| is_public && !pkce.is) {
             self.fault(
                 pkce.spot,
@@ -1037,53 +1021,76 @@ impl<'t> Reader<'t> {
                 "Leave this out. An app that can keep a secret has \"public\" set to false.",
             );
         }
-        let add = of.as_ref().map(|of| &of.is);
+        // What the template says is kept apart: it counts only when the app is made.
+        let public_when_made = public.as_ref().map(|public| public.is);
+        let of_template = of.map(|of| self.of_template(&of, public_when_made, &part.at));
         let wanted = WantedApp {
             spot: part.spot,
             name: name.to_owned(),
             renamed_from: self.renamed_from(&mut part, name),
-            title: self
-                .title(&mut part, "title")
-                .or_else(|| add.map(|of| of.template.title.clone())),
+            title: self.title(&mut part, "title"),
             enabled: self.flag(&mut part, "enabled").map(|flag| flag.is),
-            launch_address: self
-                .address(&mut part, "launch_address")
-                .or_else(|| add?.launch_address.clone()),
+            launch_address: self.address(&mut part, "launch_address"),
             public,
             redirect_addresses,
             logout_addresses: logout_addresses.map(|list| list.is),
             pkce_required,
             groups_in_id_token: self
                 .flag(&mut part, "groups_in_id_token")
-                .map(|flag| flag.is)
-                .or_else(|| add?.add.groups_in_id_token),
+                .map(|flag| flag.is),
             profile_in_id_token: self
                 .flag(&mut part, "profile_in_id_token")
-                .map(|flag| flag.is)
-                .or_else(|| add?.add.profile_in_id_token),
-            offline_access: self
-                .flag(&mut part, "offline_access")
-                .map(|flag| flag.is)
-                .or_else(|| add?.add.offline_access),
+                .map(|flag| flag.is),
+            offline_access: self.flag(&mut part, "offline_access").map(|flag| flag.is),
             outlasts_sign_out: self
                 .flag(&mut part, "outlasts_sign_out")
                 .map(|flag| flag.is),
-            tell_sign_out_address: self
-                .address(&mut part, "tell_sign_out_address")
-                .or_else(|| add?.add.tell_sign_out_address.clone()),
+            tell_sign_out_address: self.address(&mut part, "tell_sign_out_address"),
             // A file that does not ask for names leaves alone what was switched on by hand.
-            needs_full_name: self
-                .flag(&mut part, "needs_full_name")
-                .map(|flag| flag.is)
-                .or_else(|| add?.needs_full_name.then_some(true)),
+            needs_full_name: self.flag(&mut part, "needs_full_name").map(|flag| flag.is),
             secret: None,
             unknown_secret: [0; 32],
             roles: self.app_roles(&mut part),
             access: self.access(&mut part),
             front_check,
+            of_template,
         };
         self.done(part);
         good.then_some(wanted)
+    }
+
+    /// What a template says of an app, held to the rules of what is written here. `public` is what
+    /// the file says of it.
+    fn of_template(
+        &mut self,
+        of: &At<Filled<'static>>,
+        public: Option<bool>,
+        at: &str,
+    ) -> Box<WantedApp> {
+        let add = &of.is.add;
+        let public = public.unwrap_or(add.public);
+        let redirect = &add.redirect_addresses;
+        let redirect = self.all_held(of.spot, at, redirect, |sent| {
+            values::redirect_address(sent, public)
+        });
+        let logout = add.logout_addresses.as_ref().and_then(|list| {
+            self.all_held(of.spot, at, list, |sent| values::address(sent, public))
+        });
+        Box::new(WantedApp {
+            spot: of.spot,
+            title: Some(of.is.template.title.clone()),
+            launch_address: of.is.launch_address.clone(),
+            public: Some(of.says(add.public)),
+            redirect_addresses: redirect.map(|list| of.says(list)),
+            logout_addresses: logout,
+            pkce_required: Some(of.says(add.pkce_required)),
+            groups_in_id_token: add.groups_in_id_token,
+            profile_in_id_token: add.profile_in_id_token,
+            offline_access: add.offline_access,
+            tell_sign_out_address: add.tell_sign_out_address.clone(),
+            needs_full_name: of.is.needs_full_name.then_some(true),
+            ..WantedApp::default()
+        })
     }
 
     /// The app that the template named here makes of what "blanks" says.

@@ -146,6 +146,12 @@ fn what_does_not_fit_its_blank_is_refused() {
         "https://someone@grafana.example.com",
         "https://grafana.example.com/*",
         "https://grafana.example.com\\@other.example.com",
+        "https:/grafana.example.com",
+        "http:/grafana.example.com",
+        "HTTPS:grafana.example.com",
+        "https//grafana.example.com",
+        "htps:/grafana.example.com",
+        "//grafana.example.com",
         "https://grafana example.com",
         "https://grafana.example.com/\"x",
     ] {
@@ -189,6 +195,18 @@ fn what_does_not_fit_its_blank_is_refused() {
 }
 
 /// A value in JSON has braces of its own, and only a name between them is one of ours.
+#[test]
+fn the_secret_is_not_shown_to_whoever_looks_inside() {
+    let filled = template("grafana").app(&given(&[("app_url", "grafana.example.com")]));
+    let filled = filled.unwrap();
+    let told = filled.told(&OWN);
+    let shown = format!("{told:?} {:?}", told.settings);
+    assert!(
+        shown.contains("client_secret") && !shown.contains("a-secret"),
+        "{shown}"
+    );
+}
+
 #[test]
 fn braces_that_hold_no_name_are_left_as_they_are() {
     let value = |name: &str| (name == "a_1").then(|| "X".to_owned());
