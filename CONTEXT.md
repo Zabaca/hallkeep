@@ -82,7 +82,7 @@ The connection for an app with no login of its own: a proxy asks Hallkeep about 
 _Avoid_: Forward auth, proxy provider, outpost
 
 **Template**:
-What Hallkeep already knows about connecting one well-known product, so that an admin fills in only what differs.
+What Hallkeep already knows about connecting one well-known product, so that an admin fills in only what differs: its **blanks**, such as the app's own address. An app that one made is an app like any other, and nothing ties it to the template afterwards.
 _Avoid_: Integration, catalog entry
 
 **Test sign-in**:
