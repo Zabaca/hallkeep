@@ -1,0 +1,110 @@
+// Signing up to an app, by somebody whom nobody invited: the pages at both widths, by keyboard alone, and what
+// each says of what went wrong. That it leads on to the app in three browsers: journeys/onward.spec.ts.
+
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { App } from "./app.ts";
+import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
+import { byKeyboard } from "./keyboard.ts";
+
+const SAM = "sam@example.com";
+
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+
+/** Turned on as the owner does it, who is signed in here. */
+async function letPeopleSignUp(hallkeep: Hallkeep, page: Page) {
+  const signUp = `${hallkeep.address}/api/v1/organizations/northwind-dental/apps/wiki/sign-up`;
+  const on = await page.request.post(signUp, {
+    headers: { origin: hallkeep.address },
+    data: { owner: "robin@example.com" },
+  });
+  expect(on.ok(), await on.text()).toBe(true);
+}
+
+async function looksRight(page: Page, where: string) {
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      expect(violations, `${where} ${width} ${colorScheme}`).toEqual([]);
+      const wider = "document.documentElement.scrollWidth - document.documentElement.clientWidth";
+      expect(await page.evaluate(wider), `${where} ${width}`).toBe(0);
+      const picture = `sign-up-${where}-${width}-${colorScheme}.png`;
+      await page.screenshot({ path: test.info().outputPath(picture), fullPage: true });
+    }
+  }
+}
+
+test("somebody new signs up by keyboard alone, with what goes wrong read out", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.slow();
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  await letPeopleSignUp(hallkeep, page);
+  await page.context().clearCookies();
+
+  await page.goto(app.address);
+  await page.getByRole("link", { name: "Sign up" }).press("Enter");
+  await expect(heading(page)).toHaveText("Sign up to Wiki");
+  await looksRight(page, "address");
+  await byKeyboard(page, "address");
+  await page.getByLabel("Your email address").fill("sam");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByLabel("Your email address")).toHaveValue("sam");
+  await expect(page.getByLabel("Your email address")).toBeFocused();
+  await looksRight(page, "address-wrong");
+  await page.getByLabel("Your email address").fill(SAM);
+  await page.keyboard.press("Enter");
+
+  await expect(heading(page)).toHaveText("Look at your email");
+  await expect(page.getByText(SAM)).toBeVisible();
+  await looksRight(page, "digits");
+  const digits = await hallkeep.mailbox.digits(SAM);
+  await page.getByLabel("The six digits").fill(digits === "000000" ? "000001" : "000000");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByLabel("The six digits").fill(digits);
+  await page.keyboard.press("Enter");
+
+  await expect(heading(page)).toHaveText("What are you called?");
+  await expect(page.getByLabel("Your name")).toBeFocused();
+  await looksRight(page, "name");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByLabel("Your name")).toBeFocused();
+  await looksRight(page, "name-wrong");
+  await page.keyboard.type("Sam Ito");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+});
+
+test("whoever is invited as the owner reads that, and is it once they have signed up", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  await letPeopleSignUp(hallkeep, page);
+  // As if the owner had named somebody else.
+  await hallkeep.database`UPDATE invitations SET address = ${SAM} WHERE address = 'robin@example.com'`;
+  await page.context().clearCookies();
+  await page.goto(app.address);
+  await page.getByRole("link", { name: "Sign up" }).click();
+  await page.getByLabel("Your email address").fill(SAM);
+  await page.keyboard.press("Enter");
+  await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(SAM));
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("You are invited to Customers of Wiki, as its owner.")).toBeVisible();
+  await looksRight(page, "invited");
+  await page.getByLabel("Your name").fill("Sam Ito");
+  await page.getByRole("button", { name: "Join" }).click();
+  await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+});

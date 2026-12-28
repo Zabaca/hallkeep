@@ -1,14 +1,14 @@
 //! What a file is read as, and what is said of one that is wrong.
 
 use hallkeep_core::{
-    Holder, Method, Role, SamlAddress, SamlCertificate, SamlNameFormat, SamlNameFrom, SamlSigned,
-    SamlSource, WantedApp, WantedSaml, Who,
+    At, Holder, Method, Role, SamlAddress, SamlCertificate, SamlNameFormat, SamlNameFrom,
+    SamlSigned, SamlSource, Spot, WantedApp, WantedSaml, Who,
 };
 use serde_json::Value;
 use toml::de::{DeTable, DeValue};
 
 use super::*;
-use crate::read::saml;
+use crate::read::{self, saml};
 use crate::shape::{COVERED, LEFT_OUT, SECTIONS, Section};
 
 const ISSUER: &str = "https://login.example.com";
@@ -317,6 +317,9 @@ fn what_does_not_go_with_saml_is_told_where_it_stands() {
         "roles",
         "access",
         "saml",
+        // What a template is by decides it, and is told at "template" when it does not fit.
+        "template",
+        "blanks",
     ];
     for setting in shape::settings("apps.*") {
         let refused = saml::OF_OTHERS.contains(&setting.name);
@@ -414,7 +417,8 @@ offline_access = true
 fn what_a_template_cannot_be_made_of_is_told_with_its_line() {
     for (text, at) in [
         ("template = \"nothing-of-ours\"\n", "2:12 apps.a.template"),
-        ("template = \"slack\"\n", "2:12 apps.a.template"),
+        ("template = \"slack\"\n", "2:12 apps.a.blanks.workspace"),
+        ("template = \"microsoft-365\"\n", "2:12 apps.a.template"),
         ("template = 1\n", "2:12 apps.a.template"),
         ("template = \"grafana\"\n", "2:12 apps.a.blanks.app_url"),
         (
@@ -441,9 +445,6 @@ fn what_a_template_cannot_be_made_of_is_told_with_its_line() {
         let (place, _) = fault(&format!("[apps.a]\n{text}"));
         assert_eq!(place, format!("{at} value_wrong"), "{text}");
     }
-    // A file cannot add an app with SAML from a template yet, and says what can.
-    let (_, said) = fault("[apps.a]\ntemplate = \"slack\"\nblanks = { workspace = \"a\" }\n");
-    assert!(said.contains("hallkeep app add --template slack"), "{said}");
     let text = "[apps.a]\ntemplate = \"grafana\"\nblanks = { app_url = \"a.example.com\" }\npublic = true\npkce_required = false\n";
     assert_eq!(fault(text).0, "5:17 apps.a.pkce_required value_wrong");
 }
@@ -886,4 +887,154 @@ fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
             "{setting} is in both lists"
         );
     }
+}
+
+const BY_SLACK: &str =
+    "[apps.chat]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+
+#[test]
+fn an_app_of_a_saml_template_is_the_app_that_hand_would_write() {
+    let long = r#"[apps.chat]
+title = "Slack"
+launch_address = "https://northwind-dental.slack.com"
+needs_full_name = false
+
+[apps.chat.saml]
+id = "https://slack.com"
+addresses = [{ address = "https://northwind-dental.slack.com/sso/saml" }]
+naming = { format = "persistent", from = "permanent_id", within = "northwind-dental.slack.com", meant_for = "https://slack.com" }
+attributes = [
+    { name = "User.Email", from = "address" },
+    { name = "first_name", from = "given_name" },
+    { name = "last_name", from = "family_name" },
+]
+"#;
+    // All but where each thing was said, which is all that differs.
+    let app = |text: &str| {
+        let app = good(text).wanted.apps.remove(0);
+        let app = app.when_made().into_owned();
+        let saml = app.saml.unwrap();
+        (
+            (
+                app.title,
+                app.launch_address,
+                app.needs_full_name == Some(true),
+            ),
+            (saml.id.unwrap().is, saml.addresses.unwrap().is),
+            (saml.naming.unwrap().is, saml.attributes.unwrap().is),
+            (
+                saml.certificates,
+                saml.checks_requests,
+                saml.signed,
+                saml.answers_anyway,
+            ),
+        )
+    };
+    assert_eq!(app(BY_SLACK), app(long));
+    // For an app that is there the template counts for nothing: the file says no SAML of it.
+    assert_eq!(good(BY_SLACK).wanted.apps.remove(0).saml, None);
+}
+
+/// What the file says beside a template counts before it, setting by setting.
+#[test]
+fn what_is_said_beside_a_saml_template_counts_before_it() {
+    let own = r#"
+[apps.chat.saml]
+id = "https://chat.example.com"
+naming = { within = "other.example.com" }
+signed = "assertion"
+answers_anyway = true
+another_account = true
+checks_requests = false
+"#;
+    let made = |text: &str| {
+        let app = good(text).wanted.apps.remove(0);
+        *app.when_made().into_owned().saml.unwrap()
+    };
+    let (template, both) = (made(BY_SLACK), made(&format!("{BY_SLACK}{own}")));
+    assert_eq!(both.id.unwrap().is, "https://chat.example.com");
+    let (naming, of) = (both.naming.unwrap().is, template.naming.unwrap().is);
+    assert_eq!(naming.within, Some(Some("other.example.com".to_owned())));
+    assert_eq!(
+        (naming.format, naming.from, naming.meant_for),
+        (of.format, of.from, of.meant_for)
+    );
+    assert_eq!(
+        (
+            both.answers_anyway,
+            both.another_account,
+            both.signed.is_some()
+        ),
+        (Some(true), true, true)
+    );
+    assert_eq!(both.checks_requests.map(|one| one.is), Some(false));
+    let addresses = |one: Option<At<Vec<SamlAddress>>>| one.map(|one| one.is);
+    assert_eq!(addresses(both.addresses), addresses(template.addresses));
+    assert_eq!(
+        both.attributes.map(|one| one.is),
+        template.attributes.map(|one| one.is)
+    );
+}
+
+/// What a template says stands for what a file leaves unsaid, also in a table that says a part.
+#[test]
+fn what_a_file_leaves_unsaid_of_a_saml_template_is_as_the_template_says() {
+    let own = "[apps.chat.saml]\nnaming = { meant_for = \"https://chat.example.com\" }\n";
+    let app = good(&format!("{BY_SLACK}{own}")).wanted.apps.remove(0);
+    let naming = app
+        .when_made()
+        .into_owned()
+        .saml
+        .unwrap()
+        .naming
+        .unwrap()
+        .is;
+    assert_eq!(
+        naming.within,
+        Some(Some("northwind-dental.slack.com".to_owned()))
+    );
+
+    // No template asks for both names today.
+    let given = [
+        ("entity_id", "https://a.example.com"),
+        ("acs_address", "https://a.example.com/acs"),
+    ];
+    let given = given.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let template = templates::find("any-saml").unwrap();
+    let mut filled = template
+        .saml_app(&given.into_iter().collect(), |_| Ok(()))
+        .unwrap();
+    filled.needs_full_name = true;
+    let of_template = Some(read::of_saml_template(Spot::default(), &filled));
+    let mut app = WantedApp {
+        of_template,
+        ..WantedApp::default()
+    };
+    assert_eq!(app.when_made().needs_full_name, Some(true));
+    app.needs_full_name = Some(false);
+    assert_eq!(app.when_made().needs_full_name, Some(false));
+}
+
+/// Refusal: something of OpenID Connect beside a template of an app that uses SAML, or a table of
+/// SAML beside one of an app that does not.
+#[test]
+fn what_does_not_go_with_a_saml_template_is_told_where_it_stands() {
+    let told = |text: &str| {
+        let faults = read(text, "a.toml", None).unwrap_err();
+        let told: Vec<_> = faults.first.iter().map(|one| one.at.clone()).collect();
+        told
+    };
+    for line in [
+        "public = false",
+        "redirect_addresses = [\"https://a.example.com/back\"]",
+        "pkce_required = true",
+        "secret = { variable = \"A\" }",
+        "front_check = { host = \"a.example.com\" }",
+    ] {
+        let name = line.split(' ').next().unwrap();
+        let at = format!("apps.chat.{name}");
+        assert_eq!(told(&format!("{BY_SLACK}{line}\n")), [at], "{line}");
+    }
+    let oidc = "[apps.a]\ntemplate = \"grafana\"\nblanks = { app_url = \"a.example.com\" }\n";
+    assert_eq!(told(&format!("{oidc}[apps.a.saml]\n")), ["apps.a.template"]);
 }

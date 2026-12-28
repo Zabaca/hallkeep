@@ -414,14 +414,14 @@ pub(crate) struct To<'a> {
 }
 
 /// An invitation that somebody accepts.
-struct Used {
+pub(crate) struct Used {
     id: InvitationId,
     address: String,
-    name: Option<String>,
-    role: Role,
+    pub name: Option<String>,
+    pub role: Role,
     by_mail: bool,
     letter: Option<JobId>,
-    created_at: OffsetDateTime,
+    pub created_at: OffsetDateTime,
     /// Whoever wrote the address. Neither when that was whoever runs the machine.
     by_member: Option<Uuid>,
     by_agent: Option<Uuid>,
@@ -1210,6 +1210,30 @@ impl Tx<InOrganization> {
         Ok((self, found))
     }
 
+    /// The one that is open for this address, judged in the same way. Only for whoever has shown that it is theirs.
+    pub(crate) async fn invited_at(
+        mut self,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Option<Used>)> {
+        let link: Option<[u8; 32]> = sqlx::query_scalar(
+            "SELECT token_hash::bytea FROM invitations WHERE organization_id = $1
+                AND address_key = lower($2 COLLATE \"C\")
+                AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
+            ORDER BY id DESC LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .bind(now)
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(link) = link else {
+            return Ok((self, None));
+        };
+        let (tx, found) = self.invited(&link).await?;
+        Ok((tx, found.map(|(used, _)| used)))
+    }
+
     /// The same for whoever is about to accept it. No other change is made in the organization until
     /// this one is saved, so of two who accept at once one finds it used, and a role that was
     /// taken from whoever invited is seen.
@@ -1225,7 +1249,7 @@ impl Tx<InOrganization> {
     }
 
     /// Gives a member who has just joined what the invitation promised, and uses it up.
-    async fn use_up(
+    pub(crate) async fn use_up(
         &mut self,
         used: &Used,
         member: Named<MembershipId>,
@@ -1634,9 +1658,9 @@ impl Tx<AsPerson> {
         self.end_other_sessions(but, now).await?;
         let person = PersonId::from_uuid(self.person());
         let mut tx = self.enter(System::SignIn).await?;
-        // Not those by which somebody else shows that it is theirs.
+        // Not those by which somebody else shows that it is theirs, or has shown it to sign up as somebody new.
         sqlx::query(
-            "UPDATE email_codes SET used_at = $3 WHERE used_at IS NULL
+            "UPDATE email_codes SET used_at = $3 WHERE used_at IS NULL AND shown_until IS NULL
                 AND address_key = lower($1 COLLATE \"C\")
                 AND (person_id IS NULL OR person_id = $2)",
         )
@@ -4105,6 +4129,7 @@ mod tests {
             address: at.to_owned(),
             purpose: CodeFor::SignIn,
             person: None,
+            app: None,
             sealed: vec![1],
         };
         let job = NewJob {

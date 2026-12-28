@@ -191,6 +191,14 @@ pub enum Event {
         member: Named<MembershipId>,
         app: Mention<AppId>,
     },
+    /// Anybody can sign up to the app from then on, and belongs to this organization by it.
+    SignUpTurnedOn {
+        app: Mention<AppId>,
+        into: Mention<OrganizationId>,
+    },
+    SignUpTurnedOff {
+        app: Mention<AppId>,
+    },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
         owner: Named<MembershipId>,
@@ -843,7 +851,9 @@ impl Event {
             // 40
             | Self::OrganizationEnded { .. }
             // 12
-            | Self::RecoveryStopped { .. } => true,
+            | Self::RecoveryStopped { .. }
+            // 41
+            | Self::SignUpTurnedOff { .. } => true,
             Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
@@ -854,6 +864,7 @@ impl Event {
             | Self::OrganizationMade { .. }
             | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
+            | Self::SignUpTurnedOn { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -1019,6 +1030,9 @@ impl Event {
         "signed_up",
         "organization_ended",
         "organization_brought_back",
+        // 41
+        "sign_up_turned_on",
+        "sign_up_turned_off",
     ];
 }
 
@@ -1886,6 +1900,17 @@ mod tests {
                     organization: organization(),
                 },
                 json!({ "kind": "organization_brought_back", "organization": northwind }),
+            ),
+            (
+                Event::SignUpTurnedOn {
+                    app: app.clone(),
+                    into: organization(),
+                },
+                json!({ "kind": "sign_up_turned_on", "app": wiki, "into": northwind }),
+            ),
+            (
+                Event::SignUpTurnedOff { app: app.clone() },
+                json!({ "kind": "sign_up_turned_off", "app": wiki }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

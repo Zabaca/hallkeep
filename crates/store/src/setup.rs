@@ -1400,7 +1400,8 @@ mod tests {
             let database = TestDatabase::create_for(&login).await;
             let url = database.url_as(&login);
             if is_last {
-                migrate_only(|one| one != 50, &url).await;
+                // 0067 came with it.
+                migrate_only(|one| ![50, 67].contains(&one), &url).await;
                 let table = "SET search_path = hallkeep;
                     CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);
                     CREATE POLICY removal_reads ON came_first FOR SELECT USING (true);
