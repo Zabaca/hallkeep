@@ -473,8 +473,8 @@ async fn so_many_letters_go_to_one_address_and_then_it_says_when_the_next_can() 
 /// script that reads its own mail types every code. Whoever is held up by others is told that it is not them.
 #[tokio::test]
 async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
-    let place = Place::open().await;
-    let left = async |kind: &str| {
+    let mut place = Place::open().await;
+    let left = async |place: &Place, kind: &str| {
         let sql = format!(
             "SELECT string_agg(held_until::text, ' ' ORDER BY held_until) FROM tries
             WHERE kind = '{kind}' AND held_until > '-infinity'"
@@ -487,12 +487,12 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
     let digits = place.digits(KIM, 0).await;
     let mut sent = Vec::new();
     for kind in kinds {
-        sent.push(left(kind).await);
+        sent.push(left(&place, kind).await);
     }
     browser.fill_in(&to, &[("code", &digits)]).await.onward();
     let is_kept = [true, false, false];
     for ((kind, before), kept) in kinds.into_iter().zip(sent).zip(is_kept) {
-        assert_eq!(left(kind).await == before, kept, "{kind}");
+        assert_eq!(left(&place, kind).await == before, kept, "{kind}");
     }
 
     let used_up = [
@@ -512,9 +512,48 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         assert!(page.body.contains(title), "{}", page.body);
         assert!(page.body.contains("in 10 minutes"), "{}", page.body);
         assert!(page.body.contains("Nothing is wrong with your address"));
+        // Where several hold it back it says one of them, so only the next one does after this.
+        place
+            .run(&all.replace(" + interval '9 minutes 30 seconds'", ""))
+            .await;
+        place.server.start_again();
     }
     let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
     assert_eq!(place.value(letters).await, "1");
+}
+
+/// No letter went to them, so they are not told later that enough of them did, wherever they try from. Nor does it
+/// cost those who share their network.
+#[tokio::test]
+async fn whoever_is_turned_away_for_the_app_has_used_up_no_letter_of_theirs() {
+    let mut place = Place::open().await;
+    let mut browser = place.server.browser();
+    place.asks(&mut browser, KIM).await;
+    let network = "SELECT held_until FROM tries WHERE kind = 'sign_up_from'";
+    let before = place.value(network).await;
+    let used_up = "UPDATE tries SET held_until = now() + interval '1 hour'
+        WHERE kind = 'sign_up_of_app' AND held_until > '-infinity'";
+    place.run(used_up).await;
+    let to = place.signs_up(&mut browser).await;
+    let robin = [("address", "robin.new@example.com")];
+    for n in 0..7 {
+        // What this copy of the program remembers of a refusal, it does not count at all.
+        place.server.start_again();
+        browser.base.clone_from(&place.server.base);
+        let page = browser.fill_in(&to, &robin).await;
+        assert_eq!(page.status, 429, "{n}: {}", page.body);
+        let says = "Many are signing up to this app";
+        assert!(page.body.contains(says), "{n}: {}", page.body);
+    }
+    assert_eq!(place.value(network).await, before);
+    place
+        .run("UPDATE tries SET held_until = now() WHERE kind = 'sign_up_of_app'")
+        .await;
+    place.server.start_again();
+    browser.base.clone_from(&place.server.base);
+    let sent = browser.fill_in(&to, &robin).await;
+    assert_eq!(sent.status, 303, "{}", sent.body);
+    place.letter("robin.new@example.com", 0).await;
 }
 
 /// Everybody who signs up to one organization waits in one line of 100. A network that sends more than its share
@@ -558,23 +597,17 @@ async fn no_network_fills_the_line_of_those_who_sign_up() {
         all.join_all().await
     };
     let ((), pages) = tokio::join!(place.server.database.run(holds), sends);
-    let held = pages.iter().filter(|page| page.status == 429);
-    // A machine that is very busy has no turn left to count some of them, who are told that before anything else.
-    let (held, uncounted): (Vec<_>, Vec<_>) =
-        held.partition(|page| page.body.contains("from where you are"));
-    for page in &uncounted {
-        let says = "That was tried too often";
+    let held: Vec<_> = pages.iter().filter(|page| page.status == 429).collect();
+    for page in &held {
+        let says = "Try again in a moment";
         assert!(page.body.contains(says), "{}", page.body);
     }
 
     // Whoever waited in vain is not in, is not told that they are, and has their digits still.
     let waited: Vec<_> = pages.iter().filter(|page| page.status == 503).collect();
-    let all = waited.len() + held.len() + uncounted.len();
-    assert_eq!(all, SENT, "nobody could get in");
-    // One more each half second, and they may come over some.
-    assert!(waited.len() <= 65, "{}", waited.len());
-    assert!(waited.len() + uncounted.len() >= 50, "{}", waited.len());
-    assert!(!held.is_empty());
+    assert_eq!(waited.len() + held.len(), SENT, "nobody could get in");
+    // One more each half second, and they may come over some. A very busy machine has no turn to count some others.
+    assert!((1..=65).contains(&waited.len()), "{}", waited.len());
     for page in waited {
         assert!(!page.body.contains("signed up"), "{}", page.body);
     }
@@ -588,6 +621,59 @@ async fn no_network_fills_the_line_of_those_who_sign_up() {
     let on = browser.send_in(&to, &form, &[("name", "Kim")]).await;
     assert!(on.body.contains("Going on to Notes"), "{}", on.body);
     assert_eq!(place.value(THERE).await, "kim@example.com true");
+}
+
+/// While Hallkeep has no turn left to count a try, whoever presses a button once is not told that they, or others
+/// where they are, tried too often, nor that letters enough went to them.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_has_no_turn_to_be_counted_is_not_told_that_they_tried_too_often() {
+    let mut place = Place::open().await;
+    place.server.restart_behind_a_proxy();
+    let mut browser = place.server.browser();
+    let to = place.to_the_name(&mut browser, KIM, 0).await;
+    let form = browser.get(&to).await.form_token();
+    let (_, request) = to.split_once('?').unwrap();
+    let mut letter = place.server.browser();
+    let sign_up = place.signs_up(&mut letter).await;
+    let letters = letter.get(&sign_up).await.form_token();
+    let holds = "BEGIN; LOCK TABLE tries; SELECT pg_sleep(8); COMMIT";
+    let begun = "SELECT count(*) FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event = 'PgSleep'";
+    let sends = async {
+        while place.value(begun).await == "0" {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let mut all = tokio::task::JoinSet::new();
+        for n in 0..40 {
+            // Each from a network of their own, whose tries are counted by themselves.
+            let from: reqwest::header::HeaderValue = format!("198.51.{n}.1").parse().unwrap();
+            let (mut browser, form) = (browser.clone(), form.clone());
+            browser.headers.insert("x-forwarded-for", from.clone());
+            let id = format!("01890a5d-ac96-774b-bcce-b302099a{n:04}");
+            let to = format!("/sign-up/{id}/name?{request}");
+            all.spawn(async move { browser.send_in(&to, &form, &[("name", "Robin")]).await });
+            let (mut letter, form, to) = (letter.clone(), letters.clone(), sign_up.clone());
+            letter.headers.insert("x-forwarded-for", from);
+            all.spawn(async move {
+                let address = format!("new{n}@example.com");
+                letter.send_in(&to, &form, &[("address", &address)]).await
+            });
+        }
+        all.join_all().await
+    };
+    let ((), pages) = tokio::join!(place.server.database.run(holds), sends);
+    let mut told = std::collections::BTreeMap::new();
+    for page in &pages {
+        let title = page.body.split("<h1>").nth(1).unwrap_or_default();
+        let title = title.split("</h1>").next().unwrap_or_default().to_owned();
+        *told.entry((page.status, title)).or_insert(0) += 1;
+    }
+    let moment = (429, "Try again in a moment".to_owned());
+    assert!(told.contains_key(&moment), "{told:?}");
+    assert!(
+        told.keys().all(|one| one.0 == 503 || *one == moment),
+        "{told:?}"
+    );
 }
 
 #[tokio::test]
@@ -673,10 +759,15 @@ async fn an_agent_lets_people_sign_up_only_with_a_persons_yes() {
     let page = page.strip_prefix(ISSUER).unwrap().to_owned();
     let shown = place.owner.get(&page).await;
     for said in [
+        "asks to let anybody sign up to",
         "Let anybody who has an email address sign up to the app",
         "Customers of Notes",
+        "people whose membership here you ended",
     ] {
         assert!(shown.body.contains(said), "{said}: {}", shown.body);
+    }
+    for other in ["to a new customer", "decides who of its people"] {
+        assert!(!shown.body.contains(other), "{other}: {}", shown.body);
     }
     // What is made then has another id than what was shown, and is the same for all that.
     let seen = field(&shown.body, "seen");

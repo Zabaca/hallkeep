@@ -270,6 +270,10 @@ pub struct Attempt<'a> {
     pub session: Option<[u8; 32]>,
 }
 
+/// No longer than this has whoever made a try to wait when there was no turn to count it, which comes of what others
+/// do. So a wait as short as this is told as that alone, and never as too many tries.
+pub const A_MOMENT: Duration = Duration::seconds(2);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a try that has to wait must not be looked at"]
 pub enum MayTry {
@@ -285,6 +289,15 @@ pub trait Tries: Storage {
         attempt: Attempt<'_>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MayTry, Self::Error>> + Send;
+
+    /// The same for something that counts as several tries: as all of them, or as none when one has to wait.
+    /// Which one that is, and for how long. No more than one of them can have a wait that grows
+    /// ([`TryLimits::of_one`]).
+    fn may_try_all(
+        &self,
+        attempts: &[Attempt<'_>],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Result<(), (usize, Duration)>, Self::Error>> + Send;
 
     /// The try was a good one, so it does not count against anybody. Whoever made it goes on whatever
     /// becomes of this: what cannot be put right now is put right a little later.

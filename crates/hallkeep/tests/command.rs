@@ -377,6 +377,8 @@ async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
     );
     // The kind of name that it asks for goes into the command. Where there is none, it says so before.
     assert!(read.contains("does not say which kind of name"), "{read}");
+    assert!(read.contains("read that again before you add it"), "{read}");
+    assert!(!read.contains("hallkeep saml give-id"), "{read}");
     assert!(read.contains("--answers-anyway true"), "{read}");
     let service = "<md:AssertionConsumerService ";
     let persistent =
@@ -387,6 +389,8 @@ async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
     let with = format!("{command} --name-from permanent_id\n");
     assert!(format!("{read}\n").contains(&with), "{read}");
     assert!(!read.contains("--answers-anyway"), "{read}");
+    // Whoever is there already would be somebody new.
+    assert!(read.contains("hallkeep saml give-id"), "{read}");
     // It saved nothing.
     assert!(
         owner

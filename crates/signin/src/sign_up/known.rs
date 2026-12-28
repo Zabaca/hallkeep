@@ -445,7 +445,7 @@ pub async fn join<S: Storage>(
         .signs_up_as_known(&here, &asked, &known.full, &new)
         .await?
     {
-        Some(to) => to.answer(&here),
+        Some(to) => to.answer(&app, &here).await,
         None => Ok(Redirect::to(&here.link(&asked.at("/sign-up"))).into_response()),
     }
 }

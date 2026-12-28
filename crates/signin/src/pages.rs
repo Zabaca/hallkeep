@@ -20,6 +20,46 @@ use crate::sign_in::Asked;
 use crate::site::Here;
 use crate::when::{When, day, moment};
 
+/// The last line of the question on a page of the way in: whose sign-in this is. All of it is
+/// Hallkeep's: no organization writes it, and nothing in it comes from what the browser sends with the
+/// request, such as a `Host`.
+#[derive(Clone, Debug)]
+pub struct Line {
+    /// This server's address as it was stored, without its scheme.
+    pub at: String,
+    /// The app that the sign-in is for, when it is for one.
+    pub by: Option<AskedBy>,
+}
+
+impl Line {
+    /// The line of a page on the way to `app`, which belongs to `owner`.
+    pub fn to(issuer: &str, app: &str, owner: Option<String>) -> Self {
+        let by = owner.map(|owner| AskedBy {
+            app: app.to_owned(),
+            owner,
+        });
+        Self {
+            by,
+            ..Self::at(issuer)
+        }
+    }
+
+    pub fn at(issuer: &str) -> Self {
+        let at = issuer.split_once("://").map_or(issuer, |(_, host)| host);
+        Self {
+            at: at.to_owned(),
+            by: None,
+        }
+    }
+}
+
+/// An app that asked for a sign-in, and the organization that it belongs to.
+#[derive(Clone, Debug)]
+pub struct AskedBy {
+    pub app: String,
+    pub owner: String,
+}
+
 /// What every page has.
 pub struct Frame {
     /// The version in the addresses of the styles and the script.
@@ -31,6 +71,8 @@ pub struct Frame {
     pub form: String,
     /// The page's button was pressed while its script was not there. It says so.
     pub script_lost: bool,
+    /// Drawn on the pages that are a question and its answer.
+    pub line: Line,
 }
 
 impl Frame {
@@ -41,7 +83,14 @@ impl Frame {
             place: here.site.title.clone(),
             form: here.form_token(),
             script_lost: false,
+            line: Line::at(&here.site.issuer),
         }
+    }
+
+    /// The same page on the way to the app that `by` says, when it says one.
+    pub fn by(mut self, by: Option<AskedBy>) -> Self {
+        self.line.by = by;
+        self
     }
 
     /// For the page that answers a [`Posted`](crate::steps::Posted) form whose button needed it.
@@ -603,6 +652,7 @@ impl NoAccessPage {
 #[template(path = "choose.html")]
 pub struct ChoosePage {
     pub assets: &'static str,
+    pub line: Line,
     /// The app's title.
     pub app: String,
     /// The title of each organization, and where choosing it leads.
@@ -610,10 +660,18 @@ pub struct ChoosePage {
 }
 
 impl ChoosePage {
-    pub fn answer(app: String, choices: Vec<(String, String)>) -> Response {
+    /// `owner` is the organization that the app belongs to, and `issuer` this server's address.
+    pub fn answer(
+        issuer: &str,
+        app: String,
+        owner: Option<String>,
+        choices: Vec<(String, String)>,
+    ) -> Response {
         let assets = assets::version();
+        let line = Line::to(issuer, &app, owner);
         let page = show(&Self {
             assets,
+            line,
             app,
             choices,
         });
@@ -706,6 +764,7 @@ mod tests {
             place: String::new(),
             form: String::new(),
             script_lost: false,
+            line: Line::at(""),
         }
     }
 

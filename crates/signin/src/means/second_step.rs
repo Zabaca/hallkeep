@@ -127,12 +127,14 @@ fn after(id: Uuid) -> String {
 
 /// After a password or a code by mail. The same for whoever opens it.
 pub async fn page_after<S: Storage>(
-    State(_): State<App<S>>,
+    State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    show(&page_of(&here, Asked::of(asked), after(id), None))
+    let mut page = page_of(&here, Asked::of(asked), after(id), None);
+    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    show(&page)
 }
 
 pub async fn typed_after<S: Storage>(
@@ -153,7 +155,8 @@ pub async fn typed_after<S: Storage>(
     let second = match check(&app, &here, step.person, &typed.code).await? {
         Ok(second) => second,
         Err(reference) => {
-            let page = page_of(&here, asked, after(id), Some(wrong_code(reference)));
+            let mut page = page_of(&here, asked, after(id), Some(wrong_code(reference)));
+            page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
             return show_as(StatusCode::FORBIDDEN, &page);
         }
     };
@@ -184,7 +187,9 @@ pub async fn page<S: Storage>(
         let to = here.link(&asked.at("/sign-in"));
         return Ok(Redirect::to(&to).into_response());
     }
-    show(&page_of(&here, asked, FROM_A_SESSION.to_owned(), None))
+    let mut page = page_of(&here, asked, FROM_A_SESSION.to_owned(), None);
+    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    show(&page)
 }
 
 pub async fn typed<S: Storage>(
@@ -201,7 +206,8 @@ pub async fn typed<S: Storage>(
         Ok(second) => second,
         Err(reference) => {
             let to = FROM_A_SESSION.to_owned();
-            let page = page_of(&here, asked, to, Some(wrong_code(reference)));
+            let mut page = page_of(&here, asked, to, Some(wrong_code(reference)));
+            page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
             return show_as(StatusCode::FORBIDDEN, &page);
         }
     };
@@ -211,7 +217,7 @@ pub async fn typed<S: Storage>(
     let whole = whole.await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
     let to = app.goes_to(&here, &asked).await?;
-    to.answer_with(&here, cookie)
+    to.answer_with(&app, &here, cookie).await
 }
 
 /// A picture that a phone reads, as the outline of its dark squares. Each side has four squares of room.
@@ -258,7 +264,7 @@ async fn set_as<S: Storage>(
     let address = address.map_err(Problem::failed)?;
     let (outline, side) = picture(&address)?;
     Ok(SetSecondStepPage {
-        frame: Frame::of(here),
+        frame: Frame::of(here).by(app.on_the_way(here, &asked).await?),
         asked,
         id: id.to_string(),
         outline,
@@ -342,7 +348,7 @@ pub async fn set<S: Storage>(
     let whole = whole.await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
     let page = RecoveryCodesPage {
-        frame: Frame::of(&here),
+        frame: Frame::of(&here).by(app.on_the_way(&here, &asked).await?),
         codes: written,
         is_new_step: true,
         next: Said::SecondStepSet.then_on(&app, &here, &asked).await?.to,

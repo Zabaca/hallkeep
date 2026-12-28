@@ -39,13 +39,19 @@ impl Pages for Drawn {
     }
 
     fn choose(&self, choosing: Choosing) -> Response {
-        let choices = choosing.choices.into_iter();
+        let Choosing {
+            issuer,
+            app,
+            owner,
+            choices,
+        } = choosing;
+        let choices = choices.into_iter();
         let choices = choices.map(|choice| (choice.title, choice.address));
-        ChoosePage::answer(choosing.app, choices.collect())
+        ChoosePage::answer(&issuer, app, owner, choices.collect())
     }
 
     fn signed_out(&self, signed_out: SignedOut) -> Response {
-        SignedOutPage::answer(signed_out.back)
+        SignedOutPage::answer(&signed_out.issuer, signed_out.back)
     }
 
     fn tried(&self, trial: Trial) -> Response {
@@ -111,7 +117,13 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
     fn post(&self, posting: Posting) -> Response {
         let mut fields = vec![("SAMLResponse", posting.answer)];
         fields.extend(posting.relay_state.map(|state| ("RelayState", state)));
-        AnswerPage::answer(posting.app, posting.address, fields)
+        AnswerPage::answer(
+            &posting.issuer,
+            posting.app,
+            posting.owner,
+            posting.address,
+            fields,
+        )
     }
 }
 

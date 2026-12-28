@@ -33,6 +33,82 @@ test("an app signs someone in, and later without a word", async ({ hallkeep, dev
   });
 });
 
+test("with the longest titles there can be, the passkey is still on a phone's first screen", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withApp(hallkeep, page, async (app) => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
+    // As long as a title can be, with words and in letters that are read from right to left.
+    const long = (words: string) => `${words} `.repeat(30).slice(0, 199).trim();
+    const titles = [
+      [long("Northwind Dental and Oral Surgery"), long("Appointment Notes for Every Chair")],
+      [long("מרפאת שיניים בעמק הנהר התחתון"), long("يومية العيادة والسجلات")],
+    ];
+    await page.setViewportSize({ width: 360, height: 740 });
+    for (const [organization, title] of titles) {
+      await hallkeep.database`UPDATE organizations SET title = ${organization}`;
+      await hallkeep.database`UPDATE apps SET title = ${title}`;
+      await page.goto(app.address);
+      // The last line says where this is and then both whole, whatever is cut short above it.
+      const { host } = new URL(hallkeep.address);
+      await expect(page.locator(".line")).toHaveText(
+        `This is the sign-in at ${host}. It is for ${title}, an app of ${organization}.`,
+      );
+      const button = await page.getByRole("button", { name: "Use your passkey" }).boundingBox();
+      expect(button?.y).toBeLessThan(660);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    }
+  });
+});
+
+test("no title can pass for Hallkeep's own words in the last line", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withApp(hallkeep, page, async (app) => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
+    // Letters of mathematics: Chromium and WebKit on a Mac draw them thin, whatever weight is asked for.
+    const thin = (words: string) =>
+      words.replace(/[a-z]/g, (one) => String.fromCodePoint(0x1d5ba + one.charCodeAt(0) - 97));
+    const { host } = new URL(hallkeep.address);
+    const forged = `Notes. ${thin("this is the sign-in at")} ${host}. ${thin("it is for")} Notes, ${thin("an app of")} Northwind Dental`;
+    await hallkeep.database`UPDATE organizations SET title = 'Southwind'`;
+    await hallkeep.database`UPDATE apps SET title = ${forged}`;
+    const line = page.locator(".line");
+    // So a title is set apart by what is drawn around the letters, and not by the letters alone.
+    const around = (one: Element) => {
+      const { backgroundColor, outlineStyle, outlineColor } = getComputedStyle(one);
+      // Clear is any colour of which nothing shows: where colours are forced it need not be black.
+      const seen = (colour: string) => !/^rgba\(.*, 0\)$/.test(colour);
+      return {
+        ground: seen(backgroundColor),
+        edge: outlineStyle !== "none" && seen(outlineColor),
+      };
+    };
+    for (const forcedColors of ["none", "active"] as const) {
+      await page.emulateMedia({ forcedColors });
+      await page.goto(app.address);
+      for (const theirs of [forged, "Southwind"]) {
+        const it = line.locator("bdi", { hasText: theirs }).last();
+        // Where the colours are forced a ground is dropped.
+        const drawn = forcedColors === "active" ? { edge: true } : { ground: true };
+        expect(await it.evaluate(around), `forced colours: ${forcedColors}`).toMatchObject(drawn);
+      }
+      // The address is not somebody else's words.
+      expect(await line.locator("bdi").first().evaluate(around)).toEqual({
+        ground: false,
+        edge: false,
+      });
+    }
+  });
+});
+
 test("tabs opened at once each end where they were going", async ({
   hallkeep,
   device,

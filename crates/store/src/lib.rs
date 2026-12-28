@@ -48,6 +48,7 @@ mod organization;
 mod outside_logins;
 mod people;
 mod plans;
+mod previews;
 mod provisioning;
 mod roles;
 mod saml;
@@ -162,6 +163,8 @@ struct Pages {
     /// By the ids that apps know them by.
     app_sessions: Together<Uuid, oidc::FoundSignIn>,
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
+    /// The titles of the organizations that apps belong to.
+    app_owners: Together<hallkeep_core::AppId, String>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
     /// By their links.

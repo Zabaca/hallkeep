@@ -1329,6 +1329,55 @@ async fn a_smaller_role_in_the_same_file_is_told_too() {
     }
 }
 
+/// Refusals R26 and R44. An app that a file makes under the id of another is asked about as one that is added by
+/// itself, in the same words, and a yes makes it with the key that signs what it is told.
+#[tokio::test]
+async fn an_app_with_saml_from_a_file_is_made_by_a_persons_yes() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    // The first app has the one way of the two, as every app that is there.
+    let none = "DELETE FROM saml_keys; DELETE FROM oidc_connections;
+        UPDATE organizations SET agents_need_approval = false";
+    place.server.database.run(none).await;
+    let text = "[apps.notes.saml]\nid = \"https://wiki.example.com\"\naddresses = [{ address = \"https://notes.example.com/saml\" }]\nanswers_anyway = true\n";
+    let plan = json!({ "file": "hallkeep.toml", "text": text });
+    let plan = place.post("/plans", plan, &agent).await;
+    let notes = plan.body["notes"].to_string();
+    assert!(notes.contains("waits_for_approval"), "{}", plan.body);
+    assert!(notes.contains("saml_id_shared"), "{}", plan.body);
+    let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+    let asked = place.post(&apply, json!({}), &agent).await;
+    let keys = "SELECT count(*)::text FROM saml_keys";
+    assert_eq!(place.server.database.value(keys).await, "0");
+
+    let mut browser = place.signed_in(place.a.admin.person).await;
+    let page = browser.get(&asked.page()).await;
+    let (open, _) = page.body.split_once("<details").unwrap_or((&page.body, ""));
+    for part in [
+        "use the id &#34;https://wiki.example.com&#34;, which others have or had",
+        "It sends people to &#34;https://notes.example.com/saml&#34;",
+    ] {
+        assert!(open.contains(part), "{part}: {open}");
+    }
+    // Which app it is about, and in words what else it is set to.
+    let about = "About the app &#34;notes&#34; (notes): This id is also that of";
+    assert!(page.body.contains(about), "{}", page.body);
+    assert!(
+        page.body.contains("people get in without that"),
+        "{}",
+        page.body
+    );
+    let said = browser.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(said.status, 303, "{}", said.body);
+    let made = place.ask(Method::GET, "/apps/notes", None, &agent).await;
+    assert_eq!(
+        made.body["saml"]["id"], "https://wiki.example.com",
+        "{}",
+        made.body
+    );
+    assert_eq!(place.server.database.value(keys).await, "1");
+}
+
 /// Refusal: whoever a change is about answers it. They read that somebody else does, and nothing waits for
 /// them. Whoever does answer is in the log.
 #[tokio::test]
@@ -1991,9 +2040,16 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
         approval["says"][0].as_str().unwrap().contains(says),
         "{approval}"
     );
+    // The agent hears it, and whoever is asked.
+    let stays = "Whoever is in it already stays in until it ends that itself";
+    assert!(
+        approval["says"][0].as_str().unwrap().contains(stays),
+        "{approval}"
+    );
     let mut answering = place.signed_in(place.a.admin.person).await;
     let page = answering.get(&asked.page()).await;
     assert!(page.body.contains(says), "{}", page.body);
+    assert!(page.body.contains(stays), "{}", page.body);
 
     place.server.database.run(one(place.a.shared.person)).await;
     place.make_admin(place.a.member.membership.as_uuid()).await;
@@ -3153,4 +3209,53 @@ async fn whom_a_change_of_the_rules_touches_does_not_tell_whether_a_written_addr
             assert!(told[0].1.contains(line), "{}", told[0].1);
         }
     }
+}
+
+/// A second app of a template has the first one's id, and so it waits. Whoever says yes reads all that the
+/// yes then makes.
+#[tokio::test]
+async fn whoever_is_asked_about_a_new_app_reads_all_that_the_yes_makes() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let second =
+        |workspace: &str| json!({ "template": "slack", "blanks": { "workspace": workspace } });
+    let first = place.post("/apps", second("first"), &agent).await;
+    assert_eq!(first.status, 201, "{}", first.body);
+    let mut body = second("second");
+    for (name, value) in [
+        ("name", json!("chat")),
+        ("title", json!("Chat")),
+        ("launch_address", json!("https://other.example.net/slack")),
+        ("needs_full_name", json!(true)),
+        (
+            "saml",
+            json!({ "naming": { "format": "email", "from": "address" },
+                "signed": "assertion", "answers_anyway": true }),
+        ),
+    ] {
+        body[name] = value;
+    }
+    let asked = place.post("/apps", body, &agent).await;
+    let path = asked.page();
+
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&path).await;
+    for said in [
+        "https://other.example.net/slack",
+        "It knows people by their address, told to it as an email address.",
+        "What it is told is signed: what it says of the person.",
+        "people get in without that",
+        "A request to sign in to it does not have to be signed.",
+        "It needs a first and a last name of each person.",
+    ] {
+        assert!(page.body.contains(said), "{said}: {}", page.body);
+    }
+    let sent = sends(&page, "yes");
+    let yes = admin.submit(&path, sent).await;
+    assert_eq!(yes.status, 303, "{}", yes.body);
+    let made = place.get("/apps/chat", &agent).await;
+    assert_eq!(made["launch_address"], "https://other.example.net/slack");
+    assert_eq!(made["saml"]["naming"]["from"], "address");
+    assert_eq!(made["saml"]["signed"], "assertion");
+    assert_eq!(made["saml"]["answers_anyway"], true);
 }

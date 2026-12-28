@@ -3,16 +3,18 @@
 
 use std::collections::BTreeSet;
 
+use hallkeep_core::provisioning::Part;
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
     Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, by_others,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
 use crate::log;
 use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
+use crate::saml::STAY_IN;
 use crate::settings;
 
 /// How much of a name stands in a title. The sentences below have all of it.
@@ -122,16 +124,20 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppChanged { app, .. } => {
             format!("Change how people sign in to {}", short(&app.title))
         }
+        Event::AccountsAgreed { app, part, .. } => match part {
+            Part::Usual => format!("Look after the accounts in {}", short(&app.title)),
+            Part::Deletions => format!("Delete accounts in {}", short(&app.title)),
+        },
         Event::SamlPersonIdChanged {
             app, member: one, ..
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
         Event::SamlIdShared { app, others, .. } => {
             let app = short(&app.title);
-            if others
-                .iter()
-                .any(|one| one.account != SamlAccount::AnotherId)
-            {
+            let is = |account| others.iter().any(|one| one.account == account);
+            if is(SamlAccount::Same) || is(SamlAccount::SameAgain) {
                 format!("Let {app} be the same as an app before it")
+            } else if is(SamlAccount::Another) {
+                format!("Let {app} have the id of an app before it, as another account")
             } else {
                 format!("Let {app} get its answers at the server of another app")
             }
@@ -156,6 +162,89 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         // None of these is risky by itself.
         _ => "Change something".to_owned(),
     }
+}
+
+/// What a new app with SAML is set up as, beside what is said with its id. Each setting is named, so that
+/// whoever says yes has read all that the yes makes.
+fn set_up_as(set_up: &SamlSetUp) -> String {
+    // Each by its name: one that is added has to be told of here.
+    let SamlSetUp {
+        launch_address,
+        needs_full_name,
+        numbers,
+        certificates,
+        checks_requests,
+        name_format,
+        name_from,
+        name_within,
+        name_meant_for,
+        signed,
+        answers_anyway,
+    } = set_up;
+    let opens = match launch_address {
+        Some(address) => format!(
+            "From the list of their apps, people open it at {}.",
+            quoted(address)
+        ),
+        None => "It has no address that people open it at from the list of their apps.".to_owned(),
+    };
+    let format = match name_format.as_str() {
+        "email" => "an email address",
+        "persistent" => "a name that stays",
+        _ => "a name of no stated kind",
+    };
+    let mut says = vec![
+        opens,
+        format!(
+            "It knows people by {}, told to it as {format}.",
+            settings::source(name_from)
+        ),
+    ];
+    if let Some(within) = name_within {
+        says.push(format!(
+            "Such a name is one person's within {}.",
+            quoted(within)
+        ));
+    }
+    if let Some(meant_for) = name_meant_for {
+        says.push(format!("The names are meant for {}.", quoted(meant_for)));
+    }
+    says.push(format!(
+        "What it is told is signed: {}.",
+        settings::signed(signed)
+    ));
+    says.push(settings::say(&[Change {
+        field: "saml.answers_anyway".to_owned(),
+        from: String::new(),
+        to: answers_anyway.to_string(),
+    }]));
+    says.push(
+        if *checks_requests {
+            "A request that it did not sign is refused."
+        } else {
+            "A request to sign in to it does not have to be signed."
+        }
+        .to_owned(),
+    );
+    if !certificates.is_empty() {
+        let each: Vec<_> = certificates.iter().map(|one| quoted(one)).collect();
+        says.push(format!(
+            "The certificates that it signs its requests with: {}.",
+            each.join(" and ")
+        ));
+    }
+    if numbers.iter().any(Option::is_some) {
+        let each = numbers.iter();
+        let each = each.map(|one| one.map_or_else(|| "none".to_owned(), |one| one.to_string()));
+        says.push(format!(
+            "The numbers of these addresses: {}.",
+            each.collect::<Vec<_>>().join(" and ")
+        ));
+    }
+    if *needs_full_name {
+        says.push("It needs a first and a last name of each person.".to_owned());
+    }
+    says.join(" ")
 }
 
 /// So many that there is little to say of are told one by one, and more are put together.
@@ -191,7 +280,13 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         Event::RoleGiven { to, .. } => person(to.id.as_uuid()),
         _ => None,
     };
-    let order = |event: &&Event| (asked.risk_of(event), !gets(event).is_some_and(stands_out));
+    let order = |event: &&Event| {
+        (
+            asked.risk_of(event),
+            !Asked::is_told_first(event),
+            !gets(event).is_some_and(stands_out),
+        )
+    };
     risky.sort_by_key(order);
     let get_a_role = asked.get_a_role();
     let (mut told, plain): (Vec<_>, Vec<_>) = asked
@@ -204,6 +299,13 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
     let mut said = BTreeSet::new();
     for event in &risky {
         says.push(shall(event, asked));
+        if let Event::SamlIdShared {
+            set_up: Some(set_up),
+            ..
+        } = event
+        {
+            says.push(set_up_as(set_up));
+        }
         if let Some(one) = gets(event).filter(|one| said.insert(one.id)) {
             says.extend(is(one));
         }
@@ -612,6 +714,21 @@ fn apps(apps: &[Mention<AppId>]) -> String {
 
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
+    // Whoever signs up can open the app, and no owner has to say so first.
+    if let Event::OrganizationMade {
+        organization,
+        for_app: Some(app),
+    } = event
+        && asked.events.iter().any(
+            |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.id == organization.id),
+        )
+    {
+        return format!(
+            "Make the organization {} for those who sign up, and open the app {} to it.",
+            quoted(&organization.title),
+            of(app)
+        );
+    }
     let will = will(event, &asked.known);
     if asked.risk_of(event) != Some(Risk::SendsElsewhere) {
         return will;
@@ -714,11 +831,19 @@ fn will(event: &Event, known: &[Known]) -> String {
             format!("Take {} out of the group {}.", person(member), of(group))
         }
         Event::AppAdded { app } => format!("Add the app {}.", of(app)),
-        Event::AppRemoved { app, for_good } => format!(
-            "Remove the app {}, with all access to it.{}",
-            of(app),
-            lost(for_good)
-        ),
+        Event::AppRemoved { app, for_good } => {
+            // Nobody is in one that nobody came to yet.
+            let stays = if for_good.saml {
+                format!(" {STAY_IN}")
+            } else {
+                String::new()
+            };
+            format!(
+                "Remove the app {}, with all access to it.{}{stays}",
+                of(app),
+                lost(for_good)
+            )
+        }
         Event::AppChanged { app, changes } => match changes.as_slice() {
             [only] if only.field == "enabled" && only.to == "false" => {
                 format!("Turn off the app {}, so nobody can open it.", of(app))
@@ -744,6 +869,20 @@ fn will(event: &Event, known: &[Known]) -> String {
                 )
             }
         },
+        Event::AccountsAgreed {
+            app, part, counts, ..
+        } => {
+            let app = of(app);
+            let accounts = log::accounts(counts);
+            match part {
+                Part::Usual => format!(
+                    "Look after the accounts that people have in the app {app}, from now on: {accounts}. Whose each account is that is there already, only what the app has shown says. Look at it there first."
+                ),
+                Part::Deletions => format!(
+                    "Delete accounts in the app {app}, with whatever the app deletes along with them: {accounts}. Nothing brings them back."
+                ),
+            }
+        }
         Event::AppSecretMade { app } => format!(
             "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
             of(app)
@@ -864,7 +1003,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             other_one(to)
         ),
         Event::SignUpTurnedOn { app, into } => format!(
-            "Let anybody who has an email address sign up to the app {}, whom nobody here has invited. They become members of the organization {} and can open the app at once.",
+            "Let anybody who has an email address sign up to the app {}, whom nobody here has invited. They become members of the organization {} and can open the app at once. That includes people whose membership here you ended. They come as somebody new.",
             of(app),
             quoted(&into.title)
         ),
@@ -975,6 +1114,8 @@ fn will(event: &Event, known: &[Known]) -> String {
             answers_to,
             attributes,
             others,
+            // Said after this, by itself.
+            set_up: _,
         } => {
             let told = |attributes: &[String]| {
                 if attributes.is_empty() {
@@ -1130,6 +1271,7 @@ pub fn ends(agent: &Agent) -> String {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::provisioning::Kind;
     use hallkeep_core::{KeyId, without_marks};
     use time::macros::datetime;
 
@@ -1521,6 +1663,7 @@ mod tests {
                 account,
             };
         let shared = |attributes: &[&str], others| Event::SamlIdShared {
+            set_up: None,
             app: app("Wiki"),
             saml_id: "https://wiki.example.com".to_owned(),
             answers_to: vec!["https://wiki.example.com/saml".to_owned()],
@@ -1556,6 +1699,21 @@ mod tests {
                 SamlAccount::SameAgain,
             ),
         ];
+        // One that is the same goes before another that is not.
+        for (which, title) in [
+            (&others[..], "be the same as an app before it"),
+            (&others[1..], "be the same as an app before it"),
+            (
+                &others[..1],
+                "have the id of an app before it, as another account",
+            ),
+        ] {
+            let asked = shared(&[], which.to_vec());
+            assert_eq!(
+                in_short(&asked, Risk::ChangesWhoIsWho, &[]),
+                format!("Let \"Wiki\" {title}")
+            );
+        }
         assert_eq!(
             will(&shared(&[], others), &[]),
             format!(
@@ -1586,6 +1744,7 @@ mod tests {
             )
         );
         let itself = Event::SamlIdShared {
+            set_up: None,
             app: itself.app.clone(),
             saml_id: "https://wiki.example.com".to_owned(),
             answers_to: vec!["https://wiki.example.com/saml".to_owned()],
@@ -1599,6 +1758,22 @@ mod tests {
             )
         );
 
+        let agreed = |part, counts| Event::AccountsAgreed {
+            app: app("Wiki"),
+            preview: hallkeep_core::PreviewId::new(),
+            part,
+            counts,
+        };
+        let usual = agreed(Part::Usual, [(Kind::Make, 40), (Kind::Match, 1)].into());
+        assert_eq!(
+            will(&usual, &[]),
+            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs. Whose each account is that is there already, only what the app has shown says. Look at it there first."
+        );
+        let deletions = agreed(Part::Deletions, [(Kind::Delete, 2)].into());
+        assert_eq!(
+            will(&deletions, &[]),
+            "Delete accounts in the app \"Wiki\" (wiki), with whatever the app deletes along with them: 2 are deleted for good. Nothing brings them back."
+        );
         let changed = |field: &str, from: &str, to: &str| {
             let changes = vec![Change {
                 field: field.to_owned(),
@@ -1645,7 +1820,7 @@ mod tests {
                 removed(1, true, 0),
                 Risk::LosesForGood,
                 "Remove \"Wiki\" for good",
-                "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new. What was set up in it for SAML goes for good: its addresses and its certificates.",
+                "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new. What was set up in it for SAML goes for good: its addresses and its certificates. Whoever is in it already stays in until it ends that itself: an app with SAML is told nothing.",
             ),
             (
                 changed("provisioning.closing", "deactivate", "delete"),
@@ -1687,6 +1862,52 @@ mod tests {
             assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
             assert_eq!(will(&event, &[]), words);
         }
+    }
+
+    /// The organization is made first and only follows from it, so whoever read that alone would say yes to a
+    /// customer, and to nothing about strangers.
+    #[test]
+    fn a_yes_to_strangers_says_so_before_anything_else() {
+        let into = Mention {
+            id: OrganizationId::new(),
+            name: "customer-1a2b".to_owned(),
+            title: "Customers of Wiki".to_owned(),
+        };
+        let made = Event::OrganizationMade {
+            organization: into.clone(),
+            for_app: Some(app("Wiki")),
+        };
+        let on = Event::SignUpTurnedOn {
+            app: app("Wiki"),
+            into,
+        };
+        let strangers = "Let anybody who has an email address sign up to the app \"Wiki\" (wiki), whom nobody here has invited. They become members of the organization \"Customers of Wiki\" and can open the app at once. That includes people whose membership here you ended. They come as somebody new.";
+        let mut first = asked(vec![made.clone(), on.clone()]);
+        first.risks = [Risk::OpensToOthers].into();
+        assert_eq!(
+            title(&first),
+            "Let anybody sign up to \"Wiki\", and 1 more thing"
+        );
+        assert_eq!(
+            says(&first, &ops()),
+            [
+                strangers,
+                "Make the organization \"Customers of Wiki\" for those who sign up, and open the app \"Wiki\" (wiki) to it."
+            ]
+        );
+        // Turned on once more, there is an organization by now.
+        let again = Asked {
+            events: vec![on.clone()],
+            ..first.clone()
+        };
+        assert_eq!(title(&again), "Let anybody sign up to \"Wiki\"");
+        assert_eq!(says(&again, &ops()), [strangers]);
+        // What is graver is told before it.
+        let graver = Event::SignInRulesChanged {
+            changes: Vec::new(),
+        };
+        let graver = asked(vec![made, on, graver]);
+        assert!(title(&graver).starts_with("Change how everyone signs in"));
     }
 
     #[test]
@@ -1847,10 +2068,123 @@ mod tests {
             } else {
                 " Added again, its addresses and its certificates have to be set up anew."
             };
-            format!("{begins}{anew}{} {}", lost(&for_good), crate::saml::STAY_IN)
+            format!("{begins}{anew}{} {}", lost(&for_good), STAY_IN)
         };
         for for_good in [ForGood::default(), for_good] {
             assert_eq!(says(for_good, true), of_saml(for_good));
+        }
+    }
+
+    /// Goes through every setting that an app with SAML can be added with, and each has to change what
+    /// whoever is asked reads. One that comes later is in what [`NewSamlApp`] prints of itself, and so this
+    /// fails until the question names it.
+    #[test]
+    fn the_question_for_a_new_app_with_saml_names_every_setting_of_it() {
+        use hallkeep_core::{
+            NewSamlApp, SamlAddress, SamlAttribute, SamlCertificate, SamlConnection,
+            SamlNameFormat, SamlNameFrom, SamlNaming, SamlSetUp, SamlSigned, SamlSource,
+        };
+
+        let plain = NewSamlApp {
+            name: "chat".to_owned(),
+            title: "Chat".to_owned(),
+            launch_address: None,
+            needs_full_name: false,
+            connection: SamlConnection {
+                id: "https://chat.example.com".to_owned(),
+                addresses: vec![SamlAddress {
+                    address: "https://chat.example.com/acs".to_owned(),
+                    number: None,
+                }],
+                certificates: Vec::new(),
+                checks_requests: false,
+                naming: SamlNaming {
+                    format: SamlNameFormat::Email,
+                    from: SamlNameFrom::Address,
+                    within: None,
+                    meant_for: None,
+                },
+                attributes: Vec::new(),
+                signed: SamlSigned::Both,
+                answers_anyway: false,
+            },
+            another_account: false,
+        };
+        let asks = |new: &NewSamlApp| {
+            let app = Mention {
+                id: hallkeep_core::AppId::from_uuid(Uuid::nil()),
+                name: new.name.clone(),
+                title: new.title.clone(),
+            };
+            let set_up = Some(SamlSetUp::of(new));
+            let shared = new.connection.shares_id(app, Vec::new(), set_up);
+            let agent = Named {
+                id: AgentId::from_uuid(Uuid::nil()),
+                name: "ops".to_owned(),
+            };
+            says(&asked(vec![shared]), &agent)
+        };
+        type Other = fn(&mut NewSamlApp);
+        let others: [(&str, Other); 17] = [
+            ("name", |one| one.name = "talk".to_owned()),
+            ("title", |one| one.title = "Talk".to_owned()),
+            ("launch_address", |one| {
+                one.launch_address = Some("https://other.example.net/chat".to_owned());
+            }),
+            ("needs_full_name", |one| one.needs_full_name = true),
+            ("id", |one| one.connection.id.push_str("/two")),
+            ("address", |one| {
+                one.connection.addresses[0].address.push_str("/two");
+            }),
+            ("number", |one| one.connection.addresses[0].number = Some(1)),
+            ("certificates", |one| {
+                one.connection.certificates = vec![SamlCertificate {
+                    der: vec![1],
+                    fingerprint: [1; 32],
+                }];
+            }),
+            ("checks_requests", |one| {
+                one.connection.checks_requests = true
+            }),
+            ("format", |one| {
+                one.connection.naming.format = SamlNameFormat::Persistent;
+            }),
+            ("from", |one| {
+                one.connection.naming.from = SamlNameFrom::PermanentId;
+            }),
+            ("within", |one| {
+                one.connection.naming.within = Some("one.example.com".to_owned());
+            }),
+            ("meant_for", |one| {
+                one.connection.naming.meant_for = Some("two.example.com".to_owned());
+            }),
+            ("attributes", |one| {
+                one.connection.attributes = vec![SamlAttribute {
+                    name: "role".to_owned(),
+                    from: SamlSource::Roles,
+                }];
+            }),
+            ("signed", |one| one.connection.signed = SamlSigned::Answer),
+            ("answers_anyway", |one| one.connection.answers_anyway = true),
+            // Two more of the same kind of setting, whose other values read otherwise too.
+            ("signed", |one| {
+                one.connection.signed = SamlSigned::Assertion
+            }),
+        ];
+        let printed = format!("{plain:#?}");
+        let has: BTreeSet<&str> = printed
+            .lines()
+            .filter_map(|line| Some(line.trim().split_once(": ")?.0))
+            .collect();
+        let mut tried: BTreeSet<&str> = others.iter().map(|(setting, _)| *setting).collect();
+        // What holds others, and what is said of the apps before it, which the store finds: see
+        // `whoever_is_asked_about_a_new_app_reads_all_that_the_yes_makes`.
+        tried.extend(["connection", "addresses", "naming", "another_account"]);
+        assert_eq!(has, tried);
+        for (setting, other) in others {
+            let mut app = plain.clone();
+            other(&mut app);
+            assert_ne!(asks(&app), asks(&plain), "{setting}");
         }
     }
 }
