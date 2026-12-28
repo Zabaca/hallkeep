@@ -234,7 +234,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `people --move`: somebody who is ended here while the command runs is still counted as brought | Rare; the console shows who is here | PR 180 |
 | When the only app with a kind of id is taken out in authentik after the yes, everybody is left out for "an id" | By reading; safe, but puzzling. Say that an app is gone | PR 180 |
 | The yes to a move holds authentik's address and not which database was read for the passwords | By reading. Only whoever runs the command gives it | PR 180 |
-| `saml::by_chance::nobody_comes_as_somebody_else_whatever_an_agent_does` locks itself up when the test's Postgres asks for a password: a finished world drops its database on the one thread that a login under way waits for, and is ended after 60 s | Drop the finished world on another thread (tried, green 4 of 4). With `trust`, as here and on GitHub, it does not happen | found with PR 179 |
 | Moving from authentik: whoever wrote sign-in name and address in one save is only "nobody knows", though the log has their sign-in from before; with the name alone they keep no id | They are marked before the yes, so the owner sees them | PR 180 |
 | Moving from authentik: an admin renames somebody whose session goes on, and they then pick a language: the page says that they changed their own details, and they start from nothing | Careful, but false | PR 180 |
 | Reading an authentik in which 1,000 people each saved once takes 38 to 45 s in place of 23, at 50 ms an answer; a large real log was not measured | With 36d-2b's run against real ones | PR 180 |
@@ -267,3 +266,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | When `last_chosen` cannot be written, signing in stops with a 500, though it only says which organization stands first the next time | Go on without it | PR 186 |
 | No page for whoever builds an app names the parameter `organization`, and an app that sent one of its own with a name in it is told `invalid_request` since | With 46, in the guide; a line in the notes of the first release | PR 186 |
 | Turning round the order of the checks at `crates/oidc/src/authorize.rs:244` leaves the tests green | Harmless in the walk that was tried; with 50 | PR 186 |
+| When a wall between organizations is really open, its test is red at the kind of answer (`api.rs:118`) and names neither the route nor the text | Compare the status with 404 before `problem()`, in both tests | PR 188 |
