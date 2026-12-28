@@ -482,4 +482,4 @@ Built 2026-12-28. Any app with SAML is added in the console, without a template 
 
 **Not checked:** Firefox and WebKit, also for saving the certificate as a file. A service on the internet.
 
-**Left:** the name typed in the picker is lost when the page is loaded again before anything else was typed, as with any app with OpenID Connect. The API says of a list of addresses that one of them is none, and not which; the console finds that out by itself.
+**Left:** the name typed in the picker is lost when the page is loaded again, unless it was changed in the form, as with any app with OpenID Connect. The API says of a list of addresses that one of them is none, and not which; the console finds that out by itself.
