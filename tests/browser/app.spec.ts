@@ -113,6 +113,8 @@ test("no title can pass for Hallkeep's own words in the last line", async ({
   device: _,
   page,
 }) => {
+  // Ten pages.
+  test.setTimeout(120_000);
   await withApp(hallkeep, page, async (app) => {
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
@@ -148,6 +150,34 @@ test("no title can pass for Hallkeep's own words in the last line", async ({
         ground: false,
         edge: false,
       });
+    }
+
+    // A colour that an organization chooses leaves the words of the line, and the grounds of the
+    // titles, as they are without one.
+    const painted = () =>
+      page.locator("body").evaluate((body) =>
+        [body, ...body.querySelectorAll(".line, .line bdi")].map((one) => {
+          const { color, backgroundColor, borderTopColor } = getComputedStyle(one);
+          return `${color} ${backgroundColor} ${borderTopColor}`;
+        }),
+      );
+    await page.emulateMedia({ forcedColors: "none" });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await hallkeep.database`DELETE FROM looks`;
+      await page.goto(app.address);
+      const without = await painted();
+      for (const colour of ["#ffffff", "#000000", "#39ff14"]) {
+        await hallkeep.database`INSERT INTO looks (organization_id, colour)
+          SELECT id, ${colour} FROM organizations
+          ON CONFLICT (organization_id, app_id) DO UPDATE SET colour = excluded.colour`;
+        await page.goto(app.address);
+        const accent = await page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+        );
+        expect(accent).toBe(colour);
+        expect(await painted(), `${colour} in ${colorScheme}`).toEqual(without);
+      }
     }
   });
 });
