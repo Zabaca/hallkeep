@@ -728,6 +728,7 @@ async fn side(
         // To itself, as in `app_organizations`: what one organization offers another, a test of its
         // own shows.
         "INSERT INTO app_offers (organization_id, app_id, served_organization_id, app_title, organization_title) VALUES ($1, $2, $1, 'Wiki', 'Organization')",
+        "INSERT INTO offers_taken_back (organization_id, id, app_id, served_organization_id, app_title, organization_title, created_at) VALUES ($1, gen_random_uuid(), $2, $1, 'Wiki', 'Organization', now())",
         "INSERT INTO front_checks (organization_id, app_id, host, proxy_key_hash) VALUES ($1, $2, right($2::text, 12) || '.example.com', $8)",
         "INSERT INTO kept_hosts (host, kept_for, expires_at) VALUES ('kept-' || right($2::text, 12) || '.example.com', $1, now() + interval '7 days')",
         "INSERT INTO plans (id, organization_id, actor_id, file, seen, changes, expires_at) VALUES (gen_random_uuid(), $1, $3, 'main', '[]', '[]', now() + interval '1 hour')",
