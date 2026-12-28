@@ -1,0 +1,240 @@
+# What other programs say of ours, and what takes three browsers or containers. All of them on main
+# (sweep.yml), and for a pull request only one that it changes itself (touched.yml): scripts/touched says
+# which. Actions are pinned by commit, because a tag can be moved to other code.
+name: judges
+
+on:
+  workflow_call:
+    inputs:
+      which:
+        description: Their names, as a list in JSON
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# In three rows, one after the other in each (`needs`), so that all of them take three machines and no more:
+# GitHub gives twenty to all of the owner's repositories. One that is skipped or red holds up nobody, hence
+# `!cancelled()`. scripts/test-touched looks for each of them here and in scripts/touched. The caches are those that
+# touched.yml writes on main.
+jobs:
+  # The next major version may answer the same questions in another way.
+  next-postgres:
+    needs: saml
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'next-postgres') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HALLKEEP_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:19.0-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready --host 127.0.0.1"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: store
+          save-if: false
+      - run: scripts/test-plans
+
+  # What xmlsec1, python3-saml and node-saml say of what is signed for SAML.
+  saml:
+    needs: conformance
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'saml') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      - run: scripts/test-saml
+
+  # People who come from a real outside login, a Keycloak in a container.
+  outside:
+    needs: scim
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'outside') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      - run: scripts/test-outside
+
+  # Making, changing and closing accounts in a server that others wrote.
+  scim:
+    needs: authentik
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'scim') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      - run: scripts/test-scim
+
+  dependencies:
+    needs: containers
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'dependencies') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          arguments: --all-features --locked
+
+  # tests/browser/journeys in Chromium, Firefox and WebKit.
+  journeys:
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'journeys') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: browser
+          save-if: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: tests/browser/package.json
+      - run: bunx playwright@1.66.1 install --with-deps chromium-headless-shell firefox webkit
+      - run: scripts/test-browser -c journeys.config.ts
+      # What somebody who sees nothing is told on each journey, to be read.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: what-is-said
+          path: tests/browser/said
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: journey-failures
+          path: tests/browser/test-results
+          if-no-files-found: ignore
+
+  # The image for both kinds of processor, started with compose.yaml, with a real Grafana behind it, and
+  # the front check behind four real proxies. It is published nowhere.
+  containers:
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'containers') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: tests/browser/package.json
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Docker Compose builds with the same builder, and finds all of it done.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          cache-from: type=gha,scope=image-${{ runner.arch }}
+          # Only main writes it, and all others read it.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=image-{0}', runner.arch) || '' }}
+      - run: bunx playwright@1.66.1 install-deps chromium
+      - run: scripts/test-containers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-failures-${{ matrix.runner }}
+          path: tests/browser/test-results
+          if-no-files-found: ignore
+
+  # The OpenID Foundation's test suite against the image.
+  conformance:
+    needs: journeys
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'conformance') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: conformance/package.json
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          # `containers` writes it.
+          cache-from: type=gha,scope=image-${{ runner.arch }}
+      - run: bunx playwright@1.66.1 install-deps chromium
+      - run: conformance/run
+      # The table, and for each module the suite's log and the picture that a person has to look at.
+      # All secrets in them are those of the Hallkeep that this job made and threw away.
+      - if: always()
+        run: cat conformance/results/table.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance
+          path: conformance/results
+
+  # A real authentik, filled and read, in both releases that Hallkeep reads: does anybody get into
+  # something they could not open there?
+  authentik:
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'authentik') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        release: ['2026.11', '2026.8']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      - run: scripts/test-authentik "$RELEASE"
+        env:
+          RELEASE: ${{ matrix.release }}
