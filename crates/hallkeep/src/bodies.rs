@@ -439,7 +439,12 @@ mod tests {
         // Each of four networks has its quarter, and more is at its own cost.
         for network in 1..=4 {
             for number in 0..10 {
-                let one = server.asks("/", &format!("192.0.2.{network}")).await;
+                // The last of them has an address for each.
+                let from = match network {
+                    4 => format!("2001:db8::{number}"),
+                    _ => format!("192.0.2.{network}"),
+                };
+                let one = server.asks("/", &from).await;
                 one.send(FREE + LARGE).await;
                 assert!(server.kept() <= MOST);
                 held.push((network, number, one));
