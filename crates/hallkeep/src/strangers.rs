@@ -1209,6 +1209,15 @@ impl Everything {
         }
     }
 
+    /// The routes of SAML and `/healthz`, where a busy machine has longer for a connection than the pages give it.
+    fn patient_by_saml(&self) -> TowerToHyperService<Router> {
+        let store = self.fixture.store.with_patience(Duration::from_secs(60));
+        let ring = self.ring.clone();
+        let health = Router::new().route("/healthz", axum::routing::get(async || "ok"));
+        let routes = hallkeep_saml_sign_in::routes(store, crate::pages::Drawn, ring);
+        TowerToHyperService::new(routes.merge(health))
+    }
+
     async fn note_all_there_is_room_for(&self) {
         let store = &self.fixture.store;
         // Of what an app or a stranger sends that cannot be read, so much is written down for each
@@ -1345,11 +1354,7 @@ async fn signed_in(all: &Everything, many: usize) -> Vec<String> {
 #[tokio::test]
 async fn many_who_come_by_saml_at_once_all_get_in() {
     let all = Everything::start().await;
-    let store = all.fixture.store.with_patience(Duration::from_secs(60));
-    let ring = all.ring.clone();
-    let health = Router::new().route("/healthz", axum::routing::get(async || "ok"));
-    let routes = hallkeep_saml_sign_in::routes(store, crate::pages::Drawn, ring).merge(health);
-    let routes = TowerToHyperService::new(routes);
+    let routes = all.patient_by_saml();
     let ask = |request: Asked, is_signed_in: bool| {
         let answer = routes.call(request);
         async move {
@@ -1440,6 +1445,65 @@ fn what_is_signed_by_saml_is_signed_aside_and_last() {
             busy.await.unwrap().unwrap();
             assert_eq!(asked.await.unwrap().unwrap().status().as_u16(), 200);
             assert_eq!(begun(store), before, "a question comes after the signature");
+        }
+    });
+}
+
+/// Refusal: whoever finds no place to be signed for is not told that the database is away, nothing was saved for them,
+/// and the very same request gets them in afterwards.
+#[test]
+fn whoever_finds_no_place_can_send_the_same_again() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let all = Everything::start().await;
+        let person = signed_in(&all, 1).await.remove(0);
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let busy = tokio::task::spawn_blocking(move || wait.recv());
+        let routes = all.patient_by_saml();
+        let ask = |path: String| {
+            let mut request = all.they.opens(&path);
+            let cookie = person.parse().unwrap();
+            request.headers_mut().insert("cookie", cookie);
+            let answer = routes.call(request);
+            async move {
+                let answer = answer.await.unwrap();
+                let status = answer.status().as_u16();
+                let said = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+                let said = title_of(&String::from_utf8_lossy(&said)).to_owned();
+                (path, status, said)
+            }
+        };
+        // Ten more than one person has places for.
+        let mut asked = JoinSet::new();
+        for _ in 0..60 {
+            let request = all.they.sent_by_saml(WIKI, WIKI_AT, "");
+            let path = request.uri().path_and_query().unwrap().to_string();
+            asked.spawn(ask(path));
+        }
+        let mut found_none = Vec::new();
+        while found_none.len() < 10 {
+            let (path, status, said) = asked.join_next().await.unwrap().unwrap();
+            assert_eq!(
+                (status, said.as_str()),
+                (503, "Many people are signing in at this moment")
+            );
+            found_none.push(path);
+        }
+        go_on.send(()).unwrap();
+        busy.await.unwrap().unwrap();
+        for (_, status, said) in asked.join_all().await {
+            assert_eq!(status, 200, "{said}");
+        }
+        let count = "SELECT count(*)::text FROM app_sessions WHERE person_id = md5('one 1')::uuid";
+        let saved = all.fixture.database.value(count.to_owned()).await;
+        assert_eq!(saved, "50", "nothing is saved for whoever finds no place");
+        for path in found_none {
+            let (_, status, said) = ask(path).await;
+            assert_eq!(status, 200, "{said}");
         }
     });
 }

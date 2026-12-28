@@ -562,7 +562,7 @@ Built 2026-12-28, after 32h. No migration.
 
 - **Answers by SAML are signed apart from the web threads,** a few at once, as passwords are looked at (`saml-sign-in`, `signing.rs`). Also the one that is signed only to measure whether an app would take it.
 - **Whoever is signed in goes before everybody else,** however long the others have waited. One person has only so many places at once, so nobody who is signed in holds up all others either.
-- **A place is taken before the sign-in is saved.** Whoever finds none reads "Many people are signing in at this moment" (`many_sign_in`), nothing was saved, and the same request works again.
+- **A place is taken before the sign-in is saved.** Whoever finds none reads "Many people are signing in at this moment" (`many_sign_in`), nothing was saved, and the same request works again. There are only so many places that all of them get their turn on a slow machine too. Should one still take too long, the page is the same and the app is to be opened again, as it says.
 - **An app's quiet question about nobody counts** as every sign-in that begins does, with the same limit. Over it the page says that it was tried too often. About somebody who is signed in it is not counted.
 - **An app that asked quietly reads the same page** where there is no turn, since an answer in its own terms would have to be signed as well.
 - **"Hallkeep cannot reach its database" is said only where nobody in this program heard from the database** while somebody waited. Otherwise it is "Hallkeep is doing as much as it can", also in the log.
