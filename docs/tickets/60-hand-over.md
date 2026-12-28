@@ -59,6 +59,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | `hallkeep app remove` stops when something would go that nobody can make again (ids from before, SAML that people came by, whose account is whose), says what, and wants `--for-good` | One more word for whoever means it, and a script has to know it | 31 |
 | Where closing an account in an app means deleting it, whoever leaves is deleted there at once; when more than 10 would go within a day (or a fifth of them, if at least 3), the rest are only turned off and wait for a person | A large leaving takes one more yes; without it, a group removed by mistake would delete everybody's things in that app for good | 33 |
 | Moving from authentik, an app's own id for a person comes along only where that person could not have written what it is made of; an app that is told a login, a name or an attribute its owner can change knows nobody again, and the page says so before the yes | authentik lets people change their name by default, so this is often so: those people start anew in that app, and nobody gets in as somebody else | 36 |
+| An app with SAML can ask for a way of signing in, or a kind of name, that it does not get; then nobody gets in, unless an admin turns on "answer anyway" for that app. Off by default, and Hallkeep never says that something was met which was not | Some apps ask for more than they check, and without the switch they could not be used at all; with it such an app may believe less than it asked for, and an admin has said so | 32 |
 
 ## Done when
 

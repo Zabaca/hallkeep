@@ -78,6 +78,7 @@ pub(crate) fn asked_for(risk: Risk) -> Asked {
         not_known: 0,
         alone_at: Vec::new(),
         about: BTreeSet::new(),
+        names_given: Vec::new(),
         file: None,
         all: 1,
         seen: "seen".to_owned(),

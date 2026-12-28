@@ -1850,6 +1850,26 @@ async fn an_agent_is_told_that_a_change_waits_and_how_it_went_on() {
         "{said}"
     );
 
+    // Asked again, it waits again, and says that it was refused.
+    let again = owner.types("key create cron-agent --role admin");
+    assert_eq!(again.exit, 9, "{}", again.out);
+    for part in [
+        "Nothing was changed yet.",
+        "A person said no to the same request before.",
+        "Robin Vega said no at ",
+        "The reason then, in their words",
+        "Not before May.",
+    ] {
+        assert!(again.out.contains(part), "{part}\n{}", again.out);
+    }
+    let again = owner.types("key create cron-agent --role admin --json");
+    let again: Value = serde_json::from_str(&again.out).unwrap();
+    let before = &again["approval"]["said_no_before"];
+    assert_eq!(before["reason"], "Not before May.", "{again}");
+    let id = again["approval"]["id"].as_str().unwrap();
+    let said = owner.types(&format!("approval show {id}")).good();
+    assert!(said.contains("Refused before"), "{said}");
+
     // Narrower ones wait too when they change something, and one that only reads does not.
     let narrow = owner.types("key create robot --role admin --read-only");
     let robot = Someone::with(&server.base, &key_in(&narrow.good()));

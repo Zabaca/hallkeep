@@ -137,6 +137,31 @@ fn state(approval: &Value) -> String {
     }
 }
 
+/// That a person said no to the same before, as lines of what there is to know.
+pub(crate) fn said_no_before(approval: &Value) -> Vec<(&'static str, String)> {
+    let Some(no) = approval.get("said_no_before").filter(|no| no.is_object()) else {
+        return Vec::new();
+    };
+    let by = text(no, "/by/name");
+    let by = if by.is_empty() { "a person" } else { &by };
+    let more = if no["or_more"] == true {
+        " or more"
+    } else {
+        ""
+    };
+    let often = match no["times"].as_u64() {
+        Some(times @ 2..) => format!(", and {times} times{more} this week"),
+        _ => String::new(),
+    };
+    let at = time(no, "/at");
+    let mut lines = vec![("Refused before", format!("{by} said no at {at}{often}"))];
+    let why = text(no, "/reason");
+    if !why.is_empty() {
+        lines.push(("The reason then, in their words", why));
+    }
+    lines
+}
+
 fn one(approval: &Value) -> String {
     let says = items(approval, "/says").iter();
     let says: Vec<_> = says.map(|one| text(one, "")).collect();
@@ -146,6 +171,7 @@ fn one(approval: &Value) -> String {
         // Typed by a person, and said as that: what reads this may be an agent.
         about.push(("Why not, in their words", why));
     }
+    about.extend(said_no_before(approval));
     about.extend([
         ("Asked by", text(approval, "/agent/name")),
         ("On the word of", text(approval, "/on_word_of/name")),
@@ -243,4 +269,33 @@ fn keys(agent: &Value) -> String {
     });
     let headings = ["AGENT", "DOES", "UNTIL", "MADE BY", "ID"];
     format!("\n\n{}", table(headings, rows.collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::said_no_before;
+
+    #[test]
+    fn how_often_it_was_refused_is_said_of_this_week_and_as_at_least_so_often_where_not_all_were_read()
+     {
+        let said = |times: u64, or_more: bool| {
+            let no = json!({ "at": "2027-01-10T09:30:00Z", "times": times, "or_more": or_more });
+            said_no_before(&json!({ "said_no_before": no }))[0]
+                .1
+                .clone()
+        };
+        assert!(said(1, false).ends_with(":30 UTC"), "{}", said(1, false));
+        assert!(
+            said(3, false).ends_with(", and 3 times this week"),
+            "{}",
+            said(3, false)
+        );
+        assert!(
+            said(200, true).ends_with(", and 200 times or more this week"),
+            "{}",
+            said(200, true)
+        );
+    }
 }
