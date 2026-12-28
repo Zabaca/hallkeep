@@ -32,6 +32,7 @@ use crate::shown::{ActorShown, List, RoleShown, SortedList, Who};
 use crate::{App, Route, Storage, plans};
 
 mod compared;
+mod pictured;
 pub mod words;
 
 /// What the names in its paths stand for.
@@ -927,6 +928,10 @@ impl From<Problem> for NotDone {
 impl<S: Storage> Approves for Approver<S> {
     async fn compared(&self, by: &Acting, approval: &Approval) -> Option<RulesCompared> {
         compared::compared(&self.app, by, approval).await
+    }
+
+    async fn picture_asked(&self, by: &Acting, approval: &Approval) -> Option<Vec<u8>> {
+        pictured::asked(&self.app, by, approval).await
     }
 
     async fn told(&self, by: &Acting, approval: &Approval) -> Result<Told, NotDone> {

@@ -1427,6 +1427,14 @@ pub trait Approves: Clone + Send + Sync + 'static {
         approval: &Approval,
     ) -> impl Future<Output = Option<RulesCompared>> + Send;
 
+    /// For a change of a picture that waits, the picture that it would set, drawn as it would be kept.
+    /// None for all else.
+    fn picture_asked(
+        &self,
+        by: &Acting,
+        approval: &Approval,
+    ) -> impl Future<Output = Option<Vec<u8>>> + Send;
+
     /// The person allows it, and it is made at once. `seen` is [`Asked::seen`] of what they were shown.
     fn allow(
         &self,

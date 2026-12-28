@@ -11,9 +11,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Acting, Actor, Approval, ApprovalFilter, ApprovalId, ApprovalState, Approves, CanAnswer,
+    Acting, Actor, Approval, ApprovalFilter, ApprovalId, ApprovalState, Approves, CanAnswer, Event,
     Failure, LONGEST_REASON, MembershipId, Mention, Named, NotAllowed, NotDone, OrganizationId,
-    Page, Permission, Role, RulesCompared, Session, Told, decide_inside, one_line,
+    Page, Permission, PictureOf, Role, RulesCompared, Session, Told, decide_inside, one_line,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -30,6 +30,10 @@ pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
         .route(
             "/approvals/{organization}/{approval}",
             get(page::<S, A>).post(answer::<S, A>),
+        )
+        .route(
+            "/approvals/{organization}/{approval}/picture",
+            get(picture::<S, A>),
         )
         .route(
             "/approvals/{organization}/{approval}/sign-in",
@@ -178,6 +182,8 @@ struct ApprovalPage {
     told: Told,
     /// Of a change of the sign-in rules that waits.
     compared: Option<RulesCompared>,
+    /// Of a change of a picture that waits.
+    pictured: Option<Pictured>,
     can: CanAnswer,
     own: bool,
     /// It is about them, and still theirs to answer: nobody else can.
@@ -399,6 +405,7 @@ impl<S: Storage> App<S> {
             notes: vec![not.fix],
         });
         let compared = approver.compared(&seen.by, &approval).await;
+        let pictured = pictured(&seen.by, &approval);
         let no_before = approval.said_no_before.as_deref().map(|no| {
             let who = match &no.by {
                 Some(by) if is_them(&by.id) => "You",
@@ -426,6 +433,7 @@ impl<S: Storage> App<S> {
             approval,
             told,
             compared,
+            pictured,
             own,
             about_them,
             trouble,
@@ -434,6 +442,57 @@ impl<S: Storage> App<S> {
             now,
         })
     }
+}
+
+/// The picture that is there now beside the one that would be.
+struct Pictured {
+    /// It is the one for dark screens.
+    dark: bool,
+    /// Where the one that is there is given out, when there is one.
+    now: Option<String>,
+}
+
+/// None for all but a change that would set a picture, while it waits.
+fn pictured(by: &Acting, approval: &Approval) -> Option<Pictured> {
+    if approval.state != ApprovalState::Waits {
+        return None;
+    }
+    let changes = approval.asked.events.iter().find_map(|event| match event {
+        Event::LookChanged { changes, .. } => Some(changes),
+        _ => None,
+    })?;
+    let one = changes
+        .iter()
+        .find(|one| one.field.starts_with("picture") && !one.to.is_empty())?;
+    let now = (!one.from.is_empty()).then(|| {
+        let now = PictureOf {
+            organization: by.organization(),
+            hash: one.from.clone(),
+            width: 0,
+            height: 0,
+        };
+        now.address()
+    });
+    Some(Pictured {
+        dark: one.field == "picture_dark",
+        now,
+    })
+}
+
+/// The picture that waits, for whoever can read the change that would set it.
+async fn picture<S: Storage, A: Approves>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Extension(approver): Extension<A>,
+    Part(names): Part<(String, String)>,
+) -> Result<Response, Problem> {
+    let seen = app.seen(&here, &names).await?.ok_or(Problem::NotFound)?;
+    let now = OffsetDateTime::now_utc();
+    let approval = app.storage.approval(&seen.by, seen.approval, now).await;
+    let approval = approval.map_err(|error| stored_or_missing::<S>(error))?;
+    let asked = approver.picture_asked(&seen.by, &approval).await;
+    let png = asked.ok_or(Problem::NotFound)?;
+    Ok(crate::picture::answer(png, "no-store"))
 }
 
 pub fn failed(error: Failure) -> Problem {

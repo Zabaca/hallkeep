@@ -526,6 +526,73 @@ async fn a_file_that_is_no_picture_that_is_taken_is_refused_and_nothing_is_kept(
     assert!(last.header("retry-after").parse::<u32>().unwrap() > 0);
 }
 
+/// A picture on the page where people sign in can say anything, so a person sees it and says yes.
+#[tokio::test]
+async fn an_agent_sets_a_picture_only_with_a_persons_yes_who_sees_it() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let own = format!("{LOOK}/picture");
+    let first = owner.put_file(&own, "image/png", file(PALE)).await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    let key = json!({ "agent": "helper-agent", "role": "admin", "expires_in_days": 5 });
+    let keys = "/api/v1/organizations/northwind-dental/keys";
+    let made = owner.post(keys, &key).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let key = made.json()["secret"].as_str().unwrap().to_owned();
+    let answer = reqwest::Client::new()
+        .put(format!("{}{own}", server.base))
+        .bearer_auth(&key)
+        .header("content-type", "image/png")
+        .body(file(NOTED))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status().as_u16(), 202);
+    let said = answer.json::<Value>().await.unwrap();
+    assert_eq!(said["approval"]["risks"], json!(["changes_sign_in_page"]));
+    let guest = server.browser().get("/sign-in").await;
+    assert!(guest.body.contains("width=\"100\""), "{}", guest.body);
+
+    let path = said["approval"]["page"].as_str().unwrap();
+    let path = path.strip_prefix(support::ISSUER).unwrap().to_owned();
+    let page = owner.get(&path).await;
+    assert!(
+        page.body.contains("The picture that would be shown"),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body
+            .contains(&format!("src=\"{}{path}/picture\"", support::ISSUER)),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("src=\"/look/picture/"), "{}", page.body);
+    // Who is not signed in sees neither the change nor its picture.
+    let strangers = server.browser().get(&format!("{path}/picture")).await;
+    assert_ne!(strangers.header("content-type"), "image/png");
+    let seen = owner.get(&format!("{path}/picture")).await;
+    assert_eq!(seen.header("content-type"), "image/png");
+    assert_eq!(seen.header("cache-control"), "no-store");
+    assert_eq!(
+        seen.header("content-security-policy"),
+        "default-src 'none'; sandbox"
+    );
+
+    let yes = format!(
+        "form={}&seen={}&answer=yes",
+        page.form_token(),
+        field(&page.body, "seen")
+    );
+    let done = owner.submit(&path, yes).await;
+    assert_eq!(done.status, 303, "{}", done.body);
+    let guest = server.browser().get("/sign-in").await;
+    assert!(guest.body.contains("width=\"240\""), "{}", guest.body);
+    // Once it is answered, what waited is not given out any more.
+    let gone = owner.get(&format!("{path}/picture")).await;
+    assert_eq!(gone.status, 404);
+}
+
 fn shows_nothing_of_a_sheet(page: &Page) {
     assert!(!page.body.contains("/look/"), "{}", page.body);
     assert!(

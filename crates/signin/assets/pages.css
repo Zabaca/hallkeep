@@ -866,6 +866,18 @@ noscript .trouble {
   padding-top: var(--space-3);
   border-top: 1px solid var(--rule);
 }
+/* A picture on the ground that it is made for. */
+.shown {
+  display: inline-block;
+  max-width: 100%;
+  padding: var(--space-2);
+  color-scheme: light;
+  background: var(--ground);
+  border: 1px solid var(--rule);
+}
+.shown.on-dark {
+  color-scheme: dark;
+}
 .compared ~ p {
   margin-top: var(--space-3);
 }

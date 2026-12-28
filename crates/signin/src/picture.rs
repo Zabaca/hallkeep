@@ -3,7 +3,7 @@
 //! address that gives nothing whether either of them is there.
 
 use axum::extract::State;
-use axum::http::header;
+use axum::http::header::{self, HeaderName};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::OrganizationId;
 use uuid::Uuid;
@@ -13,6 +13,18 @@ use crate::{App, Problem, Storage};
 
 /// The bytes were drawn anew by us, and are kept as a PNG. Whatever they are, no browser runs them.
 const ALONE: &str = "default-src 'none'; sandbox";
+const RESOURCE_POLICY: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
+
+/// The answer that carries a picture, kept by a browser as `caching` says.
+pub(crate) fn answer(png: Vec<u8>, caching: &'static str) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, "image/png"),
+        (header::CACHE_CONTROL, caching),
+        (header::CONTENT_SECURITY_POLICY, ALONE),
+        (RESOURCE_POLICY, "same-origin"),
+    ];
+    (headers, png).into_response()
+}
 
 pub async fn send<S: Storage>(
     State(app): State<App<S>>,
@@ -24,19 +36,8 @@ pub async fn send<S: Storage>(
     };
     let organization = OrganizationId::from_uuid(organization);
     match app.storage.picture(organization, hash).await {
-        Ok(Some(png)) => {
-            let headers = [
-                (header::CONTENT_TYPE, "image/png"),
-                // A name is of its bytes. A day, so that one that was taken away is gone soon.
-                (header::CACHE_CONTROL, "public, max-age=86400"),
-                (header::CONTENT_SECURITY_POLICY, ALONE),
-                (
-                    header::HeaderName::from_static("cross-origin-resource-policy"),
-                    "same-origin",
-                ),
-            ];
-            (headers, png.to_vec()).into_response()
-        }
+        // A name is of its bytes. A day, so that one that was taken away is gone soon.
+        Ok(Some(png)) => answer(png.to_vec(), "public, max-age=86400"),
         Ok(None) => Problem::NotFound.into_response(),
         Err(error) => Problem::failed(error).into_response(),
     }

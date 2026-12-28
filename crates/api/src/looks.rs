@@ -7,9 +7,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_config::values;
 use hallkeep_core::{
-    AppId, Look, LookChange, LookNow, NewPicture, Permission, PictureOf, Ref, Thing,
+    Acting, AppId, Look, LookChange, LookNow, NewPicture, Permission, PictureOf, Ref, Thing,
 };
-use hallkeep_look::picture;
+use hallkeep_look::picture::{self, Picture};
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Read, text, wrong};
-use crate::plans::apart;
+use crate::plans::{Desks, apart};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::Short;
@@ -385,15 +385,7 @@ async fn keep<S: Storage>(mut call: Call<S>, dark: bool) -> Result<Answer, Probl
     let sent = body.done(sent)?;
     call.desks
         .one_more_picture(call.by.organization(), call.now)?;
-    let place = call.desks.drawing.place(&call.by).await?;
-    let (_, drawn) = apart(place, move || picture::clean(&sent)).await?;
-    let drawn = drawn.map_err(|refused| {
-        Problem::new(
-            Code::PictureRefused,
-            format!("{refused} Nothing was changed."),
-            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side.",
-        )
-    })?;
+    let drawn = draw(&call.desks, &call.by, sent).await?;
     let new = Some(Some(NewPicture {
         png: drawn.png().to_vec(),
         width: drawn.width(),
@@ -410,6 +402,24 @@ async fn keep<S: Storage>(mut call: Call<S>, dark: bool) -> Result<Answer, Probl
         },
     };
     made(call, change).await
+}
+
+/// The same from the base64 of a request that was kept.
+pub(crate) async fn drawn(desks: &Desks, by: &Acting, sent: &str) -> Result<Picture, Problem> {
+    let sent = STANDARD.decode(sent).map_err(Problem::failed)?;
+    draw(desks, by, sent).await
+}
+
+async fn draw(desks: &Desks, by: &Acting, sent: Vec<u8>) -> Result<Picture, Problem> {
+    let place = desks.drawing.place(by).await?;
+    let (_, drawn) = apart(place, move || picture::clean(&sent)).await?;
+    drawn.map_err(|refused| {
+        Problem::new(
+            Code::PictureRefused,
+            format!("{refused} Nothing was changed."),
+            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side.",
+        )
+    })
 }
 
 async fn made<S: Storage>(call: Call<S>, change: LookChange) -> Result<Answer, Problem> {

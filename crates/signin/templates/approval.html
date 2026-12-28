@@ -20,7 +20,11 @@
 {% endfor %}</details>
 {% else %}{% for one in &told.notes %}<p class="soft">{{ one }}</p>
 {% endfor %}{% endif %}
-{% if let Some(compared) = &compared %}<table class="compared"><caption class="unseen">The rules as they are now, and as they would be</caption>
+{% if let Some(pictured) = &pictured %}<table class="compared pictured"><caption class="unseen">The picture{% if pictured.dark %} for dark screens{% endif %} as it is now, and as it would be</caption>
+<thead><tr><th scope="col">Now</th><th scope="col">Then</th></tr></thead>
+<tbody><tr><td>{% if let Some(now) = &pictured.now %}<span class="shown{% if pictured.dark %} on-dark{% endif %}"><img class="mark" src="{{ now }}" alt="The picture that is shown now"></span>{% else %}None of its own{% endif %}</td><td><span class="shown{% if pictured.dark %} on-dark{% endif %}"><img class="mark" src="{{ here }}/picture" alt="The picture that would be shown"></span></td></tr></tbody>
+</table>
+{% endif %}{% if let Some(compared) = &compared %}<table class="compared"><caption class="unseen">The rules as they are now, and as they would be</caption>
 <thead><tr><th scope="col">Now</th><th scope="col">Then</th></tr></thead>
 {% for (what, now, then) in &compared.rows %}<tbody><tr><th colspan="2" scope="colgroup">{{ what }}</th></tr><tr><td>{{ now }}</td><td>{{ then }}</td></tr></tbody>
 {% endfor %}</table>
