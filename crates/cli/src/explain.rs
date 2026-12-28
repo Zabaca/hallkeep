@@ -414,11 +414,13 @@ fn command(request: &Value) -> String {
     let parts: Vec<_> = path.split('/').collect();
     let begins: Vec<&str> = match (method.as_str(), parts.as_slice()) {
         ("POST", ["access"]) => vec!["access", "grant"],
+        ("PATCH", ["apps", app]) if body.get("saml").is_some() => vec!["saml", "change", app],
         ("PATCH", ["apps", app]) => vec!["app", "change", app],
         ("POST", ["apps", app, "secret"]) => vec!["app", "new-secret", app],
         ("POST", ["apps", app, "offers"]) => vec!["offer", "make", app],
         ("POST", ["offers", offer, "accept"]) => vec!["offer", "accept", offer],
         ("PATCH", ["rules"]) => vec!["rules", "change"],
+        ("POST", ["apps", app, "saml", "people"]) => vec!["saml", "give-id", app],
         _ => return as_it_is(),
     };
     let mut words = vec!["hallkeep".to_owned()];
@@ -435,16 +437,17 @@ const VALUE: &str = "VALUE";
 
 /// What of a request's body its command has [`VALUE`] for, in the order in which it stands there.
 fn left_out(body: &Value, found: &mut Vec<String>) {
-    match body {
-        Value::Object(fields) => fields.values().for_each(|one| left_out(one, found)),
-        Value::Array(all) => all.iter().for_each(|one| left_out(one, found)),
-        Value::String(text) => {
-            let text = clean(text);
-            if quoted(&text) == VALUE {
-                found.push(text);
-            }
-        }
-        _ => {}
+    let one = match body {
+        Value::Object(fields) => match numbered(fields) {
+            Some(one) => one,
+            None => return fields.values().for_each(|one| left_out(one, found)),
+        },
+        Value::Array(all) => return all.iter().for_each(|one| left_out(one, found)),
+        Value::String(text) => clean(text),
+        _ => return,
+    };
+    if quoted(&one) == VALUE {
+        found.push(one);
     }
 }
 
@@ -460,6 +463,10 @@ fn flags(at: &str, body: &Value) -> Option<Vec<String>> {
         let flag = match name.as_str() {
             "app" => "--app",
             "person" => "--person",
+            "id" => "--id-there",
+            "was" => "--was",
+            "saml.checks_requests" => "--checks-requests",
+            "saml.addresses" => "--address",
             "to" => "--to",
             "enabled" => "--enabled",
             "oidc.redirect_addresses" => "--redirect",
@@ -479,6 +486,8 @@ fn flags(at: &str, body: &Value) -> Option<Vec<String>> {
         for one in all {
             let one = match one {
                 Value::String(text) => clean(text),
+                // An address of an app with SAML, with the number that the app has for it.
+                Value::Object(one) => numbered(one)?,
                 other => other.to_string(),
             };
             words.push(flag.to_owned());
@@ -486,6 +495,15 @@ fn flags(at: &str, body: &Value) -> Option<Vec<String>> {
         }
     }
     Some(words)
+}
+
+/// An address as "hallkeep saml change" takes it. None for what is no address.
+fn numbered(one: &serde_json::Map<String, Value>) -> Option<String> {
+    let address = clean(one.get("address")?.as_str()?);
+    Some(match one.get("number").and_then(Value::as_u64) {
+        Some(number) => format!("{number}={address}"),
+        None => address,
+    })
 }
 
 /// What stands in a command for something that has to be looked up first.
@@ -576,6 +594,27 @@ mod tests {
                 "hallkeep app change wiki --redirect https://a.example.com/ --redirect 'https://a.example.com/?a=b&c'",
             ),
             (
+                "PATCH",
+                "/apps/wiki",
+                json!({ "saml": { "addresses": [
+                    { "address": "https://a.example.com/acs", "number": 0 },
+                    { "address": "https://a.example.com/acs?a=b&c", "number": null },
+                ] } }),
+                "hallkeep saml change wiki --address 0=https://a.example.com/acs --address 'https://a.example.com/acs?a=b&c'",
+            ),
+            (
+                "PATCH",
+                "/apps/wiki",
+                json!({ "saml": { "checks_requests": false } }),
+                "hallkeep saml change wiki --checks-requests false",
+            ),
+            (
+                "POST",
+                "/apps/wiki/saml/people",
+                json!({ "person": "0193", "id": "{id}", "was": ["0194", "0195"] }),
+                "hallkeep saml give-id wiki --id-there ID --person 0193 --was 0194 --was 0195",
+            ),
+            (
                 "POST",
                 "/apps/wiki/secret",
                 Value::Null,
@@ -654,6 +693,19 @@ mod tests {
         )));
         assert!(told.contains(&format!("\n    {VALUE}: {hard}\n")), "{told}");
         assert!(!told.contains(&format!("{VALUE}: {easy}")), "{told}");
+        // With the number that belongs to it.
+        let fix = json!({ "requests": [{
+            "method": "PATCH",
+            "path": "/api/v1/organizations/northwind/apps/wiki",
+            "body": { "saml": { "addresses": [{ "address": hard, "number": 3 }] } },
+        }] });
+        let told = explained(&json!({ "fix": fix }));
+        assert!(
+            told.contains(&format!(
+                "hallkeep saml change wiki --address {VALUE}\n    {VALUE}: 3={hard}\n"
+            )),
+            "{told}"
+        );
     }
 
     #[test]

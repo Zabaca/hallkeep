@@ -9,7 +9,7 @@ use hallkeep_core::{
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom,
     SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource,
-    SessionId, Thing, highest,
+    SamlStop, SessionId, Thing, highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -724,6 +724,43 @@ impl Tx<InOrganization> {
         .execute(self.connection())
         .await?;
         Ok(noted.rows_affected() == 1)
+    }
+}
+
+impl Tx<InOrganization> {
+    /// What keeps a member of the organization out of its own app, whom the decision lets in: the same that
+    /// [`Tx::open_by_saml`] finds, without a word of it written down.
+    pub(crate) async fn stops_at_saml(
+        mut self,
+        app: AppId,
+        member: MembershipId,
+    ) -> Result<(Self, Option<SamlStop>)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let person = sqlx::query_scalar(
+            "SELECT person_id FROM memberships WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(here.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let person = PersonId::from_uuid(person);
+        let app = self.saml_app(&Ref::Id(app)).await?;
+        let mut tx = self.as_person(person).await?;
+        let profile = tx.profile(here, Some(app.app.id), Some(here)).await?;
+        let mut tx = tx.in_organization(here).await?;
+        // A permanent id is made as they come, so nobody can have it yet.
+        let is_made_then = app.connection.naming.from == SamlNameFrom::PermanentId;
+        let stop = match tx.called_at(&app, person, &profile).await? {
+            Called::So { .. } => None,
+            Called::NoAddress => (!is_made_then).then_some(SamlStop::AddressNeeded),
+            Called::LikeAnother(name) => {
+                let had = tx.who_had_saml_name(app.app.id, &name, person.as_uuid());
+                let (mut was, elsewhere) = had.await?;
+                was.retain(|one| one.id != member);
+                Some(SamlStop::NameOfSomeoneElse { was, elsewhere })
+            }
+        };
+        Ok((tx, stop))
     }
 }
 

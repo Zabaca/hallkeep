@@ -1710,6 +1710,7 @@ mod tests {
             allowed: Vec::new(),
             asked_at: None,
             told_app: None,
+            saml: None,
         };
         let sent = |allowed: &[&str]| Event::AppRequestRefused {
             app: Some(app.clone()),
@@ -1719,6 +1720,7 @@ mod tests {
             allowed: allowed.iter().map(|one| (*one).to_owned()).collect(),
             asked_at: None,
             told_app: None,
+            saml: None,
         };
         let opened = |email| Event::AppOpened {
             app: app.clone(),
@@ -1770,6 +1772,7 @@ mod tests {
                     allowed: Vec::new(),
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed in to the app Wiki: it asked for someone else.",
             ),
@@ -1782,6 +1785,7 @@ mod tests {
                     allowed: vec!["phr".to_owned()],
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed in to the app Wiki: it insists on another way of signing in. It sent \"mfa\", and may send \"phr\".",
             ),
@@ -1794,6 +1798,7 @@ mod tests {
                     allowed: Vec::new(),
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed out by the app Wiki: what it sent was wrong (sign out hint).",
             ),

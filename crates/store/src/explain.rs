@@ -26,7 +26,8 @@ use crate::oidc::SET_AT;
 use crate::scope::{InOrganization, System, Tx};
 
 /// The kinds of entry that tell of somebody on the way to an app.
-const KINDS: &str = "('app_opened', 'app_refused', 'app_request_refused', 'refresh_replayed')";
+const KINDS: &str = "('app_opened', 'app_refused', 'app_request_refused', 'refresh_replayed',
+    'saml_name_refused', 'saml_answer_too_long')";
 
 /// How many entries of a person or about an app are looked at, the newest first. Of what is older nobody
 /// says that they cannot get in, and an app that is asked a million times costs no more.
@@ -77,11 +78,11 @@ impl Explains for Store {
                 Some(who) => Some(tx.person_here(who).await?),
                 None => None,
             };
-            let (mut tx, works) = match &app {
+            let (tx, works) = match &app {
                 Some(app) => tx.works(app).await?,
                 None => (tx, None),
             };
-            let found = tx.found(Some(entry), app, person, now).await?;
+            let (tx, found) = tx.found(Some(entry), app, person, now).await?;
             Ok((tx, Some(SignInFound { works, ..found })))
         })
         .await
@@ -113,8 +114,8 @@ impl Explains for Store {
                 asked_userinfo: None,
                 ended: None,
             });
-            let (mut tx, works) = tx.works(&app).await?;
-            let found = tx.found(entry, Some(app), Some(person), now).await?;
+            let (tx, works) = tx.works(&app).await?;
+            let (tx, found) = tx.found(entry, Some(app), Some(person), now).await?;
             let found = SignInFound {
                 of_nobody,
                 works,
@@ -393,9 +394,20 @@ fn app_of(event: &Event) -> Option<&Mention<AppId>> {
     match event {
         Event::AppOpened { app, .. }
         | Event::AppRefused { app, .. }
-        | Event::RefreshReplayed { app, .. } => Some(app),
+        | Event::RefreshReplayed { app, .. }
+        | Event::SamlNameRefused { app, .. }
+        | Event::SamlAnswerTooLong { app } => Some(app),
         Event::AppRequestRefused { app, .. } => app.as_ref(),
         _ => None,
+    }
+}
+
+/// The app, when it is the organization's own and uses SAML. Of another's, nobody here is told what people
+/// are called there.
+fn by_saml(app: &AppFound) -> Option<AppId> {
+    match &app.state {
+        AppState::Own(own) => own.saml().map(|_| own.id),
+        AppState::OfAnother | AppState::Removed(_) | AppState::Gone => None,
     }
 }
 
@@ -548,12 +560,12 @@ impl Tx<InOrganization> {
     }
 
     async fn found(
-        &mut self,
+        mut self,
         entry: Option<Read>,
         app: Option<AppFound>,
         person: Option<Member>,
         now: OffsetDateTime,
-    ) -> Result<SignInFound> {
+    ) -> Result<(Self, SignInFound)> {
         let is_here = |app: &&AppFound| matches!(app.state, AppState::Own(_) | AppState::OfAnother);
         let opens = match (app.as_ref().filter(is_here), &person) {
             (Some(app), Some(person)) => Some(self.opens_now(app, person, now).await?),
@@ -571,7 +583,15 @@ impl Tx<InOrganization> {
             Some(entry) => Some(self.attempted(entry, now).await?),
             None => None,
         };
-        Ok(SignInFound {
+        let to_open = match (&app, &person, &opens) {
+            (Some(app), Some(person), Some(Ok(_))) => by_saml(app).zip(Some(person.id)),
+            _ => None,
+        };
+        let (tx, stops) = match to_open {
+            Some((app, person)) => self.stops_at_saml(app, person).await?,
+            None => (self, None),
+        };
+        let found = SignInFound {
             attempt,
             app,
             person: person.map(|person| Named {
@@ -583,7 +603,9 @@ impl Tx<InOrganization> {
             works: None,
             got_in,
             rules,
-        })
+            stops,
+        };
+        Ok((tx, found))
     }
 
     async fn opens_now(
@@ -1132,6 +1154,7 @@ mod tests {
             allowed: Vec::new(),
             asked_at: Some(AskedAt::SignIn),
             told_app: None,
+            saml: None,
         }
     }
 
@@ -2202,6 +2225,7 @@ mod tests {
                 allowed: Vec::new(),
                 asked_at: Some(AskedAt::Token),
                 told_app: None,
+                saml: None,
             };
             let noted = store.app_request_refused(Some(own), None, &event, reference, None);
             noted.await.unwrap();
@@ -2322,6 +2346,7 @@ mod tests {
                 allowed: Vec::new(),
                 asked_at: Some(AskedAt::Token),
                 told_app: None,
+                saml: None,
             };
             let noted = store.app_request_refused(Some(own), None, &event, reference, None);
             noted.await.unwrap();

@@ -511,9 +511,21 @@ pub(crate) const SET_AT: &str = "greatest(a.set_at,
 /// What another organization than the app's own may read of a request that was wrong.
 fn without_what_is_the_apps(event: &Event) -> Event {
     let mut event = event.clone();
-    if let Event::AppRequestRefused { sent, allowed, .. } = &mut event {
+    if let Event::AppRequestRefused {
+        sent,
+        allowed,
+        told_app,
+        saml,
+        ..
+    } = &mut event
+    {
         *sent = None;
         allowed.clear();
+        // An app with SAML is told no words of ours. They are for whoever looks after it, and say how it is
+        // set up.
+        if saml.take().is_some() {
+            *told_app = None;
+        }
     }
     event
 }
@@ -886,6 +898,7 @@ mod tests {
                 allowed: Vec::new(),
                 asked_at,
                 told_app: None,
+                saml: None,
             };
             let expected = app.filter(|_| fails).map(|app| app.id);
             assert_eq!(failed_with_a_code(&event), expected, "{event:?}");
@@ -2162,6 +2175,7 @@ mod tests {
             allowed: vec!["y".to_owned()],
             asked_at: None,
             told_app: None,
+            saml: None,
         };
         let owner = Some(fixture.a.organization);
         let (me, other) = (fixture.a.member.person, fixture.b.member.person);

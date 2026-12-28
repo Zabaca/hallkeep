@@ -451,11 +451,7 @@ Written 2026-12-28, before anything was built.
 
 **Size:** two pull requests, about 550 and 450 lines without tests.
 
-**For the lead to decide:**
-
-1. **0035 is not needed.** The number can go back.
-2. **Somebody without an address** gets a page without a reference and leaves no entry today. I would leave it so: an entry would tell the admin of one person what the condition above leaves open.
-3. **Stopping the check** as a command that is ready to be sent. I would offer it to a person and to an agent alike, since an agent waits for a yes there where the table above says so.
+**Decided with the lead,** 2026-12-28: 0035 stays empty. Somebody without an address leaves no entry. To stop checking requests is offered as the last way, for `not_signed` and `signed_inside` alone, and never for `wrong_signature`: there somebody may really be sending requests in the app's name, and that is said. What an entry quotes of a request stands as text, and in a command only where it is plain.
 
 ## Result of 32e-2
 

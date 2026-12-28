@@ -68,7 +68,8 @@ impl Decided {
         if !(many && attributes.any(|one| is_told(one.from))) {
             return Ok(false);
         }
-        let longest = "a".repeat(hallkeep_saml::LONGEST_NAME);
+        // The letter that takes the most room where it is written.
+        let longest = "\"".repeat(hallkeep_saml::LONGEST_NAME);
         let anybody = Profile {
             subject: Some(longest.clone()),
             name: longest.clone(),
