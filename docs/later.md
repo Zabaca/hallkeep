@@ -327,3 +327,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `naming = { format = "email" }` beside a template that has `persistent`: the plan does not show that they differ | One line in the plan | PR 197 |
 | `template = "slak"` does not suggest "slack" | As for other names | PR 197 |
 | `hallkeep app templates NAME` says "before it is added" also when the app is there, and names only `hallkeep app add`, not the file | Two sentences | PR 197 |
+| A no of one organization that was asked by name holds back asking without a name for its seven days, also when others of theirs could still say yes. Asking those by name works | Ask the others | PR 186 |
