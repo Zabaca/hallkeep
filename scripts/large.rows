@@ -11,15 +11,15 @@ decide_access	589
 decide_access, 300 organizations	13870
 decide_access, app of 2,000 organizations	105
 open an app: app by its client id	95
-open an app: decide and give a code	174757
-open an app: code taken	17429
-refresh	121746
-front check: each request	18225
+open an app: decide and give a code	3966
+open an app: code taken	349
+refresh	155
+front check: each request	1144
 a request with an agent's key	1315
-home	17798
-home, 300 organizations	32089
-own sessions	730443
-own sessions of somebody with many	384730
+home	719
+home, 300 organizations	16288
+own sessions	13125
+own sessions of somebody with many	52909
 people: first page	61061
 people: page in the middle	61060
 people: a name	113981

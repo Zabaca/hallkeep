@@ -33,6 +33,23 @@ Two rules came of it, and tests hold them:
 
 One night a week `scripts/large check` compares the rows with `scripts/large.rows`.
 
+## The wall on apps (40b, migration 0043)
+
+Whether a person reaches an app is looked up by the organizations they belong to, and no longer in all 17,379 openings of apps to organizations. Measured with one program on the same data, where only the walls were exchanged:
+
+| Call, counted | Before | After |
+|---|---|---|
+| open an app: decide and give a code | 81.7 / 174,757 | 19.7 / 3,966 |
+| open an app: code taken | 18.4 / 17,428 | 9.7 / 349 |
+| refresh | 55.7 / 121,745 | 12.2 / 155 |
+| front check: each request | 23.2 / 18,224 | 19.6 / 1,144 |
+| home | 17.3 / 17,798 | 6.0 / 719 |
+| home, 300 organizations | 31.2 / 32,089 | 23.3 / 16,288 |
+| own sessions | 335.8 / 730,443 | 20.0 / 13,125 |
+| own sessions of somebody with many | 177.9 / 384,730 | 41.4 / 52,909 |
+
+It is the same with counts that are missing or old. In a small database a person who belongs to all six organizations has more rows read for their own sessions than before (11,899 against 5,149), in no more time. The first page of access requests reads 2,610 rows and not 504 while nothing has been counted yet: Postgres then takes another way through it.
+
 ## All calls
 
 | Call | Small | Counted | Not yet | Old |
@@ -48,15 +65,15 @@ One night a week `scripts/large check` compares the rows with `scripts/large.row
 | decide_access, 300 organizations | 3.9 / 3,003 | 17.7 / 13,870 | 31.6 / 14,170 | 13.2 / 15,387 |
 | decide_access, app of 2,000 organizations | 4.3 / 1,019 | 2.9 / 105 | 24.8 / 72 | 2.4 / 86 |
 | open an app: app by its client id | 3.0 / 136 | 1.5 / 95 | 10.0 / 3 | 1.5 / 95 |
-| open an app: decide and give a code | 15.5 / 2,061 | 86.4 / 174,757 | 103.3 / 174,367 | 80.6 / 174,855 |
-| open an app: code taken | 12.0 / 246 | 19.9 / 17,429 | 27.5 / 17,429 | 17.3 / 17,429 |
-| refresh | 13.8 / 1,305 | 63.9 / 121,746 | 65.8 / 121,737 | 57.8 / 122,338 |
-| front check: each request | 14.4 / 1,207 | 18.8 / 18,225 | 28.7 / 17,745 | 17.5 / 18,665 |
+| open an app: decide and give a code | 10.2 / 2,060 | 19.7 / 3,966 | 14.7 / 3,576 | 17.4 / 4,064 |
+| open an app: code taken | 5.9 / 245 | 9.7 / 349 | 7.2 / 349 | 12.2 / 349 |
+| refresh | 8.7 / 1,295 | 12.2 / 155 | 9.2 / 146 | 12.4 / 747 |
+| front check: each request | 9.0 / 1,205 | 19.6 / 1,144 | 9.6 / 664 | 9.3 / 1,584 |
 | a request with an agent's key | 10.2 / 971 | 7.7 / 1,315 | 10.5 / 1,315 | 8.9 / 1,215 |
-| home | 8.0 / 1,213 | 12.3 / 17,798 | 16.8 / 17,802 | 12.8 / 17,798 |
-| home, 300 organizations | 5.6 / 5,461 | 26.7 / 32,089 | 36.3 / 33,289 | 32.9 / 41,190 |
-| own sessions | 31.0 / 6,438 | 272.5 / 730,443 | 337.8 / 730,442 | 300.9 / 730,442 |
-| own sessions of somebody with many | 29.0 / 5,149 | 147.4 / 384,730 | 194.9 / 384,729 | 158.6 / 389,430 |
+| home | 4.8 / 1,213 | 6.0 / 719 | 5.4 / 723 | 4.7 / 719 |
+| home, 300 organizations | 5.1 / 5,731 | 23.3 / 16,288 | 22.8 / 17,488 | 27.0 / 25,389 |
+| own sessions | 25.4 / 6,438 | 20.0 / 13,125 | 28.1 / 13,124 | 23.8 / 13,125 |
+| own sessions of somebody with many | 16.7 / 11,899 | 41.4 / 52,909 | 50.0 / 52,908 | 48.8 / 57,609 |
 | people: first page | 6.3 / 3,952 | 60.5 / 61,061 | 121.5 / 81,010 | 95.3 / 302,189 |
 | people: page in the middle | 5.5 / 2,975 | 65.7 / 61,060 | 113.7 / 61,009 | 95.0 / 302,188 |
 | people: a name | 4.4 / 490 | 68.8 / 113,981 | 128.0 / 173,290 | 109.1 / 355,109 |

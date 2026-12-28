@@ -22,20 +22,31 @@ impl From<SamlFailure> for Problem {
             SamlFailure::PersonIdTaken => Self::new(
                 Code::SamlPersonIdTaken,
                 "Somebody else is called this at the app, or something that an app can take for the same. They would be one person there.",
-                "Find who has it in the list of this app's ids. Take it from them first if it is not theirs.",
+                "Find who has it in the list of this app's ids, and take it from them first if it is not theirs. If nobody has it there, it is somebody's address: they are called so where they have no id of their own.",
             ),
             SamlFailure::PersonIdWas(one) => Self::new(
                 Code::SamlPersonIdWasTaken,
-                whose_it_was(
-                    &quoted(&one.app.title),
-                    one.member,
-                    &one.was,
-                    &quoted(&one.was.name),
-                ),
+                whose_it_was(&quoted(&one.app.title), one.member, &one.was, |was| {
+                    quoted(&was.name)
+                }),
                 format!(
-                    "Make sure that this is what you want. Then send it again with the id of whoever had it, {}, in `was`.",
-                    one.was.id
+                    "Make sure that this is what you want. Then send it again with everybody who had it in `was`: {}.",
+                    one.was
+                        .iter()
+                        .map(|was| was.id.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
+            ),
+            SamlFailure::PersonIdElsewhere => Self::new(
+                Code::SamlPersonIdElsewhere,
+                "This id is in use at this app by somebody whom you cannot see, so it cannot be given to anybody here. Whoever has it is that person to the app.",
+                "Give them another id. Whether this one is given up is for the admins of the organization that the other person belongs to.",
+            ),
+            SamlFailure::IdFixed => Self::new(
+                Code::SamlIdFixed,
+                "This app has people with an id of their own, or was said to be another account at its service. That was said of the app with this id, and would be wrong for another one.",
+                "Take those ids from the people first. If it was said to be another account, or if there are too many ids, remove the app and add it again with the other id.",
             ),
             SamlFailure::PersonIdUnfit => Self::new(
                 Code::SamlPersonIdUnfit,
