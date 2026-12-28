@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { hasBegun } from "../lib/begun.ts";
+import { moveFocus } from "../lib/focus.ts";
 import { isLeaving } from "../lib/leaving.ts";
 import { atField, besides, type Problem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
@@ -64,7 +64,6 @@ export const Form = ({
   const problem = action.problem ?? given;
   const [fields, setFields] = useState<ReadonlyMap<string, number>>(new Map());
   const form = useRef<HTMLFormElement>(null);
-  const sent = useRef(0);
 
   const register = useCallback((name: string) => {
     const count = (by: number) =>
@@ -86,7 +85,7 @@ export const Form = ({
     ) {
       box.open = true;
     }
-    if (!hasBegun(sent.current)) element.focus();
+    moveFocus(element);
   }, [action.problem]);
 
   useEffect(() => {
@@ -110,7 +109,6 @@ export const Form = ({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          sent.current = performance.now();
           action.run(submit.action);
         }}
       >

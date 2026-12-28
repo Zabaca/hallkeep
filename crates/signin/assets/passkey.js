@@ -8,6 +8,17 @@ const trouble = form.querySelector(".trouble");
 const { passkey, issuer, steps, form: token } = form.dataset;
 let busy = false;
 
+// Whether they came to a field or typed in one since they pressed the button. An answer that comes then does
+// not move them, or they would go on typing in another field.
+const typedIn = "input:not([type=radio])";
+let begun = false;
+for (const kind of ["focusin", "input"]) {
+  form.addEventListener(kind, ({ target }) => {
+    if (target.matches(typedIn)) begun = true;
+  });
+}
+const isTyping = () => begun && document.activeElement.matches(typedIn);
+
 const toBytes = (text) =>
   Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
 const toText = (bytes) =>
@@ -135,6 +146,7 @@ function describe(input) {
 }
 
 function tell({ title, detail, fields = [], reference, go }) {
+  const stays = isTyping();
   const marked = fields.map(({ name, message }) => {
     const found = form.elements.namedItem(name);
     // A choice is several inputs of one name, and what is wrong with it stands below them all.
@@ -142,6 +154,8 @@ function tell({ title, detail, fields = [], reference, go }) {
     const wrong = document.createElement("p");
     wrong.className = "wrong";
     wrong.id = `${input.id}-wrong`;
+    // Whoever is not led to the field would not hear of it.
+    if (stays) wrong.setAttribute("role", "alert");
     wrong.textContent = message;
     const choice = input.closest("fieldset");
     if (choice) choice.append(wrong);
@@ -151,7 +165,7 @@ function tell({ title, detail, fields = [], reference, go }) {
     return input;
   });
   if (marked.length > 0) {
-    marked[0].focus();
+    if (!stays) marked[0].focus();
     return;
   }
   const strong = document.createElement("b");
@@ -166,7 +180,7 @@ function tell({ title, detail, fields = [], reference, go }) {
     trouble.append(" ", link);
   }
   trouble.hidden = false;
-  trouble.focus();
+  if (!stays) trouble.focus();
 }
 
 function check() {
@@ -185,6 +199,7 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (busy) return;
   busy = true;
+  begun = false;
   button.setAttribute("aria-disabled", "true");
   clear();
   try {

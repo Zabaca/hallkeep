@@ -5,6 +5,7 @@ import type { components } from "../api/schema.ts";
 import { Addresses } from "../kit/Addresses.tsx";
 import { ActionButton, Button } from "../kit/Button.tsx";
 import { type Step, Steps } from "../kit/Steps.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { addedAtSamePlace } from "./address.ts";
 import { type About, words } from "./Explained.words.ts";
@@ -108,7 +109,7 @@ export const Explained = ({
   // Once it is all there to be read.
   const told = of.mended && next !== undefined;
   useEffect(() => {
-    if (pressed && told) done.current?.focus();
+    if (pressed && told) moveFocus(done.current);
   }, [pressed, told]);
   const mend = (address?: string) => {
     setPressed(true);
@@ -166,7 +167,7 @@ export const Explained = ({
                 onMended={(address) => {
                   mend(address);
                   // Its button goes, and the focus with it where this is not the first press.
-                  done.current?.focus();
+                  moveFocus(done.current);
                 }}
               />
             </div>

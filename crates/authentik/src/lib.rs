@@ -1,5 +1,6 @@
-//! Moving in from authentik, the reading half (ticket 36a): what is there, in Hallkeep's words, and a
-//! list of what cannot come and why. Nothing is written, here or there.
+//! Moving in from authentik, the reading half (tickets 36a and 36b): what is there, in Hallkeep's words, a
+//! list of what cannot come and why, and the files that bring the rest. Nothing is written, here or there.
+//! It passes over the secret of an app: Hallkeep takes none but its own, so each app gets a new one.
 //!
 //! **Nobody gets into something they could not open before.** All of this follows from it:
 //!
@@ -25,12 +26,14 @@ mod left;
 mod moving;
 mod secret;
 mod theirs;
+mod told;
 
 pub use client::Authentik;
-pub use file::{File, NoFile};
+pub use file::{File, Files, NoFile};
 pub use left::{About, Condition, Gate, Left, NotRead, Turns, Why, seen};
 pub use moving::{
     Access, App, Connection, Difference, Differs, Frozen, Group, KnownAs, KnownBy, Moving, Oidc,
     Person, Said, Saml, TheirApp, TheirGroup, TheirPerson,
 };
 pub use secret::Secret;
+pub use told::{SecondStep, SignsIn, Told, ToldTo};

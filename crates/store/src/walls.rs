@@ -81,10 +81,12 @@ refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
 saml_addresses    | siud |      |      |      | find_app s
+saml_app_ids      | siu  |      |      |      |
 saml_connections  | siud |      |      |      | find_app s
 saml_keys         | siud |      |      |      |
+saml_names        | si   |      |      |      |
+saml_other_accounts | sid  |      |      |      |
 saml_person_ids   | siud |      |      |      |
-saml_person_ids_before | siud |      |      |      |
 saml_requests     | si   |      |      |      |
 second_steps      |      | siud | siud |      |
 session_presence  |      | siu  | su   |      |
@@ -528,12 +530,22 @@ async fn what_a_person_reaches_is_what_a_plain_join_finds() {
     fixture.database.run(MIXED).await;
     let member = "FROM memberships m WHERE m.person_id = p.id AND m.ended_at IS NULL";
     let joined = "memberships m ON m.ended_at IS NULL AND m.person_id = p.id AND m.id =";
+    let open = "memberships m ON m.ended_at IS NULL AND m.person_id = p.id
+        AND m.organization_id = o.served_organization_id";
     let plain = [
         ("person_memberships", format!("SELECT m.id {member}")),
         ("person_organizations", format!("SELECT m.organization_id {member}")),
         (
             "person_groups",
             format!("SELECT i.group_id FROM group_members i JOIN {joined} i.membership_id"),
+        ),
+        (
+            "person_apps",
+            format!("SELECT o.app_id FROM app_organizations o JOIN {open}"),
+        ),
+        (
+            "person_app_owners",
+            format!("SELECT o.organization_id FROM app_organizations o JOIN {open}"),
         ),
         (
             "person_app_sessions",
@@ -597,6 +609,180 @@ async fn what_a_person_reaches_is_what_a_plain_join_finds() {
             reach += usize::from(!behind.is_empty());
         }
         assert!((20..people.len()).contains(&reach), "{name}: {reach}");
+    }
+}
+
+/// Asks as every person, organization and purpose, and as two of them at once, for every app, and tries to
+/// change, remove and make some. What came of it is in `public.answers`, and nothing else stays. Keys and
+/// triggers are off, so that only the walls answer.
+const ASK_ALL: &str = "
+CREATE TABLE IF NOT EXISTS public.answers (walls text, scope text, asked text, answer text);
+CREATE OR REPLACE FUNCTION public.ask(walls text, scope text, what text, sql text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+    answer text;
+BEGIN
+    BEGIN
+        SET LOCAL ROLE hallkeep_app;
+        EXECUTE sql INTO answer;
+        RAISE EXCEPTION USING ERRCODE = 'ZZ000', MESSAGE = coalesce(answer, 'nothing');
+    EXCEPTION
+        WHEN SQLSTATE 'ZZ000' THEN answer := SQLERRM;
+        WHEN OTHERS THEN answer := SQLSTATE;
+    END;
+    INSERT INTO public.answers VALUES (walls, scope, what, answer);
+END $$;
+CREATE OR REPLACE FUNCTION public.ask_all(walls text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    s record;
+    other uuid;
+    another uuid;
+    ids text := 'SELECT string_agg(id::text, '' '' ORDER BY id) FROM ';
+BEGIN
+    SET LOCAL session_replication_role = replica;
+    FOR s IN
+        SELECT p.id AS person, o.id AS organization, purpose
+        FROM (SELECT id FROM people UNION ALL SELECT NULL) p,
+            (SELECT id FROM organizations UNION ALL SELECT NULL) o,
+            unnest('{NULL,find_app,ending,upkeep}'::text[]) purpose
+        -- The program names no more than two of them at once.
+        WHERE num_nonnulls(p.id, o.id, purpose) < 3
+    LOOP
+        PERFORM set_config('hallkeep.person', coalesce(s.person::text, ''), true),
+            set_config('hallkeep.organization', coalesce(s.organization::text, ''), true),
+            set_config('hallkeep.system', coalesce(s.purpose, ''), true);
+        PERFORM public.ask(walls, s::text, 'reads', ids || 'apps'),
+            public.ask(walls, s::text, 'reads to change', ids || '(SELECT id FROM apps FOR SHARE) a'),
+            public.ask(walls, s::text, 'changes', 'WITH c AS (UPDATE apps SET title = ''T'' WHERE id IS NOT NULL
+                RETURNING id) ' || ids || 'c'),
+            public.ask(walls, s::text, 'removes', 'WITH c AS (DELETE FROM apps WHERE id IS NOT NULL
+                RETURNING id) ' || ids || 'c'),
+            public.ask(walls, s::text, 'roles in apps', ids || 'roles r WHERE EXISTS (
+                SELECT FROM apps a WHERE a.id = r.app_id)');
+        CONTINUE WHEN s.purpose IS NOT NULL;
+        another := (SELECT m.person_id FROM memberships m WHERE m.ended_at IS NULL
+            AND m.person_id IS DISTINCT FROM s.person ORDER BY m.id LIMIT 1);
+        FOR other IN SELECT id FROM organizations LOOP
+            PERFORM public.ask(walls, s::text, 'makes in ' || other, format('WITH c AS (
+                    INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    VALUES (gen_random_uuid(), %L, (SELECT id FROM issuers), ''new'', ''N'') RETURNING name)
+                    SELECT name FROM c', other)),
+                public.ask(walls, s::text, 'is known to ' || other, format('WITH c AS (
+                    INSERT INTO subjects (organization_id, person_id) VALUES (%L, %L)
+                    ON CONFLICT DO NOTHING RETURNING 1) SELECT 1', other, s.person)),
+                public.ask(walls, s::text, 'makes another known to ' || other, format('WITH c AS (
+                    INSERT INTO subjects (organization_id, person_id) VALUES (%L, %L)
+                    ON CONFLICT DO NOTHING RETURNING 1) SELECT 1', other, another));
+        END LOOP;
+    END LOOP;
+END $$";
+
+/// Apps are closed again and opened, people leave and come back.
+const MOVES_ON: &str = "
+SET session_replication_role = replica;
+SELECT setseed(0.43);
+DELETE FROM app_organizations WHERE random() < 0.3;
+INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+    SELECT a.organization_id, a.id, o.id FROM apps a, organizations o WHERE random() < 0.2
+    ON CONFLICT DO NOTHING;
+UPDATE memberships SET ended_at = CASE WHEN ended_at IS NULL THEN now() END WHERE random() < 0.3;
+UPDATE people SET disabled_at = now() WHERE random() < 0.1;
+DELETE FROM apps WHERE random() < 0.1";
+
+/// Refusal: 0043 says otherwise how the apps of a person are found, and lets through exactly what 0001 did.
+/// Whoever writes these walls anew holds them against the plain words here.
+#[tokio::test]
+async fn the_walls_on_apps_let_through_what_plain_words_do() {
+    const AS_IN_0001: &str = "
+        DROP POLICY person ON apps;
+        CREATE POLICY person ON apps FOR SELECT USING (id IN (
+            SELECT app_id FROM app_organizations
+            WHERE served_organization_id IN (SELECT person_organizations())));
+        DROP POLICY person_creates ON subjects;
+        CREATE POLICY person_creates ON subjects FOR INSERT WITH CHECK (
+            person_id = scope_person() AND organization_id IN (
+                SELECT organization_id FROM app_organizations
+                WHERE served_organization_id IN (SELECT person_organizations())))";
+    const AS_THEY_ARE: &str = "
+        ALTER POLICY person ON apps USING (id IN (SELECT person_apps()));
+        ALTER POLICY person_creates ON subjects WITH CHECK (person_id = scope_person()
+            AND organization_id IN (SELECT person_app_owners()))";
+    let fixture = Fixture::create().await;
+    let database = &fixture.database;
+    let words =
+        "SELECT string_agg(concat_ws(' ', cmd, permissive, qual, with_check), ' ' ORDER BY tablename) FROM pg_policies
+        WHERE (tablename, policyname) IN (('apps', 'person'), ('subjects', 'person_creates'))";
+    let there = database.value(words).await;
+    database.run(MIXED).await;
+    database.run(ASK_ALL).await;
+    for _ in 0..2 {
+        database
+            .run("TRUNCATE public.answers; SELECT public.ask_all('new')")
+            .await;
+        database.run(AS_IN_0001).await;
+        database.run("SELECT public.ask_all('old')").await;
+        database.run(AS_THEY_ARE).await;
+        assert_eq!(database.value(words).await, there);
+        let others = "SELECT coalesce(string_agg(concat_ws(': ', walls, scope, asked, answer), E'\n'), '')
+            FROM (SELECT * FROM (SELECT min(walls) AS walls, scope, asked, answer FROM public.answers
+                GROUP BY scope, asked, answer HAVING count(*) <> 2) o ORDER BY scope, asked LIMIT 20) o";
+        assert_eq!(database.value(others).await, "");
+        // Each question has had both answers, or the same answers say nothing. Nobody speaks for another.
+        let seldom = "SELECT string_agg(concat_ws(' ', what, yes, no), ', ') FROM (
+            SELECT regexp_replace(asked, '[0-9a-f-]{36}', '') AS what,
+                count(*) FILTER (WHERE answer NOT IN ('nothing', '42501')) AS yes,
+                count(*) FILTER (WHERE answer IN ('nothing', '42501')) AS no
+            FROM public.answers GROUP BY 1) s
+            WHERE CASE WHEN what LIKE 'makes another%' THEN yes > 0 ELSE least(yes, no) < 20 END";
+        assert_eq!(
+            database
+                .value(format!("SELECT coalesce(({seldom}), '')"))
+                .await,
+            ""
+        );
+        database.run(MOVES_ON).await;
+    }
+}
+
+/// Each time somebody opens an app the walls are asked about it, however many apps there are elsewhere.
+#[tokio::test]
+async fn a_look_at_one_app_reads_no_openings_of_others() {
+    const OTHERS: usize = 2_000;
+    for (rows, pages, of_indexes) in [(0, 0, 2), (3, 500, 1), (1_000, 5_000, 5_000)] {
+        let mut fixture = Fixture::create().await;
+        let many = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO organizations (id, name, title)
+                SELECT md5('org ' || n)::uuid, 'many' || n, 'M' FROM generate_series(1, {OTHERS}) n;
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT md5('app ' || n)::uuid, md5('org ' || n)::uuid, (SELECT id FROM issuers), 'app', 'A'
+                FROM generate_series(1, {OTHERS}) n;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT md5('org ' || n)::uuid, md5('app ' || n)::uuid, md5('org ' || n)::uuid
+                FROM generate_series(1, {OTHERS}) n"
+        );
+        fixture.database.run(many).await;
+        fixture.count_as(rows, pages, of_indexes).await;
+        let member = &fixture.a.member;
+        let (scope, app) = (person(member.person), fixture.a.app.as_uuid());
+        let known = format!(
+            "INSERT INTO subjects (organization_id, person_id) VALUES ('{}', '{}') ON CONFLICT DO NOTHING",
+            fixture.a.organization,
+            member.person.as_uuid()
+        );
+        for (sql, done) in [
+            (format!("SELECT FROM apps WHERE id = '{app}'"), 1..2),
+            (known, 0..2),
+        ] {
+            let before = fixture.all_read_of("app_organizations").await;
+            let answer = attempt(&fixture.store, scope, sql.clone()).await.unwrap();
+            assert!(done.contains(&answer), "{sql}: {answer}");
+            let read = fixture.all_read_of("app_organizations").await - before;
+            assert!(
+                read < 50,
+                "{sql}, {rows} rows on {pages} pages, {of_indexes} of indexes: {read}"
+            );
+        }
     }
 }
 

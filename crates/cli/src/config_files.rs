@@ -180,7 +180,7 @@ fn printable(text: &str) -> String {
 }
 
 /// Never over a file that is there: it can have changes in it that nobody saved.
-fn write_new(file: &Path, text: &str) -> Result<(), Problem> {
+pub(crate) fn write_new(file: &Path, text: &str) -> Result<(), Problem> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     let made = options.open(file);

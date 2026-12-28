@@ -207,7 +207,9 @@ async fn everything(fixture: &Fixture) -> String {
         "saml_connections",
         "saml_addresses",
         "saml_person_ids",
-        "saml_person_ids_before",
+        "saml_names",
+        "saml_app_ids",
+        "saml_other_accounts",
         "provisioning",
         "app_accounts",
     ] {

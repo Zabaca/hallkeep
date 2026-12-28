@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlIdHolder, by_others,
+    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, by_others,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -112,6 +113,17 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::SamlPersonIdChanged {
             app, member: one, ..
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
+        Event::SamlIdShared { app, others, .. } => {
+            let app = short(&app.title);
+            if others
+                .iter()
+                .any(|one| one.account != SamlAccount::AnotherId)
+            {
+                format!("Let {app} be the same as an app before it")
+            } else {
+                format!("Let {app} be taken for another app")
+            }
+        }
         Event::MemberChanged { member: one, .. } => {
             format!("Change the address of {}", member(one))
         }
@@ -525,17 +537,36 @@ pub fn can(role: Role) -> &'static str {
     }
 }
 
-/// Of an id at an app that was taken from somebody. Whoever is asked reads it, and whoever gives the id by hand.
-pub fn whose_it_was(app: &str, member: MembershipId, was: &SamlIdHolder, called: &str) -> String {
-    if was.id == member {
-        return format!(
+/// Of an id at an app that was somebody's before. Whoever is asked reads it, and whoever gives the id by hand.
+pub fn whose_it_was(
+    app: &str,
+    member: MembershipId,
+    was: &[SamlIdHolder],
+    called: impl Fn(&SamlIdHolder) -> String,
+) -> String {
+    let others = was.iter().filter(|was| was.id != member);
+    let others: Vec<_> = others
+        .map(|was| {
+            let left = was
+                .left_at
+                .map_or_else(String::new, |at| format!(", who left on {}", day(at)));
+            called(was) + &left
+        })
+        .collect();
+    let is_back = others.len() < was.len();
+    match others.as_slice() {
+        [] => format!(
             "At {app} this id was theirs before, and is theirs again. They open what they had there."
-        );
+        ),
+        [one] if !is_back => {
+            format!("At {app} this id belonged to {one}. Whoever has it opens what was theirs.")
+        }
+        some => format!(
+            "At {app} this id belonged to {}{}. Whoever has it opens what belonged to any of them.",
+            some.join(", then to "),
+            if is_back { ", and to them before" } else { "" }
+        ),
     }
-    let left = was
-        .left_at
-        .map_or_else(String::new, |at| format!(", who left on {}", day(at)));
-    format!("At {app} this id belonged to {called}{left}. Whoever has it opens what was theirs.")
 }
 
 /// Where a day is not enough to tell one from another.
@@ -837,14 +868,20 @@ fn will(event: &Event, known: &[Known]) -> String {
             changes,
         } => {
             let called = |one: &Named<MembershipId>| with_address(who(one), one, known);
-            let was = was.as_ref().map_or_else(String::new, |was| {
-                let one = Named {
-                    id: was.id,
-                    name: was.name.clone(),
+            let was = if was.is_empty() {
+                String::new()
+            } else {
+                let one = |was: &SamlIdHolder| {
+                    called(&Named {
+                        id: was.id,
+                        name: was.name.clone(),
+                    })
                 };
-                let whose = whose_it_was(&quoted(&app.title), member.id, was, &called(&one));
-                format!(" {whose}")
-            });
+                format!(
+                    " {}",
+                    whose_it_was(&quoted(&app.title), member.id, was, one)
+                )
+            };
             let (app, who) = (of(app), called(member));
             let each = changes.iter().map(|change| {
                 let before = if change.from.is_empty() {
@@ -860,6 +897,106 @@ fn will(event: &Event, known: &[Known]) -> String {
                 }
             });
             each.collect::<Vec<_>>().join(" ")
+        }
+        Event::SamlIdShared {
+            app,
+            saml_id,
+            answers_to,
+            attributes,
+            others,
+        } => {
+            let told = |attributes: &[String]| {
+                if attributes.is_empty() {
+                    "nothing more of people".to_owned()
+                } else {
+                    let each = attributes.iter().map(|one| settings::attribute(one));
+                    each.collect::<Vec<_>>().join(" and ")
+                }
+            };
+            let takes = answers_to;
+            let answers_to = takes.iter().map(|one| quoted(one));
+            let answers_to = answers_to.collect::<Vec<_>>().join(" and ");
+            let is_same = |one: &SamlAppBefore| one.account != SamlAccount::AnotherId;
+            let had = if others.iter().any(is_same) {
+                ", which others have or had"
+            } else {
+                ""
+            };
+            let mut text = format!(
+                "Let the app {} use the id {}{had}. It sends people to {answers_to} and tells {}.",
+                of(app),
+                quoted(saml_id),
+                told(attributes)
+            );
+            for one in others {
+                let people = match one.people {
+                    0 => "nobody yet".to_owned(),
+                    1 => "1 person".to_owned(),
+                    some => format!("{some} people"),
+                };
+                let id = quoted(&one.saml_id);
+                if one.app.id == app.id {
+                    text += &format!(
+                        " Its id was {id} until now, and it knew {people} under that. With another id it can be another app, with people of its own."
+                    );
+                    continue;
+                }
+                let (now, knows) = match one.now {
+                    SamlAppNow::There => ("is still there", "knows"),
+                    SamlAppNow::AnotherId => ("is still there with another id", "knew"),
+                    SamlAppNow::Removed => ("was removed", "knew"),
+                };
+                let with_id = match (is_same(one), one.now) {
+                    (true, _) => String::new(),
+                    (false, SamlAppNow::There) => format!(" with the id {id}"),
+                    (false, _) => format!(", had the id {id}"),
+                };
+                let tells = if one.now == SamlAppNow::There {
+                    "tells"
+                } else {
+                    "told"
+                };
+                let list = |addresses: &[&String]| {
+                    let each = addresses.iter().map(|one| quoted(one));
+                    each.collect::<Vec<_>>().join(" and ")
+                };
+                let all: Vec<_> = one.addresses.iter().collect();
+                let both: Vec<_> = one
+                    .addresses
+                    .iter()
+                    .filter(|one| takes.contains(one))
+                    .collect();
+                let gets = if both.is_empty() {
+                    String::new()
+                } else {
+                    format!(", of which this one has {} now", list(&both))
+                };
+                let account = match one.account {
+                    SamlAccount::Another => {
+                        "The two count as two accounts, each with people of its own: a name from one can then be given at the other without a question."
+                    }
+                    SamlAccount::Same => "Whoever has a name there is the same person at this one.",
+                    SamlAccount::SameAgain => {
+                        "The two counted as two accounts, and do not with this address: whoever has a name there is the same person at this one."
+                    }
+                    SamlAccount::AnotherId => {
+                        "A service that does not look at whom an answer is for would take whoever comes from here for the one with that name there."
+                    }
+                };
+                text += &format!(
+                    " {} {now}{with_id}, {knows} {people} and {tells} {}. It has sent people to {}{gets}. {account}",
+                    of(&one.app),
+                    told(&one.attributes),
+                    list(&all)
+                );
+            }
+            if others
+                .iter()
+                .any(|one| is_same(one) && one.now == SamlAppNow::There)
+            {
+                text += " While two have the id, a request to sign in that does not say where its answer goes is refused.";
+            }
+            text
         }
         Event::PlanApplied { file, .. } if !file.is_empty() => {
             format!("Apply the configuration file {}.", quoted(file))
@@ -925,6 +1062,10 @@ mod tests {
 
     fn will(event: &Event, known: &[Known]) -> String {
         without_marks(&super::will(event, known))
+    }
+
+    fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
+        without_marks(&super::in_short(event, risk, known))
     }
 
     /// Whatever somebody chose is marked in each sentence, also in one that is only for the log.
@@ -1214,7 +1355,7 @@ mod tests {
         let called = |from: Option<&str>, to: Option<&str>| Event::SamlPersonIdChanged {
             app: app("Wiki"),
             member: robin(),
-            was: None,
+            was: Vec::new(),
             changes: vec![hallkeep_core::SamlPersonId::change(
                 from.map(str::to_owned),
                 to,
@@ -1239,36 +1380,135 @@ mod tests {
             assert_eq!(will(&event, &[]), words);
         }
         // Whose it was. The same is told to whoever does it by hand.
-        let from = |id: Option<MembershipId>, left_at| {
+        let from = |all: &[(Option<MembershipId>, &str, Option<OffsetDateTime>)]| {
             let mut event = called(None, Some("boss"));
             if let Event::SamlPersonIdChanged { member, was, .. } = &mut event {
-                *was = Some(SamlIdHolder {
+                let all = all.iter().map(|(id, name, left_at)| SamlIdHolder {
                     id: id.unwrap_or(member.id),
-                    name: "Kim Park".to_owned(),
-                    left_at,
+                    name: (*name).to_owned(),
+                    left_at: *left_at,
                 });
+                *was = all.collect();
             }
             will(&event, &[])
         };
         let takes = "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Whatever belongs to that name there is theirs from then on.";
         let left = datetime!(2026-03-03 12:00 UTC);
-        let kim = Some(MembershipId::new());
+        let (kim, sam) = (Some(MembershipId::new()), Some(MembershipId::new()));
         for (told, words) in [
             (
-                from(kim, Some(left)),
+                from(&[(kim, "Kim Park", Some(left))]),
                 "At \"Wiki\" this id belonged to \"Kim Park\", who left on 3 March 2026. Whoever has it opens what was theirs.",
             ),
             (
-                from(kim, None),
+                from(&[(kim, "Kim Park", None)]),
                 "At \"Wiki\" this id belonged to \"Kim Park\". Whoever has it opens what was theirs.",
             ),
             (
-                from(None, None),
+                from(&[(None, "Robin", None)]),
                 "At \"Wiki\" this id was theirs before, and is theirs again. They open what they had there.",
+            ),
+            (
+                from(&[(kim, "Kim Park", Some(left)), (sam, "Sam Lind", None)]),
+                "At \"Wiki\" this id belonged to \"Kim Park\", who left on 3 March 2026, then to \"Sam Lind\". Whoever has it opens what belonged to any of them.",
+            ),
+            (
+                from(&[(None, "Robin", None), (kim, "Kim Park", None)]),
+                "At \"Wiki\" this id belonged to \"Kim Park\", and to them before. Whoever has it opens what belonged to any of them.",
             ),
         ] {
             assert_eq!(told, format!("{takes} {words}"));
         }
+
+        let old = "https://wiki.example.com/old";
+        let before =
+            |now, people, attributes: &[&str], addresses: &[&str], account| SamlAppBefore {
+                app: app("Notes"),
+                now,
+                people,
+                attributes: attributes.iter().map(|one| (*one).to_owned()).collect(),
+                addresses: addresses.iter().map(|one| (*one).to_owned()).collect(),
+                saml_id: "https://wiki.example.com/id".to_owned(),
+                account,
+            };
+        let shared = |attributes: &[&str], others| Event::SamlIdShared {
+            app: app("Wiki"),
+            saml_id: "https://wiki.example.com".to_owned(),
+            answers_to: vec!["https://wiki.example.com/saml".to_owned()],
+            attributes: attributes.iter().map(|one| (*one).to_owned()).collect(),
+            others,
+        };
+        let begins = "Let the app \"Wiki\" (wiki) use the id \"https://wiki.example.com\", which others have or had. It sends people to \"https://wiki.example.com/saml\" and tells";
+        let gone = before(
+            SamlAppNow::Removed,
+            3,
+            &["role=groups"],
+            &[old, "https://wiki.example.com/saml"],
+            SamlAccount::Same,
+        );
+        let first = shared(&["role=name"], vec![gone]);
+        assert_eq!(
+            in_short(&first, Risk::ChangesWhoIsWho, &[]),
+            "Let \"Wiki\" be the same as an app before it"
+        );
+        assert_eq!(
+            will(&first, &[]),
+            format!(
+                "{begins} their name as \"role\". \"Notes\" (wiki) was removed, knew 3 people and told their groups as \"role\". It has sent people to \"{old}\" and \"https://wiki.example.com/saml\", of which this one has \"https://wiki.example.com/saml\" now. Whoever has a name there is the same person at this one."
+            )
+        );
+        let others = vec![
+            before(SamlAppNow::There, 1, &[], &[old], SamlAccount::Another),
+            before(
+                SamlAppNow::AnotherId,
+                0,
+                &[],
+                &[old],
+                SamlAccount::SameAgain,
+            ),
+        ];
+        assert_eq!(
+            will(&shared(&[], others), &[]),
+            format!(
+                "{begins} nothing more of people. \"Notes\" (wiki) is still there, knows 1 person and tells nothing more of people. It has sent people to \"{old}\". The two count as two accounts, each with people of its own: a name from one can then be given at the other without a question. \"Notes\" (wiki) is still there with another id, knew nobody yet and told nothing more of people. It has sent people to \"{old}\". The two counted as two accounts, and do not with this address: whoever has a name there is the same person at this one. While two have the id, a request to sign in that does not say where its answer goes is refused."
+            )
+        );
+
+        // An address of an app with another id, and an app that gets another id itself.
+        let taken = before(SamlAppNow::There, 2, &[], &[old], SamlAccount::AnotherId);
+        let mut itself = before(
+            SamlAppNow::AnotherId,
+            2,
+            &[],
+            &[old],
+            SamlAccount::AnotherId,
+        );
+        itself.app = app("Wiki");
+        let begins = "Let the app \"Wiki\" (wiki) use the id \"https://wiki.example.com\". It sends people to \"https://wiki.example.com/saml\" and tells nothing more of people.";
+        let other = shared(&[], vec![taken]);
+        assert_eq!(
+            in_short(&other, Risk::ChangesWhoIsWho, &[]),
+            "Let \"Wiki\" be taken for another app"
+        );
+        assert_eq!(
+            will(&other, &[]),
+            format!(
+                "{begins} \"Notes\" (wiki) is still there with the id \"https://wiki.example.com/id\", knows 2 people and tells nothing more of people. It has sent people to \"{old}\". A service that does not look at whom an answer is for would take whoever comes from here for the one with that name there."
+            )
+        );
+        let itself = Event::SamlIdShared {
+            app: itself.app.clone(),
+            saml_id: "https://wiki.example.com".to_owned(),
+            answers_to: vec!["https://wiki.example.com/saml".to_owned()],
+            attributes: Vec::new(),
+            others: vec![itself],
+        };
+        assert_eq!(
+            will(&itself, &[]),
+            format!(
+                "{begins} Its id was \"https://wiki.example.com/id\" until now, and it knew 2 people under that. With another id it can be another app, with people of its own."
+            )
+        );
 
         let changed = |field: &str, from: &str, to: &str| {
             let changes = vec![Change {
