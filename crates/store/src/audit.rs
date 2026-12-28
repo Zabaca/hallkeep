@@ -23,6 +23,27 @@ use crate::scope::{AsPerson, InOrganization, ROWS_AT_ONCE, System, Tx};
 /// How many entries of the log are read in one transaction.
 const READ_AT_ONCE: i32 = 5000;
 
+/// How many organizations are asked at once whether they have anything old.
+const ASKED_AT_ONCE: usize = 100;
+
+/// Which of these organizations have an entry that is older than they keep it, or something that was made of
+/// such an entry. It goes into the scope of each, one after the other, so no wall is opened for it. As in
+/// `WHAT_MEMBERS_HAVE` in src/touches.rs, `CASE` asks nothing before that, and each question gives a value and
+/// names `o.id`, so it is asked anew for each.
+const WHO_HAS_OLD: &str = "SELECT id FROM (
+        SELECT o.id, CASE WHEN set_config('hallkeep.organization', o.id::text, true) <> '' THEN
+            (SELECT count(*) > 0 FROM (SELECT FROM audit_log
+                WHERE organization_id = o.id AND at < o.since ORDER BY at LIMIT 1) one)
+            OR (SELECT count(*) > 0 FROM (SELECT FROM departures
+                WHERE organization_id = o.id AND at < o.since ORDER BY at LIMIT 1) one)
+            OR (SELECT count(*) > 0 FROM (SELECT FROM last_told
+                WHERE organization_id = o.id AND greatest(told_at, not_told_at) < o.since LIMIT 1) one)
+            OR (SELECT count(*) > 0 FROM (SELECT FROM last_opened
+                WHERE organization_id = o.id AND at < o.since LIMIT 1) one)
+        END AS has_old
+        FROM (SELECT id, audit_kept_since(id) AS since FROM organizations WHERE id = ANY ($1) OFFSET 0) o
+    ) each_one WHERE has_old";
+
 impl Tx<InOrganization> {
     /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
     /// database for each took longer than a large plan may.
@@ -198,11 +219,20 @@ impl Store {
             Ok((tx, all))
         });
         let (mut removed, mut failed) = (0, None);
-        for id in organizations.await? {
+        let mut with_old = Vec::new();
+        for some in organizations.await?.chunks(ASKED_AT_ONCE) {
+            // Where that cannot be told, each is gone through.
+            let found = self.who_has_old(some).await;
+            with_old.extend(found.unwrap_or_else(|error| {
+                failed = Some(error);
+                some.to_vec()
+            }));
+        }
+        for id in with_old {
             let id = OrganizationId::from_uuid(id);
             let entries = self.in_parts(async || {
                 self.in_organization(id, |mut tx| async move {
-                    let some = purge(tx.connection()).await?;
+                    let some = tx.purge().await?;
                     Ok((tx, some))
                 })
                 .await
@@ -223,13 +253,26 @@ impl Store {
         // What belongs to no organization.
         let of_nobody = self.in_parts(async || {
             self.system(System::Upkeep, |mut tx| async move {
-                let some = purge(tx.connection()).await?;
+                let some = tx.purge().await?;
                 Ok((tx, some))
             })
             .await
         });
         removed += of_nobody.await?;
         failed.map_or(Ok(removed), Err)
+    }
+
+    async fn who_has_old(&self, organizations: &[Uuid]) -> Result<Vec<Uuid>> {
+        self.system(System::Upkeep, |mut tx| async move {
+            tx.only_by_index().await?;
+            tx.follow_indexes().await?;
+            let found = sqlx::query_scalar(WHO_HAS_OLD)
+                .bind(organizations)
+                .fetch_all(tx.connection())
+                .await?;
+            Ok((tx, found))
+        })
+        .await
     }
 
     /// Does something again until nothing is left to do, and tells how much it was.
@@ -369,12 +412,15 @@ async fn told_after(
     Ok((all, last))
 }
 
-/// Removes some of the old entries of the scope that it is in. None when there are no others.
-async fn purge(connection: &mut PgConnection) -> Result<u64> {
-    let gone: i64 = sqlx::query_scalar("SELECT purge_audit_log()")
-        .fetch_one(connection)
-        .await?;
-    Ok(gone.unsigned_abs())
+impl<S> Tx<S> {
+    /// Removes some of the old entries of the scope that it is in. None when there are no others.
+    async fn purge(&mut self) -> Result<u64> {
+        self.only_by_index().await?;
+        let gone: i64 = sqlx::query_scalar("SELECT purge_audit_log()")
+            .fetch_one(self.connection())
+            .await?;
+        Ok(gone.unsigned_abs())
+    }
 }
 
 const SELECT_ENTRY: &str =

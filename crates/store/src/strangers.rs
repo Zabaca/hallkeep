@@ -484,6 +484,7 @@ const HELD: &[(&str, Held)] = &[
     ("signin::remove_all", Not("the program itself")),
     ("signin::remove_kept_hosts", Not("the program itself")),
     ("audit::remove_old_entries", Not("the program itself")),
+    ("audit::who_has_old", Not("the program itself")),
     ("audit::read_logs_further", Not("the program itself")),
     ("audit::read_told_before", Not("the program itself")),
     (

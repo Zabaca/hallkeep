@@ -775,6 +775,7 @@ impl Tx<InOrganization> {
     /// Removes some of the reports that are older than the audit log is kept, and of what was read from it.
     /// None when there are no others.
     pub(crate) async fn forget_departures(&mut self) -> Result<u64> {
+        self.only_by_index().await?;
         // Once, and not for each row.
         let since: OffsetDateTime = sqlx::query_scalar("SELECT audit_kept_since($1)")
             .bind(self.organization())
