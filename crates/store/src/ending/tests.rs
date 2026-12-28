@@ -613,6 +613,63 @@ async fn all_that_it_had_is_removed_after_30_days_and_nothing_of_another() {
     assert_eq!(store.remove_ended().await, Ok(Vec::new()));
 }
 
+/// Refusal: the walls hold by themselves what the door holds too. A key, an agent that signs in and the link of an
+/// approval are not found, and no sign-in has a ground. That of before is none either when it is brought back.
+#[tokio::test]
+async fn what_leads_to_one_that_has_ended_is_not_found() {
+    let fixture = Fixture::create().await;
+    let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+    fixture
+        .open_app(b.app, b.organization, a.organization)
+        .await;
+    let waits = "SET session_replication_role = replica;
+        UPDATE approvals SET answered_at = NULL, link_hash = sha256(id::text::bytea)";
+    database.run(waits).await;
+    let found = async |purpose: System, table: &str| {
+        let sql = format!("SELECT count(*) FROM {table} WHERE organization_id = $1");
+        let sql = &sql;
+        let found = store.system(purpose, |mut tx| async move {
+            let found: i64 = sqlx::query_scalar(AssertSqlSafe(sql.clone()))
+                .bind(a.organization.as_uuid())
+                .fetch_one(tx.connection())
+                .await?;
+            Ok((tx, found))
+        });
+        found.await.unwrap()
+    };
+    let places = [
+        (System::FindKey, "keys"),
+        (System::FindKey, "agent_sign_ins"),
+        (System::FindInvitation, "invitations"),
+        (System::FindInvitation, "approvals"),
+    ];
+    let ground = async |app: AppId| {
+        let ground = format!("SELECT hallkeep.ground('{app}', '{}')", a.organization);
+        database
+            .value(format!("SELECT coalesce(({ground})::text, 'none')"))
+            .await
+    };
+    for (purpose, table) in places {
+        assert!(found(purpose, table).await > 0, "{table}");
+    }
+    let before = [ground(a.app).await, ground(b.app).await];
+    assert!(!before.contains(&"none".to_owned()), "{before:?}");
+
+    end(&fixture, a).await;
+    for (purpose, table) in places {
+        assert_eq!(found(purpose, table).await, 0, "{table}");
+    }
+    assert_eq!([ground(a.app).await, ground(b.app).await], ["none", "none"]);
+
+    let operator = Acting::operator(a.organization);
+    let back = store.bring_back(&operator, OffsetDateTime::now_utc()).await;
+    assert!(back.unwrap().is_some());
+    for (app, before) in [a.app, b.app].into_iter().zip(before) {
+        let now = ground(app).await;
+        assert!(now != "none" && now != before, "{now}");
+    }
+}
+
 /// Two copies of the program come to it at the same time, and neither says that something went wrong.
 #[tokio::test]
 async fn two_copies_remove_one_together() {
