@@ -255,9 +255,11 @@ impl WhyStays {
             }
             Self::AddressNotSaid => "Ask them to sign in here and to say so.",
             Self::LeftHere => {
-                "If they are to come back, or if somebody else has it now, invite them here."
+                "If they are to come back, or if somebody else has it now, invite them here. An app may take them for somebody new."
             }
-            Self::CameAndLeft => "Nothing, if they are gone. Otherwise invite them here.",
+            Self::CameAndLeft => {
+                "Nothing, if they are gone. Otherwise invite them here. An app may take them for somebody new."
+            }
             Self::CameAsAnother => "See which of the two they are there, and disable the other.",
         }
     }
@@ -381,8 +383,8 @@ impl WhyNoIds {
                 "See which of them it knows people by before you move it.",
             ),
             Self::Saml => (
-                "It uses SAML, where each person has an id of their own kind.",
-                "Set that at the app here, before anybody opens it.",
+                "It uses SAML. Neither its connection comes nor what it calls each person.",
+                "Add its SAML connection by hand, with \"hallkeep saml add\", and see what it calls people before you move it.",
             ),
             Self::Fails => (
                 "authentik fails when it is asked what this app is told of people.",

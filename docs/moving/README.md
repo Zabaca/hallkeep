@@ -4,8 +4,8 @@ Hallkeep stands beside your authentik under a host name of its own, and the apps
 
 **Not all of it is there yet.** It looks, brings people with their passwords, writes groups and apps as files, and says where the two differ. Two things do not come yet:
 
-- **The ids by which an app knows people.** An app that you move now takes everybody for somebody new. Move one now only if it keeps nothing for each person, such as a page that is only to be closed.
-- **Apps with SAML.**
+- **The ids by which an app knows people.** An app that you move now takes everybody for somebody new, for good: whoever opened it from here cannot get their old id later. Nor is an app told yet what people sign in as. Move one now only if it keeps nothing for each person, such as a page that is only to be closed.
+- **The connections of apps with SAML,** nor what such an app calls each person. Add them by hand, with `hallkeep saml add`.
 
 It reads authentik 2026.11, and 2026.8 from 2026.8.7 on.
 
@@ -96,13 +96,19 @@ It reads authentik once more and holds each person against what the owner read. 
 | They were disabled or locked, or can write their own address now | They do not come, and are named. Mend it there and give the same command again |
 | They were added | They do not come, are in no file, and are named. The next page has them |
 
+**From now on there are two passwords.** Whoever changes theirs in authentik still has the old one here, and so has anybody else who knows it. Shortly before the first app, make a new page and bring them again: that brings the new ones for everybody who has not signed in here yet. Whoever has changes it here.
+
+**From now on end whoever leaves in both, at once,** until authentik is off: `hallkeep person end ADDRESS` here, and disable them there. Whoever is disabled only there still gets in here.
+
+**Recovery codes of authentik do not work here.** Whoever has the app that shows digits signs in with that.
+
 **If it is broken off,** by the machine, the network or a database, give the same command again. Whoever has come is here whole, the rest follows, and nobody comes twice. After the day it takes a new page and a new yes, and whoever has come stays.
 
-**If they have another sign-in name there by the next page,** the one with which they came stays, and an app that is told sign-in names is told that one. The page asks the owner to look at it, and the command names them. If the one that stays is their own, give it to them again in authentik and have the list read again. If it is not, it cannot be changed here yet: do not switch such an app until it can.
+**If they have another sign-in name there by the next page,** the one with which they came stays, and an app that is told sign-in names will be told that one. The page asks the owner to look at it, and the command names them. If the one that stays is their own, give it to them again in authentik and have the list read again. If it is not, it cannot be changed here yet: do not switch such an app until it can.
 
 **The files** in the folder are those of step 3, with those in them of whom the owner read, and who are here. It never writes over a file that is there with something else in it, and says which those are.
 
-**To take it back:** until you give this command, do not give it, and the yes runs out. After it, an admin ends each person here. **Whoever was ended does not come again:** they can only be invited, and an app may then take them for somebody new. In authentik nothing was changed.
+**To take it back:** until you give this command, do not give it, and the yes runs out. After it, an admin ends each person here. **Whoever was ended does not come again:** they can only be invited, and an app may take them for somebody new. In authentik nothing was changed.
 
 **The login can read every password hash until it is removed.** Run [login-remove.sql](login-remove.sql) on the same day.
 
@@ -148,7 +154,7 @@ For each app you change **three settings, once: the issuer, the client id and th
 
 An app behind a front check has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
 
-**From the first app that moves until authentik is off, end whoever leaves in both, at once:** `hallkeep person end ADDRESS` here, and disable them there. An app that has moved no longer asks authentik, so whoever is disabled only there still gets in.
+**End whoever leaves in both, at once,** as from the day on which you brought them: an app that has moved no longer asks authentik.
 
 **Back:** the three old values from step 2, in the same settings, and the old names of groups if you changed any. authentik knows nothing of the move, so they work at once, and for as long as it runs. So keep it running, and the app in it, until you are sure of the last one.
 

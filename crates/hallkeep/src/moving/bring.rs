@@ -20,7 +20,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{at_the_machine, many, reminder, stored, written};
+use super::{at_the_machine, many, not_opened, reminder, stored, written};
 use crate::config::DatabaseSetting;
 use crate::keys::Opened;
 
@@ -93,7 +93,7 @@ pub async fn bring(
 ) -> Result<String, Problem> {
     let (ring, warning) = ring()?;
     let opened = Opened::open(url, ring).await;
-    let opened = opened.map_err(|error| at_the_machine(format!("{error} [{}]", error.code())))?;
+    let opened = opened.map_err(|error| not_opened(format!("{error} [{}]", error.code())))?;
     let store = opened.store();
     let (id, agreed) = agreed(store, to, id).await?;
     let (_, print) = written(&agreed)?;

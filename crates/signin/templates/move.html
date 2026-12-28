@@ -9,8 +9,10 @@
 <p><b>Nothing changes for anybody tomorrow.</b> Your people go on signing in where they do now, and nothing is changed there.</p>
 <dl><div><dt>The old login</dt><dd>{{ old }}</dd></div><div><dt>The new login, where this page is</dt><dd>{{ new }}</dd></div></dl>
 <p>This yes puts these people on the new login too, as people of {{ organization }}: their name{% if read.copies_passwords %}, their address and, where it can be copied, the password that they have now{% else %} and their address{% endif %}. From then on both logins know them.</p>
-<p>Your apps are switched to the new login later, one by one. That is not part of this yes: agree with whoever runs the move when it happens and who tells your people. Until then, whoever leaves has to be shut out at both.</p>
+<p>Your apps are switched to the new login later, one by one. That is not part of this yes: agree with whoever runs the move when it happens and who tells your people. From the day on which they are copied until the old login is switched off, whoever leaves has to be shut out at both.</p>
 <p><b>{{ read.adds_up }}</b></p>
+<section class="loud"><h2>No app can be switched yet</h2>
+<p>This version copies people, not the names and numbers by which apps know them. Whoever opens a switched app before that starts from nothing in it, for good.</p></section>
 {% if !read.first.is_empty() %}<section class="loud"><h2>Put this right before any app is switched</h2>
 {% let items = &read.first %}{% include "move_items.html" %}</section>
 {% endif %}<h2>What only you can say</h2>
@@ -20,13 +22,13 @@
 {% endfor %}{% endfor %}{% if !read.helper.is_empty() %}<h2>For whoever runs the move</h2>
 <p>This part is technical, and you need not understand it. Have them read it before you say yes.</p>
 {% let items = &read.helper %}{% include "move_items.html" %}{% endif %}<h2>What cannot be undone</h2>
-<p>Each app knows a person by a name or a number that the login tells it, and what belongs to them in the app hangs on that. The new login takes these over from the old one and tells each app the same as now. Once they are taken over they are never changed again. If one is wrong for somebody, they find another person's things in that app once it is switched, or none of their own.</p>
+<p>Each app knows a person by a name or a number that the login tells it, and what belongs to them in the app hangs on that. The new login will take these over from the old one and tell each app the same as now. This version does not do so yet. Once they are taken over they are never changed again. If one is wrong for somebody, they find another person's things in that app once it is switched, or none of their own.</p>
 <p><b>You cannot check these, and you need not.</b> Whoever runs the move answers for them. They come from the old login itself: it was asked, for each app, what it tells that app of each person. The apps themselves were not asked, so ask whoever runs the move with whom they tried it before an app is switched.</p>
 <h2>What can be undone, and until when</h2>
 <ul>
 <li><b>Before you say yes:</b> nothing has happened.</li>
 <li><b>After your yes, until they are copied:</b> tell whoever runs the move not to copy them. The yes runs out by itself, a day after the list was read.</li>
-<li><b>Once they are copied:</b> an admin can remove each of them from the new login at any time, on their page here. But whoever is removed is not copied a second time. They can only be invited, and an app may then take them for somebody new.</li>
+<li><b>Once they are copied:</b> an admin can remove each of them from the new login at any time, on their page here. But whoever is removed is not copied a second time. They can only be invited, and an app may take them for somebody new.</li>
 <li><b>Once somebody has signed in here:</b> how they sign in here is theirs. If they choose another password at the old login after that, it does not come over.</li>
 </ul>
 <p>The old login is changed by none of this. It goes on for every app until that app is switched.</p>
@@ -37,7 +39,8 @@
 {% if let Some((who, at)) = &shown.agreed %}
 <p class="big">{{ who.name }} said yes {{ self::ago(now - *at) }}. Whoever runs the move can copy them now, for {{ self.left() }} more.</p>
 {% else %}
-{% for one in read.marked() %}<p class="marked">{{ one }}</p>
+{% for one in read.marked() %}<p class="marked">{{ one.says }}</p>
+<ul class="looks">{% for (anchor, says) in &one.leads_to %}<li><a href="#{{ anchor }}">{{ says }}</a></li>{% endfor %}</ul>
 {% endfor %}<p class="big">{% if lately %}Are these your people, and are the addresses theirs?{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
 <p class="hint">By what name or number an app knows somebody is never changed again once it is taken over. What can be undone, and until when, is on this page too.</p>
 <div class="stack">

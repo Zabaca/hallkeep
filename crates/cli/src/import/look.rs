@@ -151,13 +151,13 @@ fn told_of(moving: &Moving, app: &TheirApp, told: Option<&Told>) -> Vec<Item> {
     }
     match told.login {
         Some(true) => items.push(item(
-            "It is told what people are called there (preferred_username), which Hallkeep does not send."
+            "It is told what people are called there (preferred_username), which Hallkeep does not send yet."
                 .to_owned(),
             "See in the app's own settings whether it knows people by that.",
         )),
         Some(false) => {}
         None => items.push(item(
-            "authentik does not say here whether it is told what people are called there (preferred_username), which Hallkeep does not send."
+            "authentik does not say here whether it is told what people are called there (preferred_username), which Hallkeep does not send yet."
                 .to_owned(),
             "See in the app's own settings whether it knows people by that.",
         )),

@@ -13,7 +13,7 @@ use hallkeep_core::{
     day_and_time,
 };
 use hallkeep_keys::text_print;
-use hallkeep_store::Store;
+use hallkeep_store::{SetupError, Store};
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -43,7 +43,7 @@ pub async fn ask(
 ) -> Result<String, Problem> {
     let url = asked.machine.alone();
     let url = url.map_err(|faults| at_the_machine(faults.to_string()))?;
-    let store = open(&url).await.map_err(at_the_machine)?;
+    let store = open(&url).await.map_err(not_opened)?;
     let Some(installation) = store.installation().await.map_err(stored)? else {
         return Err(Problem::new(
             Exit::Failed,
@@ -227,6 +227,20 @@ fn at_the_machine(said: String) -> Problem {
         Some((detail, fix)) => Problem::new(Exit::Failed, code, format!("{detail}."), fix),
         None => Problem::new(Exit::Failed, code, said, "Try again."),
     }
+}
+
+/// The words for a Hallkeep that starts are not those for a command, which is given once more.
+fn not_opened(said: String) -> Problem {
+    let interrupted = SetupError::Interrupted;
+    if said.ends_with(&format!("[{}]", interrupted.code())) {
+        return Problem::new(
+            Exit::Failed,
+            interrupted.code(),
+            "The database went away before this command had begun, and nobody was brought by it.",
+            "Give the same command again once the database is back. Whoever was brought before is here whole and stays.",
+        );
+    }
+    at_the_machine(said)
 }
 
 fn stored(error: hallkeep_store::Error) -> Problem {

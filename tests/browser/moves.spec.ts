@@ -151,6 +151,7 @@ test("an owner reads who comes and says yes with the keyboard alone", async ({
   await expect(page.getByText("Nothing changes for anybody tomorrow.")).toBeVisible();
   // A small firm with nothing odd has little to read.
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "No app can be switched yet",
     "What only you can say",
     "What cannot be undone",
     "What can be undone, and until when",
@@ -205,8 +206,19 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText('First read the 4 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText('First read the 8 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
+      // Each thing to look at is one step from the yes, and the yes is in reach from there.
+      const leads = page.getByRole("link", { name: "1 person was copied with another sign-in name" });
+      await leads.click();
+      await expect(page.locator("summary", { hasText: "1 person was copied with another sign-in name" })).toBeInViewport();
+      if (width > 360) {
+        const yes = page.getByRole("button", { name: "Yes, copy 12 people" });
+        const before = await page.evaluate(() => scrollY);
+        await yes.focus();
+        await expect(yes).toBeInViewport();
+        expect(await page.evaluate(() => scrollY)).toBe(before);
+      }
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
       while ((await closed.count()) > 0) await closed.first().click();
