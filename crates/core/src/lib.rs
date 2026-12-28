@@ -150,8 +150,8 @@ pub use oidc::{
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
-    Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,
-    Through, decide_key, highest, judge_key, within_key, within_makers,
+    AN_OWNER_CAN_SAY_SO, Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role,
+    RoleChange, Standing, Through, decide_key, highest, judge_key, within_key, within_makers,
 };
 pub use rules::{Rules, RulesFault};
 pub use session::{

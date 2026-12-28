@@ -1838,6 +1838,10 @@
             "example": "3F:0A:99",
             "type": "string"
           },
+          "for_good": {
+            "$ref": "#/components/schemas/GoneForGood",
+            "description": "What went with an app that was removed and that nobody can make again. Absent when there was nothing."
+          },
           "from": {
             "$ref": "#/components/schemas/Holding",
             "description": "Who lost the role or the access."
@@ -3133,6 +3137,32 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "GoneForGood": {
+        "properties": {
+          "accounts": {
+            "description": "Of how many people an account there was known, or an address by which there can be one.",
+            "example": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ids": {
+            "description": "How many people it knew by an id of their own.",
+            "example": 37,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saml": {
+            "description": "Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app\nthat nobody had come to so, and that knew nobody by an id of their own.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ids",
+          "saml",
+          "accounts"
+        ],
         "type": "object"
       },
       "Group": {
@@ -5673,6 +5703,7 @@
           "opens_to_others",
           "takes_in_app",
           "shortens_log",
+          "loses_for_good",
           "takes_from_many",
           "takes_from_others",
           "stops_sign_in",
@@ -17002,7 +17033,7 @@
         "summary": "Shows the sign-in rules: what people have to prove before they are let in, and for how long that counts."
       },
       "patch": {
-        "description": "They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization. Needs the permission `change_organization`.",
+        "description": "They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.",
         "operationId": "change_rules",
         "parameters": [
           {
