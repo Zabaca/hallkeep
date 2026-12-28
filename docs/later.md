@@ -264,3 +264,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | When a third app with the same id came in between, the page says that the plan "has another name now, or this is another version of Hallkeep", which is neither | Say that an app with that id came | PR 184 |
 | A private key's bare base64 given as an app's `id` is taken as an id, and one used as a setting's name comes back in the error, to whoever sent it | No danger; look at it with the fuzzing of 51 | PR 184 |
 | Somebody who is turned away can be told `database_interrupted`, "may or may not have been done", though only the count of their tries was being saved (from reading, not seen) | Say `database_unavailable` where nothing of theirs was being saved | PR 188 |
+| When `last_chosen` cannot be written, signing in stops with a 500, though it only says which organization stands first the next time | Go on without it | PR 186 |
+| No page for whoever builds an app names the parameter `organization`, and an app that sent one of its own with a name in it is told `invalid_request` since | With 46, in the guide; a line in the notes of the first release | PR 186 |
+| Turning round the order of the checks at `crates/oidc/src/authorize.rs:244` leaves the tests green | Harmless in the walk that was tried; with 50 | PR 186 |
