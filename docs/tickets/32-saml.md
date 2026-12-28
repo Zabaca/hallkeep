@@ -775,3 +775,32 @@ The ticket's row says 1,200 for all. This is about 4,100: the page of the ten di
 5. **Agreed as drawn:** what stands first after a theft; the question about another account without an answer chosen; `email` and `name` as usual; `GET /apps?saml_id=`; `other_accounts`.
 
 **In this order:** 32g-4, 32g-1 once `35-saml-console` is in, 32g-2 after 32f, 32g-5 last.
+
+## Result of 32g-4
+
+Built 2026-12-28. An app goes over to another key for SAML by itself; the others notice nothing.
+
+- **Begin:** `hallkeep saml sign-with KEY --apps-stay` (`"apps_stay": true`). New apps get the key, and each app that is there is answered with the one from before. **One app:** `--app APP` (`"app"`), there and back. **Neither:** every app at once, as before; that is the way after a theft.
+- **Which key is an app's** is kept in `saml_apps_staying` (migration 0066) and not at the connection: whoever opens an app holds that row, and could keep an admin waiting. The row names the key, so the database itself refuses to end a key that an app stays with.
+- **There is one way to a signer,** and it asks for the app. When the app's own key does not open, nobody gets in to that app; the other key is not put in its place.
+- **A key that has signed nothing yet** cannot be one app's (`saml_key_not_begun`): new apps would still get the old one.
+- **What waits for an agent:** beginning never does; one app does once somebody was given it, and so does all at once.
+- **Files say nothing of it:** it is a step on the way.
+- **With the whole key ring lost** and apps on both keys there was no way out: the old key could not be ended, and no third one be made. So where neither opens, the one that signs may be said for all. Then the other can be ended (`docs/signing-key.md`).
+
+**What an app takes from metadata with both certificates.** While an app stays, both are named, the one from before first.
+
+| App | What it does | Then |
+|---|---|---|
+| SimpleSAMLphp 2.5.6, mod_auth_mellon 0.19.1 | read our metadata and take either certificate | the command is all; nobody is out at any step. mellon needs a reload to read it |
+| GitLab CE 19.7.0 | reads no metadata: both by hand as `idp_cert_multi` | nobody is out |
+| the same with room for one (`idp_cert_fingerprint`) | | out from the moment it has the new one until the command |
+| one that reads metadata again by itself and keeps only the first (none was found) | works while it stays, and is out once it goes over, until the old key ends | last of all, with the certificate by hand |
+
+The two lines on GitLab are what `tests/browser/saml/gitlab.spec.ts` asks for. It was begun on GitHub's machines for this branch and had not ended when this was written.
+
+`scripts/test-saml-apps` goes through it with each: before it was told of anything, with both, over, back, and over again; the old key is not ended while an app stays.
+
+**For whoever merges 32f:** it changes `SamlKeyActivated` too, and trying has to ask for the key of the app (`keys::open` with its id).
+
+**Not checked:** an app that keeps the first certificate only, for want of one.
