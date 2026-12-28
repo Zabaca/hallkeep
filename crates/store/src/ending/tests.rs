@@ -614,7 +614,7 @@ async fn all_that_it_had_is_removed_after_30_days_and_nothing_of_another() {
 }
 
 /// Refusal: the walls hold by themselves what the door holds too. A key, an agent that signs in and the link of an
-/// approval are not found, and no sign-in has a ground. That of before is none either when it is brought back.
+/// approval are not found, whoever runs Hallkeep finds nobody there, and no sign-in has a ground. That of before is none either when it is brought back.
 #[tokio::test]
 async fn what_leads_to_one_that_has_ended_is_not_found() {
     let fixture = Fixture::create().await;
@@ -642,6 +642,7 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
         (System::FindKey, "agent_sign_ins"),
         (System::FindInvitation, "invitations"),
         (System::FindInvitation, "approvals"),
+        (System::Operator, "memberships"),
     ];
     let ground = async |app: AppId| {
         let ground = format!("SELECT hallkeep.ground('{app}', '{}')", a.organization);
