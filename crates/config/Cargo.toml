@@ -21,6 +21,8 @@ uuid.workspace = true
 [dev-dependencies]
 time.workspace = true
 proptest.workspace = true
+# Whether what a template makes of an app with SAML is one that Hallkeep takes.
+hallkeep-saml-sign-in.workspace = true
 
 [lints]
 workspace = true

@@ -1467,6 +1467,7 @@ name = "hallkeep-config"
 version = "0.0.0"
 dependencies = [
  "hallkeep-core",
+ "hallkeep-saml-sign-in",
  "ipnet",
  "proptest",
  "regex-lite",

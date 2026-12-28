@@ -89,13 +89,21 @@ What needs nothing of 32e: an app is added from its file by the command (`hallke
 
 Branch `35-saml`, on 32e-4's first part. The pages named below were read on 2026-12-28, but where another day is given.
 
+**Decided by the lead (2026-12-28),** both as proposed at the end: Microsoft 365 stays not offered, with its reason in the file and in the picker, and no SHA-1 is added. `GET .../templates/{template}` tells what to put where before the app is there; it only reads and never makes the certificate's key. For the parts that follow, also:
+
+- A blank that stands in an address decides where people's sign-ins are sent: one label of a host, one step of a path, and the finished address is read again.
+- While a key is being replaced, the values shown are those that will sign for a new app, and it says so.
+- A template opens nothing that adding by hand would not: the same permissions, the same waiting for a person when an agent does it, nobody chosen beforehand.
+- Where the app's page does not say that it takes an answer that was not asked for, the person adding it reads that this was not checked.
+- What costs money there, or needs people there first, is said before the first step.
+
 ### What a template with SAML sets
 
 - **The app's id and address:** fixed, made from a blank, or asked for, where the app shows them itself. A blank can take several addresses, the usual one first (AWS gives several).
 - **The kind of name** (`naming`) and **the attributes,** each by the app's name for it and filled from one of Hallkeep's sources. Each template sets at least one, since python3-saml and apps like it refuse an answer with none. None sets `groups` or `roles`: an app gives rights by them, and whoever adds it chooses.
 - **Signed:** both parts, as usual, for all. None refuses either. `checks_requests` stays off.
-- **`answers_anyway`:** none of the ten. No page says that its app asks for a way of signing in or a kind of name that it does not get. The schema takes it only with its reason, which is told before the app is added.
-- **`needs_full_name`:** Atlassian alone, whose page lists first and last name as required.
+- **`answers_anyway`:** none of the ten. No page says that its app asks for a way of signing in or a kind of name that it does not get. The schema has no field for it, so no template can turn it on.
+- **`needs_full_name`:** none. (An earlier reading here said Atlassian; its page marks only the internal id as required.)
 - **Where it opens:** GitHub, Slack and HubSpot have a page that begins signing in. The others are opened from my apps by an answer that was not asked for; that each takes one is not checked.
 
 | App | What somebody gives | Id and address | Name, from | Attributes |
@@ -151,7 +159,7 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 |---|---|
 | Slack | Business+ or Enterprise. A name that never changes: Hallkeep's permanent id. |
 | GitHub | Enterprise Cloud. Download the recovery codes. A name that never changes: the permanent id. |
-| Atlassian | Guard Standard. A domain proved to be yours. First and last names of the people. An id that never changes: the permanent id. |
+| Atlassian | Guard Standard. A domain proved to be yours. An id that never changes: the permanent id. |
 | Notion | Business or Enterprise. A verified domain. |
 | Zoom | Business, Education or Enterprise, with an approved vanity URL. |
 | Figma | Organization, Enterprise, Government or Education. Your email domains registered: others cannot use SAML. |
@@ -177,6 +185,14 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 ### For the lead to decide
 
 - **Microsoft 365:** its page says that SHA-1 alone is accepted, and in the same place to use something stronger. Hallkeep signs with SHA-256 alone. Proposed: it stays not offered, with this as its reason, until somebody has tried it with a domain that may be lost for two hours. Offered untried, a wrong guess locks a whole domain out.
+
+### Result, part 1 (2026-12-28): the data and its reading
+
+- `templates/schema.json` has one shape for SAML: `add` (`id`, `addresses`, `naming`, `attributes` by their sources, `launch_address`), `first`, `metadata_address`; a blank can have a `usual` value or take `several` addresses. It has no field for `answers_anyway`, `checks_requests` or `signed`, and takes no `groups` or `roles`; the reading in Rust refuses those two as well.
+- Ten templates are `ready`: the nine and any app with SAML. Microsoft 365 is `no`, and its reason is what a picker shows. GitLab, Nextcloud and Google Workspace take the new shape and stay `not_yet`: OpenID Connect is their way.
+- `Template::saml_app` in `crates/config` makes the connection and `FilledSaml::told` the settings. **Nothing calls them yet:** adding from these templates answers as before.
+- **The addresses:** a blank in a host is one label and one in a path one step, by its pattern. The finished address is then read again (`astray` in `templates.rs`), for OpenID Connect too, whose templates had the patterns and no second reading.
+- Each ready one is held, from its examples, to the same `fits` as an app that is typed. **All stay `read`:** nothing was tried with any app.
 
 ## Build
 

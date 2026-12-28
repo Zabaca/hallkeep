@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use hallkeep_core::{SamlNameFormat, SamlNameFrom, SamlSigned, SamlSource};
+
 use super::*;
 
 fn given(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -43,7 +45,13 @@ fn every_file_is_here_and_is_read() {
     }
     for blank in all().iter().flat_map(|one| &one.blanks) {
         if let Some(pattern) = &blank.pattern {
-            regex_lite::Regex::new(pattern).unwrap();
+            let pattern = regex_lite::Regex::new(pattern).unwrap();
+            let usual = blank.usual.as_deref();
+            assert!(
+                usual.is_none_or(|one| pattern.is_match(one)),
+                "{}",
+                blank.name
+            );
         }
     }
 }
@@ -249,5 +257,319 @@ fn an_app_is_known_by_what_people_call_it() {
     for called in ["", " - ", "Home", "wiki", "Grafana Loki", "any-oidcs"] {
         assert_eq!(named(called), [""; 0], "{called}");
         assert!(find(called).is_none());
+    }
+}
+
+const PEM: &str = "-----BEGIN CERTIFICATE-----\nAAAA\nBBBB\n-----END CERTIFICATE-----\n";
+
+const OWN_SAML: OwnSaml<'static> = OwnSaml {
+    id: "https://login.example.com/saml/one",
+    sign_in_address: "https://login.example.com/saml/one/sign-in",
+    metadata_address: "https://login.example.com/saml/one",
+    certificate: Some(PEM),
+};
+
+fn saml_examples(template: &Template) -> BTreeMap<String, String> {
+    let asks = template.saml_asks().into_iter();
+    asks.map(|one| (one.name.clone(), one.example.clone()))
+        .collect()
+}
+
+fn made(name: &str, sent: &[(&str, &str)]) -> FilledSaml<'static> {
+    template(name)
+        .saml_app(&given(sent))
+        .unwrap_or_else(|why| panic!("{name}: {why:?}"))
+}
+
+/// The blanks that are refused when this is given for one of them, and examples for the rest.
+fn refused_of_saml(name: &str, blank: &str, value: &str) -> Vec<String> {
+    let mut sent = saml_examples(template(name));
+    sent.insert(blank.to_owned(), value.to_owned());
+    match template(name).saml_app(&sent) {
+        Err(NotMade::Blanks(faults)) => faults.into_iter().map(|one| one.blank).collect(),
+        other => panic!("{name} {blank} {value}: {other:?}"),
+    }
+}
+
+/// Every app with SAML that is ready makes of its examples a connection that Hallkeep takes as it takes one
+/// that is typed, with every setting filled in, and with nothing that turns a check off or gives rights.
+#[test]
+fn every_app_with_saml_that_is_ready_is_made_of_its_examples() {
+    let mut ready = Vec::new();
+    for template in all() {
+        if template.saml().is_none_or(|one| one.cannot().is_some()) {
+            continue;
+        }
+        let name = &*template.name;
+        ready.push(name);
+        let filled = template.saml_app(&saml_examples(template));
+        let filled = filled.unwrap_or_else(|why| panic!("{name}: {why:?}"));
+        let connection = &filled.connection;
+        let fits = hallkeep_saml_sign_in::fits(connection);
+        assert!(fits.is_ok(), "{name}: {fits:?}");
+        assert!(connection.certificates.is_empty(), "{name}");
+        assert!(
+            !connection.checks_requests && !connection.answers_anyway,
+            "{name}"
+        );
+        assert_eq!(connection.signed, SamlSigned::Both, "{name}");
+        assert!(!connection.attributes.is_empty(), "{name}");
+        let rights = [SamlSource::Groups, SamlSource::Roles];
+        let none = connection
+            .attributes
+            .iter()
+            .all(|one| !rights.contains(&one.from));
+        assert!(none, "{name}");
+        // A name that never changes is said to be one, and no other is.
+        let forever = connection.naming.from == SamlNameFrom::PermanentId;
+        let said = connection.naming.format == SamlNameFormat::Persistent;
+        assert_eq!(forever, said, "{name}");
+        assert!(!filled.needs_full_name, "{name}");
+        if let Some(address) = &filled.launch_address {
+            assert!(values::web_address(address).is_ok(), "{name}: {address}");
+        }
+        assert_eq!(
+            template.opened_unchecked().is_some(),
+            filled.launch_address.is_none(),
+            "{name}"
+        );
+        let told = filled.told(&OWN_SAML);
+        for one in told.settings {
+            let value = one.value.unwrap_or_else(|| panic!("{name}: {}", one.field));
+            assert!(names(&value).next().is_none(), "{name}: {value}");
+        }
+    }
+    ready.sort_unstable();
+    assert_eq!(
+        ready,
+        [
+            "any-saml",
+            "atlassian",
+            "aws-iam-identity-center",
+            "figma",
+            "github",
+            "hubspot",
+            "linear",
+            "notion",
+            "slack",
+            "zoom"
+        ]
+    );
+}
+
+#[test]
+fn slack_is_made_of_its_workspace_alone() {
+    let filled = made("slack", &[("workspace", " Northwind-Dental ")]);
+    let connection = &filled.connection;
+    assert_eq!(connection.id, "https://slack.com");
+    let addresses: Vec<_> = connection
+        .addresses
+        .iter()
+        .map(|one| &*one.address)
+        .collect();
+    assert_eq!(addresses, ["https://Northwind-Dental.slack.com/sso/saml"]);
+    let within = connection.naming.within.as_deref();
+    assert_eq!(within, Some("Northwind-Dental.slack.com"));
+    let meant_for = connection.naming.meant_for.as_deref();
+    assert_eq!(meant_for, Some("https://slack.com"));
+    let attributes = connection.attributes.iter();
+    let attributes: Vec<_> = attributes.map(|one| one.shown()).collect();
+    assert_eq!(
+        attributes,
+        [
+            "User.Email=address",
+            "first_name=given_name",
+            "last_name=family_name"
+        ]
+    );
+    assert_eq!(
+        filled.launch_address.as_deref(),
+        Some("https://Northwind-Dental.slack.com")
+    );
+}
+
+#[test]
+fn what_the_app_shows_is_taken_as_it_stands() {
+    // Notion's id is the usual one unless another is given.
+    let acs = ("acs_address", "https://api.example.com/sso/acs/one?x=1");
+    let filled = made("notion", &[acs]);
+    assert_eq!(filled.connection.id, "https://notion.com/sso/saml");
+    assert_eq!(filled.connection.addresses[0].address, acs.1);
+    let other = ("entity_id", "https://www.notion.com/sso/saml");
+    assert_eq!(made("notion", &[acs, other]).connection.id, other.1);
+    // AWS gives several, and an id that is no address.
+    let filled = made(
+        "aws-iam-identity-center",
+        &[
+            ("entity_id", "urn:example:aws"),
+            (
+                "acs_addresses",
+                " https://one.example.com/acs\n https://two.example.com/acs ",
+            ),
+        ],
+    );
+    assert_eq!(filled.connection.id, "urn:example:aws");
+    let addresses = filled.connection.addresses.iter();
+    let addresses: Vec<_> = addresses.map(|one| &*one.address).collect();
+    assert_eq!(
+        addresses,
+        ["https://one.example.com/acs", "https://two.example.com/acs"]
+    );
+}
+
+#[test]
+fn the_certificate_is_given_as_the_app_takes_it() {
+    let zoom = template("zoom");
+    let filled = zoom.saml_app(&saml_examples(zoom)).unwrap();
+    let value = |told: &Told<'_>, field: &str| {
+        let one = told.settings.iter().find(|one| one.field == field);
+        one.unwrap().value.clone()
+    };
+    let told = filled.told(&OWN_SAML);
+    let field = "Identity Provider Certificate";
+    assert_eq!(value(&told, field).as_deref(), Some("AAAABBBB"));
+    // While there is no key, there is nothing to put there, and the rest is said all the same.
+    let told = filled.told(&OwnSaml {
+        certificate: None,
+        ..OWN_SAML
+    });
+    assert_eq!(value(&told, field), None);
+    assert_eq!(
+        value(&told, "Sign-in page URL").as_deref(),
+        Some(OWN_SAML.sign_in_address)
+    );
+}
+
+/// A blank that stands in an address decides where people's sign-ins are sent.
+#[test]
+fn what_would_send_a_sign_in_elsewhere_is_refused() {
+    let long = "a".repeat(64);
+    for value in [
+        "",
+        "evil.example.net/",
+        "evil.example.net#",
+        "evil.example.net?",
+        "evil.example.net\\",
+        "a.b",
+        "a/b",
+        "a@b",
+        "a:1",
+        "a#b",
+        "a%2eb",
+        "a b",
+        "-a",
+        "a-",
+        // Cyrillic letters that only look like the Latin ones.
+        "\u{430}cme",
+        "n\u{43e}rthwind",
+        "xn--a.b",
+        &long,
+    ] {
+        assert_eq!(
+            refused_of_saml("slack", "workspace", value),
+            ["workspace"],
+            "{value}"
+        );
+        assert_eq!(
+            refused_of_saml("zoom", "vanity", value),
+            ["vanity"],
+            "{value}"
+        );
+    }
+    for value in ["a/b", "..", ".", "a?b", "a#b", "a.b", "a%2fb", "a@b", "a b"] {
+        assert_eq!(
+            refused_of_saml("github", "organization", value),
+            ["organization"],
+            "{value}"
+        );
+    }
+    for value in [
+        "http://app.example.com/acs",
+        "https://app.example.com/acs#x",
+        "https://someone@app.example.com/acs",
+        "https://app.example.com/*",
+        "app.example.com/acs",
+    ] {
+        assert_eq!(
+            refused_of_saml("figma", "acs_address", value),
+            ["acs_address"],
+            "{value}"
+        );
+        let several = format!("https://app.example.com/acs {value}");
+        assert_eq!(
+            refused_of_saml("aws-iam-identity-center", "acs_addresses", &several),
+            ["acs_addresses"],
+            "{value}"
+        );
+    }
+    let many = "https://app.example.com/acs ".repeat(values::MOST_ADDRESSES + 1);
+    assert_eq!(
+        refused_of_saml("aws-iam-identity-center", "acs_addresses", &many),
+        ["acs_addresses"]
+    );
+    assert_eq!(refused_of_saml("figma", "entity_id", "a b"), ["entity_id"]);
+    assert_eq!(refused_of_saml("figma", "other", "x"), ["other"]);
+}
+
+/// The finished address is read again, so that a template whose pattern lets too much through sends nobody
+/// elsewhere all the same.
+#[test]
+fn the_finished_address_is_read_again() {
+    let astray_with =
+        |text: &str, value: &str| astray(text, |_| Some(value.to_owned())).map(str::to_owned);
+    let in_host = "https://{team}.example.com/sso";
+    let in_path = "https://example.com/orgs/{team}/sso";
+    assert_eq!(astray_with(in_host, "northwind"), None);
+    assert_eq!(astray_with(in_host, "Northwind"), None);
+    assert_eq!(astray_with(in_path, "northwind"), None);
+    assert_eq!(astray_with("https://{team}", "northwind.example.com"), None);
+    for value in [
+        "evil.example.net/",
+        "evil.example.net#",
+        "evil.example.net?",
+        "evil.example.net\\",
+        "evil.example.net/x?y=",
+        "a@evil.example.net",
+        "evil.example.net:444/",
+        "a%2eexample%2enet",
+        "a b",
+        "\u{430}cme",
+        "[::1]/",
+    ] {
+        let of = astray_with(in_host, value);
+        assert_eq!(of.as_deref(), Some("team"), "{value}");
+    }
+    for value in [
+        "..", ".", "a/b", "../..", "a?b", "a#b", "a\\b", "%2e%2e", "a b",
+    ] {
+        let of = astray_with(in_path, value);
+        assert_eq!(of.as_deref(), Some("team"), "{value}");
+    }
+    // What begins with a blank of its own is read where the blank is.
+    assert_eq!(astray_with("{app_url}/saml", "anything"), None);
+    assert_eq!(astray_with("https://example.com/sso", "anything"), None);
+}
+
+#[test]
+fn microsoft_365_is_not_offered_and_says_why() {
+    let microsoft = template("microsoft-365");
+    let Err(why) = microsoft.connect() else {
+        panic!("it is offered")
+    };
+    assert!(why.contains("SHA-1") && why.contains("SHA-256"), "{why}");
+    let filled = microsoft.saml_app(&given(&[("domain", "example.com")]));
+    assert!(matches!(filled, Err(NotMade::Cannot(said)) if said == why));
+    assert_eq!(microsoft.opened_unchecked(), None);
+}
+
+/// A template of a login server says nothing of groups, roles or checks, whatever a file says.
+#[test]
+fn a_file_cannot_have_an_app_told_groups_or_roles() {
+    for source in ["groups", "roles", "password"] {
+        let file = format!(
+            r#"{{"type": "saml", "hallkeep": "ready", "where": {{"text": "x"}}, "settings": [],
+                "add": {{"id": "x", "attributes": [{{"name": "a", "from": "{source}"}}]}}}}"#
+        );
+        assert!(serde_json::from_str::<Saml>(&file).is_err(), "{source}");
     }
 }
