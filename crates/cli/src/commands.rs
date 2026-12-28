@@ -305,11 +305,16 @@ pub enum AppCommand {
         id: String,
     },
     /// Remove an app, and all access to it. Added again, one with OpenID Connect gets another client id and
-    /// secret. Of one with SAML the addresses, the certificates and the ids that were given by hand are gone
-    /// for good: added again, it may take people who had such an id for somebody new
+    /// secret.
+    ///
+    /// When something goes with it that nobody can make again, such as the ids by which it knows people, the
+    /// command says what, removes nothing and ends with exit code 10.
     Remove {
         /// Its short name or its id
         app: String,
+        /// Remove it with what goes for good, which the command says without this
+        #[arg(long)]
+        for_good: bool,
         #[command(flatten)]
         version: Version,
     },

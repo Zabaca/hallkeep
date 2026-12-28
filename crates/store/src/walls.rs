@@ -69,6 +69,8 @@ named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
+outside_editions  | sid  | s    |      |      |
+outside_logins    | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
 passwords         |      | siud | siud |      | upkeep s
@@ -1416,6 +1418,7 @@ async fn keys_do_not_reach_across_organizations() {
         "invitations_token_hash_key",
         "keys_hash_key",
         "oidc_connections_client_id_key",
+        "outside_editions_pkey",
         "refresh_tokens_pkey",
         "roles_app_id_id_key",
     ];
@@ -1695,6 +1698,64 @@ async fn rules_hold_whatever_the_program_does() {
         let state = error.as_database_error().unwrap().code().unwrap();
         assert_eq!(state, TRIGGER, "{sql}: {error}");
     }
+}
+
+/// Refusal R51. A proof is let in by an outside login that is there, on, as it is set up now, and of the
+/// organization that is named. What an older copy writes of a person's own ways in names none, and is let in as
+/// before.
+#[tokio::test]
+async fn a_proof_is_let_in_by_the_login_as_it_is_now() {
+    let fixture = Fixture::create().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    let me = || person(fixture.shared);
+    let into = |method: &str, organization: &str, more: &str, values: &str| {
+        format!(
+            "INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at{more})
+            VALUES (gen_random_uuid(), '{}', '{}', '{method}', {organization}, now(){values})",
+            fixture.shared_session.as_uuid(),
+            fixture.shared.as_uuid()
+        )
+    };
+    for own in ["passkey", "password", "email_code", "totp", "recovery_code"] {
+        let sql = into(own, "NULL", "", "");
+        assert_eq!(attempt(store, me(), sql).await, Ok(1), "{own}");
+    }
+    let by = |of: OrganizationId, id: Uuid, edition: Uuid| {
+        let values = format!(", '{id}', '{edition}'");
+        let more = ", outside_login_id, outside_edition";
+        into("outside_login", &format!("'{of}'"), more, &values)
+    };
+    let (login, other) = (a.outside, b.outside);
+    let good = by(a.organization, login.id.as_uuid(), login.edition);
+    assert_eq!(attempt(store, me(), good.clone()).await, Ok(1));
+    let wall = Err(WALL.to_owned());
+    for (what, sql) in [
+        (
+            "none",
+            into("outside_login", &format!("'{}'", a.organization), "", ""),
+        ),
+        (
+            "one that is not there",
+            by(a.organization, Uuid::now_v7(), login.edition),
+        ),
+        (
+            "as it never was",
+            by(a.organization, login.id.as_uuid(), Uuid::now_v7()),
+        ),
+        (
+            "that of another",
+            by(a.organization, other.id.as_uuid(), other.edition),
+        ),
+        (
+            "their own for another",
+            by(b.organization, login.id.as_uuid(), login.edition),
+        ),
+    ] {
+        assert_eq!(attempt(store, me(), sql).await, wall, "{what}");
+    }
+    let off = "UPDATE outside_logins SET disabled_at = now()";
+    fixture.database.run(off).await;
+    assert_eq!(attempt(store, me(), good).await, wall);
 }
 
 /// Refusal R43. Whoever may write an address may not say that it is somebody's.

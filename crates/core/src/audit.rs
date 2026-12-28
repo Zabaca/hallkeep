@@ -973,6 +973,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::OutsideLogin;
     use crate::{KnownKind, Missing, SecondStep};
 
     /// These names are in every audit log there is.
@@ -1001,7 +1002,7 @@ mod tests {
             reason,
             sign_in: None,
         };
-        let outside = SignedInBy::OutsideLogin(OrganizationId::from_uuid(id));
+        let outside = SignedInBy::OutsideLogin(OutsideLogin::only(OrganizationId::from_uuid(id)));
         let totp = Proven::SecondStep(SecondStep::Totp);
         let group = Mention {
             id: GroupId::from_uuid(id),
@@ -1045,7 +1046,9 @@ mod tests {
             ),
             (
                 Event::SessionStarted { by: outside },
-                json!({ "kind": "session_started", "by": { "outside_login": id } }),
+                json!({ "kind": "session_started", "by": { "outside_login": {
+                    "id": id, "edition": Uuid::nil(), "counts_for": { "organization": id },
+                } } }),
             ),
             (
                 Event::SessionSteppedUp { with: totp },
@@ -1263,9 +1266,10 @@ mod tests {
                         ids: 37,
                         saml: true,
                         accounts: 3,
+                        accounts_known: true,
                     },
                 },
-                json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true, "accounts": 3 } }),
+                json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true, "accounts": 3, "accounts_known": true } }),
             ),
             (
                 Event::AppSecretMade { app: app.clone() },

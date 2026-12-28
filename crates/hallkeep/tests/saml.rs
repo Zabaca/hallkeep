@@ -874,8 +874,13 @@ async fn whoever_came_by_an_outside_login_alone_is_not_asked_for_an_address() {
         UPDATE memberships SET address_said = false;
         UPDATE organizations SET rules = '{\"methods\": [\"passkey\", \"outside_login\"], \"second_step\": false}';
         DELETE FROM session_proofs;
-        INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
-            SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.id, now() FROM sessions s, organizations o";
+        INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                outside_login_id, outside_edition)
+            SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
+                o.login_id, o.edition
+            FROM sessions s, outside_editions o";
+    let own = server.database.value("SELECT id FROM organizations").await;
+    server.database.outside_login(own.parse().unwrap()).await;
     server.database.run(outside).await;
     let page = browser.get(&by_name.asking("", "")).await;
     assert_eq!(page.status, 403, "{}", page.header("location"));
@@ -1218,8 +1223,11 @@ async fn an_app_with_saml_stands_wherever_apps_do() {
     let apply = format!("{all}/plans/{id}/apply");
     let applied = browser.post(&apply, &json!({})).await;
     assert_eq!(applied.status, 200, "{}", applied.body);
+    let nothing = json!({ "ids": 0, "saml": false, "accounts": 0, "accounts_known": false });
+    assert_eq!(browser.get(&one).await.json()["for_good"], nothing);
     let gone = plan(&mut browser, "").await;
-    assert!(gone.body.contains("are gone for good"), "{}", gone.body);
+    let says = "Added again, its addresses and its certificates have to be set up anew. Whoever is in it already stays in";
+    assert!(gone.body.contains(says), "{}", gone.body);
     assert!(!gone.body.contains("client id"), "{}", gone.body);
     // Off, it lets nobody in, and on it does again.
     server.database.run(IS_THEIRS).await;
@@ -1228,6 +1236,13 @@ async fn an_app_with_saml_stands_wherever_apps_do() {
     browser.patch(&one, &json!({ "enabled": true })).await;
     let on = browser.get(&app.asking("", "")).await;
     assert!(on.body.contains(">Go on to Memos</button>"), "{}", on.body);
+    // Somebody came to it by what was set up, so that goes for good now.
+    let goes = json!({ "ids": 0, "saml": true, "accounts": 0, "accounts_known": false });
+    assert_eq!(browser.get(&one).await.json()["for_good"], goes);
+    let gone = plan(&mut browser, "").await;
+    let says = "What was set up in it for SAML goes for good: its addresses and its certificates. Whoever is in it already stays in";
+    assert!(gone.body.contains(says), "{}", gone.body);
+    assert!(!gone.body.contains("set up anew"), "{}", gone.body);
 
     let export = browser.get(&format!("{all}/export")).await;
     assert!(

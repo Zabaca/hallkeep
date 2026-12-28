@@ -59,6 +59,7 @@ jsonwebtoken.workspace = true
 # The certificate of a mail server that only a test speaks to.
 rcgen.workspace = true
 reqwest.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

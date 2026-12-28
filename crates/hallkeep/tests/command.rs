@@ -306,6 +306,61 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
     assert!(!log.contains("hk_proxy_"), "{log}");
 }
 
+/// Where nobody is asked, the command itself says what goes for good with an app, and removes it only when that was
+/// said too.
+#[tokio::test]
+async fn an_app_goes_for_good_only_when_whoever_types_says_so() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let add = |name: &str| {
+        let back = format!("https://{name}.example.com/back");
+        owner
+            .types(&format!("app add {name} --redirect {back}"))
+            .good();
+    };
+    let known = async |name: &str| {
+        let sql = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+            SELECT organization_id, id, gen_random_uuid(), 'before' FROM apps WHERE name = '{name}'"
+        );
+        server.database.run(sql).await;
+    };
+    // With nothing to lose it goes as ever, whatever is said.
+    for (name, line) in [
+        ("empty", "app remove empty"),
+        ("other", "app remove other --for-good"),
+    ] {
+        add(name);
+        assert!(owner.types(line).good().contains("was removed"));
+    }
+    add("wiki");
+    known("wiki").await;
+    let said = owner.types("app remove wiki").bad(10, "goes_for_good");
+    assert!(said.contains(
+        "Nothing was removed. 1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new."
+    ));
+    assert!(said.contains("say so with --for-good."), "{said}");
+    let said = owner.types("app remove wiki --json");
+    let object: Value = serde_json::from_str(&said.err).unwrap();
+    assert_eq!((said.exit, &object["code"]), (10, &json!("goes_for_good")));
+    owner.types("app show wiki").good();
+    let done = owner.types("app remove wiki --for-good").good();
+    assert!(done.contains("was removed"));
+
+    // Where agents ask, a person reads it on the page, and nothing has to be said here.
+    add("notes");
+    known("notes").await;
+    let asks = "UPDATE organizations SET agents_need_approval = true";
+    server.database.run(asks).await;
+    for line in ["app remove notes", "app remove notes --for-good"] {
+        let heard = owner.types(line);
+        assert_eq!(heard.exit, 9, "{heard:?}");
+        assert!(heard.out.contains("which nobody can make again"));
+    }
+}
+
 /// What someone hears who gets it wrong. The exit code says what kind of thing it was.
 #[tokio::test]
 async fn whoever_gets_it_wrong_is_told_what_to_do() {
