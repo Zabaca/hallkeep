@@ -440,6 +440,9 @@ impl Store {
 
     /// Keeps which account was found to be somebody's, by whoever asks nobody. The answer is no, and nothing is
     /// kept, when a person has said otherwise since `was` was read: of theirs, or of the one who has this account.
+    ///
+    /// It need not be the one that the app was asked for at first. As long as that one can still come, it stays known
+    /// that it can.
     pub async fn keep_found(
         &self,
         owner: OrganizationId,
@@ -472,8 +475,9 @@ impl Store {
                 tx.begin_finds(owner.as_uuid(), Some(app), None).await?;
             }
             sqlx::query(
-                "UPDATE app_accounts SET account_id = $4, unsure_since = NULL,
+                "UPDATE app_accounts SET account_id = $4,
                     known_as = last_names(known_as || $5),
+                    unsure_since = CASE WHEN $6 THEN unsure_since END,
                     other_id = CASE WHEN account_id = $4 THEN other_id END
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
@@ -482,6 +486,7 @@ impl Store {
             .bind(member.as_uuid())
             .bind(id)
             .bind(known_as)
+            .bind(was.can_come_late())
             .execute(tx.connection())
             .await?;
             Ok((tx, true))
