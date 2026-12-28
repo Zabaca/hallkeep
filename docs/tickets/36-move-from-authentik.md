@@ -566,4 +566,16 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - One person signs in here with the password and the digits from there, and three apps are told the same `sub` as authentik tells them: two by a hash, one by the address.
 - With 200 people the look, the bringing and the ids took about a minute each on 2026.11, and between two and three on 2026.8, nearly all of it authentik's.
 
+**From the first round of 36d-2b's readers**
+
+- *An id that is kept can be another person's by the time an app is switched:* Kim had `desk@`, and Lee has it by now. The page said that everybody finds their things, the command that Kim starts from nothing, and `check` that all are known again. All three are held against today's now, by one function (`MoveList::kept_otherwise`). The page and the command name whoever is known by another id, and who has theirs by now, with "do not switch this app". Whoever is there no more is right as they are, until somebody else has theirs. Where authentik does not say what it tells the app today, that is said.
+- *Whoever would get an id that is kept for somebody else* is on the page too, among those who start from nothing.
+- *`check` compares no ids and says so.* It says of how many one is kept, and never "there is no difference" where there are any. How it gets to compare them is below, for 36e.
+- *The command counts everybody of whom the owner read,* also those of whom the page said that no id can be kept, and names them with the same reason.
+- *"No ids are kept" stands only where there are none.* Otherwise it says how many are there from before. What is said of an app comes from what is in the database after the run, and not from what the run did.
+- *Whoever opened the app through another organization* is seen across the walls, by their sign-ins to it, also after it was closed to that one. They are left out as whoever opened it from here. Such a sign-in is deleted a day after its end, so before that the command says when not to go on. A mark that lasts would have to be kept for everybody who opens any app, and is not built.
+- **Is a wrong id put right by the next yes, as the name is? Yes,** as long as no app was told of the person by it: built with the name in 36d-2c, where what an app was told is in the database for good. An owner sets no id by hand: they could only copy what the page can read by itself. An id that an app was told stays, and then the app is not switched, or the two are joined in the app.
+
+**The demand on 36e is wider by this:** `check APP` stops where the **id** that is kept is not the one of today, and not only where the sign-in name is. The API gives nobody the ids for that. `check` sends what authentik tells the app of each person today, and is told of whom another one is kept, of whom none, and of whom an app was told already. It takes the right to manage the app, in the organization that the app is of. So no id leaves Hallkeep, an agent that may read learns none, and whoever guesses learns only what the app itself would tell them.
+
 **What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.

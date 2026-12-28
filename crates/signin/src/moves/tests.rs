@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
-    AppComes, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, LetPast,
-    LoginThere, Method, OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter, WhyNoId,
-    WhyNoIds, WhyShut, WhyStays,
+    AppComes, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, KeptOtherwise,
+    LetPast, LoginThere, Method, OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter,
+    WhyNoId, WhyNoIds, WhyShut, WhyStays,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -67,6 +67,7 @@ fn list(count: usize) -> MoveList {
             tells_login: false,
             without: BTreeMap::new(),
             lose_nothing: BTreeSet::new(),
+            kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
         }],
         let_past: Vec::new(),
@@ -753,4 +754,39 @@ fn no_two_lists_have_one_key() {
     keys.dedup();
     assert_eq!(keys.len(), count);
     assert!(count > 7, "{keys:?}");
+}
+
+/// Refusal: an app of which somebody has a wrong id here is not among those that go well (R41).
+#[test]
+fn whoever_is_known_to_an_app_by_another_id_than_today_is_named() {
+    let kept = |who: usize, there: Option<&str>, now_of: Option<&str>| KeptOtherwise {
+        person: id(who),
+        name: format!("Name {who}"),
+        address: format!("name{who}@example.com"),
+        id_here: "desk".to_owned(),
+        id_there: there.map(ToOwned::to_owned),
+        now_of: now_of.map(ToOwned::to_owned),
+    };
+    let mut list = list(4);
+    list.apps[0].kept_otherwise = vec![
+        kept(0, Some("kim"), Some("Lee Hart")),
+        kept(1, Some("robin"), None),
+        kept(9, None, None),
+    ];
+    list.apps[0].without = BTreeMap::from([(id(2), WhyNoId::KeptForAnother)]);
+    let read = read_with_mail(&list);
+    let chapter = read.owner.iter().find(|one| one.title == APPS).unwrap();
+    assert_eq!(
+        says(&chapter.items),
+        [
+            "What was copied for Wiki is not right any more for 2 people",
+            "Nobody can tell whether what was copied for Wiki is still right for 1 person",
+            "In Wiki 1 person would start from nothing",
+        ]
+    );
+    let wrong = of(&read, "kept-wiki");
+    assert_eq!(wrong.names[0].more, ["has what is Lee Hart's by now"]);
+    assert_eq!(wrong.mark, Some(Mark::BeforeSwitch));
+    let text = format!("{:?}", chapter.items);
+    assert!(!text.contains("find their own things again"), "{text}");
 }

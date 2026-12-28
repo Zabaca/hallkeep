@@ -167,6 +167,7 @@ async fn read(
     let mut list = reading.list(asked.address.trim(), &meets, asked.unused_days);
     list.owners_wait = store.owners_who_wait(to.id).await.map_err(stored)?;
     list.set_came_before(store.who_came_from_there(to.id).await.map_err(stored)?);
+    list.set_ids_here(&store.ids_kept(to.id).await.map_err(stored)?);
     if list.people.is_empty() {
         let mut why: Vec<_> = list.stay.iter().map(|one| one.why).collect();
         why.dedup();
@@ -305,6 +306,7 @@ mod tests {
                 tells_login: false,
                 without: BTreeMap::new(),
                 lose_nothing: BTreeSet::new(),
+                kept_otherwise: Vec::new(),
                 nobody_knows: Vec::new(),
             }],
             let_past: Vec::new(),

@@ -207,7 +207,8 @@ pub async fn bring(
         agreed: &agreed,
         now: &now,
     };
-    let apps = apps.keep().await.map_err(|problem| {
+    let mut kept = Vec::new();
+    let apps = apps.keep(&mut kept).await.map_err(|problem| {
         let came = many(done.brought(), "person is", "people are");
         problem.and(&format!("{came} here, of {}.", agreed.people.len()))
     })?;

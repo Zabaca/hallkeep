@@ -123,9 +123,13 @@ fn whom_an_app_takes_for_somebody_new_is_named() {
         let mut here = here(&[1, 2, 3, 4], &[1, 2]);
         here.known.insert("wiki".to_owned(), addresses(known));
         let answer = answer(&there, &here);
-        // Who can open it is the same in both all the while.
-        assert_eq!(answer["same"], true);
-        let known = answer["apps"][0]["known_again"].as_u64().unwrap();
+        // Who can open it is the same in both all the while, but nobody held the ids against those of today.
+        assert_eq!(answer["same"], false);
+        let said = words(&answer);
+        assert!(!said.contains("There is no difference") && !said.contains("again"));
+        assert!(said.contains("No difference was found, but not all could be compared"));
+        assert!(said.contains("Whether an id that is kept is still the one that authentik tells"));
+        let known = answer["apps"][0]["ids_kept"].as_u64().unwrap();
         (
             known,
             names(&answer, "/apps/0/new_to_it"),
@@ -136,13 +140,13 @@ fn whom_an_app_takes_for_somebody_new_is_named() {
     let (known, new, said, answer) = kept_for(&[1]);
     assert_eq!((known, &*new), (1, &["person2@example.com".to_owned()][..]));
     assert!(said.contains(
-        "It knows 1 of them again. These would start from nothing in it: person2@example.com"
+        "Of 1 of them an id is kept. These would start from nothing in it: person2@example.com"
     ));
     assert!(said.contains("hallkeep import authentik people"), "{said}");
     assert_eq!(answer["notes"][0]["code"], "ids_are_not_kept");
     let (known, new, said, answer) = kept_for(&[1, 2]);
     assert_eq!((known, new.len()), (2, 0));
-    assert!(said.contains("It knows all of them again") && !said.contains("somebody new"));
+    assert!(said.contains("An id is kept of all of them.") && !said.contains("somebody new"));
     assert_eq!(answer["notes"], json!([]));
     // One that is not here yet has no ids either.
     let mut here = here(&[1, 2, 3, 4], &[]);

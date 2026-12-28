@@ -515,6 +515,7 @@ mod tests {
             tells_login: false,
             without: BTreeMap::new(),
             lose_nothing: Default::default(),
+            kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
         }];
         list
@@ -659,5 +660,87 @@ mod tests {
             let why = read.held_ids(&now, &read.apps[0]).unwrap_err();
             assert_eq!(why.code(), code);
         }
+    }
+
+    /// Refusal: an id that is kept and is not, or not surely, the one of today is never taken for right (R41).
+    #[test]
+    fn an_id_that_is_kept_is_held_against_the_one_of_today() {
+        const HASHED: &str = "hashed_user_id";
+        let kept = |who: Option<&str>, called: &str, is_here| crate::KeptId {
+            app: "wiki".to_owned(),
+            id_there: who.map(ToOwned::to_owned),
+            name: format!("Name {}", who.unwrap_or("of nobody there")),
+            address: String::new(),
+            called: called.to_owned(),
+            is_here,
+        };
+        let all = |list: &MoveList, kept: &[crate::KeptId]| {
+            let mut list = list.clone();
+            list.set_ids_here(kept);
+            let app = &list.apps[0];
+            let otherwise = app.kept_otherwise.iter();
+            let otherwise: Vec<_> = otherwise
+                .map(|one| {
+                    (
+                        one.person.clone(),
+                        one.id_there.clone(),
+                        one.now_of.is_some(),
+                    )
+                })
+                .collect();
+            let without: Vec<_> = app.without.clone().into_iter().collect();
+            (otherwise, without, app.lose_nothing.len())
+        };
+        let read = with_app(HASHED);
+        let some = |id: &str| Some(id.to_owned());
+        let taken = |who: &str| (who.to_owned(), WhyNoId::KeptForAnother);
+        // The same as today, and an app of another name.
+        let mut of_another = kept(Some("1"), "hash-9", true);
+        of_another.app = "notes".to_owned();
+        let same = [kept(Some("1"), "hash-1", true), of_another];
+        assert_eq!(all(&read, &same), (vec![], vec![], 0));
+        // Another one, which is nobody's. And one that is somebody else's, in other letters.
+        let other = [
+            kept(Some("1"), "hash-9", true),
+            kept(Some("2"), "HASH-3", true),
+        ];
+        let expected = vec![
+            ("1".to_owned(), some("hash-1"), false),
+            ("2".to_owned(), some("hash-2"), true),
+        ];
+        assert_eq!(all(&read, &other), (expected, vec![taken("3")], 0));
+        // Whoever is there no more is right as they are, until somebody else has theirs.
+        let gone = [kept(Some("9"), "hash-9", true)];
+        assert_eq!(all(&read, &gone), (vec![], vec![], 0));
+        let gone = [kept(Some("9"), "hash-1", true)];
+        let expected = vec![("9".to_owned(), None, true)];
+        assert_eq!(all(&read, &gone), (expected, vec![taken("1")], 0));
+        // Whoever left here, or never came from there, signs in as nobody's by a move. Theirs is taken all the same.
+        for who in [kept(Some("9"), "hash-1", false), kept(None, "hash-1", true)] {
+            assert_eq!(all(&read, &[who]), (vec![], vec![taken("1")], 0));
+        }
+        // Whoever stays behind is there, and nobody reads as whom the app knows them.
+        let mut stays = read.clone();
+        stays.stay = vec![Stays {
+            person: Some("9".to_owned()),
+            name: "Name 9".to_owned(),
+            login: "login9".to_owned(),
+            address: None,
+            why: WhyStays::WritesAddress,
+        }];
+        let kept_of_9 = [kept(Some("9"), "hash-9", true)];
+        let open = || (vec![("9".to_owned(), None, false)], vec![], 0);
+        assert_eq!(all(&stays, &kept_of_9), open());
+        // So it is with everybody when nothing can be read of the app.
+        let mut unread = read.clone();
+        unread.apps[0].ids = IdsOf::Nobody(WhyNoIds::Fails);
+        let expected = vec![("1".to_owned(), None, false)];
+        let one = [kept(Some("1"), "hash-1", true)];
+        assert_eq!(all(&unread, &one), (expected, vec![], 0));
+        // Of whom none could be kept anew, but one is there: they do not start from nothing.
+        let mut without = read.clone();
+        without.apps[0].without = BTreeMap::from([("1".to_owned(), WhyNoId::Written)]);
+        let (otherwise, _, lose_nothing) = all(&without, &one);
+        assert_eq!((otherwise, lose_nothing), (vec![], 1));
     }
 }

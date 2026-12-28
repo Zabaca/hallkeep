@@ -54,7 +54,7 @@ pub async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
                     "matching_mode": "strict", "url": "https://wiki.example.com/back",
                     "redirect_uri_type": "authorization",
                 }],
-                "sub_mode": "hashed_user_id", "logout_uri": "", "logout_method": "backchannel",
+                "sub_mode": people[0].get("sub_mode").unwrap_or(&json!("hashed_user_id")), "logout_uri": "", "logout_method": "backchannel",
                 "include_claims_in_id_token": true, "signing_key": id(9), "encryption_key": null,
                 "issuer_mode": "per_provider", "jwt_federation_sources": [],
                 "jwt_federation_providers": [],
@@ -88,7 +88,12 @@ pub async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
                 let mut all = people.as_array().unwrap().iter();
                 let who = all.find(|one| one["pk"].as_u64() == asked.parse().ok());
                 let who = who.unwrap();
-                let mut told = json!({ "sub": who["uid"] });
+                let sub = match people[0]["sub_mode"].as_str() {
+                    Some("user_username") => "username",
+                    Some("user_email") => "email",
+                    _ => "uid",
+                };
+                let mut told = json!({ "sub": who[sub] });
                 if who["is_told_by_login"] == true {
                     told["preferred_username"] = who["username"].clone();
                 }
