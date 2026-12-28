@@ -10,9 +10,9 @@ use std::future::Future;
 use time::OffsetDateTime;
 
 use crate::{
-    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitationId, Keeps, KeyId,
-    KeyRefused, KeyStorage, Method, NameParts, NewLink, NewMeans, NewPasskey, OrganizationId,
-    Permission, PersonId, Role, Rules, ShownCode, Through, ToJoin, decide_key,
+    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitationId, InvitedThere,
+    Keeps, KeyId, KeyRefused, KeyStorage, Method, NameParts, NewLink, NewMeans, NewPasskey,
+    OrganizationId, Permission, PersonId, Role, Rules, ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -261,6 +261,14 @@ pub enum WhoSignsUp<'a> {
     },
 }
 
+/// What signing up does to somebody who is signed in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToSignUp {
+    pub joins: ToJoin,
+    /// What an invitation says that is open there for the address, once that counts as theirs.
+    pub invited: Option<InvitedThere>,
+}
+
 /// What came of signing up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignedUp {
@@ -307,7 +315,8 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         app: AppId,
         to: &SignsUpTo,
         address: &str,
-    ) -> impl Future<Output = Result<Result<ToJoin, SignedUp>, Self::Error>> + Send;
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Result<ToSignUp, SignedUp>, Self::Error>> + Send;
 
     /// Has somebody belong to a customer and gives them access to the app, all in one step.
     fn sign_up(

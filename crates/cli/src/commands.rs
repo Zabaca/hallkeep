@@ -292,6 +292,21 @@ pub enum AppCommand {
         #[command(flatten)]
         version: Version,
     },
+    /// Show whether people whom nobody invited can sign up to an app, let them, or stop it.
+    ///
+    /// Whoever signs up belongs to an organization that is made for them the first time, called "Customers
+    /// of" and the app's title, and can open this app. Whoever has signed up stays when it is stopped.
+    SignUp {
+        /// Its short name or its id
+        app: String,
+        /// Let people sign up. The first time, this address gets a letter with an invitation to own their
+        /// organization. Later the owner stays who they are, whatever is given here
+        #[arg(long, value_name = "ADDRESS")]
+        owner: Option<String>,
+        /// Let nobody new sign up
+        #[arg(long, conflicts_with = "owner")]
+        off: bool,
+    },
     /// List the organizations that an app is open or offered to. "hallkeep offer make" offers it.
     OpenedTo {
         /// Its short name or its id

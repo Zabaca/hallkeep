@@ -33,7 +33,7 @@ pub const PARAMETERS: &[&str] = &[
 ];
 
 /// What `prompt` can say.
-pub const PROMPTS: [&str; 4] = ["none", "login", "consent", "select_account"];
+pub const PROMPTS: [&str; 5] = ["none", "login", "consent", "select_account", "create"];
 
 /// What other login servers have, and an app may send because of that. What is wrong with a request is
 /// written down in these words and ours, and in no others.
@@ -146,6 +146,9 @@ pub struct Wanted {
     pub quietly: bool,
     /// The person has to sign in, also when they are signed in.
     pub again: bool,
+    /// The person wants to sign up, and is led to that first.
+    #[serde(default)]
+    pub signs_up: bool,
     /// In seconds.
     pub max_age: Option<u32>,
     /// An ID token of the person it has to be, until it is known whom it names.
@@ -222,7 +225,11 @@ impl Wanted {
             .sent_words(sent.get("scope").unwrap_or_default(), elsewhere::SCOPES)
             .allowed(SCOPES));
         }
-        let (quietly, again) = prompt(sent)?;
+        let Prompt {
+            quietly,
+            again,
+            signs_up,
+        } = prompt(sent)?;
         let max_age = sent.get("max_age").map(|sent| {
             sent.parse::<u32>().map_err(|_| {
                 Wrong::unreadable("The parameter max_age has to be a whole number of seconds.")
@@ -245,6 +252,7 @@ impl Wanted {
             challenge: challenge(sent)?,
             quietly,
             again,
+            signs_up,
             max_age: max_age.transpose()?,
             hint: sent.get(HINT).map(str::to_owned),
             meant: meant(&claims)?,
@@ -433,17 +441,23 @@ fn pkce_missing() -> Wrong {
     )
 }
 
-/// Whether nothing may be shown, and whether the person has to sign in again. Someone who is to
-/// choose who they are does so by signing in. A company's own apps need no consent, so nobody is
-/// asked for it.
-fn prompt(sent: &Parameters) -> Result<(bool, bool), Wrong> {
+/// As in [`Wanted`].
+struct Prompt {
+    quietly: bool,
+    again: bool,
+    signs_up: bool,
+}
+
+/// Someone who is to choose who they are does so by signing in. A company's own apps need no consent, so
+/// nobody is asked for it.
+fn prompt(sent: &Parameters) -> Result<Prompt, Wrong> {
     let prompts = sent.get("prompt").unwrap_or_default().split(' ');
     let prompts: Vec<&str> = prompts.filter(|one| !one.is_empty()).collect();
     let has = |one: &str| prompts.contains(&one);
     // An app that asks for something else would take it that the person was asked.
     if let Some(other) = prompts.iter().find(|one| !PROMPTS.contains(one)) {
         return Err(Wrong::unreadable(
-            "The parameter prompt has a value that Hallkeep does not know. Send none, login, consent or select_account.",
+            "The parameter prompt has a value that Hallkeep does not know. Send none, login, consent, select_account or create.",
         )
         .sent_words(other, elsewhere::PROMPTS)
         .allowed(PROMPTS));
@@ -453,7 +467,17 @@ fn prompt(sent: &Parameters) -> Result<(bool, bool), Wrong> {
             "The parameter prompt says none and something else. Send one or the other.",
         ));
     }
-    Ok((has("none"), has("login") || has("select_account")))
+    // The standard advises against the two together, and what an app would mean by it is anybody's guess.
+    if has("create") && prompts.len() > 1 {
+        return Err(Wrong::unreadable(
+            "The parameter prompt says create and something else. Send create alone for somebody who signs up.",
+        ));
+    }
+    Ok(Prompt {
+        quietly: has("none"),
+        again: has("login") || has("select_account"),
+        signs_up: has("create"),
+    })
 }
 
 /// Refusal R5: plain is no protection, and is what a method that is left out means.
@@ -806,15 +830,20 @@ mod tests {
             ("consent", false, false),
             ("consent+login", false, true),
             ("+login++consent", false, true),
+            ("create", false, false),
         ] {
             let wanted = with("prompt", prompt).unwrap();
             assert_eq!((wanted.quietly, wanted.again), (quietly, again), "{prompt}");
+            assert_eq!(wanted.signs_up, prompt == "create", "{prompt}");
         }
         for unknown in [
             "other",
             "Login",
             "login+other",
             "none+other",
+            "create+login",
+            "none+create",
+            "create+create",
             "login,consent",
         ] {
             let wrong = with("prompt", unknown).unwrap_err();

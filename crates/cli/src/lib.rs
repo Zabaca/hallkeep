@@ -21,6 +21,7 @@ mod run;
 mod saml;
 mod server;
 mod shown;
+mod sign_up;
 mod templates;
 
 pub use commands::{Command, KeyToCreate};

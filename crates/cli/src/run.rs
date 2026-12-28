@@ -18,6 +18,7 @@ use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 use crate::{
     approvals, asking, config_files, explain, front_check, import, mcp, organization, people, saml,
+    sign_up,
 };
 
 pub(crate) const ALL: usize = usize::MAX;
@@ -297,6 +298,9 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                 );
                 in_full(app, &begins)
             }))
+        }
+        AppCommand::SignUp { app, owner, off } => {
+            sign_up::set(server, app, owner.as_deref(), *off).await
         }
         AppCommand::OpenedTo { app } => organization::opened_to(server, app).await,
         AppCommand::Close { app, to } => organization::close(server, app, to).await,

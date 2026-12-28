@@ -3,9 +3,9 @@
 
 use hallkeep_core::{
     Accepted, AccessId, Acting, Actor, AppId, CustomerOpening, CustomerRow, Customers, Event,
-    FullySignedIn, Holder, InvitationFailure, InvitationId, KeyId, Mention, Named, NewCustomer,
-    NotAllowed, OrganizationId, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode,
-    SignedUp, SignsUp, SignsUpTo, Through, ToJoin, WhoSignsUp,
+    FullySignedIn, Holder, InvitationFailure, InvitationId, InvitedThere, KeyId, Mention, Named,
+    NewCustomer, NotAllowed, OrganizationId, Permission, PersonId, Ref, Role, RoleId, Rules,
+    ShownCode, SignedUp, SignsUp, SignsUpTo, Through, ToSignUp, WhoSignsUp,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -91,7 +91,8 @@ impl Customers for Store {
         app: AppId,
         to: &SignsUpTo,
         address: &str,
-    ) -> Result<std::result::Result<ToJoin, SignedUp>> {
+        now: OffsetDateTime,
+    ) -> Result<std::result::Result<ToSignUp, SignedUp>> {
         let person = by.person();
         match to {
             SignsUpTo::Customer(id) => {
@@ -103,11 +104,19 @@ impl Customers for Store {
                         return Ok((tx.anywhere(), Err(why_not)));
                     }
                     let (mut tx, joins) = tx.joins_with(person, Some(by), address).await?;
-                    // Only of an address that is theirs, or they would learn who was there.
-                    if joins.is_theirs && tx.who_left(address).await?.is_some() {
-                        return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
+                    let mut invited = None;
+                    // Only of an address that is theirs, or they would learn who was there, or is to come.
+                    if joins.is_theirs {
+                        if tx.who_left(address).await?.is_some() {
+                            return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
+                        }
+                        (tx, invited) = tx.invited_at(address, now).await?;
                     }
-                    Ok((tx.anywhere(), Ok(joins)))
+                    let invited = invited.map(|used| InvitedThere {
+                        role: used.role,
+                        name: used.name,
+                    });
+                    Ok((tx.anywhere(), Ok(ToSignUp { joins, invited })))
                 })
                 .await
             }
@@ -120,7 +129,8 @@ impl Customers for Store {
                     let mut own = tx.as_person(person).await?;
                     let rules = Rules::of_new_customer();
                     let joins = own.joins_by(rules, Some(by), address).await?;
-                    Ok((own.anywhere(), Ok(joins)))
+                    let invited = None;
+                    Ok((own.anywhere(), Ok(ToSignUp { joins, invited })))
                 })
                 .await
             }
@@ -675,11 +685,11 @@ pub(crate) mod tests {
         by: &FullySignedIn,
         address: &str,
     ) -> Result<SignedUp> {
-        let asked = store.asked_at_sign_up(by, app, to, address).await?;
+        let asked = store.asked_at_sign_up(by, app, to, address, now()).await?;
         let keeps = asked.map_or_else(
             |_| Keeps::default(),
-            |joins| {
-                let all: Vec<_> = joins.opens.iter().map(Opens::key).collect();
+            |asks| {
+                let all: Vec<_> = asks.joins.opens.iter().map(Opens::key).collect();
                 Keeps {
                     shown: all.iter().cloned().collect(),
                     mine: all.into_iter().collect(),
@@ -1064,7 +1074,9 @@ pub(crate) mod tests {
             let done = stranger(store, app, &to, "robin@example.com").await;
             assert_eq!(done, SignedUp::NotOpen, "{to:?}");
             let address = "member-b@example.com";
-            let asked = store.asked_at_sign_up(&full, app, &to, address).await;
+            let asked = store
+                .asked_at_sign_up(&full, app, &to, address, now())
+                .await;
             assert_eq!(asked.unwrap().err(), Some(SignedUp::NotOpen), "{to:?}");
             let done = known(store, app, &to, &full, address).await;
             assert_eq!(done, Ok(SignedUp::NotOpen), "{to:?}");
@@ -1204,9 +1216,14 @@ pub(crate) mod tests {
         // Nor does somebody else learn that they were there.
         let other = full(store, b.member.person, b.member.session).await;
         let named = async |address: &str| {
-            let asked = store.asked_at_sign_up(&other, a.app, &to, address).await;
+            let asked = store
+                .asked_at_sign_up(&other, a.app, &to, address, now())
+                .await;
             let done = known(store, a.app, &to, &other, address).await;
-            (asked.unwrap().map(|joins| joins.is_theirs), done.unwrap())
+            (
+                asked.unwrap().map(|asks| asks.joins.is_theirs),
+                done.unwrap(),
+            )
         };
         let not_theirs = (Ok(false), SignedUp::NotTheirAddress);
         assert_eq!(named(address).await, not_theirs);
@@ -1222,7 +1239,9 @@ pub(crate) mod tests {
         let session = store.start_session(person, SignedInBy::EmailCode, [77; 32], now());
         let theirs = full(store, person, session.await.unwrap().unwrap()).await;
         let before = all(&fixture).await;
-        let asked = store.asked_at_sign_up(&theirs, a.app, &to, address).await;
+        let asked = store
+            .asked_at_sign_up(&theirs, a.app, &to, address, now())
+            .await;
         assert_eq!(asked.unwrap().err(), Some(SignedUp::HasLeft));
         let who = WhoSignsUp::Known {
             by: &theirs,

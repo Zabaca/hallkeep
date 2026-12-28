@@ -32,6 +32,8 @@ pub struct Ask {
     pub no: Option<(When, Option<String>)>,
     /// Whether they can ask now.
     pub may: bool,
+    /// Whether the page leads on to something else first.
+    pub is_beside: bool,
     /// Whether it is only for the others that they wait for that they cannot.
     pub waits_for_most: bool,
     /// The form's hidden fields.
@@ -57,6 +59,7 @@ impl Ask {
             asked_on: before.map(|one| day(&one.asked_at)),
             no: no.map(|no| (day(&no.at), no.reason.clone())),
             may: state.is_open() && !most,
+            is_beside: false,
             waits_for_most: state.is_open() && most,
             state,
             fields,

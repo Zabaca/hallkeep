@@ -16,6 +16,7 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
+use crate::asking::Ask;
 use crate::means::{Said, fresh, fresh_to_change, next_shown, page_for};
 use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, YesPage, show};
 use crate::problem::{Problem, WrongField};
@@ -365,6 +366,10 @@ pub async fn no_access<S: Storage>(
         return yes_page(&app, &here, &session, wanted.title, &onward).await;
     }
     let ask = is_not_given.then(|| App::<S>::ask_for(&session, &all, &wanted, &asked, now));
+    let ask = ask.flatten().map(|ask| Ask {
+        is_beside: takes_new,
+        ..ask
+    });
     // One visit has one number and one entry, however often this page is loaded, as it is after they asked. It
     // is the same whatever the reason: another one would tell them that the reason has changed.
     let reference = reference_of(&format!("{id} {}", person.as_uuid()));
@@ -388,7 +393,7 @@ pub async fn no_access<S: Storage>(
         why,
         takes_new,
         to_show: to_show.next().filter(|_| is_next),
-        asks: ask.flatten().into_iter().collect(),
+        asks: ask.into_iter().collect(),
         request: id.to_string(),
         reference,
     })

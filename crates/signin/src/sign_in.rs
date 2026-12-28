@@ -33,15 +33,18 @@ pub enum Own {
     SecondStep,
     /// Whether the address is theirs that an organization shows.
     Address,
+    /// Signing up to the app as who they are.
+    SignUp,
 }
 
 impl Own {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::WaysIn,
         Self::Passkey,
         Self::Password,
         Self::SecondStep,
         Self::Address,
+        Self::SignUp,
     ];
 
     fn name(self) -> &'static str {
@@ -51,6 +54,7 @@ impl Own {
             Self::Password => "password",
             Self::SecondStep => "second-step",
             Self::Address => "address",
+            Self::SignUp => "sign-up",
         }
     }
 
@@ -61,6 +65,7 @@ impl Own {
             Self::Password => "/ways-in/password",
             Self::SecondStep => "/ways-in/second-step",
             Self::Address => "/address",
+            Self::SignUp => "/sign-up",
         }
     }
 }
@@ -393,7 +398,7 @@ async fn shown<S: Storage>(
         ..asked
     };
     let on_the_way_to = request.and_then(|(_, request)| request.app);
-    // Whoever is signed in is not new. They sign up as somebody else once they have signed out.
+    // Whoever is signed in is offered it on the page that turns them away.
     let takes_new = match &on_the_way_to {
         Some(to) if session.is_none() && app.sends_mail => {
             let takes = app.storage.takes_people(to.id).await;

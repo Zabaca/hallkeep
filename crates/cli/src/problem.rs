@@ -547,6 +547,8 @@ fn command_for(request: &str) -> Option<String> {
         ("PATCH", ["rules"]) => "hallkeep rules change".to_owned(),
         ("GET", ["apps", app, "roles"]) => format!("hallkeep app-role list {app}"),
         ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
+        ("GET", ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app}"),
+        ("DELETE", ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app} --off"),
         ("DELETE", ["apps", app, "organizations", ""]) => format!("hallkeep app close {app} --to"),
         ("POST", ["apps", app, "offers"]) => format!("hallkeep offer make {app} --to"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
