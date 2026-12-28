@@ -300,7 +300,7 @@ impl<S: Storage> Route<S> {
         let Path(names) = names.await.map_err(|_| no_route())?;
         let (parts, body) = request.into_parts();
         let done = self.run_for(app, &names, parts, body).await;
-        done.map_err(|problem| problem.filled_in(&names))
+        done.map_err(|problem| problem.with_less(&self.parameters).filled_in(&names))
     }
 
     /// The order matters: whoever may not do this learns nothing from what they sent.
@@ -442,7 +442,7 @@ impl<S: Storage> Route<S> {
             secrets: Secrets::made_before(request.secret),
         };
         let answer = run(call).await;
-        answer.map_err(|problem| problem.filled_in(&names))
+        answer.map_err(|problem| problem.with_less(&self.parameters).filled_in(&names))
     }
 
     /// The parameters, of which each is one that the route declares and is there once. One that can be there
