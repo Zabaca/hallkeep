@@ -77,6 +77,7 @@ impl Pages for Drawn {
                 is_without_address: trial.is_without_address,
             }),
             is_its_own: trial.is_its_own,
+            is_named: trial.is_named,
             saml: None,
         };
         page.answer()
@@ -170,6 +171,7 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
             refused: trial.refused,
             told: told.map(|told| TrialTold::Saml(Box::new(told))),
             is_its_own: trial.is_its_own,
+            is_named: false,
             saml: Some(saml),
         };
         page.answer()

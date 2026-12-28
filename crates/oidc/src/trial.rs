@@ -51,6 +51,7 @@ const PARAMETERS: &[&str] = &[
     "prompt",
     "max_age",
     "id_token_hint",
+    "organization",
     "login_hint",
     "acr_values",
     "claims",
@@ -88,6 +89,8 @@ pub struct Trial {
     pub is_without_address: bool,
     /// Whether this was the app's own request, and not one made from how it is set.
     pub is_its_own: bool,
+    /// The request names an organization, and what is said is of that one.
+    pub is_named: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,7 +263,16 @@ impl<S: Storage, P: Pages> App<S, P> {
         let Some(app) = self.app(sent.get("client_id")).await? else {
             return Ok(None);
         };
-        let tried = decide_trying(&self.storage, session.person, app.app.id, session.id, now);
+        // One that is no id is a fault of the request, which reading it finds.
+        let named = sent.get("organization").and_then(|id| id.parse().ok());
+        let tried = decide_trying(
+            &self.storage,
+            session.person,
+            app.app.id,
+            named,
+            session.id,
+            now,
+        );
         let Some(tried) = tried.await.map_err(Failed::stored::<S>)? else {
             return Ok(None);
         };
@@ -271,8 +283,8 @@ impl<S: Storage, P: Pages> App<S, P> {
             by_its_settings(sent, &app)
         };
         let wanted = read(&sent, &app).and_then(|(wanted, address)| {
-            let (_, way) = how(&tried.tells.proofs);
-            if wanted.takes_way(way) {
+            let way = tried.tells.as_ref().map(|tells| how(&tells.proofs).1);
+            if way.is_none_or(|way| wanted.takes_way(way)) {
                 Ok((wanted, address))
             } else {
                 Err(wanted.another_way())
@@ -283,6 +295,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             name: app.app.name.clone(),
             fault: None,
             refused: tried.now.err(),
+            is_named: named.is_some(),
             address: None,
             id_token: Vec::new(),
             userinfo: Vec::new(),
@@ -292,15 +305,18 @@ impl<S: Storage, P: Pages> App<S, P> {
         match wanted {
             Err(wrong) => trial.fault = Some(TrialFault::of(wrong, &app)),
             Ok((wanted, address)) => {
+                // Through a named organization that is none of theirs, the app would be told nothing.
+                let Some(tells) = &tried.tells else {
+                    return Ok(Some(trial));
+                };
                 let (person, session) = (session.person, session.id);
-                let through = tried.tells.organization.id;
+                let through = tells.organization.id;
                 let profile =
                     self.storage
                         .profile(person, session, app.owner, app.app.id, Some(through));
                 let profile = profile.await;
                 let profile = profile.map_err(Failed::stored::<S>)?;
                 let claims = wanted.claims_for(&app);
-                let tells = &tried.tells;
                 let mut asks_for = claims.id_token.iter().chain(&claims.userinfo);
                 trial.is_without_address =
                     profile.address.is_none() && asks_for.any(|name| name == "email");

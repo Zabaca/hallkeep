@@ -691,9 +691,19 @@ pub struct Passkey {
     /// 1 is presence and 4 is the finger or PIN.
     pub flags: u8,
     pub spoil_signature: bool,
+    /// How many bytes it says of itself, and the browser beside it, when that is more than has to be.
+    pub says: usize,
+    pub browser_says: usize,
 }
 
 const ATTESTED: u8 = 0x40;
+const EXTENDED: u8 = 0x80;
+
+/// An extension that nobody knows, with so many bytes in it.
+fn unknown_extension(bytes: usize) -> Vec<u8> {
+    let long = u16::try_from(bytes).unwrap().to_be_bytes();
+    [&[0xa1, 0x61, b'x', 0x59], &long[..], &vec![0; bytes]].concat()
+}
 
 impl Passkey {
     pub fn new() -> Self {
@@ -709,6 +719,8 @@ impl Passkey {
             domain: DOMAIN.to_owned(),
             flags: 1 | 4,
             spoil_signature: false,
+            says: 0,
+            browser_says: 0,
         }
     }
 
@@ -718,9 +730,14 @@ impl Passkey {
 
     fn client_data(&self, kind: &str, options: &Value) -> Vec<u8> {
         let (challenge, origin) = (&options["challenge"], &self.origin);
-        json!({ "type": kind, "challenge": challenge, "origin": origin, "crossOrigin": false })
-            .to_string()
-            .into_bytes()
+        let mut data =
+            json!({ "type": kind, "challenge": challenge, "origin": origin, "crossOrigin": false });
+        if self.browser_says > 0 {
+            data["more"] = "".into();
+            let more = self.browser_says - data.to_string().len();
+            data["more"] = "a".repeat(more).into();
+        }
+        data.to_string().into_bytes()
     }
 
     fn authenticator_data(&self, flags: u8) -> Vec<u8> {
@@ -734,7 +751,26 @@ impl Passkey {
     pub fn make(&mut self, options: &Value) -> Value {
         let handle = options["user"]["id"].as_str().unwrap();
         self.handle = URL_SAFE_NO_PAD.decode(handle).unwrap();
-        let mut data = self.authenticator_data(self.flags | ATTESTED);
+        let mut attestation = self.attestation(None);
+        if self.says > 0 {
+            let more = self.says - self.attestation(Some(0)).len();
+            attestation = self.attestation(Some(more));
+        }
+        json!({
+            "id": text(&self.id),
+            "rawId": text(&self.id),
+            "type": "public-key",
+            "response": {
+                "attestationObject": text(&attestation),
+                "clientDataJSON": text(&self.client_data("webauthn.create", options)),
+            },
+        })
+    }
+
+    /// With so many bytes in an extension, if it has one.
+    fn attestation(&self, more: Option<usize>) -> Vec<u8> {
+        let extended = more.map_or(0, |_| EXTENDED);
+        let mut data = self.authenticator_data(self.flags | ATTESTED | extended);
         data.extend([0; 16]);
         data.extend(u16::try_from(self.id.len()).unwrap().to_be_bytes());
         data.extend(&self.id);
@@ -744,6 +780,7 @@ impl Passkey {
         data.extend(&point[1..33]);
         data.extend([0x22, 0x58, 32]);
         data.extend(&point[33..65]);
+        data.extend(more.map(unknown_extension).unwrap_or_default());
 
         let mut attestation = vec![0xa3, 0x63];
         attestation.extend(b"fmt");
@@ -757,21 +794,18 @@ impl Passkey {
         attestation.push(0x59);
         attestation.extend(u16::try_from(data.len()).unwrap().to_be_bytes());
         attestation.extend(data);
-        json!({
-            "id": text(&self.id),
-            "rawId": text(&self.id),
-            "type": "public-key",
-            "response": {
-                "attestationObject": text(&attestation),
-                "clientDataJSON": text(&self.client_data("webauthn.create", options)),
-            },
-        })
+        attestation
     }
 
     /// What `navigator.credentials.get` gives.
     pub fn sign(&mut self, options: &Value) -> Value {
         self.counter += 1;
-        let data = self.authenticator_data(self.flags);
+        let mut data = self.authenticator_data(self.flags);
+        if self.says > 0 {
+            data = self.authenticator_data(self.flags | EXTENDED);
+            let more = self.says - data.len() - unknown_extension(0).len();
+            data.extend(unknown_extension(more));
+        }
         let client = self.client_data("webauthn.get", options);
         let signed = [&data, digest(&SHA256, &client).as_ref()].concat();
         let signature = self.key().sign(&SystemRandom::new(), &signed).unwrap();

@@ -61,6 +61,8 @@ pub struct TrialPage {
     pub told: Option<Told>,
     /// Whether this was the app's own request.
     pub is_its_own: bool,
+    /// The request names an organization. One by SAML never does.
+    pub is_named: bool,
     /// What there is to say of an app with SAML alone.
     pub saml: Option<ByRequest>,
 }
@@ -243,6 +245,9 @@ impl TrialPage {
         match reason {
             Reason::Disabled => "You are disabled in this whole Hallkeep.".to_owned(),
             Reason::AppOff => format!("{app} is turned off."),
+            Reason::NotAMember if self.is_named => {
+                format!("{app} names an organization that is not yours, or that it is not open to.")
+            }
             Reason::NotAMember => format!("{app} is not open to your organization."),
             Reason::Ended => "Your membership has ended.".to_owned(),
             Reason::NoAccess => {
@@ -304,6 +309,7 @@ mod tests {
             fault,
             refused,
             is_its_own: false,
+            is_named: false,
             saml: None,
         };
         page.render().unwrap()
@@ -383,6 +389,7 @@ mod tests {
             refused,
             told: Some(Told::Saml(Box::new(told))),
             is_its_own: true,
+            is_named: false,
             saml: Some(ByRequest {
                 kept_out,
                 is_old: false,

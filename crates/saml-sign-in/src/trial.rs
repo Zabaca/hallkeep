@@ -258,7 +258,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             return Ok(None);
         };
         let (person, id) = (session.person, app.app.id);
-        let tried = decide_trying(&self.storage, person, id, session.id, now).await;
+        let tried = decide_trying(&self.storage, person, id, None, session.id, now).await;
         let Some(tried) = tried.map_err(Failed::stored::<S>)? else {
             return Ok(None);
         };
@@ -296,7 +296,9 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
 
         // In the order in which it is looked at when the app sends someone.
         let connection = &app.connection;
-        let decided = Decided::tried(&tried, connection);
+        let Some(decided) = Decided::tried(tried, connection) else {
+            return Ok(None);
+        };
         let is_name = is_name_as_asked(connection, &request);
         let is_way = decided.is_as_asked(&request);
         trial.is_answered_anyway = connection.answers_anyway && !(is_name && is_way);

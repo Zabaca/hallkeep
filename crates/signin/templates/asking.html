@@ -14,6 +14,6 @@ the same whatever the reason was that they were turned away: see `asking.rs`. -#
 {% else %}<div class="f"><label for="why">Why do you need it? (optional)</label><input class="in" id="why" name="why" type="text" maxlength="300" autocomplete="off"></div>
 <button class="b yes">Ask for access</button>
 {% endif %}</form>
-{% else if ask.waits_for_most && !ask.is_among_apps() %}<p>You have asked for ten apps and have no answer yet. You can ask for another when one is answered or its 30 days are over.</p>
+{% else if ask.waits_for_most && !ask.is_among_apps() %}<p>You wait for ten answers already. You can ask again when one comes or its 30 days are over.</p>
 {% endif %}</div>
 {% endfor %}

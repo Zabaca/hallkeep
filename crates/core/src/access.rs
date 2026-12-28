@@ -159,10 +159,11 @@ pub struct SignInTells {
 pub struct Tried {
     /// Why they would not get in as things are.
     pub now: Result<(), Reason>,
-    /// What the app would be told of them, if it were turned on and open to its own organization, and
-    /// they had access to it.
-    pub tells: SignInTells,
-    /// [`Granted::taken`].
+    /// What the app would be told of them, if it were turned on and open to the organization that the request
+    /// names, or to its own, and they had access to it there. None when the named one is not theirs, or asks
+    /// for a proof that they have not shown.
+    pub tells: Option<SignInTells>,
+    /// [`Granted::taken`], where that is known.
     pub taken: Vec<Proven>,
 }
 
@@ -387,16 +388,18 @@ pub fn judge_opening(
 
 /// What would come of it if someone who looks after an app opened it now, and what the app would be told.
 /// None for everyone else, and for an app that does not exist. This is [`decide_access`] itself, asked
-/// once with what there is and once with what somebody could still have to set.
+/// once with what there is and once with what somebody could still have to set. `named` is the organization
+/// that the request names.
 pub async fn decide_trying<S: AccessStorage>(
     storage: &S,
     person: PersonId,
     app: AppId,
+    named: Option<OrganizationId>,
     session: SessionId,
     now: OffsetDateTime,
 ) -> Result<Option<Tried>, S::Error> {
     let rows = storage.access_rows(person, session, Some(app)).await?;
-    Ok(judge_trying(person, session, rows, now))
+    Ok(judge_trying(person, session, named, rows, now))
 }
 
 /// Whether a sign-in to an app still holds: for a code, a token or a refresh token that rests on it.
@@ -702,6 +705,7 @@ fn judge_app(
 fn judge_trying(
     person: PersonId,
     session: SessionId,
+    named: Option<OrganizationId>,
     rows: AccessRows,
     now: OffsetDateTime,
 ) -> Option<Tried> {
@@ -711,29 +715,34 @@ fn judge_trying(
     if !acting.may(Permission::ReadAuditLog) {
         return None;
     }
+    let at = named.unwrap_or(owner);
     let mut mended = rows.clone();
-    let as_it_is = match judge_app(person, None, session, rows, now) {
+    let as_it_is = match judge_app(person, named, session, rows, now) {
         Ok(Decision::Granted(_) | Decision::Choose(_)) => Ok(()),
         Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
     };
     if let Some(app) = &mut mended.app {
         app.disabled_at = None;
-        app.serves.insert(owner);
+        app.serves.insert(at);
     }
     for member in &mut mended.memberships {
-        if member.organization == owner {
+        if member.organization == at {
             // Beside access that they have, this adds nothing.
             member.access.push(None);
         }
     }
-    match judge_app(person, Some(owner), session, mended, now) {
+    match judge_app(person, Some(at), session, mended, now) {
         Ok(Decision::Granted(granted)) => Some(Tried {
             now: as_it_is,
-            tells: granted.tells,
+            tells: Some(granted.tells),
             taken: granted.taken,
         }),
-        // They may act there, so nothing else is in the way.
-        Ok(Decision::Choose(_) | Decision::Refused(_)) | Err(_) => None,
+        // Where they may act nothing else is in the way, so this is a named one.
+        Ok(Decision::Choose(_) | Decision::Refused(_)) | Err(_) => named.map(|_| Tried {
+            now: as_it_is,
+            tells: None,
+            taken: Vec::new(),
+        }),
     }
 }
 
@@ -1105,7 +1114,7 @@ mod tests {
             let through = Through::Session { person, session };
             let inside = |owner| judge_inside(owner, through, rows.clone(), NOW).ok();
             let may = owner.and_then(inside).is_some_and(|it| it.may(Permission::ReadAuditLog));
-            let tried = judge_trying(person, session, rows.clone(), NOW);
+            let tried = judge_trying(person, session, None, rows.clone(), NOW);
             prop_assert_eq!(tried.is_some(), may);
             let Some(tried) = tried else { return Ok(()) };
             let judged = |through| judge_app(person, through, session, rows.clone(), NOW);
@@ -1114,9 +1123,28 @@ mod tests {
                 Ok(_) => Ok(()),
             };
             prop_assert_eq!(&tried.now, &now);
-            prop_assert_eq!(Some(tried.tells.organization.id), owner);
+            let tells = tried.tells.as_ref();
+            prop_assert_eq!(tells.map(|tells| tells.organization.id), owner);
             if let Ok(Decision::Granted(granted)) = judged(owner) {
-                prop_assert_eq!(&tried.tells, granted.tells());
+                prop_assert_eq!(tells, Some(granted.tells()));
+            }
+        }
+
+        /// A trial of a request that names an organization says what the decision says of that one, and tells
+        /// of no other.
+        #[test]
+        fn a_trial_of_a_named_organization_tells_of_no_other(rows in rows(), named in an_organization()) {
+            let (person, session) = (PersonId::new(), SessionId::new());
+            let Some(tried) = judge_trying(person, session, Some(named), rows.clone(), NOW) else {
+                return Ok(());
+            };
+            let now = match judge_app(person, Some(named), session, rows, NOW) {
+                Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
+                Ok(_) => Ok(()),
+            };
+            prop_assert_eq!(&tried.now, &now);
+            if let Some(tells) = tried.tells {
+                prop_assert_eq!(tells.organization.id, named);
             }
         }
 

@@ -40,12 +40,13 @@ impl Decided {
         }
     }
 
-    pub fn tried(tried: &Tried, connection: &SamlConnection) -> Self {
-        Self {
-            tells: tried.tells.clone(),
-            taken: tried.taken.clone(),
+    /// None where it is not known what the app would be told.
+    pub fn tried(tried: Tried, connection: &SamlConnection) -> Option<Self> {
+        Some(Self {
+            tells: tried.tells?,
+            taken: tried.taken,
             anyway: connection.answers_anyway,
-        }
+        })
     }
 
     /// Somebody with these groups and roles, of whom nothing else is known. There is an answer about them only
