@@ -65,6 +65,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Of the ten well-known apps with SAML, nine are offered as ready-made setups from what their documentation says, none tried with the real service; Microsoft 365 is described and not offered | Its page names a signature that we do not make (SHA-1), and a wrong guess can keep a whole domain out for up to two hours. It is offered once somebody has tried it with a domain that may be lost for that long | 35 |
 | At most five new customers of an app can be made in a day with one owner's address | Whoever sets up many for one owner by hand waits a day or uses another address; without it an app's server can fill somebody's mailbox | 42 |
 | Proving a domain, so that everybody with such an address can join a customer, comes after open sign-up and not with the first version of customer organizations | Until then each colleague is invited, or signs up and is let in | 42 |
+| An app's or an organization's own look on the sign-in page is a picture, one colour, one line of text and links. Where somebody types or reads an error only the colour is theirs, and Hallkeep's own line says last whose sign-in it is and at which address. Errors, approvals and recovery never take a look, letters take no picture, and a look has no name of its own | Less freedom than elsewhere (no layout, no CSS), so that no page can be made to deceive | 43 |
 
 ## Done when
 
