@@ -194,6 +194,71 @@ SAML apps come after 32e, by the ids that 32c keeps.
 
 **Not tried:** the files of a real authentik applied to a Hallkeep, since its 200 people would have to be members first, and moving an app by the guide.
 
+### 36c, before any code
+
+Read for it in the source of both releases, not run.
+
+**What the login may read.** Three tables in 2026.11, two in 2026.8, and of each only the columns that are needed:
+
+| Release | Table | Columns |
+|---|---|---|
+| 2026.11 | `authentik_stages_password_passworddevice` | `user_id`, `password`, `password_change_date`, `locked_at` |
+| 2026.8 | `authentik_core_user` | `password`, `password_change_date` |
+| both | `authentik_core_user` | `id`, `uuid` |
+| both | `authentik_stages_authenticator_totp_totpdevice` | `user_id`, `key`, `step`, `t0`, `digits`, `confirmed` |
+
+- The guide has the statements that make it: these rights and no other, read-only by default, one connection at a time, with an end tomorrow. And the one that removes it.
+- **A login that can do more is refused,** before anything is read, and the refusal names what it can: a superuser, one that may make roles or is in another role, one that may write anywhere, or read any other column of authentik's. So nobody gives authentik's own login because it is at hand. Postgres is asked what it may do, and nothing is tried. A right that everybody has (`PUBLIC`) is told as that, since it cannot be taken from this login alone.
+- It goes over TLS, or to this machine, as the token does. The password of the login comes in a variable and never by a flag.
+- A table or a column that is not as written above is a refusal, and nothing is guessed.
+
+**What is done with a hash until somebody uses it.**
+
+1. *While it is read:* one transaction that reads alone, into memory of ours that is wiped when it goes. What the driver holds is given back and not wiped: the rows as they arrived, and the text of an error, in which Postgres can quote a value. The type has no `Display`, no `Clone` and nothing that writes it as JSON, and its `Debug` says that there is one. In 36c nothing takes it further.
+2. *Between the look and an owner's yes* it is kept nowhere. The yes is for people, forms and the moments at which passwords were set, and its print is made of those, not of the hash. After the yes it is read anew, and a moment that is another by then needs another yes.
+3. *Once it is here* it lies in `passwords` as every other, and opens nothing until the address counts. The first right use puts one of our own making in its place. It goes with the person when they are ended. The key of the digits is sealed as soon as it is read, as those that are made here.
+4. *One that nobody used within 90 days* is removed, and that person comes by a letter. 36d builds this. Decided 2026-12-27: the days can be set, nobody is written to unasked, and the console names who has not come from day 60 on.
+
+**What a report, a log and an error may hold:** how many of each form, who comes with which, and who is locked there. Never a hash, a salt, a key of the digits, or anything worked out from one. Errors of the database are told by our own words, since its own can quote a value. A test reads a database with known ones and looks for each of them in all that comes out: the report, the JSON, every error, the log at its most talkative, and every `Debug`.
+
+### 36c, built
+
+2026-12-27. `crates/authentik/src/database.rs`: `Database::at(address, password)` and `read(&moving)`, which gives the hashes and the keys of digits of those who come. Nothing uses it yet. `docs/moving` has the statements that make the login in each release, and those that remove it; the tests run them as they stand there.
+
+**Decided here**
+
+- *What is read is of the same person.* A row says whose it is by a mere number, and every authentik has a person 5. With the address of another one, such as a trial, somebody would have got the password or the digits of whoever has their number there. authentik gives everybody a random id (`uuid`), its API names it and the database has it, in both releases. So it is compared first, for everybody: where it differs, or the person is gone, nothing of theirs is asked for and `changed` names them. Where it agrees for nobody, it is another authentik's database, and that is said.
+- *A password is the one that authentik spoke of.* The API names the moment at which it was set, and the database has it beside the hash. Where the two differ, nothing of that person is taken, their digits neither, and `changed` names them too.
+- *The database that authentik runs on, and never a copy or a backup.* An older copy has the same ids. It still has the password of somebody from whom it was taken since, because authentik keeps the moment when it makes one unusable, and the key of an app that was removed. Nothing in either says so, so Hallkeep cannot tell. The statements in `docs/moving` say it, and the guide of 36d says it where the address is asked for.
+- *Only those who come are asked for.* No hash of somebody disabled, of a program or of anybody else is ever read.
+- *What a login can do is asked of Postgres itself:* a superuser, one that may make logins, databases, schemas or tables, copy the server, pass over the rules for rows or has the rights of another login; every table, view and sequence with which it may do more than read, `MAINTAIN` from Postgres 17 on too; every column that it may read beside those that are needed; every function that runs with the rights of whoever made it; and of Postgres's own, everything that not everybody had from the beginning, such as `pg_read_file` and `pg_authid`. What everybody may (`PUBLIC`) counts, since it is its own too, and is told as that. What an extension brought is passed over. Not looked at: rights to large objects, which authentik has none of, and a login that owns something whose rights were taken from it and that can give them back to itself. None that `docs/moving` makes is that.
+- *In a database from before Postgres 15 the login can do more than read, and that is told.* Everybody may make things in its schema `public`, also after its server was updated or it was moved to a newer one, since `pg_dump` brings that right along. By an operator there, which authentik finds at its next look, whoever has the password of our login does what authentik can, and could be an admin of it from then on. It is no refusal: authentik's own login can live by that right, and whoever took it back to get past a refusal could stop authentik's next update. `everybody_may` says it as it is, the statements say it, and `login-remove.sql` takes away what the login made. Hallkeep's own questions come past whatever lies there. `has_no_end` tells of a login that does not end by itself.
+- *An admin who is no superuser makes the login and takes it away,* as on most managed databases. All of each file is done or nothing, so that a login of that name from before is given nothing.
+- *A table that hides rows is refused,* since those people would look as if they had no password. So is a view in its place, a column of another type, and a second organization in a schema of its own.
+- *A login counts as what it came in as.* A setting of its own can make it another one as it comes in, and one word makes it itself again. So the name in the address is what is judged, and one that becomes another is refused.
+- *Nothing in the environment leads elsewhere.* The driver goes to `PGHOSTADDR` whatever the host is, so `localhost` was somewhere else and the password went there in the clear. It is refused when it is set. Of the others that the driver reads, the address and the code set the host, the port, the name, the login, the password, the way and what we are called. `PGSSLROOTCERT`, `PGSSLCERT` and `PGSSLKEY` say whom to trust and who we are, and `PGOPTIONS` is as a setting of the login: whatever it does, the questions about the login are asked after it.
+- *TLS with a certificate that is checked, or this machine.* There is no yes to anything between: a database that is closed to the outside, as in most Compose files, comes to this machine with `ssh -L`. An authority of one's own goes into `PGSSLROOTCERT`.
+- *Whoever is locked there comes locked, and never by a hash.* `locked` names them. Their hash does not leave the database, nor do the keys of their digits. So it is with everybody who changed or is somebody else. The lock is on the password alone there and a new password does not end it, only an admin does. 2026.8 does not lock.
+- *Digits come* only as Hallkeep asks for them: six, every half minute, by a key of 20 bytes. Others are named as `Differ`.
+
+**What is not wiped:** what the driver holds, which are the rows as they arrived and the texts of errors. It is given back to the system and not overwritten. What Hallkeep holds itself is.
+
+**What the tests found.** The question whether a login has the rights of another was written so that it never said yes on Postgres 16 and later (`oid` is a column of both tables). And Postgres quotes the value in its error when it cannot read one, so none of its texts goes any further, only the five letters of its code.
+
+**Tried:** the tests of the database on Postgres 14 to 18. Both releases by `scripts/test-authentik`. Two people get a password in a real authentik, the login is made by the statements, run by one that may make logins and is no superuser, and Hallkeep takes that password by the hash that was read and refuses another. The digits that Hallkeep works out from the key are taken by authentik. authentik's own login is refused, and ours is gone once it is removed.
+
+By hand, a Postgres with TLS: read with its authority in `PGSSLROOTCERT`, refused without it and under a name that its certificate does not have. The tests have that too, with a server that speaks only the TLS of one.
+
+**What the first review found** (2026-12-27): the digits of somebody without a password came by the number alone; `PGHOSTADDR`; `MAINTAIN`; a superuser that becomes a small login as it comes in; an older copy; `login-remove.sql`, which left the login there unless a superuser ran it; statements that went on after an error; `pg_read_file` and `pg_authid`; what a login can do in an open `public`, where the file said that it only reads; and keys of digits that left the database although they did not count; and a second reading right after the first, which failed under load, since the login lets in one at a time and Postgres can still count the one before. It waits its turn now, for 5 s at most. And nothing noticed when a certificate was not checked, or when the reading could write. All of it is above, with a test for each but the copy.
+
+**Not tried:** an authentik behind PgBouncer.
+
+**Decided for whoever is locked there** (2026-12-27): they stay behind and are named. When an owner chooses it, they are brought and turned off here, so that no letter lets them in, and an admin turns them on when that is settled.
+
+**36d shows before the yes** what `everybody_may` and `has_no_end` say, and reminds of `login-remove.sql` once the move is over, on the same day.
+
+**For 36d:** which forms Hallkeep can check is known in `keys` (PBKDF2-SHA256 up to 1,500,000 rounds; authentik makes 1,000,000). The yes rests on `set_at`, and `read` is called again after it.
+
 ## For 36d, from the reading of 31-rest (PR 148)
 
 - **Who is brought and the print come out of one reading.** The store takes the caller's word that a person belongs to the print; it cannot know.
