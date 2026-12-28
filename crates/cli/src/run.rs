@@ -475,7 +475,7 @@ fn signing_in(app: &Value) -> String {
     }
 }
 
-fn app_shown(app: &Value) -> String {
+pub(crate) fn app_shown(app: &Value) -> String {
     let yes = |at| if flag(app, at) { "yes" } else { "no" }.to_owned();
     let or_not = |at| {
         let text = text(app, at);
@@ -492,9 +492,13 @@ fn app_shown(app: &Value) -> String {
         ("Turned on", yes("/enabled")),
         ("Needs first and last name", yes("/needs_full_name")),
         ("Access given", text(app, "/grants")),
-        ("Opens at", or_not("/launch_address")),
     ];
+    let opens = or_not("/launch_address");
     if app.get("saml").is_some_and(|saml| !saml.is_null()) {
+        // From the page with a person's apps it is opened with an answer that nobody asked for.
+        let is_there = !text(app, "/launch_address").is_empty();
+        let there = "where it takes answers".to_owned();
+        about.push(("Opens at", if is_there { opens } else { there }));
         about.extend(by_saml(app));
         about.extend(from_file(app));
         let title = text(app, "/title");
@@ -507,6 +511,7 @@ fn app_shown(app: &Value) -> String {
         );
     }
     about.extend([
+        ("Opens at", opens),
         ("Signing in", signing_in(app)),
         (
             "After sign-in",
@@ -539,7 +544,7 @@ fn app_shown(app: &Value) -> String {
 }
 
 /// How an app that uses SAML is connected.
-fn by_saml(app: &Value) -> Vec<(&'static str, String)> {
+pub(crate) fn by_saml(app: &Value) -> Vec<(&'static str, String)> {
     let listed = |at, shown: fn(&Value) -> String, none: &str| {
         let all: Vec<_> = items(app, at).iter().map(shown).collect();
         if all.is_empty() {
@@ -558,7 +563,7 @@ fn by_saml(app: &Value) -> Vec<(&'static str, String)> {
         ("Calls itself", text(app, "/saml/id")),
         (
             "Takes answers at",
-            listed("/saml/addresses", |one| text(one, "/address"), "nowhere"),
+            listed("/saml/addresses", saml::address_shown, "nowhere"),
         ),
         (
             "Knows people by",
@@ -574,6 +579,9 @@ fn by_saml(app: &Value) -> Vec<(&'static str, String)> {
         ("Names are meant for", "/saml/naming/meant_for"),
     ] {
         about.extend(Some((called, text(app, at))).filter(|(_, text)| !text.is_empty()));
+    }
+    if flag(app, "/saml/answers_anyway") {
+        about.push(("Lets in", "also who does not sign in as it asks".to_owned()));
     }
     about.extend([
         ("Is told", listed("/saml/attributes", told, "nothing more")),
@@ -1584,11 +1592,12 @@ mod tests {
         });
         let said = app_shown(&app);
         for (name, value) in [
+            ("Opens at", "where it takes answers"),
             ("Signs in with", "SAML"),
             ("Calls itself", "https://notes.example.com"),
             (
                 "Takes answers at",
-                "https://notes.example.com/saml, https://notes.example.com/more",
+                "https://notes.example.com/saml (number 0), https://notes.example.com/more",
             ),
             ("Knows people by", "address (email)"),
             ("Names are within", "T1"),

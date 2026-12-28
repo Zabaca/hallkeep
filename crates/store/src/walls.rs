@@ -308,21 +308,25 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                 }
             }
         }
-        found.extend(own_rows_elsewhere(fixture, &table).await);
+        found.extend(own_rows_elsewhere(fixture, &table, &mut superuser).await);
         if text(&mut superuser, all).await != before {
             found.push(format!("{name}: its rows are not what they were"));
         }
     }
+    fixture.database.keep(superuser).await;
     found
 }
 
 /// The other half of `breaches`: rows that are the attacker's own in everything and only name
 /// organization A. A copy of A's row is refused for its person already, which would hide that nobody
 /// looks at its organization.
-async fn own_rows_elsewhere(fixture: &Fixture, table: &Table) -> Vec<String> {
+async fn own_rows_elsewhere(
+    fixture: &Fixture,
+    table: &Table,
+    superuser: &mut PgConnection,
+) -> Vec<String> {
     let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
     let name = &table.name;
-    let mut superuser = fixture.database.superuser().await;
     let mut found = Vec::new();
     if table.organization != Some("organization_id") {
         return found;
@@ -375,7 +379,7 @@ async fn own_rows_elsewhere(fixture: &Fixture, table: &Table) -> Vec<String> {
         }
     }
     for (who, scope, rows) in attacks {
-        for row in text(&mut superuser, rows).await {
+        for row in text(superuser, rows).await {
             let answer = attempt(store, scope, insert(table, &row)).await;
             if answer != Err(WALL.to_owned()) {
                 found.push(format!(

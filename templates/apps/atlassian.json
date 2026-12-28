@@ -7,21 +7,44 @@
     "needs": "A subscription to Atlassian Guard Standard. A domain that you have proved to be yours.",
     "from": ["saml"]
   },
-  "blanks": [],
+  "blanks": [
+    {
+      "name": "entity_id",
+      "title": "Service provider entity URL",
+      "find": "Atlassian shows it after you have saved Hallkeep's three values.",
+      "example": "https://app.example.com/saml/atlassian",
+      "pattern": "^[!-~]{1,1024}$"
+    },
+    {
+      "name": "acs_address",
+      "title": "Service provider assertion consumer service URL",
+      "find": "Atlassian shows it beside the entity URL, after you have saved Hallkeep's three values.",
+      "example": "https://app.example.com/saml/acs"
+    }
+  ],
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "Atlassian takes SAML only here, and Hallkeep does not set that up from a template yet.",
-      "app": {},
-      "name_id": { "value": "The person's email address." },
-      "attributes": [
-        { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name", "value": "An identifier of the person that never changes. Not the email address.", "required": true },
-        { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname", "value": "first_name", "required": false },
-        { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname", "value": "last_name", "required": false }
+      "hallkeep": "ready",
+      "first": [
+        "Atlassian is told each person's permanent id in Hallkeep as their internal id, which never changes."
       ],
+      "add": {
+        "id": "{entity_id}",
+        "addresses": ["{acs_address}"],
+        "naming": { "format": "email", "from": "address" },
+        "attributes": [
+          {
+            "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+            "from": "permanent_id",
+            "required": true
+          },
+          { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname", "from": "given_name" },
+          { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname", "from": "family_name" }
+        ]
+      },
       "where": {
-        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Then copy the two service provider addresses back. Turning on Enforce single sign-on in an authentication policy comes last, once you have signed in through Hallkeep. If Hallkeep is down, an organization admin whose address is at a domain you have not verified gets in and turns it off."
+        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Save Hallkeep's three values, then copy the two service provider addresses back. Turning on Enforce single sign-on in an authentication policy comes last, once you have signed in through Hallkeep. If Hallkeep is down, an organization admin whose address is at a domain you have not verified gets in and turns it off."
       },
       "settings": [
         { "field": "Identity provider Entity ID", "value": "{saml_issuer}" },
@@ -63,8 +86,8 @@
     }
   ],
   "sources": [
-    { "id": "saml", "url": "https://support.atlassian.com/security-and-access-policies/docs/configure-saml-single-sign-on-with-an-identity-provider/", "read": "2026-12-27" },
+    { "id": "saml", "url": "https://support.atlassian.com/security-and-access-policies/docs/configure-saml-single-sign-on-with-an-identity-provider/", "read": "2026-12-28" },
     { "id": "scim", "url": "https://support.atlassian.com/provisioning-users/docs/understand-user-provisioning/", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+  "checked": { "kind": "read", "date": "2026-12-28", "version": null }
 }

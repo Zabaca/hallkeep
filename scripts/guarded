@@ -1,7 +1,26 @@
 #!/bin/sh
-# Runs what cargo runs, with the memory guard beside it. `.cargo/config.toml` names this for macOS.
+# Runs what cargo runs, with the memory guard beside it, and not while the machine is short of ports.
+# `.cargo/config.toml` names this for macOS.
 pid=/tmp/hallkeep-memory-guard.pid
 if ! { read -r guard < "$pid" && kill -0 "$guard"; } 2> /dev/null; then
     nohup "$(dirname "$0")/memory-guard" >> /tmp/hallkeep-memory-guard.log 2>&1 < /dev/null &
 fi
+
+# Whoever closes a connection first keeps its port for 30 s, and macOS has 16,384 for all that runs. With none
+# left no program here can connect. So above this many the next test waits, for a minute at most.
+most="${HALLKEEP_WAITING_PORTS:-6000}"
+waiting() {
+    # All connections there are, which takes no time to read. Most often that is few enough.
+    all="$(sysctl -n net.inet.tcp.pcbcount 2> /dev/null)" && [ "$all" -le "$most" ] && echo 0 && return
+    # A port below these is one that something listens on, such as Docker for a container.
+    netstat -an -p tcp | awk '
+        $6 == "TIME_WAIT" { n = split($4, at, "."); if (at[n] + 0 >= 49152) ports++ }
+        END { print ports + 0 }'
+}
+tries=0
+while [ "$tries" -lt 60 ] && ports="$(waiting)" && [ "$ports" -gt "$most" ]; do
+    [ "$tries" -gt 0 ] || echo "scripts/guarded: $ports closed connections keep their ports, so this waits" >&2
+    tries=$((tries + 1))
+    sleep 1
+done
 exec "$@"

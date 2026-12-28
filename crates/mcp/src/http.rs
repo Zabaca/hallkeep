@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
+use axum::body::{Body, to_bytes};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
-use hallkeep_core::{AgentToken, Attempt, CameFrom, MayTry, Try, WithKey, judge_key};
+use hallkeep_core::{AgentToken, Attempt, CameFrom, MayTry, Try, WithKey, json_takes, judge_key};
 use hallkeep_keys::{TokenHash, TokenKind};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -21,6 +22,8 @@ use crate::{Storage, authorizes_as, resource, token};
 
 /// The longest that an agent may send. A plan of a configuration file is the largest thing.
 const LONGEST: usize = 2 * 1024 * 1024;
+/// Bytes that the values in it may take beside its texts, as at the API.
+const MOST_TAKEN: usize = 20 * 64 * 1024;
 /// Of what a program sends to get tokens.
 const LONGEST_FORM: usize = 16 * 1024;
 
@@ -124,6 +127,24 @@ fn away<S: Storage>(error: &S::Error) -> Response {
         "error_description": "Hallkeep cannot find out who this is at the moment. Try again shortly.",
     });
     (StatusCode::SERVICE_UNAVAILABLE, not_kept(), Json(said)).into_response()
+}
+
+/// What an agent sent, when it is no more than is read. The library that reads it looks at its length alone.
+async fn no_more_than_is_read(request: Request) -> Result<Request, Response> {
+    let too_much = |detail: &str| {
+        let said = json!({ "error": "invalid_request", "error_description": detail });
+        (StatusCode::PAYLOAD_TOO_LARGE, not_kept(), Json(said)).into_response()
+    };
+    let (parts, body) = request.into_parts();
+    let sent = to_bytes(body, LONGEST).await.map_err(|_| {
+        too_much("The call is longer than 2 MiB, or it ended too early. Nothing was changed. Send less at once, such as a part of the file.")
+    })?;
+    if json_takes(&sent) > MOST_TAKEN {
+        return Err(too_much(
+            "There are too many objects and values in the call. Nothing was changed. Send less at once: a file goes as one text.",
+        ));
+    }
+    Ok(Request::from_parts(parts, Body::from(sent)))
 }
 
 /// Said to whoever has to wait before they ask again.
@@ -233,6 +254,10 @@ async fn call<S: Storage>(State(app): State<App<S>>, request: Request) -> Respon
         }
         Err(error) => return away::<S>(&error),
     }
+    let request = match no_more_than_is_read(request).await {
+        Ok(request) => request,
+        Err(refused) => return refused,
+    };
     let asks = Within {
         api: app.api.clone(),
         key: WithKey(key),
@@ -271,6 +296,34 @@ mod tests {
         for bad in [&[][..], &["Basic a"], &["a"], &["Bearer a", "Bearer b"]] {
             assert_eq!(headers(bad), None, "{bad:?}");
         }
+    }
+
+    /// Refusal R54.
+    #[tokio::test]
+    async fn a_call_with_too_much_in_it_is_not_read() {
+        let send = async |sent: String| {
+            let length = sent.len();
+            let request = Request::new(Body::from(sent));
+            match no_more_than_is_read(request).await {
+                Ok(request) => {
+                    let sent = to_bytes(request.into_body(), LONGEST).await.unwrap();
+                    assert_eq!(sent.len(), length);
+                    None
+                }
+                Err(refused) => {
+                    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+                    let said = to_bytes(refused.into_body(), LONGEST).await.unwrap();
+                    Some(String::from_utf8(said.to_vec()).unwrap())
+                }
+            }
+        };
+        // A file is one text, whatever is in it.
+        let file = json!({ "text": "{a=1},\n".repeat(140_000) }).to_string();
+        assert_eq!(send(file).await, None);
+        let made = format!("[{}1]", "{\"\":0},".repeat(200_000));
+        assert!(send(made).await.unwrap().contains("too many objects"));
+        let long = format!("\"{}\"", "a".repeat(LONGEST));
+        assert!(send(long).await.unwrap().contains("longer than 2 MiB"));
     }
 
     #[test]

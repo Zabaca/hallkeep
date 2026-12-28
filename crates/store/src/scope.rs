@@ -331,6 +331,8 @@ pub struct Tx<S> {
     pub(crate) watched: Watched,
     /// See [`Tx::give_up`].
     is_given_up: bool,
+    /// The organization whose apps are told to look who can open them, once this is saved.
+    pub(crate) followed: Option<Uuid>,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -410,6 +412,7 @@ impl<S> Tx<S> {
             entries: self.entries,
             watched: self.watched,
             is_given_up: self.is_given_up,
+            followed: self.followed,
         }
     }
 
@@ -438,6 +441,7 @@ impl<S> Tx<S> {
             entries: self.entries,
             watched: self.watched,
             is_given_up: self.is_given_up,
+            followed: self.followed,
         })
     }
 
@@ -1070,6 +1074,7 @@ impl Store {
             entries: Vec::new(),
             watched: Watched::default(),
             is_given_up: false,
+            followed: None,
         })
     }
 }

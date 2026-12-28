@@ -175,6 +175,7 @@ mod tests {
             },
             attributes: vec![told("name")],
             signed: SamlSigned::Both,
+            answers_anyway: false,
         }
     }
 

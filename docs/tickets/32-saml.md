@@ -87,6 +87,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32e, from 32c:** `docs/approval/README.md` says what waits of an app with SAML, and that an id which belonged to somebody waits always. The setting for agents in the console says so too.
 - **32e:** when an agent asks for another SAML key, the log says "asked for an approval (stops sign in)", the raw word, since that sentence expects an app. It names the organization's SAML sign-in instead.
 - **32e:** a key for one app cannot make an organization's first SAML key, so it cannot turn its own app to SAML. That stays so, and the refusal says what to do: a person, or an agent for all apps, makes the key once.
+- **32g, from the review of 32e-3:** an id that is given to somebody and that Hallkeep never heard of rests on the admin's word alone. So the page says to look at the app whose it is there, before the yes.
 - **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
 - **32f:** going over is offered only with the sentence that each app has to have the new certificate first, and names the apps that somebody was given.
 - **32e-2, from the review of 32e-1:** who is still in is said wherever somebody acts on it when a person leaves. `hallkeep app remove` answers "Nobody can sign in to it any more" and `hallkeep access remove` says nothing of it; the agents' `person_leaves` says that "every sign-in of theirs to an app" ends; `explain.rs` in `api` says of an app that was turned off "which ends every sign-in to it". None of that is so with SAML.
@@ -304,6 +305,63 @@ Built 2026-12-28. Nothing makes an app with SAML on `main` until 32e-2.
 
 **Left:** `hallkeep explain` and the page that explains a sign-in still speak of OpenID Connect for such an app (32f). One service behind two hosts, or behind a name and an IP address, is not seen as one: an agent that may act alone is not asked there.
 
+## 32e-4 on paper
+
+Written 2026-12-28, before anything was built. The table above has a line for it; what people meet is here. It was agreed to with two things more: whoever turns `answers_anyway` on is told what the app then no longer gets, and `saml read` says which kind of name the app asks for.
+
+**In a file.** An app has a table with the names that the API has:
+
+```toml
+[apps.wiki.saml]
+id = "https://wiki.example.com/metadata"
+addresses = [{ address = "https://wiki.example.com/acs", number = 0 }]
+certificates = []                  # Each in PEM, whole. They are public.
+checks_requests = false
+naming = { format = "email", from = "address", within = "", meant_for = "" }
+attributes = [{ name = "displayName", from = "name" }]
+signed = "both"
+answers_anyway = false
+```
+
+- With it a new app is made, and `id` and `addresses` have to be there. In an app that is there, what the file does not say stays. Beside a field of OpenID Connect or a template it is refused, and an app never goes from the one way to the other.
+- An export writes all of it. Applied again it changes nothing; elsewhere it makes the app, whose own settings page then needs the values of that Hallkeep.
+- A plan says and refuses what `saml/check` does, from the same code, and waits for a person where the API waits.
+- **`another_account = true`** counts only in a plan that makes the app or changes its id or addresses. It is a word about a moment: if it held for good, a third app with the same id would be set apart without anybody saying so. An export leaves it out and has a comment where it was said.
+- Not in a file: the organization's keys, and the ids that people have at an app.
+
+**`answers_anyway`, "do not hold this app to what it asks for".** Some apps ask for a way of signing in, or for a kind of name, that nobody here can meet, and cannot be told not to. Today such an app is told no and nobody gets in. With this on:
+
+- Whoever the organization's own rules let in gets in, with the name that the app is set up to get. What was asked and is met is still named as it is today. What is not met is never said to be: the answer has `unspecified` for the way, and the true kind of the name. R48 stays as it is and gets a test for this.
+- An app that looks at the answer turns the person away itself. This helps only the ones that ask and do not look.
+- A new sign-in that the app asks for (`ForceAuthn`), or that no page is shown (`IsPassive`), is kept as before.
+- Each opening has in the log what was not kept (`not_kept`: `way`, `name`), beside the two that are there.
+- It is off. Turning it on can take away a second factor that the app asked for, so an agent that asks for it waits as soon as somebody was given the app. The API, the command and a file can set it; the console with 32g.
+
+**Two parts:** `answers_anyway` with 0034 first, about 300 lines, since a file has to know it; then files, plans and exports, about 1,000. The second needs `saml_would`, which came with the first round of 32e-2.
+
+## Result of 32e-4, part one
+
+Built 2026-12-28, on 32e-3. Migration 0034.
+
+- **`answers_anyway`,** off until somebody says so: by the API, `hallkeep saml add` and `change --answers-anyway`. The console shows it and changes it with 32g. Nobody is sent to prove more for an app that has it, since the organization's own rules have been met by then.
+- **What the answer says** is so: `unspecified` for a way that was not met, the way itself where it was, and always the true kind of name. The log has `way` and `name` beside what else was not kept.
+- **Whoever turns it on is told** in the check before, in the answer, with the app as long as it is on, on the page where somebody allows it, and in the log: if the app asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless the organization's own rules ask for it. Which of these the app asks for is not known before somebody comes, so all three are named.
+- **An agent waits** for that once somebody was given the app, as `changes_sign_in_rules`, the reason that there was. Turning it off waits as whatever can keep more than ten people out does.
+- **The kind of name that an app asks for** is read from its metadata (`name_formats`), with what to add it with (`naming`). `saml read` puts `--name-from permanent_id` into its command for an app that asks for persistent names. For one that asks for a new name at each sign-in, for another kind that is not made here, or that says none, it says before the command that nobody may get in, and what helps.
+- **Where it failed,** the log and the explained sign-in name the kind that was asked for, the one that the app is set up to get, and what to set. What the app wrote itself is not in it.
+
+**Tried with mod_auth_mellon,** each with the command as `read` printed it, and with `answers_anyway`:
+
+| `NameIDFormat` there | as printed | with `answers_anyway` |
+|---|---|---|
+| emailAddress | in | in |
+| unspecified | in | in |
+| persistent, also with emailAddress after it | in, by the permanent id | in |
+| transient, also with persistent after it | said before that nobody gets in, and so it is | in |
+| none (it asks for transient then) | said before that nobody may get in, and so it is | in |
+
+**Left:** files, plans and exports, on the joined 32e-2. An explained sign-in says what to set also after somebody has set it (32f).
+
 ## Result of 32e-2
 
 Built 2026-12-28. It came out as three parts: with metadata, people's ids and the whole command it would have been about 2,100 lines, and files come on top of that.
@@ -316,7 +374,7 @@ Built 2026-12-28. It came out as three parts: with metadata, people's ids and th
 - **`saml-sign-in` does what the API may not know** (`SamlSetup` in `core`): it makes keys, reads certificates and says which setting does not fit.
 - **Who is still in** is said by `hallkeep app remove`, `hallkeep access remove`, the API's description (also where an app is closed to an organization or given up, and where somebody leaves), the agents' `end_access` and `person_leaves`. That an app was turned off is told of OpenID Connect alone where a sign-in is explained.
 - **An explained sign-in** says of an app with SAML what is known, and that the way to mend it is not explained yet (32f). Before that it spoke of a client_id and a secret, and of tokens that such an app never comes for.
-- **A template of a product that takes SAML alone** says that the API can add such an app, and that no template sets it up yet.
+- **A template of a product that takes SAML alone** says that the command and the API can add such an app, and that no template sets it up yet.
 - **In the log** an agent that asks for another key "asked to sign with another key for SAML, whose certificate each app has to have".
 - `docs/signing-key.md` says what to do when such a key does not open and when the ring is lost, `docs/approval/README.md` what waits.
 
@@ -329,4 +387,26 @@ Built 2026-12-28. It came out as three parts: with metadata, people's ids and th
 
 **Not checked:** an app at work (32h). The mutants of the new files.
 
-**Left:** for 32e-3 and 32e-4 what the table says. Until then an export has a line that a file does not say how the app uses SAML, metadata is read by a person, and an id from before cannot be given. Of which others "another account" was said is shown by 32g.
+**Left:** for 32e-3 and 32e-4 what the table says. Until then an export has a line that a file does not say how the app uses SAML, metadata is read by a person, and an id from before cannot be given (both came with 32e-3). Of which others "another account" was said is shown by 32g.
+
+## Result of 32e-3
+
+Built 2026-12-28, on 32e-2.
+
+- **Metadata:** `POST /saml/metadata` takes the text or the address where the app has it, and saves nothing. It says the app's id, its addresses, its certificates, whether it signs, and which apps here have the same id. An address is asked for over https and in public networks, unless `HALLKEEP_OUTGOING_NETWORKS` names others; Hallkeep follows it nowhere and reads 128 KiB. Pasted, it can have 256 KiB.
+- **Ids from before:** `GET` and `POST /apps/{app}/saml/people`, `DELETE .../{person}`. One that was somebody else's is given only with everybody who had it named in `was`. An agent waits for that, as before.
+- **By the command:** `hallkeep saml read`, `add`, `change` (with `--look` it changes nothing and says what would be), `people`, `give-id`, `take-id`. What every app has stays with `hallkeep app change`.
+- **`read` prints the command that adds the app.** Whoever wrote the metadata wrote what is in it, so each part is one word, and the command is for a Unix shell or PowerShell, not for cmd, which is said beside it. A value that is not plain ASCII, or has a quote, a backslash or an exclamation mark, is in no command, and it says what to type by hand. The same check (`shown::in_quotes`) is behind the commands of `hallkeep explain` and of the comparison with an authentik; the console's "Copy as" has one like it (`oneWord`) and offers only the file where a value does not pass. That the certificates are left out is said beside it.
+- **A file with a private key is not sent,** whatever it is given for, and nor is one on standard input.
+- `add_saml_app.rs` is gone. The tests in a browser add their app with the command.
+
+**Decided here**
+
+- **Metadata is not saved, and adding does not take it.** Whoever adds an app gives the id and the addresses that they looked at. A yes to a change is a yes to those, and nothing is fetched again when it is saved.
+- **The numbers of addresses stand before them** (`3=https://...`), since an address can end in anything.
+
+**Tried:** against the running program with the command, from metadata to people's ids (`command::an_app_with_saml_is_read_added_and_changed_with_the_command`), and in a browser an app that was added that way.
+
+**Not checked:** the metadata of a real service at its address (32h). The printed commands in PowerShell itself; a Unix shell reads them in a test. The mutants of the new files.
+
+**Left:** for 32e-4 what the table says. A person's id at an app is in no file; it is said for one person at a time.
