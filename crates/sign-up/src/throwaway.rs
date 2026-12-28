@@ -167,7 +167,7 @@ mod tests {
         }
     }
 
-    /// Refusal R47.
+    /// Refusal R46.
     #[test]
     fn a_throwaway_address_is_known_by_its_domain_and_by_all_above_it() {
         let list = Throwaway::default();
@@ -257,6 +257,7 @@ mod tests {
         ] {
             assert_eq!(Throwaway::with(text).unwrap_err(), wrong, "{text:?}");
         }
+        assert!(Throwaway::with(&"\n".repeat(MOST_LINES)).is_ok());
         let long = "\n".repeat(MOST_LINES + 1);
         assert_eq!(Throwaway::with(&long).unwrap_err(), WrongList::TooLong);
     }

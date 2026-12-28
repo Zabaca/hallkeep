@@ -11,15 +11,18 @@
 //! }
 //! ```
 //!
-//! **It holds up nobody who means it.** Whoever writes a program for it pays less than a cent for ten thousand
-//! (ticket 41, "41a", has what was measured). It stops programs that fill in any form they find. What holds up
-//! the others is that each sign-up needs a letter that somebody can read, and the limits by network and by domain.
+//! **It holds up nobody who means it.** Whoever writes a program for it pays some cents for ten thousand, or sends
+//! the form as if there were no script, from many networks (ticket 41, "Result of 41a", has what was measured). It
+//! stops programs that fill in any form they find. What holds up the others is that each sign-up needs a letter that
+//! somebody can read, and the limits by network and by domain.
 //!
 //! What whoever uses it has to hold:
 //!
 //! - **It is good once, over all copies of the program.** [`Right`] is not enough: only [`Right::spend`] gives a
 //!   [`Worked`], and whoever keeps what was spent does it in one statement ([`Spends`]).
 //! - **A network without script gets [`WITHOUT`],** and is told what helps when that is used up.
+//! - **Asking for a sum is counted by network too:** each costs the server 0.4 ms of a core, and nobody has shown
+//!   anything yet. The answer that has it is `no-store`.
 //! - The page has what [`SCRIPT`] looks for, which is said at its top. It needs `script-src 'self'` and
 //!   `connect-src 'self'`, and nothing else.
 //!
