@@ -1,0 +1,119 @@
+//! Whoever should have no account, while a person was asked about one for them, or has said that it is theirs, and nobody
+//! got to it yet. By nothing else would it be known that it has to do with them.
+
+use hallkeep_core::provisioning::Everybody;
+use hallkeep_scim::{AccountId, By, Person, Should, Step, Unclear, Waits};
+use time::OffsetDateTime;
+
+/// Whether this account is known to be nobody's here.
+pub fn is_nobodys(id: &AccountId, everybody: &Everybody) -> bool {
+    everybody.with_account(id.as_str()).next().is_none()
+}
+
+/// The person with the account that somebody has said is theirs, for as long as that yes counts. They leave as if it had
+/// been carried out.
+pub fn after_their_yes(
+    person: &Person,
+    before: Option<&Waits>,
+    at: OffsetDateTime,
+    is_free: impl Fn(&AccountId) -> bool,
+) -> Option<Person> {
+    let account = match before?.agreed(at)? {
+        Step::Matched { account, .. }
+        | Step::Change { account, .. }
+        | Step::Unclear(Unclear::AnotherId(account)) => account,
+        _ => return None,
+    };
+    let is_theirs = match &person.account {
+        Some(known) => *known == account.id,
+        None => is_free(&account.id),
+    };
+    (person.should == Should::HaveNone && is_theirs).then(|| person.after_a_yes_to(account))
+}
+
+/// Whether this closes the account that they were said to have, and nothing in it is another's by now. `person` is what
+/// [`after_their_yes`] gave.
+pub fn is_said(step: &Step, person: Option<&Person>) -> bool {
+    let (
+        Some(person),
+        Step::Close {
+            account,
+            by,
+            strange,
+            ..
+        },
+    ) = (person, step)
+    else {
+        return false;
+    };
+    // An app can give an id out again, and one that says nothing does not say that it is still the same.
+    let says_whose = *by != By::Address || !account.leads_from().is_empty();
+    person.account.as_ref() == Some(&account.id) && strange.is_empty() && says_whose
+}
+
+/// The same person once for each account that somebody was asked about for them, as if it had been theirs. It is by
+/// nothing but the question, so whatever comes of it waits for a person.
+pub fn asked(
+    person: &Person,
+    before: Option<&Waits>,
+    is_free: impl Fn(&AccountId) -> bool,
+) -> Vec<Person> {
+    let Some(before) = before.filter(|_| person.should == Should::HaveNone) else {
+        return Vec::new();
+    };
+    let with = |id: &AccountId| Person {
+        account: Some(id.clone()),
+        other_id: None,
+        ..person.clone()
+    };
+    let all = match (before.step(), before.account()) {
+        (Some(Step::Unclear(Unclear::SeveralAccounts(ids))), _) => ids.iter().map(with).collect(),
+        (Some(step), Some(account)) if step.account().is_some() => {
+            // What was not strange in it then was known as theirs, or was their address here.
+            let mut theirs = person.after_a_yes_to(account);
+            let strange = step.strange();
+            theirs.known_as.retain(|one| {
+                person.known_as.contains(one) || !strange.iter().any(|other| other.address == *one)
+            });
+            vec![theirs]
+        }
+        (_, Some(account)) => vec![with(&account.id)],
+        _ => Vec::new(),
+    };
+    let is_new =
+        |one: &Person| one.account != person.account && one.account.as_ref().is_some_and(&is_free);
+    all.into_iter().filter(is_new).collect()
+}
+
+/// Whether there still is something to ask about the account that such a step is about. It can be closed or gone by
+/// now, or say itself that it is somebody else's.
+pub fn is_open(step: &Step) -> bool {
+    !matches!(
+        step,
+        Step::Nothing | Step::Unclear(Unclear::SomebodyElses(_))
+    )
+}
+
+/// What a person is asked, when these accounts are open besides what is to be done otherwise. `known` is the account
+/// that this is about. Of several none is left out.
+pub fn beside_others(step: &Step, known: Option<&AccountId>, others: &[(AccountId, Step)]) -> Step {
+    let own = known.filter(|_| *step != Step::Nothing);
+    match (own, others) {
+        (None, [(_, only)]) => only.clone(),
+        _ => {
+            let ids = own.into_iter().chain(others.iter().map(|(id, _)| id));
+            Step::Unclear(Unclear::SeveralAccounts(ids.cloned().collect()))
+        }
+    }
+}
+
+/// What they wait with. It has to name the account, since nothing else does: `is_known` says whether something does.
+pub fn question(step: Step, before: Option<&Waits>, is_known: bool) -> Waits {
+    let names = |step: &Step| {
+        step.asks_about().is_some() || matches!(step, Step::Unclear(Unclear::SeveralAccounts(_)))
+    };
+    match before.and_then(Waits::account) {
+        Some(seen) if !is_known && !names(&step) => Waits::MayBeThere(Some(seen.clone())),
+        _ => Waits::Step(step),
+    }
+}

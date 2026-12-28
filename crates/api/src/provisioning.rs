@@ -1,6 +1,6 @@
 //! The accounts that people have in an app (ticket 33). The routes come with 33e.
 
-use hallkeep_core::provisioning::ProvisioningFailure;
+use hallkeep_core::provisioning::{ProvisioningFailure, Stopped};
 
 use crate::problem::{Code, Fault, Problem};
 
@@ -36,6 +36,39 @@ impl From<ProvisioningFailure> for Problem {
                 "Copy the address for SCIM from the app's settings, whole. It begins with https://.",
             )
             .into(),
+            ProvisioningFailure::HasStopped(why) => Self::new(
+                Code::AppProvisioningStopped,
+                match why {
+                    Stopped::TokenRefused => "The app refuses the token, so nothing more is asked of it.",
+                    Stopped::NotAllowed => {
+                        "The token may not look after accounts in the app, so nothing more is asked of it."
+                    }
+                    Stopped::AddressRefused => "Hallkeep does not send to the app's address.",
+                    Stopped::Redirect => {
+                        "The app's address sends whoever asks somewhere else, and the token is not sent there."
+                    }
+                    Stopped::NotScim => "What answers at the address does not speak SCIM.",
+                    Stopped::TooSlow => {
+                        "The app's list of accounts takes longer to read than there is time for."
+                    }
+                },
+                match why {
+                    Stopped::TokenRefused | Stopped::NotAllowed => {
+                        "Make a new token in the app, with the right to look after accounts, and give it here."
+                    }
+                    Stopped::AddressRefused | Stopped::Redirect | Stopped::NotScim => {
+                        "Copy the address for SCIM from the app's settings, whole."
+                    }
+                    Stopped::TooSlow => {
+                        "Ask whoever makes the app how its accounts can be read faster, and then give the token once more."
+                    }
+                },
+            ),
+            ProvisioningFailure::PreviewOld => Self::new(
+                Code::PreviewOutdated,
+                "This is not what would be done any more. It was read more than an hour ago, somebody said yes to it already, or the connection or who can open the app has changed.",
+                "Have the app's accounts read again, look at what would be done, and say yes to that.",
+            ),
         }
     }
 }

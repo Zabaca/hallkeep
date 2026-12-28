@@ -315,3 +315,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No test is red without "one that still holds them back goes first" in `standing`, or without `may_ask` on "My apps" | A test for each | PR 186 |
 | Where an app keeps the first id it got for good, somebody whose account was given to another ("this is Kim's now") gets no second one, and waits with the other named | Say in the page what has to be done in the app | 33d-2 |
 | The letter to somebody disabled who signs up says "sign in as you always do" | Words that fit everybody and promise nothing | PR 195 |
+| Two people turn open sign-up on at the same moment: the second may read that a letter goes to an owner who was not invited (by reading) | Say who the owner is, from what is there | PR 195 |
+| Whoever was ended in a company can sign up as somebody new to an app of that company that anybody may sign up to, and only the customers' log says so | The report on leaving (34) names such apps: an app that goes by the address gives them their old account | PR 195 |
