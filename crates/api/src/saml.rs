@@ -266,7 +266,7 @@ pub async fn settings<S: Storage>(call: &Call<S>, app: &App) -> Option<(SamlSett
             if stays {
                 notes.push(Note::new(
                     "saml_app_stays",
-                    "This app is still answered with the key from before. The certificate of the one that signs now is the second here.",
+                    "This app is still answered with the key from before. The certificate of the one that signs now is the last here.",
                     format!("Put that one into the app, and then say so: \"POST /api/v1/organizations/{}/saml/keys/{}/sign\" with \"app\": \"{}\".", call.organization(), keys.active().id, app.name),
                 ));
             }

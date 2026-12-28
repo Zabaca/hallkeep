@@ -1502,6 +1502,11 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
+        // The app that is there stayed with it.
+        if route.id == "end_saml_key" {
+            let none = "DELETE FROM saml_apps_staying";
+            api.fixture.database.run(none).await;
+        }
         let said = api.ask(&route.method, &right, &admin).await;
         assert_eq!(
             said.status,

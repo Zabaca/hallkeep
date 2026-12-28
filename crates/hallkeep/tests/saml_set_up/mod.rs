@@ -432,6 +432,94 @@ async fn a_key_that_does_not_open_is_not_let_sign() {
     );
 }
 
+/// Refusal R61. What an app is told to take is the key that it is answered with, and what is left to do is said of the
+/// app, of the login and of the key that cannot be ended yet.
+#[tokio::test]
+async fn an_app_that_stays_with_a_key_says_so_until_it_goes_over() {
+    let (api, admin) = start().await;
+    let keys = format!("{SAML}/keys");
+    api.post(APPS, notes(), &admin).await.good();
+    let both = api.post(&keys, json!({}), &admin).await.good();
+    let [one, two] = [0, 1].map(|at| {
+        let key = &both["keys"][at];
+        let fingerprint = key["certificate"]["fingerprint"].clone();
+        (key["id"].as_str().unwrap().to_owned(), fingerprint)
+    });
+    let sign = |id: &str| format!("{keys}/{id}/sign");
+    let codes = |of: &Value| -> Vec<String> {
+        let notes = of["notes"].as_array().unwrap().iter();
+        let codes = notes.map(|note| note["code"].as_str().unwrap().to_owned());
+        codes.filter(|code| code.starts_with("saml")).collect()
+    };
+    let to_take = async || {
+        let app = api.get(&format!("{APPS}/notes"), &admin).await.good();
+        let first = app["saml_settings"]["certificates"][0]["fingerprint"].clone();
+        (first, codes(&app))
+    };
+
+    let wrong = json!({ "apps_stay": true, "app": "notes" });
+    assert_eq!(
+        faults(&api.post(&sign(&two.0), wrong, &admin).await),
+        [("app".to_owned(), "value_wrong".to_owned())]
+    );
+    let app = |name: &str| json!({ "app": name });
+    let early = api.post(&sign(&two.0), app("notes"), &admin).await;
+    assert_eq!(
+        (early.status, early.problem().as_str()),
+        (409, "saml_key_not_begun")
+    );
+    assert_eq!(to_take().await, (one.1.clone(), Vec::new()));
+
+    let stay = json!({ "apps_stay": true });
+    let begun = api.post(&sign(&two.0), stay, &admin).await.good();
+    assert_eq!(begun["keys"][0]["id"], two.0.as_str());
+    assert_eq!(begun["apps_staying"][0]["name"], "notes");
+    assert_eq!(codes(&begun), ["saml_apps_staying"]);
+    assert_eq!(
+        to_take().await,
+        (one.1.clone(), vec!["saml_app_stays".to_owned()])
+    );
+    let ends = api.delete(&format!("{keys}/{}", one.0), &admin).await;
+    assert_eq!(
+        (ends.status, ends.problem().as_str()),
+        (409, "saml_key_signs")
+    );
+    assert!(ends.text.contains("Notes"), "{}", ends.text);
+
+    let unknown = api.post(&sign(&two.0), app("nothing"), &admin).await;
+    assert_eq!(
+        (unknown.status, unknown.problem().as_str()),
+        (404, "app_not_found")
+    );
+    assert_eq!(unknown.json()["field"], "app");
+    let done = api.post(&sign(&two.0), app("notes"), &admin).await.good();
+    assert_eq!(done["apps_staying"], json!([]));
+    assert_eq!(codes(&done), Vec::<String>::new());
+    assert_eq!(to_take().await, (two.1.clone(), Vec::new()));
+
+    // Back, and then the key is lost: only the app that stays with it is out, and it is told so.
+    api.post(&sign(&one.0), app("notes"), &admin).await.good();
+    let lost = format!(
+        "SET session_replication_role = replica;
+        UPDATE saml_keys SET private_key = 'sealed' WHERE id = '{}'",
+        one.0
+    );
+    api.fixture.database.run(lost).await;
+    let (shown, said) = to_take().await;
+    assert_eq!(shown, two.1);
+    assert_eq!(said, ["saml_key_closed", "saml_app_stays"]);
+    let login = api.get(SAML, &admin).await.good();
+    assert_eq!(codes(&login), ["saml_key_closed", "saml_apps_staying"]);
+    let detail = login["notes"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("Notes"), "{detail}");
+    // At once for all is the way out, as after a theft.
+    api.post(&sign(&two.0), json!({}), &admin).await.good();
+    api.delete(&format!("{keys}/{}", one.0), &admin)
+        .await
+        .good();
+    assert_eq!(to_take().await, (two.1, Vec::new()));
+}
+
 /// Whatever is known of a change is said before it as it is said after, and one that is refused is refused
 /// before too.
 #[tokio::test]

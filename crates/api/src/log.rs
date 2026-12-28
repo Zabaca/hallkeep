@@ -323,6 +323,10 @@ pub struct Details {
     /// Since when that key had stood beside the one that signed.
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     since: Option<OffsetDateTime>,
+    /// Whether the apps that were there stayed with the key that they were answered with, each until it goes over by
+    /// itself.
+    #[schema(nullable = false)]
+    apps_stay: Option<bool>,
     // 32c
     /// Who was called so at the app before, the last one last. The member opens there what was theirs, and is
     /// among them when they got back what they were called. Of somebody who could not open the app, it is who

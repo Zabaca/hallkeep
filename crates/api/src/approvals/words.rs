@@ -1473,6 +1473,48 @@ mod tests {
     }
 
     #[test]
+    fn another_key_for_one_app_names_the_app() {
+        let of = |back| {
+            asked(vec![Event::SamlAppKeyChanged {
+                app: hallkeep_core::Mention {
+                    id: hallkeep_core::AppId::new(),
+                    name: "wiki".to_owned(),
+                    title: "Wiki".to_owned(),
+                },
+                key: hallkeep_core::SamlKeyId::new(),
+                fingerprint: "AB:CD".to_owned(),
+                expires_at: datetime!(2032-01-09 12:00 UTC),
+                back,
+            }])
+        };
+        for (back, called, with) in [
+            (
+                false,
+                "Change the certificate for SAML of the app \"Wiki\"",
+                "the certificate that new apps get",
+            ),
+            (
+                true,
+                "Go back to the certificate from before for the app \"Wiki\"",
+                "the certificate from before",
+            ),
+        ] {
+            assert_eq!(title(&of(back)), called);
+            let said = says(&of(back), &ops());
+            assert_eq!(said.len(), 1);
+            assert!(
+                said[0].starts_with("Sign in to the app \"Wiki\""),
+                "{}",
+                said[0]
+            );
+            let ends = format!(
+                " with {with}. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
+            );
+            assert!(said[0].ends_with(&ends), "{}", said[0]);
+        }
+    }
+
+    #[test]
     fn who_somebody_is_in_an_app_is_told_by_what_they_get() {
         let robin = || Named {
             id: MembershipId::new(),

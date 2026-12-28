@@ -974,11 +974,13 @@ mod tests {
         fixture
             .database
             .run(format!(
-                "INSERT INTO apps (id, organization_id, name, title) VALUES
-                    ('{notes}', '{organization}', 'notes', 'Notes');
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{notes}', '{organization}', issuer_id, 'notes', 'Notes' FROM apps
+                WHERE id = '{}';
                 INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests,
                     name_format, name_from, signed) VALUES
-                    ('{organization}', '{notes}', 'https://notes.example.com', false, 'email', 'address', 'both')"
+                    ('{organization}', '{notes}', 'https://notes.example.com', false, 'email', 'address', 'both')",
+                a.app
             ))
             .await;
         ([Ref::Id(a.app), Ref::Name("notes".to_owned())], notes)

@@ -985,9 +985,8 @@ impl Event {
         // 32b
         "saml_key_added",
         "saml_key_activated",
-        "saml_key_ended",
-        // 32g
         "saml_app_key_changed",
+        "saml_key_ended",
         // 32c
         "saml_person_id_changed",
         // 31

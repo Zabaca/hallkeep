@@ -101,7 +101,7 @@ pub struct SamlLogin {
 
 /// For whom the key signs from then on. Without any of it, for every app at once.
 #[derive(ToSchema)]
-#[schema(as = SamlSignsFor, example = json!({ "app": "notes-prod" }))]
+#[schema(as = SamlSignsFor, example = json!({ "apps_stay": true }))]
 #[allow(dead_code, reason = "it describes what `sign` reads")]
 pub struct SamlSignsForSent {
     /// With true, for apps that are added after this. Each that is there stays with the key that it is answered
@@ -432,7 +432,7 @@ impl From<SamlKeyFailure> for Problem {
                     "This key still signs for {}, so it cannot be ended: nobody could sign in there.",
                     some_of(titles.iter().map(String::as_str))
                 ),
-                "Give each of them the certificate of the key that signs, and say so of it: \"POST .../saml/keys/{saml_key}/sign\" with \"app\". When somebody else may have this key, have the other one sign for every app at once, and then end this one: nobody gets in to those until each has the new certificate.",
+                "Give each of them the certificate of the key that signs now, and say so of it: \"POST /api/v1/organizations/{organization}/saml/keys/KEY/sign\" with \"app\", where KEY is the id of the one that signs. When somebody else may have this key, have the other one sign for every app at once, and then end this one: nobody gets in to those until each has the new certificate.",
             ),
             SamlKeyFailure::NotBegun => Self::new(
                 Code::SamlKeyNotBegun,
