@@ -1256,13 +1256,28 @@ impl Everything {
         let mut all = JoinSet::new();
         for _ in 0..AT_ONCE {
             let answer = self.routes.call(ask(&self.they));
-            all.spawn(async move { answer.await.unwrap().status().as_u16() });
+            all.spawn(async move {
+                let answer = answer.await.unwrap();
+                let status = answer.status().as_u16();
+                if status >= 500 {
+                    // Which of the things that can give up it was, for whoever reads why this is red.
+                    let said = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+                    println!("{status}: {}", title_of(&String::from_utf8_lossy(&said)));
+                }
+                status
+            });
         }
         let mut told = all.join_all().await;
         told.sort_unstable();
         told.dedup();
         (begun(store) - before, told)
     }
+}
+
+/// What a page says that it is about, or all of what is no page.
+fn title_of(said: &str) -> &str {
+    let title = said.split_once("<title>").map_or(said, |(_, after)| after);
+    title.split("</title>").next().unwrap()
 }
 
 #[tokio::test]

@@ -65,7 +65,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **5. App login** | | |
 | 40a | The large database, ahead of 40 | 17 | merged 7de643f |
 | 40b | The wall on apps, written so that it reads only what is asked for | 40a | merged ff4ae82 |
-| 40c | The rest of what is slow in a large organization, or fails there | 40a | doing |
+| 40c | The rest of what is slow in a large organization, or fails there | 40a | merged cb30be2 |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | merged 06019c3 |
 | 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), in three parts | 40b | doing |
 | 41a | Throwaway domains, ahead of 40 (a sum for the browser was measured and left out) | 11 | merged a215cc0 |

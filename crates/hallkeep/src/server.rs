@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, HttpBody};
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
@@ -34,6 +34,7 @@ use crate::bodies::{self, Bodies};
 use crate::connections::{Answer, Connections, Impatient};
 use crate::outgoing::Outgoing;
 use crate::pages::Drawn;
+use crate::sockets::Socket;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -60,8 +61,9 @@ pub const LIMITS: Limits = Limits {
     end: Duration::from_secs(25),
 };
 
-/// The longest request without its body. Each connection can make Hallkeep keep that much.
-const HEAD: usize = 64 * 1024;
+/// The longest request without its body: an address of 16 KB, which is the most that an app can ask with,
+/// and as much for cookies, as nginx takes too. Each connection can make Hallkeep keep that much.
+const HEAD: usize = 32 * 1024;
 
 /// Whether the database answers is asked often, and a slow answer is one too.
 const READY_LIMIT: Duration = Duration::from_secs(2);
@@ -219,11 +221,12 @@ pub async fn run(
             },
             () = &mut stop => break,
         };
-        // Whoever has the most connections makes room, which can be this one.
+        // Another makes room, or it is this one that has to go.
         let Some(open) = open.take(from.ip(), limits.open) else {
             continue;
         };
         let open = Arc::new(open);
+        let reads = open.clone();
         let told_to_close = open.told_to_close();
         let connected_from = ConnectedFrom(from.ip().to_canonical());
         let (came_from, routes) = (came_from.clone(), routes.clone());
@@ -232,14 +235,21 @@ pub async fn run(
             let came_from = came_from(connected_from, &request);
             request.extensions_mut().insert(came_from);
             request.extensions_mut().insert(connected_from);
-            let works = open.works(came_from.0);
+            let asks = open.asks(came_from.0);
+            if request.body().is_end_stream() {
+                open.works();
+            } else {
+                // `bodies` says when the last of it has come.
+                request.extensions_mut().insert(open.clone());
+            }
             let answer = routes.call(request);
             async move {
                 let answer = answer.await?;
-                Ok::<_, Infallible>(answer.map(|body| Answer::new(body, works)))
+                Ok::<_, Infallible>(answer.map(|body| Answer::new(body, asks)))
             }
         });
-        let stream = TokioIo::new(Impatient::new(stream, limits.answer));
+        let stream = Impatient::new(Socket::new(stream), Some(reads), limits.answer);
+        let stream = TokioIo::new(stream);
         let connection = server.serve_connection(stream, service);
         let connection = connections.watch(connection);
         tokio::spawn(async move {
@@ -714,6 +724,69 @@ mod tests {
         }
     }
 
+    /// Refusal R55: strangers who each come from elsewhere fill all there are and send nothing more, and who
+    /// was there before them is answered.
+    #[tokio::test]
+    async fn who_is_being_answered_does_not_make_room_for_who_keeps_it_waiting() {
+        let limits = Limits {
+            request: Duration::from_secs(60),
+            header: Duration::from_secs(60),
+            open: 20,
+            ..SHORT
+        };
+        let (let_go, waits) = tokio::sync::watch::channel(false);
+        let answers = async move || {
+            let _ = waits.clone().wait_for(|go| *go).await;
+            "answered"
+        };
+        let reads = answers.clone();
+        let reads = axum::routing::post(async move |_: String| reads().await);
+        let routes = Router::new().route("/", reads.get(answers));
+        let from = |_, request: &Request| {
+            CameFrom(request.headers()["from"].to_str().unwrap().parse().unwrap())
+        };
+        let server = serve_within(limited(routes, limits.request), limits, from).await;
+        let asks = |from: &str, body: &str| {
+            format!(
+                "POST / HTTP/1.1\r\nHost: a\r\nFrom: {from}\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{body}"
+            )
+        };
+        let sent = server.send(&asks("192.0.2.1", "body")).await;
+        let asked = "GET / HTTP/1.1\r\nHost: a\r\nFrom: 192.0.2.2\r\nConnection: close\r\n\r\n";
+        let asked = server.send(asked).await;
+        sleep(Duration::from_millis(50)).await;
+        let mut strangers = Vec::new();
+        for last in 1..=60 {
+            let from = format!("203.0.113.{last}");
+            strangers.push(server.send(&asks(&from, "")).await);
+            // So that it is seen where this one is from before the next one comes.
+            sleep(Duration::from_millis(5)).await;
+        }
+        let first = timeout(Duration::from_secs(5), strangers[0].read_u8()).await;
+        assert!(first.unwrap().is_err());
+        let_go.send(true).unwrap();
+        for good in [sent, asked] {
+            assert!(all(good).await.ends_with("answered"));
+        }
+    }
+
+    /// Refusal R55: each connection can make Hallkeep keep that much.
+    #[tokio::test]
+    async fn a_head_has_room_for_long_cookies_and_an_end() {
+        let from = |ConnectedFrom(from), _: &_| CameFrom(from);
+        let server = serve_within(Router::new(), SHORT, from).await;
+        for (length, says) in [(30_000, "HTTP/1.1 404"), (40_000, "HTTP/1.1 431")] {
+            let cookies = "a".repeat(length);
+            let request = format!(
+                "GET / HTTP/1.1\r\nHost: a\r\nCookie: {cookies}\r\nConnection: close\r\n\r\n"
+            );
+            let mut stream = server.send(&request).await;
+            let mut said = [0; 12];
+            stream.read_exact(&mut said).await.unwrap();
+            assert_eq!(str::from_utf8(&said).unwrap(), says);
+        }
+    }
+
     /// Refusal R55, over connections as they are. How room is made is tried in `bodies`.
     #[tokio::test]
     async fn requests_that_are_not_all_there_have_an_end_together() {
@@ -770,6 +843,18 @@ mod tests {
             let some = axum::body::Bytes::from_static(&[b'a'; 100_000]);
             std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data(some))))
         }
+    }
+
+    /// Refusal R55.
+    #[tokio::test]
+    async fn what_nobody_reads_goes_with_its_connection() {
+        const LONG: usize = 8 * 1024 * 1024;
+        let long = async || vec![b'a'; LONG];
+        let server = serve(Router::new().route("/", get(long))).await;
+        let mut stream = server.send("GET / HTTP/1.1\r\nHost: a\r\n\r\n").await;
+        sleep(4 * SHORT.answer).await;
+        let ended = stream.read_to_end(&mut Vec::new()).await;
+        assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::ConnectionReset);
     }
 
     #[tokio::test]
