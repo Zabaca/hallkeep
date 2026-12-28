@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use hallkeep_core::provisioning::compared;
 use hallkeep_core::{MembershipId, is_unseen};
 use serde::{Deserialize, Serialize};
 
-use crate::{Names, matching};
+use crate::matching;
 
 /// The app's own id for an account. It is the app that chose it, so there is one only when it is short and
 /// plain, and it is never put into an address as it is. In some apps it is an address, so `Debug` does not
@@ -71,7 +72,30 @@ pub struct Person {
     /// can give its id to somebody else, and then none of these fits it any more. Nothing of it is sent.
     #[serde(default)]
     pub known_as: Vec<String>,
+    /// The id from somewhere else that this account has, where a person said yes to it and the app never takes
+    /// ours in its place ([`ExternalIds::KeptAsMade`](crate::ExternalIds::KeptAsMade)). With that id the
+    /// account counts as one without any. With another one it does not.
+    #[serde(default)]
+    pub other_id: Option<String>,
     pub should: Should,
+}
+
+impl Person {
+    /// The person as they are to be kept once somebody has said yes to this account for them, as they read it
+    /// then: its id, its addresses and its user name, and the id from somewhere else that is in it.
+    pub fn after_a_yes_to(&self, account: &AppAccount) -> Self {
+        let mut person = self.clone();
+        let names = account.addresses.iter().chain([&account.user_name]);
+        for name in names.filter(|name| !name.is_empty()) {
+            if !person.known_as.contains(name) {
+                person.known_as.push(name.clone());
+            }
+        }
+        person.account = Some(account.id.clone());
+        let is_ours = |id: &&String| matching::is_ours(id, self);
+        person.other_id = account.external_id.clone().filter(|id| !is_ours(&id));
+        person
+    }
 }
 
 impl fmt::Debug for Person {
@@ -98,8 +122,9 @@ pub struct Profile {
     /// main one in `emails`.
     pub address: String,
     pub name: String,
-    /// Where somebody said which part of the name is which. What is there is told as it is, and only when
-    /// neither is there is the name taken apart, for an app with [`Names::InTwo`](crate::Names).
+    /// The first and the last name, where the organization has said them. What is there is told as it is, and
+    /// nothing is told in the place of what is not. Whoever lacks one gets no account in an app that cannot do
+    /// without ([`Unclear::NoFullName`](crate::Unclear::NoFullName)).
     #[serde(default)]
     pub given_name: Option<String>,
     #[serde(default)]
@@ -113,16 +138,11 @@ impl fmt::Debug for Profile {
 }
 
 impl Profile {
-    /// The given name and the family name, as the app is told them.
-    pub(crate) fn in_two(&self, names: Names) -> (Option<&str>, Option<&str>) {
-        let (given, family) = (self.given_name.as_deref(), self.family_name.as_deref());
-        if given.is_some() || family.is_some() || names == Names::Whole {
-            return (given, family);
-        }
-        let name = self.name.trim();
-        // Whoever has one name has it twice, since the app wants both.
-        let (given, family) = name.rsplit_once(' ').unwrap_or((name, name));
-        (Some(given.trim_end()), Some(family))
+    /// The first and the last name, as the app is told them.
+    pub(crate) fn in_two(&self) -> (Option<&str>, Option<&str>) {
+        let is_said = |part: &&str| !part.trim().is_empty();
+        let given = self.given_name.as_deref().filter(is_said);
+        (given, self.family_name.as_deref().filter(is_said))
     }
 }
 
@@ -149,8 +169,7 @@ impl AppAccount {
     /// as `xn--`, and all in small letters.
     pub fn leads_from(&self) -> BTreeSet<String> {
         let all = self.addresses.iter().chain([&self.user_name]);
-        all.filter_map(|address| matching::compared(address))
-            .collect()
+        all.filter_map(|address| compared(address)).collect()
     }
 
     /// The addresses in it that are not known as this person's, as the app has them. A [`Step`](crate::Step)
