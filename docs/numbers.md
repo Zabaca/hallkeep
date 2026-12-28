@@ -132,7 +132,7 @@ What the image holds (2026-12-28), with an organization of 38,352 people, 400 gr
 
 | | One | Ten at once | Ten, without `MALLOC_ARENA_MAX=1` |
 |---|---|---|---|
-| Export (8 MB) | not by itself | 92 | 172 |
+| Export (8 MB) | 79 | 92 | 172 |
 | Plan of a file of 75 bytes | 81 | 117 | 236 |
 | Plan of 1 MiB that changes nothing | not by itself | 115 | 246 |
 | Plan of 1 MiB: a new group of everybody and a new app for it | 155 to 174 | 238, one or two answered and the rest told to come again | 382 |
