@@ -124,11 +124,13 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 
 **After the first review.** Where the app names the organization, that is the one that is asked and judged.
 
-- Asking for access goes to that one alone, and only that the app opens through a named one is a yes: on the page that turned them away, on the page of their apps and in the letter (`asked_access.named`, in 0056). "You asked" counts for the organizations that were asked (`asked_of`), each of theirs when they asked without a name; at another that is named they can ask, and what was asked before is still waited for and not sent twice. What admins see and are written is as before. The address of that page says `only=1`, which a person can write and which changes what they alone are shown and whom they ask.
+- Asking for access goes to that one alone, and only that the app opens through it is a yes: on the page that turned them away, on the page of their apps and in the letter.
+- **Each organization that is asked by name has its own row** (`asked_access.named`, in 0056), with its own answer, its own seven days after a no and its own 30 days. Asked without a name is one row more, which counts for each organization of theirs that it was passed on to (`asked_of`) and has its no once all of those have said no, as before. So "You asked" and a no stand on the page of the organization that they are about. What admins see and are written is as before. The address of that page says `only=1`, which a person can write and which changes what they alone are shown and whom they ask.
 - A test sign-in (`/oauth/try`) with `organization` says what would come of that request: whether it would get in, and what the app would be told of them in that one. Of one that is not theirs it tells nothing.
 
 **Not done, and weak.**
 
-- One row holds all that somebody waits for at an app, so its 30 days start over when they ask one more organization: "You asked" can stand up to 30 days longer than the first request does there. Asked on two, the page of their apps has one line.
+- The page of their apps has one line for each asking, and two for one app do not say which organization each was for: it has no organization's name.
+- The ten that someone can wait for are ten answers, so asking two organizations for one app is two of them.
 - SAML's page that asks does not put the last one first.
 - A row of `last_chosen` stays when its app or organization is gone. It puts nothing first.

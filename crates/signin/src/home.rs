@@ -321,7 +321,7 @@ pub async fn no_access<S: Storage>(
     let (person, now) = (session.person, OffsetDateTime::now_utc());
     let decided = decide_access(&app.storage, person, wanted.id, through, session.id, now).await;
     let decided = decided.map_err(Problem::stored::<S>)?;
-    let mut all = app.asked_by(&session).await?;
+    let all = app.asked_by(&session).await?;
     let said_yes = all
         .iter()
         .any(|one| one.app == wanted.id && one.yes.is_some());
@@ -356,12 +356,8 @@ pub async fn no_access<S: Storage>(
     };
     let is_not_given = why == NoAccess::NotGiven;
     // The app names the organization. That it is open to them through another is then neither a yes to say
-    // here nor a way on, and what only others were asked for is not what they wait for here.
-    let named = asked.named().filter(|_| is_not_given);
-    if let Some(named) = named {
-        all.retain(|one| one.app != wanted.id || (one.yes.is_none() && one.is_of(named)));
-    }
-    let said_yes = said_yes && named.is_none();
+    // here nor a way on.
+    let said_yes = said_yes && !(is_not_given && asked.named().is_some());
     if is_not_given && said_yes {
         // It is open to them through another organization than the one that they came through.
         let onward = onward(&request.continue_at, id, None);

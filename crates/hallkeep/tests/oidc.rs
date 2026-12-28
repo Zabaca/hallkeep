@@ -2553,6 +2553,34 @@ async fn what_was_asked_of_others_is_not_waited_for_in_a_named_organization() {
         );
     }
 
+    // A no is of the one that said it, and holds there, whatever is asked in between.
+    server
+        .database
+        .run(format!(
+            "DELETE FROM access_requests WHERE organization_id = '{south}';
+            UPDATE asked_access SET answered_at = now(), reason = 'Not this month'
+            WHERE named = '{south}'"
+        ))
+        .await;
+    let page = browser.get(&at_south).await;
+    assert!(page.body.contains("Not this month"), "{}", page.body);
+    assert!(!page.body.contains("Ask for access"), "{}", page.body);
+    let page = browser.get(&at_north).await;
+    assert!(!page.body.contains("Not this month"), "{}", page.body);
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+    ask(
+        &mut browser,
+        &hallkeep_core::OrganizationId::new().to_string(),
+    )
+    .await;
+    let page = browser.get(&at_south).await;
+    assert!(page.body.contains("Not this month"), "{}", page.body);
+    assert!(!page.body.contains("Ask for access"), "{}", page.body);
+
     // Asked without a name, it is asked of each that they are in then, and not of one that they join later.
     server
         .database
