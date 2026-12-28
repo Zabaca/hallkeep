@@ -62,7 +62,8 @@ impl Decided {
         many && attributes.any(|one| is_told(one.from))
     }
 
-    /// Whether the app would take it all. It is signed for that. The person is anybody here, whose name is as long as any can be.
+    /// Whether the app would take it all. It is signed for that. The person is anybody here, whose name is as long
+    /// as any can be.
     pub fn is_too_much(
         &self,
         saved: &SamlApp,

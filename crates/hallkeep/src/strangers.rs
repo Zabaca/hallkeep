@@ -11,7 +11,7 @@
 
 use std::path::Path;
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -1340,7 +1340,7 @@ async fn signed_in(all: &Everything, many: usize) -> Vec<String> {
 
 /// Refusal: however many come by SAML at once, with strangers among them, everybody who is signed in gets into the app,
 /// and `/healthz` answers meanwhile. All of it on one web thread. Nothing here goes by the time that a busy machine
-/// takes: that a signature leaves the thread is held in `saml-sign-in`.
+/// takes, so everybody waits longer for a connection than the pages do. The next test holds where it is signed.
 #[tokio::test]
 async fn many_who_come_by_saml_at_once_all_get_in() {
     let all = Everything::start().await;
@@ -1389,6 +1389,58 @@ async fn many_who_come_by_saml_at_once_all_get_in() {
         }
     }
     assert_eq!(let_in, 100);
+}
+
+/// Refusal: the web thread signs nothing by SAML, and nothing is asked of the database after a signature, whether
+/// somebody is signed in or not. The one thread that is there for such work is kept busy here, so an answer that
+/// comes all the same was signed on the web thread, and a question that comes afterwards was left for too late.
+#[test]
+fn what_is_signed_by_saml_is_signed_aside_and_last() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let all = Everything::start().await;
+        let store = &all.fixture.store;
+        let person = signed_in(&all, 1).await.remove(0);
+        for (more, cookie) in [("", Some(&person)), ("IsPassive=\"true\"", None)] {
+            let ask = || {
+                let mut request = all.they.sent_by_saml(WIKI, WIKI_AT, more);
+                if let Some(cookie) = cookie {
+                    let cookie = cookie.parse().unwrap();
+                    request.headers_mut().insert("cookie", cookie);
+                }
+                all.routes.call(request)
+            };
+            // What is read once is known after the first, so the second says how many questions there are.
+            assert_eq!(ask().await.unwrap().status().as_u16(), 200);
+            let before = begun(store);
+            assert_eq!(ask().await.unwrap().status().as_u16(), 200);
+            let questions = begun(store) - before;
+
+            let (go_on, wait) = std::sync::mpsc::channel::<()>();
+            let busy = tokio::task::spawn_blocking(move || wait.recv());
+            let before = begun(store);
+            let asked = tokio::spawn(ask());
+            let end = Instant::now() + Duration::from_secs(60);
+            while begun(store) - before < questions {
+                assert!(Instant::now() < end, "a question comes after the signature");
+                all.fixture.database.value("SELECT 'one'".to_owned()).await;
+            }
+            // Time for the last of them to be answered.
+            for _ in 0..20 {
+                all.fixture.database.value("SELECT 'one'".to_owned()).await;
+            }
+            assert!(!asked.is_finished(), "it is signed on the web thread");
+            let before = begun(store);
+            go_on.send(()).unwrap();
+            busy.await.unwrap().unwrap();
+            assert_eq!(asked.await.unwrap().unwrap().status().as_u16(), 200);
+            assert_eq!(begun(store), before, "a question comes after the signature");
+        }
+    });
 }
 
 /// Whoever stole a secret still has it after it was ended or its app was turned off, and can send it as
