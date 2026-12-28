@@ -30,7 +30,7 @@ exclude_globs = [
 exclude_re = [
     # What removes old entries of the audit log goes on until there are none, so it never ends. The same
     # goes for what was made of them.
-    'replace purge -> Result<u64> with Ok\(1\)',
+    'replace Tx<S>::purge -> Result<u64> with Ok\(1\)',
     'replace Tx<InOrganization>::forget_departures -> Result<u64> with Ok\(1\)',
     # The library's default is what this names, so that a new version of it changes nothing here.
     'replace argon2 -> Argon2.* with Default::default\(\)',
