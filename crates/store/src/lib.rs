@@ -40,12 +40,14 @@ mod large;
 mod mail;
 mod manage;
 mod means;
+mod moving;
 mod oidc;
 mod organization;
 #[cfg(test)]
 mod outside_logins;
 mod people;
 mod plans;
+mod provisioning;
 mod roles;
 mod saml;
 mod saml_keys;

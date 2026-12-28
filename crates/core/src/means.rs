@@ -496,6 +496,8 @@ pub struct ToRecover {
     pub name: String,
     /// What the link will be short of.
     pub needs: Option<RecoveryNeeds>,
+    /// How long it is good for.
+    pub lasts: Duration,
 }
 
 /// Someone who holds a recovery link that works.

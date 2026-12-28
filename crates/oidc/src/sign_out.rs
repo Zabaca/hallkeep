@@ -62,7 +62,7 @@ struct Kept {
 /// What an ID token says of the sign-in that it came with.
 #[derive(Deserialize)]
 struct Hint {
-    sub: Uuid,
+    sub: String,
     sid: Uuid,
 }
 
@@ -235,7 +235,8 @@ impl<S: Storage, P: Pages> App<S, P> {
     ) -> Result<Option<SessionId>, Failed> {
         let found = self.storage.app_session(hint.sid, app.owner).await;
         let found = found.map_err(Failed::stored::<S>)?;
-        let Some(known) = found.filter(|known| known.profile.subject == Some(hint.sub)) else {
+        let Some(known) = found.filter(|known| known.profile.subject.as_ref() == Some(&hint.sub))
+        else {
             return Ok(None);
         };
         let now = OffsetDateTime::now_utc();

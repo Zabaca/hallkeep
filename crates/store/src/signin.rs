@@ -100,7 +100,7 @@ impl SignIns for Store {
             let mut tx = tx.joining(id, new.person).await?;
             // Their address is only what they typed, so it is not verified: a mistake in it would
             // otherwise let a stranger recover the owner.
-            let membership = tx.join_as_new_person(&new.name, &new.address, None, now);
+            let membership = tx.join_as_new_person(&new.name, &new.address, true, None, now);
             let membership = membership.await?;
 
             let mut tx = tx.as_person(new.person).await?;
@@ -366,7 +366,7 @@ impl Tx<AsPerson> {
 /// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
 /// count any other index would seem as good, such as that of when something is over, and a join of all
 /// with all as good as a question for each.
-const EXPIRED: [&str; 26] = [
+const EXPIRED: [&str; 29] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -377,6 +377,8 @@ const EXPIRED: [&str; 26] = [
     // 12
     "DELETE FROM email_codes WHERE expires_at < now()",
     "DELETE FROM first_steps WHERE expires_at < now()",
+    // 31
+    "DELETE FROM moves WHERE expires_at < now()",
     // 13. Its policy keeps each for a while after its time, for whoever looks what became of it.
     "DELETE FROM invitations WHERE expires_at < now()",
     // Begun, and never shown to work.
@@ -395,10 +397,14 @@ const EXPIRED: [&str; 26] = [
     "DELETE FROM access_requests WHERE expires_at < now()",
     // 32c
     "DELETE FROM saml_requests WHERE expires_at < now()",
+    // 33. With what it showed of people whom nobody here knows.
+    "DELETE FROM provisioning_previews WHERE expires_at < now()",
     // 11
     "DELETE FROM jobs WHERE id = ANY (ARRAY(
         SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000))",
     // What waited for the app was told or given up long ago.
+    "DELETE FROM app_person_ids WHERE app_id = ANY (ARRAY(
+        SELECT app_id FROM removed_apps WHERE removed_at < now() - interval '30 days'))",
     "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
     "DELETE FROM refresh_tokens WHERE hash = ANY (ARRAY(
         SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000))",
@@ -531,9 +537,14 @@ impl Store {
             }
             was_away = is_away;
         }
-        match self.remove_kept_hosts().await {
-            Ok(hosts) => removed += hosts,
-            Err(error) => _ = failed.get_or_insert(error),
+        for done in [
+            self.remove_kept_hosts().await,
+            self.end_unused_passwords().await,
+        ] {
+            match done {
+                Ok(more) => removed += more,
+                Err(error) => _ = failed.get_or_insert(error),
+            }
         }
         failed.map_or(Ok(removed), Err)
     }
@@ -752,11 +763,13 @@ impl Tx<InOrganization> {
 
 impl Tx<Joining> {
     /// Makes the person and their membership. The address is verified only when something that was sent
-    /// to it, and to nobody else, has come back.
+    /// to it, and to nobody else, has come back, or by an owner's yes to a move. `said` as in
+    /// [`Tx::join_as`].
     pub(crate) async fn join_as_new_person(
         &mut self,
         name: &str,
         address: &str,
+        said: bool,
         verified_at: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) -> Result<MembershipId> {
@@ -777,7 +790,7 @@ impl Tx<Joining> {
         .bind(verified_at)
         .execute(self.connection())
         .await?;
-        self.join_as(name, address).await
+        self.join_as(name, address, said).await
     }
 }
 
@@ -1498,6 +1511,8 @@ mod tests {
                 "front_sessions SET expires_at",
                 "plans SET expires_at",
                 "approvals SET expires_at",
+                "passwords SET unused_until",
+                "moves SET expires_at",
                 "jobs SET done_at",
                 "removed_apps SET removed_at",
                 "refresh_tokens SET expires_at",

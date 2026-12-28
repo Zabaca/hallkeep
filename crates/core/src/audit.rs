@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
+    MembershipId, Mention, MoveId, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
     SamlIdHolder, SamlKeyId, SignInRefusal, SignedInBy,
 };
 
@@ -550,6 +550,29 @@ pub enum Event {
         changes: Vec<Change>,
     },
 
+    // 31
+    /// An owner said yes to all that comes from another login server.
+    MoveAgreed {
+        #[serde(rename = "move")]
+        id: MoveId,
+    },
+    /// Somebody came with it. Each time that a run brings them, since it can bring a newer password.
+    MemberBrought {
+        member: Named<MembershipId>,
+        /// They were a member before, and keep all that they had.
+        was_here: bool,
+        /// The password that they had there opens their place here.
+        with_password: bool,
+    },
+    /// Nobody used the password that came with them in its time, so it opens nothing any more.
+    BroughtPasswordEnded {
+        member: Named<MembershipId>,
+    },
+    /// The app knows them by the id that they had there before it came here.
+    AppPersonIdKept {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+    },
     // 32d
     /// Somebody could not open an app that uses SAML, because it knows somebody else by what they would be
     /// called there. In the log of the organization that they came through.
@@ -825,6 +848,11 @@ impl Event {
             | Self::SamlKeyAdded { .. }
             // 32c. They can open the app as before.
             | Self::SamlPersonIdChanged { .. }
+            // 31
+            | Self::MoveAgreed { .. }
+            | Self::MemberBrought { .. }
+            | Self::BroughtPasswordEnded { .. }
+            | Self::AppPersonIdKept { .. }
             // 32d
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. }
@@ -924,6 +952,11 @@ impl Event {
         "saml_key_ended",
         // 32c
         "saml_person_id_changed",
+        // 31
+        "move_agreed",
+        "member_brought",
+        "brought_password_ended",
+        "app_person_id_kept",
         "saml_name_refused",
         "saml_answer_too_long",
         "saml_id_shared",
@@ -1652,6 +1685,34 @@ mod tests {
                     "was": [{ "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" }],
                     "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
                 }),
+            ),
+            // 31
+            (
+                Event::MoveAgreed {
+                    id: MoveId::from_uuid(id),
+                },
+                json!({ "kind": "move_agreed", "move": id }),
+            ),
+            (
+                Event::MemberBrought {
+                    member: member.clone(),
+                    was_here: false,
+                    with_password: true,
+                },
+                json!({ "kind": "member_brought", "member": robin, "was_here": false, "with_password": true }),
+            ),
+            (
+                Event::BroughtPasswordEnded {
+                    member: member.clone(),
+                },
+                json!({ "kind": "brought_password_ended", "member": robin }),
+            ),
+            (
+                Event::AppPersonIdKept {
+                    app: app.clone(),
+                    member: member.clone(),
+                },
+                json!({ "kind": "app_person_id_kept", "app": wiki, "member": robin }),
             ),
             // 32d
             (
