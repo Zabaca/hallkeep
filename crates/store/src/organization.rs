@@ -2643,10 +2643,11 @@ pub(crate) mod tests {
             };
             store.change_group(&by, group, version, &change).await
         };
-        let changed = change(&group, Some(1), None).await.unwrap();
-        assert_eq!((changed.version, changed.external_id), (2, None));
-        let late = change(&group, Some(1), Some("x")).await;
-        assert_eq!(late.err(), old(2));
+        let first = store.group(&by, &group).await.unwrap().version;
+        let changed = change(&group, Some(first), None).await.unwrap();
+        assert_eq!((changed.version, changed.external_id), (first + 1, None));
+        let late = change(&group, Some(first), Some("x")).await;
+        assert_eq!(late.err(), old(first + 1));
         // What B calls a group is no concern of A's, and twice in A is.
         let theirs = change(&Ref::Id(b.group), None, None).await;
         assert_eq!(theirs, Err(missing(Thing::Group)));
@@ -2662,18 +2663,71 @@ pub(crate) mod tests {
         assert_eq!(twice, Err(refused));
 
         let (app, role) = (Ref::Id(a.app), Ref::Name("editor".to_owned()));
+        let first = store.app_role(&by, &app, &role).await.unwrap().version;
         let titled = async |title: &str| {
             let change = AppRoleChange {
                 title: Some(title.to_owned()),
                 ..AppRoleChange::default()
             };
-            let changed = store.change_app_role(&by, &app, &role, Some(1), &change);
+            let changed = store.change_app_role(&by, &app, &role, Some(first), &change);
             changed.await
         };
-        assert_eq!(titled("Editor").await.unwrap().version, 2);
-        assert_eq!(titled("Other").await.err(), old(2));
-        let late = store.remove_app_role(&by, &app, &role, Some(1)).await;
-        assert_eq!(late.err(), old(2));
+        assert_eq!(titled("Editor").await.unwrap().version, first + 1);
+        assert_eq!(titled("Other").await.err(), old(first + 1));
+        let late = store.remove_app_role(&by, &app, &role, Some(first)).await;
+        assert_eq!(late.err(), old(first + 1));
+    }
+
+    /// Somebody else removed it meanwhile and made another one by the same name. Whoever read the first
+    /// has never seen the second.
+    #[tokio::test]
+    async fn a_change_is_not_for_another_one_that_was_made_under_the_same_name() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let old = |now| Some(Error::from(Failure::VersionOld(now)));
+
+        let (app, reviewer) = (Ref::Id(a.app), Ref::Name("reviewer".to_owned()));
+        let mut versions = Vec::new();
+        for _ in 0..2 {
+            let new = role_named("reviewer");
+            let made = store.add_app_role(&by, &app, &new, None, now()).await;
+            versions.push(made.unwrap().into_inner().version);
+            if versions.len() == 1 {
+                let gone = store.remove_app_role(&by, &app, &reviewer, None).await;
+                gone.unwrap();
+            }
+        }
+        let (read, is) = (Some(versions[0]), versions[1]);
+        let change = AppRoleChange {
+            title: Some("Other".to_owned()),
+            ..AppRoleChange::default()
+        };
+        let late = store.change_app_role(&by, &app, &reviewer, read, &change);
+        assert_eq!(late.await.err(), old(is));
+        let late = store.remove_app_role(&by, &app, &reviewer, read).await;
+        assert_eq!(late.err(), old(is));
+
+        let group = Ref::Name("sales".to_owned());
+        let mut versions = Vec::new();
+        for _ in 0..2 {
+            let new = hallkeep_core::NewGroup {
+                name: "sales".to_owned(),
+                title: "Sales".to_owned(),
+                external_id: None,
+            };
+            let made = store.add_group(&by, &new, None, now()).await;
+            versions.push(made.unwrap().into_inner().version);
+            if versions.len() == 1 {
+                store.remove_group(&by, &group).await.unwrap();
+            }
+        }
+        let change = GroupChange {
+            title: Some("Other".to_owned()),
+            ..GroupChange::default()
+        };
+        let late = store.change_group(&by, &group, Some(versions[0]), &change);
+        assert_eq!(late.await.err(), old(versions[1]));
     }
 
     /// What was written since the fixture was made, as "organization kind actor title-of-app".
