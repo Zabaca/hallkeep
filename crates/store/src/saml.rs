@@ -994,7 +994,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(app.connection, wants);
-        assert_eq!((app.owner, app.version), (a.organization, 1));
+        assert_eq!(app.owner, a.organization);
         for by_which in [Ref::Id(app.app.id), Ref::Name("notes".to_owned())] {
             assert_eq!(store.saml_app(&in_a, &by_which).await, Ok(app.clone()));
         }
@@ -1036,14 +1036,20 @@ mod tests {
         );
 
         // One change counts once, and none that changes nothing.
+        let (first, second) = (Some(app.version), app.version + 1);
         let is = store
-            .change_saml_app(&in_a, &here, Some(1), &change)
+            .change_saml_app(&in_a, &here, first, &change)
             .await
             .unwrap();
-        assert_eq!((is.version, is.connection.signed), (2, SamlSigned::Both));
-        let old = store.change_saml_app(&in_a, &here, Some(1), &change).await;
-        assert_eq!(old, Err(Failure::VersionOld(2).into()));
-        let same = store.change_saml_app(&in_a, &here, Some(2), &change).await;
+        assert_eq!(
+            (is.version, is.connection.signed),
+            (second, SamlSigned::Both)
+        );
+        let old = store.change_saml_app(&in_a, &here, first, &change).await;
+        assert_eq!(old, Err(Failure::VersionOld(second).into()));
+        let same = store
+            .change_saml_app(&in_a, &here, Some(second), &change)
+            .await;
         assert_eq!(same, Ok(is));
         let log = "SELECT count(*)::text FROM audit_log WHERE kind = 'app_changed'";
         assert_eq!(fixture.database.value(log.to_owned()).await, "1");

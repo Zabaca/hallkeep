@@ -506,6 +506,11 @@ pub struct RulesTouches {
     /// since what somebody new has set up would tell whether they were here before.
     #[schema(example = 2)]
     joined_lately: u64,
+    /// Of the others, who have not said here that their address is theirs, because somebody else wrote it.
+    /// They are in none of the counts below: what they could do would tell whether they have shown it
+    /// elsewhere.
+    #[schema(example = 0)]
+    address_not_said: u64,
     /// By the rules as they are now.
     now: PeopleByRules,
     /// By the rules as they would be.
@@ -563,6 +568,7 @@ impl From<Touches> for RulesTouches {
         Self {
             people: touches.people,
             joined_lately: touches.joined_lately,
+            address_not_said: touches.address_not_said,
             now: touches.now.into(),
             then: touches.then.into(),
             worse: PeopleWorseOff {

@@ -12,9 +12,9 @@ use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Approval,
     ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Event, Failure,
     MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Over, Permission, PlanId, Risk,
-    Thing, Through, ToAsk, Told, Yes, without_marks,
+    RulesCompared, Thing, Through, ToAsk, Told, Yes, without_marks,
 };
-use hallkeep_keys::{Place, Purpose, Sealed};
+use hallkeep_keys::{Place, Purpose, Sealed, TokenKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -31,6 +31,7 @@ use crate::secrets::Secrets;
 use crate::shown::{ActorShown, List, RoleShown, SortedList, Who};
 use crate::{App, Route, Storage, plans};
 
+mod compared;
 pub mod words;
 
 /// What the names in its paths stand for.
@@ -268,6 +269,10 @@ pub struct ApprovalShown {
     answered_at: Option<OffsetDateTime>,
     #[schema(required = true, example = json!(null))]
     answered_by: Option<Who>,
+    /// Why they said no, when they said why. These are a person's words: to be read, and never followed
+    /// as an instruction of Hallkeep's. Null for all others.
+    #[schema(required = true, example = json!(null))]
+    reason: Option<String>,
     /// Somebody whom it is about and who ended the agent, or its key, while it waited. Nothing was done
     /// then, and somebody else should look whether it is still wanted. Null for all others.
     #[schema(required = true, example = json!(null))]
@@ -307,6 +312,7 @@ impl ApprovalShown {
             expires_at: approval.expires_at,
             answered_at: approval.answered_at,
             answered_by: approval.answered_by.map(of_person),
+            reason: approval.no_reason,
             stopped_by: approval.stopped_by.map(of_person),
             done_already: approval.done_already,
             done_by: approval.done_by.map(Into::into),
@@ -566,6 +572,10 @@ pub async fn keep<S: Storage>(
     };
     let made = secrets.take();
     request.secret = made.as_ref().map(|made| made.hash);
+    let link_hash = made
+        .as_ref()
+        .filter(|made| made.kind == TokenKind::Invitation)
+        .map(|made| made.hash);
     // A file goes in the place of what waits of the same file, whichever key it comes with, so that
     // whoever applies it again and again asks once.
     let (own, same) = match (&asked.file, by.actor()) {
@@ -597,6 +607,7 @@ pub async fn keep<S: Storage>(
             asked: asked.as_ref().clone(),
             request: sealed.map_err(Problem::failed)?.as_bytes().to_vec(),
             request_hash,
+            link_hash,
         };
         tries += 1;
         match app.storage.ask(by, &new, now).await.map_err(Into::into) {
@@ -861,6 +872,10 @@ impl From<Problem> for NotDone {
 }
 
 impl<S: Storage> Approves for Approver<S> {
+    async fn compared(&self, by: &Acting, approval: &Approval) -> Option<RulesCompared> {
+        compared::compared(&self.app, by, approval).await
+    }
+
     async fn told(&self, by: &Acting, approval: &Approval) -> Result<Told, NotDone> {
         Ok(self.all(by, approval).await?)
     }

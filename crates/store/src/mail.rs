@@ -246,7 +246,7 @@ mod tests {
 
         let made = store.change_mail_settings(&by, None, &change()).await;
         let made = made.unwrap();
-        assert_eq!((made.version, made.server.port), (1, 2525));
+        assert_eq!(made.server.port, 2525);
         assert_eq!(made.server.login.as_deref(), Some("hallkeep"));
         let kept = store.mail_server_of(a.organization).await.unwrap().unwrap();
         assert_eq!(kept.server, made.server);
@@ -263,10 +263,11 @@ mod tests {
         };
         for _ in 0..2 {
             let changed = store.change_mail_settings(&by, None, &sender).await;
-            assert_eq!(changed.unwrap().version, 2);
+            assert_eq!(changed.unwrap().version, made.version + 1);
         }
-        let old = store.change_mail_settings(&by, Some(1), &change()).await;
-        assert_eq!(old, Err(Failure::VersionOld(2).into()));
+        let (first, second) = (Some(made.version), made.version + 1);
+        let old = store.change_mail_settings(&by, first, &change()).await;
+        assert_eq!(old, Err(Failure::VersionOld(second).into()));
         let now = store.mail_server_of(a.organization).await.unwrap().unwrap();
         assert_eq!(now.password, kept.password);
         assert_eq!(now.server.sender, "other@example.com");
@@ -275,7 +276,7 @@ mod tests {
             ..MailChange::default()
         };
         store
-            .change_mail_settings(&by, Some(2), &without)
+            .change_mail_settings(&by, Some(second), &without)
             .await
             .unwrap();
         let now = store.mail_server_of(a.organization).await.unwrap().unwrap();
@@ -287,5 +288,34 @@ mod tests {
         assert_eq!(log.matches("mail_settings_changed").count(), 3);
         assert_eq!(log.matches("mail_settings_removed").count(), 1);
         assert!(!log.contains("010203") && !log.contains("[1, 2, 3]"));
+    }
+
+    /// Somebody else took the server out meanwhile and named another. Neither a password for the first goes
+    /// to it, nor is it taken out by whoever saw the first.
+    #[tokio::test]
+    async fn what_is_meant_for_one_server_is_not_done_to_the_next() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        store.remove_mail_settings(&by, None).await.unwrap();
+        let first = store.change_mail_settings(&by, None, &change()).await;
+        let read = Some(first.unwrap().version);
+        store.remove_mail_settings(&by, read).await.unwrap();
+        let other = MailChange {
+            host: Some("mail.example.com".to_owned()),
+            ..change()
+        };
+        let second = store.change_mail_settings(&by, Some(0), &other).await;
+        let old = Error::from(Failure::VersionOld(second.unwrap().version));
+        let password = MailChange {
+            login: Some(Some(("hallkeep".to_owned(), SealedPassword(vec![9])))),
+            ..MailChange::default()
+        };
+        let late = store.change_mail_settings(&by, read, &password).await;
+        assert_eq!(late, Err(old.clone()));
+        let late = store.remove_mail_settings(&by, read).await;
+        assert_eq!(late, Err(old));
+        let kept = store.mail_server_of(a.organization).await.unwrap().unwrap();
+        assert_eq!(kept.password, Some(SealedPassword(vec![1, 2, 3])));
     }
 }

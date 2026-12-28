@@ -131,8 +131,9 @@ pub struct With {
 }
 
 /// How many letters go through the mail server of the installation at once, and what for. It is said
-/// beforehand, and changes only with what the mail server takes ([`Mailer::at_once`]). If one had to wait until others end, whoever has an address here would
-/// hear from when their own code comes whether others were written to.
+/// beforehand and does not change. If one had to wait until others end, whoever has an address here would
+/// hear from when their own code comes whether others were written to. The same is true if it followed from
+/// what the mail server answers, which only letters to somebody meet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Places {
     /// For the letters that go by the clock: codes and recovery links.
@@ -153,22 +154,15 @@ impl Places {
         }
     }
 
-    fn of_a_moment(self) -> usize {
-        (self.by_clock / 2).max(1)
-    }
-
-    /// How many connections new letters alone can have open for sure, when those of a moment are kept until the
-    /// second one after it. The places for letters that failed before, and those of all others, are seldom used.
-    pub fn of_new_ones(self) -> usize {
-        let all = self.of_a_moment();
-        (2 * (all - all.div_ceil(ONE_IN))).max(1)
+    fn all(self) -> usize {
+        self.by_clock + self.others
     }
 
     /// How many letters go at this moment that were never tried, and how many that failed before. A letter
     /// can take two seconds, so half of the places are used at each. Where that is less than ten, the second
     /// kind has its place not at every moment.
-    pub fn at(self, beat: u64) -> (usize, usize) {
-        let all = self.of_a_moment();
+    fn at(self, beat: u64) -> (usize, usize) {
+        let all = (self.by_clock / 2).max(1);
         let until = |beat: usize| all.saturating_mul(beat) / ONE_IN;
         let beat = usize::try_from(beat).unwrap_or_default() % ONE_IN;
         let again = until(beat + 1) - until(beat);
@@ -261,13 +255,13 @@ pub struct Others {
 }
 
 impl Others {
-    pub fn new(with: Arc<With>) -> Self {
+    pub fn new(with: Arc<With>, places: Places) -> Self {
         Self {
             with,
             tasks: JoinSet::new(),
             under_way: UnderWay {
                 jobs: HashMap::new(),
-                doing: Doing::default(),
+                doing: Doing::with_letters(places.others),
             },
             ended: VecDeque::new(),
             told: Told::default(),
@@ -281,8 +275,6 @@ impl Others {
                 note(&self.with.store, &mut self.told).await;
                 noted = Some(Instant::now());
             }
-            let letters = Places::of(self.with.mailer.at_once().may()).others;
-            self.under_way.doing.set_letters(letters);
             for job in take(&self.with, &self.under_way.doing).await {
                 let (with, own) = (self.with.clone(), job.clone());
                 let task = self.tasks.spawn(async move { do_one(&with, &own).await });
@@ -513,9 +505,6 @@ mod tests {
                 assert!(at_once < 3 || 2 * (new + again) + places.others <= at_once + 1);
             }
             assert!(again_in_ten >= 1 && places.others >= 1, "{at_once}");
-            let new = |beat| places.at(beat).0;
-            let fewest = (1..=10).map(|beat| new(beat) + new(beat + 1)).min();
-            assert!(fewest >= Some(places.of_new_ones()), "{at_once}");
         }
         assert_eq!(
             Places::of(50),

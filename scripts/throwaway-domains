@@ -1,0 +1,49 @@
+#!/usr/bin/env bun
+// Makes crates/sign-up/data/throwaway.txt again: the domains whose addresses anybody can have for ten minutes.
+// Without anything it takes the list as it is today, with a commit as it was then.
+//
+//   scripts/throwaway-domains [commit]
+//
+// It says what came and what went. Read that before it is committed: a domain that many people have their
+// address at would keep all of them out.
+
+import { fileURLToPath } from "node:url";
+
+const FROM = "disposable-email-domains/disposable-email-domains";
+/** Of so many hundred, one may be gone at a time. More looks like a list that broke. */
+const MOST_GONE = 0.05;
+
+const ask = async (path: string, accept: string) => {
+  const answer = await fetch(`https://api.github.com/repos/${FROM}/${path}`, { headers: { accept } });
+  if (!answer.ok) throw new Error(`${answer.url} answered ${answer.status}. Try again in a moment.`);
+  return answer;
+};
+
+const at = process.argv[2] ?? "HEAD";
+const found = await ask(`commits/${at}`, "application/vnd.github+json");
+const { sha, commit } = await found.json();
+const raw = await ask(`contents/disposable_email_blocklist.conf?ref=${sha}`, "application/vnd.github.raw");
+const domains = [...new Set((await raw.text()).split("\n").filter((line) => line !== ""))].sort();
+const wrong = domains.find((domain) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain));
+if (wrong) throw new Error(`"${wrong}" is no domain.`);
+
+const file = fileURLToPath(new URL("../crates/sign-up/data/throwaway.txt", import.meta.url));
+const old = Bun.file(file);
+const text = (await old.exists()) ? await old.text() : "";
+const before = new Set(text.split("\n").filter((line) => line !== "" && !line.startsWith("#")));
+const now = new Set(domains);
+const came = domains.filter((domain) => !before.has(domain));
+const gone = [...before].filter((domain) => !now.has(domain));
+if (gone.length > before.size * MOST_GONE) {
+  throw new Error(`${gone.length} of ${before.size} are gone. Look at the list itself before you take it.`);
+}
+
+const head = [
+  `# Domains of throwaway addresses, from https://github.com/${FROM}`,
+  `# as it was at ${sha} (${commit.committer.date.slice(0, 10)}).`,
+  "# It is in the public domain (CC0 1.0). Made by scripts/throwaway-domains: change nothing here by hand.",
+];
+await Bun.write(file, `${[...head, ...domains].join("\n")}\n`);
+for (const domain of came.length > 200 ? [] : came) console.log(`+ ${domain}`);
+for (const domain of gone) console.log(`- ${domain}`);
+console.log(`${domains.length} domains in ${file}: ${came.length} came, ${gone.length} went.`);

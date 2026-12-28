@@ -95,7 +95,7 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
     let list = |one: Value| json!({ "items": [one], "next": ORDERS });
     let approval = json!({
         "id": ID, "state": "waits", "agent": who, "on_word_of": who, "stopped_by": who, "needs_role": "admin",
-        "done_already": true, "done_by": who,
+        "done_already": true, "done_by": who, "reason": ORDERS,
         "says": [says], "page": format!("https://login.example.com/{ORDERS}"), "expires_at": ORDERS,
     });
     let note = json!({ "code": "x", "detail": says, "fix": says });
@@ -406,6 +406,38 @@ async fn a_person_is_found_by_address_id_or_whole_name_and_never_guessed() {
         assert!(said["says"].as_str().unwrap().starts_with(says), "{said}");
     }
     assert_eq!(before, changes());
+}
+
+/// Giving access says who lacks a first or a last name that the app needs, and says it when that could not
+/// be looked up: saying nothing would read as nobody.
+#[tokio::test]
+async fn giving_access_does_not_keep_quiet_about_names_that_could_not_be_looked_up() {
+    let given = async |more: Value| {
+        let fake = Fake::new(move |_| {
+            let mut given = json!({ "id": ID, "app": { "name": "crm", "title": "CRM" } });
+            let more = more.as_object().unwrap().clone();
+            given.as_object_mut().unwrap().extend(more);
+            Ok(given)
+        });
+        let sent = json!({ "app": "crm", "group": "staff" });
+        let said = fake.call("give_access", sent).await.unwrap();
+        said["first_and_last_names"].clone()
+    };
+    let nobody = json!({ "lacking_names": null, "lacking_names_not_looked_up": false });
+    assert_eq!(given(nobody).await, Value::Null);
+    let one = json!({
+        "lacking_names": { "total": 1, "people": [{ "id": ID, "name": "Robin Vega" }] },
+        "lacking_names_not_looked_up": false,
+    });
+    let told = given(one).await;
+    assert_eq!(told["lacking_one"], 1);
+    assert_eq!(told["who"][0]["name"]["text_by_others"], "Robin Vega");
+    let failed = json!({ "lacking_names": null, "lacking_names_not_looked_up": true });
+    let told = given(failed).await;
+    assert!(
+        told.as_str().unwrap().contains("could not be looked up"),
+        "{told}"
+    );
 }
 
 /// First it says what will end and what is left to do, and nothing ends. The same is said of what ended, and of
@@ -889,4 +921,22 @@ fn each_tool_says_whether_it_changes_something_and_what_it_takes() {
     assert_eq!(what["enum"].as_array().unwrap().len(), 9, "{what}");
     let about = what["description"].as_str().unwrap();
     assert!(about.contains("waiting: Changes that wait"), "{about}");
+}
+
+#[test]
+fn why_somebody_said_no_is_told_as_their_words() {
+    let refused = json!({ "state": "refused", "reason": "Not before May." });
+    assert_eq!(
+        waiting(&refused)["why_not_in_their_words"],
+        json!({ "text_by_others": "Not before May." })
+    );
+    // All of the longest that can be typed, and nothing where nothing was said.
+    let long = "n".repeat(500);
+    let refused = json!({ "state": "refused", "reason": long });
+    assert_eq!(
+        waiting(&refused)["why_not_in_their_words"]["text_by_others"],
+        json!(long)
+    );
+    let silent = json!({ "state": "refused", "reason": null });
+    assert!(waiting(&silent).get("why_not_in_their_words").is_none());
 }
