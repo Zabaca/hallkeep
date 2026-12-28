@@ -50,6 +50,7 @@ mod saml;
 mod saml_keys;
 mod scope;
 mod sessions;
+mod settling;
 mod setup;
 mod signin;
 mod signing;

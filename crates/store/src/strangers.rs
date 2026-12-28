@@ -378,6 +378,7 @@ const HELD: &[(&str, Held)] = &[
     ("jobs::job_done", Not("the program itself")),
     ("jobs::job_failed", Not("the program itself")),
     ("jobs::note_given_up", Not("the program itself")),
+    ("jobs::hold_job", Not("the program itself")),
     (
         "oidc::app_request_refused",
         Not(

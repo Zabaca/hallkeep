@@ -1,0 +1,666 @@
+//! Who should have an account in an app and does not, or the other way round, and what came of looking after it
+//! (ticket 33).
+//!
+//! Nothing that happens here may be lost, also when it happens in the middle of the work on it. So whatever changes
+//! who can open an app queues a look at it, each time anew, and that look counts up `wanted` for each who differs
+//! before it queues them. Work on one person ends in the same transaction in which `wanted` is read once more.
+//!
+//! Whoever locks somebody's row in `app_accounts` and their job locks the row first, and of several rows those of
+//! the smaller membership.
+
+use hallkeep_core::provisioning::{
+    Found, KnownAccount, OwnConnection, ProvisioningFailure, Settled, ShouldBe, State, ToSettle,
+};
+use hallkeep_core::{AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, PersonId};
+use serde_json::{Value, json};
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::Store;
+use crate::error::Result;
+use crate::jobs::attempts;
+use crate::manage::each;
+use crate::scope::{InOrganization, Tx};
+
+/// How many of the accounts that are known are asked for after a new token. When the app has none of those that
+/// were seen last, it is another one.
+const ASKED_FOR: i64 = 100;
+
+/// Whether something that is written down changes who can open an app, or what an app is told of somebody.
+fn is_followed(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::AccessGiven { .. }
+            | Event::AccessTaken { .. }
+            | Event::GroupMemberAdded { .. }
+            | Event::GroupMemberRemoved { .. }
+            | Event::GroupRemoved { .. }
+            | Event::MembershipEnded { .. }
+            | Event::InvitationAccepted { .. }
+            | Event::AddressVouched { .. }
+            | Event::AppRoleRemoved { .. }
+            | Event::AppClosedTo { .. }
+            | Event::AppOffered { .. }
+            | Event::AppOfferAnswered { .. }
+            | Event::MemberChanged { .. }
+    )
+}
+
+impl<S> Tx<S> {
+    /// Queues a look at who can open each app of the organization that is connected, or this one. `changed` is
+    /// somebody whom it calls otherwise from now on, or shows with another address.
+    ///
+    /// Each time anew, because one that is under way may have passed by what happens only now. Whichever begins
+    /// first does for all that wait.
+    pub(crate) async fn begin_finds(
+        &mut self,
+        organization: Uuid,
+        app: Option<AppId>,
+        changed: Option<MembershipId>,
+    ) -> Result<()> {
+        let changed = each(changed.as_slice(), |one| one.as_uuid());
+        sqlx::query(
+            "INSERT INTO jobs (id, organization_id, kind, app_id, data, key)
+            SELECT gen_random_uuid(), organization_id, 'find_accounts', app_id, $3,
+                'find_accounts ' || gen_random_uuid()
+            FROM provisioning WHERE organization_id = $1 AND ($2::uuid IS NULL OR app_id = $2)",
+        )
+        .bind(organization)
+        .bind(app.map(AppId::as_uuid))
+        .bind(json!({ "changed": changed }))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Whatever is written down as done here is followed in the apps. It is once for all that one transaction
+    /// does, but for each whose name or address is another one.
+    pub(crate) async fn follow(&mut self, event: &Event) -> Result<()> {
+        if !is_followed(event) {
+            return Ok(());
+        }
+        let own = self.organization();
+        if let Event::MemberChanged { member, .. } = event {
+            return self.begin_finds(own, None, Some(member.id)).await;
+        }
+        if self.followed != Some(own) {
+            self.begin_finds(own, None, None).await?;
+            self.followed = Some(own);
+        }
+        Ok(())
+    }
+
+    /// The person's row, as long as nobody else changes it. None when nothing is known of them, or the app is
+    /// not connected any more.
+    async fn hold_wanted(&mut self, app: AppId, member: MembershipId) -> Result<Option<i64>> {
+        let wanted = sqlx::query_scalar(
+            "SELECT wanted FROM app_accounts
+            WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3 FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(wanted)
+    }
+
+    /// Ends a job where its work is written down. It is this copy's no more when the answer is no.
+    async fn end_job(&mut self, job: &Job, now: OffsetDateTime) -> Result<bool> {
+        let ended = sqlx::query(
+            "UPDATE jobs SET done_at = $4, last_error = NULL
+            WHERE organization_id = $1 AND id = $2 AND attempts = $3 AND done_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(job.id.as_uuid())
+        .bind(attempts(job))
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(ended.rows_affected() == 1)
+    }
+
+    async fn write_settled(
+        &mut self,
+        app: AppId,
+        member: MembershipId,
+        settled: &Settled,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE app_accounts SET
+                seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb),
+                seen_at = now(), waits = $6::jsonb,
+                waits_since = CASE WHEN $6::jsonb IS NULL THEN NULL
+                    WHEN waits = $6::jsonb THEN waits_since ELSE now() END
+            WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .bind(settled.side.as_str())
+        .bind(&settled.account)
+        .bind(&settled.waits)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+}
+
+impl Store {
+    /// Does `Work::FindAccounts`, and with it all others of the app that wait. The next comes in an hour by itself,
+    /// for whatever nobody told of.
+    ///
+    /// Of an app that is being set up or has stopped, it only notes whose name or address is another one. The rest
+    /// is found when it goes on.
+    pub async fn find_accounts(
+        &self,
+        job: &Job,
+        owner: OrganizationId,
+        app: AppId,
+        changed: &[MembershipId],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            if !tx.end_job(job, now).await? {
+                return Ok((tx, ()));
+            }
+            // What is seen to wait is of a change that is there, and all of them are looked at after this.
+            let waiting: Vec<(Uuid, Value)> = sqlx::query_as(
+                "SELECT id, coalesce(data -> 'changed', '[]') FROM jobs
+                WHERE organization_id = $1 AND line = 'find_accounts ' || $2::uuid AND done_at IS NULL
+                    AND tried = 0
+                FOR UPDATE SKIP LOCKED",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_all(tx.connection())
+            .await?;
+            let mut all = each(changed, |one| one.as_uuid());
+            let mut done = Vec::with_capacity(waiting.len());
+            for (id, changed) in waiting {
+                done.push(id);
+                // Of a later version, which has queued the rest of it otherwise.
+                all.extend(serde_json::from_value::<Vec<Uuid>>(changed).unwrap_or_default());
+            }
+            sqlx::query("UPDATE jobs SET done_at = $2 WHERE id = ANY ($1)")
+                .bind(done)
+                .bind(now)
+                .execute(tx.connection())
+                .await?;
+            // Each is counted before they are queued: a job that is about to end waits for the count, or has ended.
+            sqlx::query(
+                "WITH app AS MATERIALIZED (
+                    SELECT agreed_at IS NOT NULL AND stopped IS NULL AS is_on,
+                        EXISTS (SELECT FROM app_organizations s
+                            WHERE s.app_id = $2 AND s.served_organization_id = $1) AS is_open
+                    FROM provisioning WHERE organization_id = $1 AND app_id = $2),
+                may AS MATERIALIZED (
+                    SELECT g.membership_id AS id FROM access g
+                    WHERE g.organization_id = $1 AND g.app_id = $2 AND g.membership_id IS NOT NULL
+                    UNION
+                    SELECT i.membership_id FROM access g JOIN group_members i
+                        ON i.organization_id = $1 AND i.group_id = g.group_id
+                    WHERE g.organization_id = $1 AND g.app_id = $2),
+                people AS MATERIALIZED (
+                    SELECT m.id, m.address_said, k.membership_id IS NOT NULL AS is_known, k.wanted, k.seen,
+                        app.is_on, app.is_open AND m.ended_at IS NULL AND may.id IS NOT NULL AS has
+                    FROM app CROSS JOIN memberships m
+                    LEFT JOIN may ON may.id = m.id
+                    LEFT JOIN app_accounts k
+                        ON k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = m.id
+                    WHERE m.organization_id = $1 AND (may.id IS NOT NULL OR k.membership_id IS NOT NULL)),
+                differ AS MATERIALIZED (
+                    SELECT id, has, is_on AND (address_said OR NOT has) AS is_queued FROM people
+                    WHERE is_known AND id = ANY ($3)
+                        OR is_on AND (address_said OR NOT has) AND CASE WHEN is_known THEN
+                            seen ->> 'should' IS DISTINCT FROM CASE WHEN has THEN 'have' ELSE 'have_none' END
+                                OR (seen ->> 'wanted')::bigint IS DISTINCT FROM wanted
+                            ELSE has END),
+                counted AS (
+                    INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, wanted)
+                    SELECT $1, $2, id, 1 FROM differ ORDER BY id
+                    ON CONFLICT (organization_id, app_id, membership_id)
+                        DO UPDATE SET wanted = k.wanted + 1
+                    RETURNING membership_id)
+                INSERT INTO jobs AS j (id, organization_id, kind, app_id, data, key, membership_id)
+                SELECT gen_random_uuid(), $1,
+                    CASE WHEN d.has THEN 'settle_account' ELSE 'close_account' END,
+                    $2, jsonb_build_object('member', d.id), concat_ws(' ', 'settle_account', $2, d.id), d.id
+                FROM counted JOIN differ d ON d.id = counted.membership_id WHERE d.is_queued
+                ON CONFLICT (organization_id, person_id, key) WHERE done_at IS NULL
+                    -- One that is under way is held for longer again in a moment.
+                    DO UPDATE SET kind = excluded.kind,
+                        next_at = least(j.next_at, now() + interval '2 minutes')
+                    WHERE j.kind <> excluded.kind",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(all)
+            .execute(tx.connection())
+            .await?;
+            sqlx::query(
+                "INSERT INTO jobs (id, organization_id, kind, app_id, key, next_at)
+                SELECT gen_random_uuid(), organization_id, 'find_accounts', app_id,
+                    concat_ws(' ', 'find_accounts', app_id, 'each hour'), now() + interval '1 hour'
+                FROM provisioning WHERE organization_id = $1 AND app_id = $2
+                    AND agreed_at IS NOT NULL AND stopped IS NULL
+                ON CONFLICT DO NOTHING",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// How it should be for somebody in an app, and what is known of their account there. None when they are not
+    /// looked after there any more.
+    pub async fn to_settle(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        member: MembershipId,
+    ) -> Result<Option<ToSettle>> {
+        self.in_organization(owner, |mut tx| async move {
+            // What happens after this is counted, so it is read first.
+            let row = sqlx::query(
+                "SELECT wanted, account_id, known_as, other_id, unsure_since IS NOT NULL AS is_unsure,
+                    clock_timestamp() AS read_at
+                FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(member.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let with = tx.own_connection(app).await?;
+            let (Some(row), Some(with)) = (row, with) else {
+                return Ok((tx, None));
+            };
+            let has: Option<Uuid> = sqlx::query_scalar(
+                "SELECT m.person_id FROM memberships m
+                WHERE m.organization_id = $1 AND m.id = $3 AND m.ended_at IS NULL
+                    AND EXISTS (SELECT FROM app_organizations s
+                        WHERE s.app_id = $2 AND s.served_organization_id = $1)
+                    AND EXISTS (SELECT FROM access g WHERE g.organization_id = $1 AND g.app_id = $2
+                        AND (g.membership_id = m.id OR g.group_id IN (
+                            SELECT i.group_id FROM group_members i
+                            WHERE i.organization_id = $1 AND i.membership_id = m.id)))",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(member.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let should = match has {
+                Some(person) => {
+                    let mut theirs = tx.as_person(PersonId::from_uuid(person)).await?;
+                    let profile = theirs.profile(owner, Some(owner)).await?;
+                    tx = theirs.in_organization(owner).await?;
+                    ShouldBe::Have(profile)
+                }
+                None => ShouldBe::HaveNone,
+            };
+            let found = ToSettle {
+                with,
+                should,
+                known: known_account(&row, member)?,
+                is_unsure: row.try_get("is_unsure")?,
+                wanted: row.try_get("wanted")?,
+                read_at: row.try_get("read_at")?,
+            };
+            Ok((tx, Some(found)))
+        })
+        .await
+    }
+
+    /// Ends the work on somebody, with what came of it, or with nothing when it could not be begun. The answer is
+    /// no when something has happened since `was` was read that the account may have to follow: then nothing is
+    /// written, and it is looked at anew.
+    pub async fn end_settling(
+        &self,
+        job: &Job,
+        (owner, app): (OrganizationId, AppId),
+        was: &ToSettle,
+        settled: Option<&Settled>,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        self.in_organization(owner, |mut tx| async move {
+            let member = was.known.member;
+            match tx.hold_wanted(app, member).await? {
+                Some(wanted) if wanted != was.wanted => return Ok((tx, false)),
+                None => return Ok((tx, true)),
+                Some(_) => {}
+            }
+            // When it is another copy's by now, that one says what came of it.
+            if let (true, Some(settled)) = (tx.end_job(job, now).await?, settled) {
+                tx.write_settled(app, member, settled).await?;
+            }
+            Ok((tx, true))
+        })
+        .await
+    }
+
+    /// The same for what could not be done for a day. With `and_all` it is the app that did not answer, so
+    /// whatever else waits in the line, was tried and is as old is over too: each would only find that out by
+    /// itself.
+    pub async fn give_up_settling(
+        &self,
+        job: &Job,
+        (owner, app): (OrganizationId, AppId),
+        was: &ToSettle,
+        settled: &Settled,
+        and_all: bool,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        self.in_organization(owner, |mut tx| async move {
+            let member = was.known.member;
+            let mut old: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT membership_id FROM jobs
+                WHERE organization_id = $1 AND line = $2 AND done_at IS NULL AND created_at <= $3
+                    AND tried = 1 AND next_at <= $4 AND membership_id IS NOT NULL AND $5",
+            )
+            .bind(tx.organization())
+            .bind(&job.line.name)
+            .bind(now - GIVEN_UP_AFTER)
+            .bind(now)
+            .bind(and_all)
+            .fetch_all(tx.connection())
+            .await?;
+            old.push(member.as_uuid());
+            let held: Vec<(Uuid, i64)> = sqlx::query_as(
+                "SELECT membership_id, wanted FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)
+                ORDER BY membership_id FOR UPDATE",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(&old)
+            .fetch_all(tx.connection())
+            .await?;
+            let own = held.iter().find(|(id, _)| *id == member.as_uuid());
+            match own {
+                Some((_, wanted)) if *wanted != was.wanted => return Ok((tx, false)),
+                None => return Ok((tx, true)),
+                Some(_) => {}
+            }
+            if tx.end_job(job, now).await? {
+                tx.write_settled(app, member, settled).await?;
+            }
+            // Those that nobody has taken since.
+            let others: Vec<Uuid> = sqlx::query_scalar(
+                "UPDATE jobs SET done_at = $4 WHERE organization_id = $1 AND line = $2
+                    AND done_at IS NULL AND created_at <= $3 AND tried = 1 AND next_at <= $4
+                    AND membership_id = ANY ($5) AND $6
+                RETURNING membership_id",
+            )
+            .bind(tx.organization())
+            .bind(&job.line.name)
+            .bind(now - GIVEN_UP_AFTER)
+            .bind(now)
+            .bind(each(&held, |(id, _)| *id))
+            .bind(and_all)
+            .fetch_all(tx.connection())
+            .await?;
+            for other in others {
+                let settled = Settled {
+                    account: None,
+                    ..settled.clone()
+                };
+                let other = MembershipId::from_uuid(other);
+                tx.write_settled(app, other, &settled).await?;
+            }
+            Ok((tx, true))
+        })
+        .await
+    }
+
+    /// Keeps which account was found to be somebody's, by whoever asks nobody. The answer is no, and nothing is
+    /// kept, when a person has said otherwise since `was` was read: of theirs, or of the one who has this account.
+    pub async fn keep_found(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        was: &ToSettle,
+        found: Found<'_>,
+    ) -> Result<bool> {
+        self.in_organization(owner, |mut tx| async move {
+            tx.hold_connection_at(app, was.with.place).await?;
+            let (id, is_new) = match found {
+                Found::Made(id) => (Some(id), true),
+                Found::There(id) => (Some(id), false),
+                Found::Gone => (None, false),
+            };
+            let member = was.known.member;
+            let held = tx.hold_accounts(app, member, id).await?;
+            let own = held.iter().find(|one| one.known.member == member);
+            let is_as_read = own.is_some_and(|own| {
+                own.known.id == was.known.id && own.known.other_id == was.known.other_id
+            });
+            let other = held.iter().find(|one| one.known.member != member);
+            // Nobody can have said that it is another's before it was there.
+            let is_free = other.is_none_or(|other| is_new && other.seen_at < Some(was.read_at));
+            if !is_as_read || !is_free {
+                return Ok((tx, false));
+            }
+            if other.is_some() {
+                tx.take_account(app, member, id).await?;
+                tx.begin_finds(owner.as_uuid(), Some(app), None).await?;
+            }
+            sqlx::query(
+                "UPDATE app_accounts SET account_id = $4, unsure_since = NULL,
+                    other_id = CASE WHEN account_id = $4 THEN other_id END
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(member.as_uuid())
+            .bind(id)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, true))
+        })
+        .await
+    }
+
+    /// Notes that an account which may have been made was seen not to be there.
+    pub async fn was_not_made(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        was: &ToSettle,
+    ) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            tx.hold_connection_at(app, was.with.place).await?;
+            sqlx::query(
+                "UPDATE app_accounts SET unsure_since = NULL
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3
+                    AND unsure_since <= $4",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(was.known.member.as_uuid())
+            .bind(was.read_at)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// Whether somebody else is to be closed out of the app now, or waits only because the app does not answer.
+    /// One whom it answered about, and who is asked about again later, holds nobody up.
+    pub async fn closing_goes_first(
+        &self,
+        job: &Job,
+        owner: OrganizationId,
+        app: AppId,
+    ) -> Result<bool> {
+        self.in_organization(owner, |mut tx| async move {
+            let waits = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM jobs
+                    WHERE organization_id = $1 AND line = 'close_account ' || $2::uuid
+                        AND done_at IS NULL AND refused_at IS NULL
+                        AND next_at <= now() + interval '15 minutes' AND id <> $3)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(job.id.as_uuid())
+            .fetch_one(tx.connection())
+            .await?;
+            Ok((tx, waits))
+        })
+        .await
+    }
+
+    /// The accounts that were seen last, to ask for after a new token.
+    pub async fn accounts_seen_last(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+    ) -> Result<Vec<KnownAccount>> {
+        self.in_organization(owner, |mut tx| async move {
+            let rows = sqlx::query(
+                "SELECT membership_id, account_id, known_as, other_id FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND account_id IS NOT NULL
+                ORDER BY seen_at DESC NULLS LAST, membership_id LIMIT $3",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(ASKED_FOR)
+            .fetch_all(tx.connection())
+            .await?;
+            let read = |row: &PgRow| {
+                let member = MembershipId::from_uuid(row.try_get("membership_id")?);
+                known_account(row, member)
+            };
+            let known = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, known))
+        })
+        .await
+    }
+
+    /// What came of looking for them with the new token. When none is there, it is another app, and somebody has to
+    /// say yes to what would be done in it. Nothing comes of this when the connection was changed since.
+    pub async fn token_was_tried(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        with: &OwnConnection,
+        is_the_same: bool,
+    ) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            let is = tx.hold_as_found(app, with).await?;
+            if is == Some(State::NewToken) {
+                sqlx::query(
+                    "UPDATE provisioning SET stopped = NULL,
+                        agreed_at = CASE WHEN $3 THEN agreed_at END
+                    WHERE organization_id = $1 AND app_id = $2",
+                )
+                .bind(tx.organization())
+                .bind(app.as_uuid())
+                .bind(is_the_same)
+                .execute(tx.connection())
+                .await?;
+            }
+            Ok((tx, ()))
+        })
+        .await
+    }
+}
+
+/// A row of `app_accounts` that nobody else changes for now.
+pub(crate) struct Held {
+    pub known: KnownAccount,
+    pub seen_at: Option<OffsetDateTime>,
+}
+
+pub(crate) fn known_account(row: &PgRow, member: MembershipId) -> Result<KnownAccount> {
+    Ok(KnownAccount {
+        member,
+        id: row.try_get("account_id")?,
+        known_as: row.try_get("known_as")?,
+        other_id: row.try_get("other_id")?,
+    })
+}
+
+impl Tx<InOrganization> {
+    /// What is known of this person, and of whoever has the account with this id.
+    pub(crate) async fn hold_accounts(
+        &mut self,
+        app: AppId,
+        member: MembershipId,
+        id: Option<&str>,
+    ) -> Result<Vec<Held>> {
+        let rows = sqlx::query(
+            "SELECT membership_id, account_id, known_as, other_id, seen_at FROM app_accounts
+            WHERE organization_id = $1 AND app_id = $2 AND (membership_id = $3 OR account_id = $4)
+            ORDER BY membership_id FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .bind(id)
+        .fetch_all(self.connection())
+        .await?;
+        let read = |row: &PgRow| -> Result<Held> {
+            let member = MembershipId::from_uuid(row.try_get("membership_id")?);
+            Ok(Held {
+                known: known_account(row, member)?,
+                seen_at: row.try_get("seen_at")?,
+            })
+        };
+        rows.iter().map(read).collect()
+    }
+
+    /// Whoever else has the account with this id has none any more, and is looked after anew. Says who it was.
+    pub(crate) async fn take_account(
+        &mut self,
+        app: AppId,
+        member: MembershipId,
+        id: Option<&str>,
+    ) -> Result<Option<MembershipId>> {
+        let had = sqlx::query_scalar(
+            "UPDATE app_accounts SET account_id = NULL, other_id = NULL, wanted = wanted + 1
+            WHERE organization_id = $1 AND app_id = $2 AND account_id = $3 AND membership_id <> $4
+            RETURNING membership_id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(id)
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(had.map(MembershipId::from_uuid))
+    }
+
+    /// The connection as it is, as long as it is the one that something was found with, until this ends.
+    pub(crate) async fn hold_as_found(
+        &mut self,
+        app: AppId,
+        with: &OwnConnection,
+    ) -> Result<Option<State>> {
+        match self.hold_connection_at(app, with.place).await {
+            Err(why) if why == ProvisioningFailure::NotConnected.into() => return Ok(None),
+            held => held?,
+        }
+        let is = self.own_connection(app).await?;
+        // Each token that is given is sealed anew, so the same one is the same time that it was given. A way that
+        // is not in the row, since that is older, is as most apps have it.
+        let is = is.filter(|is| {
+            is.token == with.token
+                && is.connection.address == with.connection.address
+                && is.connection.ways == with.connection.ways
+        });
+        Ok(is.map(|is| is.state))
+    }
+}
+
+#[cfg(test)]
+mod tests;

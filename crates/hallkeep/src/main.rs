@@ -23,6 +23,7 @@ mod mail;
 mod outgoing;
 mod owner_key;
 mod pages;
+mod provisioning;
 mod proxies;
 mod ready;
 mod serve;

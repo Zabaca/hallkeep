@@ -49,6 +49,7 @@ impl Tx<InOrganization> {
     /// database for each took longer than a large plan may.
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
         self.watched.saw(event);
+        self.follow(event).await?;
         if self.word.plan.is_some() {
             self.entries.push((actor, event.clone()));
             return Ok(());

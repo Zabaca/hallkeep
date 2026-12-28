@@ -210,6 +210,24 @@ impl App {
         Ok(())
     }
 
+    /// Whether the account that is known as this person's is there and still theirs. It is for a new token: some
+    /// apps have one address for all their customers, and the same id is somebody else's with another one.
+    pub async fn still_has(
+        &self,
+        sends: &impl Sends,
+        person: &Person,
+        now: OffsetDateTime,
+    ) -> Result<bool, Fault> {
+        let Some(id) = &person.account else {
+            return Ok(false);
+        };
+        let there = self.read_one(sends, id, now).await?;
+        Ok(there.is_some_and(|there| {
+            let whose = matching::whose(person, &there.account, &self.ways);
+            matches!(whose, Whose::Theirs(By::ExternalId | By::Account))
+        }))
+    }
+
     /// Reads the list to its end. After a fault it can be called again with the same listing, and
     /// goes on with the page that did not come.
     pub async fn read_on(

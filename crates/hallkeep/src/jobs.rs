@@ -15,6 +15,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hallkeep_core::provisioning::Stopped;
 use hallkeep_core::{Doing, Job, Jobs, Met, PassesOn, SessionId, Whose, Work};
 use hallkeep_keys::{KeyRing, Keys, KeysNow};
 use hallkeep_store::Store;
@@ -25,6 +26,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::mail::{Mailer, NotSent};
 use crate::outgoing::Outgoing;
+use crate::provisioning::{Accounts, Readings};
 
 mod asking;
 pub mod beat;
@@ -37,6 +39,10 @@ mod sign_out;
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// Less than the two minutes for which a job is this copy's.
 const LONGEST: Duration = Duration::from_secs(110);
+/// What reads the accounts in an app can take longer, since some send a list of thousands by the dozen. It is held
+/// on to this often while it is under way, and for this long at most. Whoever takes longer is too slow for all of it.
+const HOLDS_EVERY: Duration = Duration::from_secs(30);
+const LONGEST_HELD: Duration = Duration::from_secs(10 * 60);
 /// How long the end waits for what is still under way, such as for the mail server's word on a letter.
 const LAST_WORK: Duration = Duration::from_secs(2);
 /// How often it is seen whether something that was counted is to be written down.
@@ -56,6 +62,15 @@ impl NotDone {
     pub fn silence(why: impl Display) -> Self {
         Self {
             met: Met::Silence,
+            why: why.to_string(),
+        }
+    }
+
+    /// The same, and the place said for how long.
+    pub fn busy(why: impl Display, wait: Duration) -> Self {
+        let wait = time::Duration::try_from(wait).unwrap_or(time::Duration::DAY);
+        Self {
+            met: Met::Busy(wait),
             why: why.to_string(),
         }
     }
@@ -128,6 +143,7 @@ pub struct With {
     pub keys: KeysNow,
     pub mailer: Mailer,
     pub outgoing: Outgoing,
+    pub readings: Readings,
 }
 
 /// How many letters go through the mail server of the installation at once, and what for. It is said
@@ -349,7 +365,61 @@ async fn take(with: &With, doing: &Doing) -> Vec<Job> {
     })
 }
 
+/// What looks after the accounts in an app.
+async fn look_after(with: &With, job: &Job) -> Result<(), NotDone> {
+    let (Some(app), Whose::Organization(owner)) = (job.app, job.whose) else {
+        return Err(NotDone::silence("It does not say in which app."));
+    };
+    let accounts = Accounts {
+        store: &with.store,
+        ring: &with.ring,
+        sends: &with.outgoing,
+        readings: &with.readings,
+        owner,
+        app,
+    };
+    let asked_with = accounts.connection().await?;
+    let work = async {
+        match &job.work {
+            Work::FindAccounts { changed } => accounts.find(job, changed).await,
+            Work::SettleAccount { member } => accounts.settle(job, *member, true).await,
+            Work::CloseAccount { member } => accounts.settle(job, *member, false).await,
+            _ => Err(NotDone::silence("It is about no account.")),
+        }
+    };
+    tokio::select! {
+        done = work => done,
+        () = until_lost(&with.store, job) => Err(ended::too_late()),
+        () = sleep(LONGEST_HELD) => {
+            if let Some(asked_with) = asked_with {
+                accounts.stop(&asked_with, Stopped::TooSlow).await?;
+            }
+            Err(NotDone::silence("The app takes longer to answer than there is time for."))
+        }
+    }
+}
+
+/// Holds on to a job, and ends when it is no longer this copy's, or that cannot be said.
+async fn until_lost(store: &Store, job: &Job) {
+    let hold_on = async || {
+        loop {
+            sleep(HOLDS_EVERY).await;
+            match store.hold_job(job, OffsetDateTime::now_utc()).await {
+                Ok(held) => return held,
+                Err(error) => tracing::warn!(code = error.code(), "{error}"),
+            }
+        }
+    };
+    while let Ok(true) = timeout(LONGEST, hold_on()).await {}
+}
+
 async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
+    if matches!(
+        job.work,
+        Work::FindAccounts { .. } | Work::SettleAccount { .. } | Work::CloseAccount { .. }
+    ) {
+        return look_after(with, job).await;
+    }
     let done = async {
         match (&job.work, job.whose) {
             (Work::TellSignedOut(end), _) => sign_out::tell(with, end).await,
@@ -386,6 +456,10 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             (Work::SendRecovery { .. } | Work::SendCode { .. }, _) => {
                 Err(NotDone::silence("It is taken by the clock."))
             }
+            (
+                Work::FindAccounts { .. } | Work::SettleAccount { .. } | Work::CloseAccount { .. },
+                _,
+            ) => Err(NotDone::silence("It is held on to.")),
             (Work::SendMail, _) => letters::send(with, job).await,
             (Work::SendOwnMail, Whose::Organization(id)) => letters::send_own(with, job, id).await,
             (Work::SendOwnMail, _) => Err(NotDone::silence("It does not say whose letter it is.")),
@@ -461,6 +535,14 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
             "Whoever asked for access could not be told the answer",
             None,
         ),
+        Work::FindAccounts { .. } => (
+            "Who should have an account in an app could not be found",
+            None,
+        ),
+        Work::SettleAccount { .. } => {
+            ("An account in an app could not be brought up to date", None)
+        }
+        Work::CloseAccount { .. } => ("An account in an app could not be closed", None),
         Work::SendMail | Work::SendOwnMail => ("A letter could not be sent", None),
     }
 }
