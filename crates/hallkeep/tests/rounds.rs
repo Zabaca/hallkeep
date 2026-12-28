@@ -122,10 +122,11 @@ fn session(sql: &mut String, who: &str, n: usize, showed: &[&str]) -> String {
         };
         write!(
             sql,
-            "INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
-                VALUES (gen_random_uuid(), {id}, {person}, '{method}',
-                    CASE '{method}' WHEN 'outside_login' THEN (SELECT id FROM organizations) END,
-                    now() - interval '{ago}');"
+            "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at, organization_id,
+                    outside_login_id, outside_edition)
+                SELECT gen_random_uuid(), {id}, {person}, '{method}', now() - interval '{ago}',
+                    o.organization_id, o.login_id, o.edition
+                FROM (SELECT) one LEFT JOIN outside_editions o ON '{method}' = 'outside_login';"
         )
         .unwrap();
     }
@@ -133,7 +134,9 @@ fn session(sql: &mut String, who: &str, n: usize, showed: &[&str]) -> String {
 }
 
 async fn everyone(server: &Server) -> Vec<Someone> {
-    let (mut sql, browser) = (String::new(), server.browser());
+    let login = "INSERT INTO outside_logins (id, organization_id)
+        SELECT gen_random_uuid(), id FROM organizations;";
+    let (mut sql, browser) = (login.to_owned(), server.browser());
     let mut all = vec![Someone {
         who: "somebody who is not signed in".to_owned(),
         browser: browser.clone(),

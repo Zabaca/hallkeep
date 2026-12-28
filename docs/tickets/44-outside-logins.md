@@ -16,6 +16,10 @@
 - Trying it before it is switched on: what came, how it would be read, who it would be.
 - A rule that all must come through the outside login leaves the owners another way in, by name.
 
+**Rules from 40-1:**
+
+- **Whatever turns a login off, changes it or removes it holds the organization** while it writes (`Tx::hold`, or by way of `change` or `take_away`). Every change by a person looks once more, under that hold, whether what they came in by still counts; without it on this side a key could be made in the moment in which the login goes. A test in which a key waits meanwhile.
+
 **Rules from 44a:**
 
 - Anybody has an account at GitHub, and at Google unless a domain is named. The console says so before such a login is saved. Microsoft's addresses for everybody are refused, the one for private accounts too.

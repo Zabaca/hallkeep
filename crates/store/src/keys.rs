@@ -589,6 +589,13 @@ impl Tx<InOrganization> {
             Through::Key(key) => Some(key.as_uuid()),
             Through::Session { .. } | Through::Machine => None,
         };
+        let mut outside = Vec::new();
+        let said_yes = self.watched.allowed_through();
+        for through in [Some(by.through()), said_yes].into_iter().flatten() {
+            if let Through::Session { person, session } = through {
+                outside.extend(self.outside_logins_of(person, session).await?);
+            }
+        }
         let (membership, maker) = match by.actor() {
             Actor::Person(id) => (Some(id.as_uuid()), None),
             Actor::Agent(id) => (None, Some(id.as_uuid())),
@@ -596,10 +603,11 @@ impl Tx<InOrganization> {
         };
         sqlx::query(
             "INSERT INTO keys (organization_id, id, agent_id, hash, expires_at,
-                made_by_membership, made_by_agent, goes_back_to, read_only, only_named_apps)
-            VALUES ($1, $2, $3, $4, $5, $6, $7,
-                (SELECT coalesce(made_by_membership, goes_back_to) FROM keys
-                WHERE organization_id = $1 AND id = $8), $9, $10)",
+                made_by_membership, made_by_agent, goes_back_to, outside_logins, read_only,
+                only_named_apps)
+            SELECT $1, $2, $3, $4, $5, $6, $7, coalesce(own.made_by_membership, own.goes_back_to),
+                ARRAY(SELECT DISTINCT unnest(own.outside_logins || $9)), $10, $11
+            FROM (SELECT) one LEFT JOIN keys own ON own.organization_id = $1 AND own.id = $8",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
@@ -609,6 +617,7 @@ impl Tx<InOrganization> {
         .bind(membership)
         .bind(maker)
         .bind(with)
+        .bind(outside)
         .bind(new.read_only)
         .bind(apps.is_some())
         .execute(self.connection())

@@ -111,6 +111,7 @@ mod means;
 mod moving;
 mod oidc;
 mod organization;
+mod outside_login;
 mod plans;
 pub mod provisioning;
 mod record;
@@ -138,10 +139,10 @@ pub use audit::{
 };
 pub use id::*;
 pub use manage::{
-    App, AppChange, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Lacking, Listed,
-    MOST_KEYS, MOST_KEYS_OF_AGENT, MOST_LACKING_NAMED, Made, Maker, Management, Member,
-    MemberChanged, MemberFilter, MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection,
-    Once, Page, RecoveryUnderWay, Ref, Sorted, Thing, Whoami, Words,
+    App, AppChange, AppConnection, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered,
+    Lacking, Listed, MOST_KEYS, MOST_KEYS_OF_AGENT, MOST_LACKING_NAMED, Made, Maker, Management,
+    Member, MemberChanged, MemberFilter, MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS,
+    OidcConnection, Once, Page, RecoveryUnderWay, Ref, Sorted, Thing, Whoami, Words,
 };
 pub use oidc::{
     AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
@@ -177,6 +178,7 @@ pub use marks::{by_others, without_marks};
 pub use means::*;
 pub use moving::*;
 pub use organization::*;
+pub use outside_login::*;
 pub use plans::*;
 pub use saml::*;
 pub use saml_keys::*;

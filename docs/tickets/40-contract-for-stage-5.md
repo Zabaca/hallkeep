@@ -37,7 +37,7 @@ Nothing here is built or tried. **(Owner)** marks what is the owner's to choose;
 | **41** sign-up | `sign_ups` (app, on or off, which organization or a new one for each, waits for a yes, allowed domains, terms and privacy addresses); `begun_sign_ups` (browser, address, sealed code, a day at most); `agreed` (person, app, which text, when) | The app's owner writes the first. A stranger reads it by `find_app`. The second belongs to a browser, as `email_codes` does | A sign-up where it is off; into the organization that owns the app; a role inside Hallkeep by it; a code from another browser; a different page, time or status for an address that is known |
 | **42** customers | On `app_organizations`: whether the customer was made for the app, the maker's own id for it, unique for each app. `domains` (organization, domain, record to set, proven when, looked at last). `last_chosen` (person, app, organization). On `organizations`: `ended_at` | The maker reads and writes only its own opening. `last_chosen` is the person's alone. No organization learns that another proved the same domain | Every route with an app's key at a customer, held against one table; at an organization not made for it; after the customer closed the app; changing rules, sign-in methods, owners or agents there; joining by a domain that is not proven any more |
 | **43** look | `looks` (organization, and an app or none): title, line, colour, addresses for help, terms and privacy. `pictures` (hash, PNG). `organizations.look`, which nothing uses, goes | Written by the owner of the app. Read by `find_app` with the app, and never as a list | A picture that is broken, huge or something else; SVG; a colour that cannot be read; an address that is not `https`; a page without the line that says whose sign-in this is |
-| **44** outside logins | `outside_logins` (organization, kind, settings, secret sealed for its row, its own return address, unique; whether its second step is trusted); `outside_people` (login, subject, person); `outside_begun` (browser, sealed, ten minutes); `outside_login_organizations` (which customers take it). On `session_proofs`: which login | Settings are the organization's. `outside_people` is the person's, found under a purpose of its own by login and subject | What 44 lists, and: a login of one organization that counts at another; opening one whose address was typed; linking without the person's own sign-in; adding a passkey with an outside login alone |
+| **44** outside logins | On `outside_logins`, which 40-1 made: kind, settings, its own return address, unique; whether its second step is trusted. The secret, sealed for its row, in a table of its own. Each column is put on a side, as one that ends what the login proved when it changes, or one that does not; `outside_people` (login, subject, person); `outside_begun` (browser, sealed, ten minutes); `outside_login_organizations` (which customers take it). `session_proofs` says which login since 40-1 | Settings are the organization's, and nobody who comes by the login reads them. Its people see only that an edition stands (`outside_editions`). `outside_people` is the person's, found under a purpose of its own by login and subject | What 44 lists, and: a login of one organization that counts at another; opening one whose address was typed; linking without the person's own sign-in; adding a passkey with an outside login alone |
 | **45** SAML in | `outside_logins` with another kind, the certificates of the customer's server; `saml_seen` (assertion, until when); the answer that was checked and waits for its browser (random value, request, minutes) | As 44 | What 45 lists |
 | **46** library | none | none | A token for another app, another issuer or another organization than the one asked for |
 
@@ -72,15 +72,50 @@ Whether `samael` can be trusted to read: 45a says yes, with two additions of our
 
 ## In parts (decided 2026-12-28)
 
-Two reviewers for each. Every ticket after it brings its own tables, so nothing is made here that nobody uses yet.
+Two reviewers for each. Every ticket after it brings its own tables, so nothing is made here that nobody uses yet, but for the row of an outside login that a proof is held against.
 
 | | What | Migration, refusal |
 |---|---|---|
-| **40-1 A proof names its login** | `session_proofs` says which outside login proved something, `core` and the store carry it, and `decide_access` counts it for that login's organization alone. The one exception, a login whose address is fixed in the program and that an organization has taken, is written as a type that nobody can fill yet. Every existing proof goes on | 0048, R51 |
+| **40-1 A proof names its login** | `session_proofs` says which outside login proved something, `core` and the store carry it, and `decide_access` counts it for that login's organization alone. The one exception, a login whose address is fixed in the program and that an organization has taken, is written as a type that nobody can fill yet. Every existing proof goes on. `outside_logins` is made here, with the edition of each login that is on (`outside_editions`): a proof is held against a row, so that nobody has to remember to take it away | 0048, R51 |
 | **40-2 A customer of an app** | What says on `app_organizations` that a customer was made for the app; the scope `new_customer`, by which an organization, its roles, the opening of that one app and its first owner are made in one step; the function by which somebody joins at a sign-up, called by nobody yet; the fourth door, `decide_for_customer(key, app, organization)`, with one table of what it may do and a test that holds every route against it | 0049, R52 |
 | **40-3 The end of an organization** | `ended_at` shuts it like an app that is off, at every door; its owner or the operator ends it, never a maker; the job that removes what it had after 30 days, table by table, with a test that finds a new table | 0050, R53 |
 
 Not here any more, since others did it: the large database and its numbers (40a, 40c), throwaway domains (41a), pictures and shades (43a). "Build" below is older than this table; where they differ, the table is right.
+
+### Result of 40-1 (2026-12-28)
+
+A proof names its outside login and that login's **edition**, which is the login as it was set up then. Both are held against the login each time that a proof is read, so one that is removed, turned off or changed takes along what it proved, at that moment and for everybody. Refusal R51, and [ADR 0007](../adr/0007-one-issuer-and-one-access-decision.md) says why.
+
+**What happens to a session whose only proof was that login:** it holds no sign-in any more. The next page asks the person to sign in, and what they showed of their own, or by another login, stays when there is any. An app is refused when it asks for its next token, or at the next request behind a front check, and the person signs in from the start. An app that checks tokens by itself goes on until the one it has runs out, five minutes at most. Apps are not told, as with changed rules. Turning the login on again, or undoing the change, brings nothing back.
+
+**`outside_logins` is made here and not by 44.** A proof has to be held against a row, or whoever touches a login would have to clean up in the sessions of people whose scope they may not enter. It has only the id, the organization and when it was turned off. Nothing in the program writes it yet.
+
+**How a proof is looked at without opening that row.** The row is the organization's alone. Beside it the database keeps `outside_editions`: one row for each login that is on, with its edition, its id and its organization, and nothing else. It is written with every change of the login, in the same statement. A proof is always read in the scope of its person, also for an app that asks for its next token or stands behind a front check. That scope sees the editions of the organizations that the person belongs to now, and `outside_login_stands` asks for one of them by its key.
+
+**What another organization learns: nothing.** A login that is off, changed, gone or never there is the same to everybody but its own organization, namely no edition. Whoever is no member hears that they are none, whatever the login is (`nobody_else_learns_how_a_login_stands` compares every answer in every state with a login that never was, and the error for a row that names one). The time is that of looking up one key that is not there. For an organization that asks of somebody who came by another's login, a session in which that login does not count any more is like one that ran out.
+
+**What it costs,** with 100,000 people and 5,000 organizations, before and after, in rows read:
+
+| | Before | After, nobody came by one | After, with 3 proofs by outside logins in the session, or 1 in the sign-in to the app |
+|---|---|---|---|
+| `decide_access` | 588 | 588 | 597 |
+| the same, somebody in 300 organizations | 13,869 | 13,869 | 13,878 |
+| the same, an app of 2,000 organizations | 104 | 104 | 113 |
+| refresh | 155 | 155 | 159 |
+| front check | 1,144 | 1,144 | 1,151 |
+| a session begins | 8 | 8 | 8 |
+
+Three rows for each proof: itself, the edition and the one membership. With old counts, and in a database that was never counted, it adds as many (`decide_access` there: 198 before and after, 207 with such proofs). The first wall read all organizations of the person for each proof (906 rows more for somebody in 300), so it asks about the one now. The times went up and down by more than that with what else ran on the machine, so they say nothing.
+
+**What 44 and 45 have to know**
+
+- **Whatever they add to `outside_logins` counts as a change** and ends what the login proved: an address, the client ID, whose people come, whether its second step is trusted. The one list of what does not is the function `outside_login_harmless` in 0048, which a migration replaces. On it is `title`. `outside_logins::each_column_of_a_login_is_on_one_side` fails for a column that is on neither side.
+- **The secret goes into a table of its own,** and not into `outside_logins`. A new one ends nothing then, without anybody having to list it, and nobody can show it by reading a login.
+- **A key keeps the logins behind it** in `keys.outside_logins`: those of the organization by which its maker had come in that session, also when they had shown something of their own as well. One that is made with a key has those of that key, and of whoever said yes to it. An agent that somebody let in is found by any key it has or had, ended ones too, since a key that another admin renews or makes for it names no login. Keys go on when the login goes, so whoever turns it off has to be shown them. Changes in an organization are made one at a time, and each looks again at what the session of whoever makes it still holds, so none slips in between showing and ending. That holds for whoever turns the login off while holding the organization, as every change does.
+- **The edition is read before the browser is sent off, or together with the settings that the answer is judged by,** and kept with what was begun. `start_session` and `step_up` refuse when it is another one by then (`SignInRefusal::OutsideLoginChanged`). An edition that is read afterwards would vouch for a login that nobody asked.
+- **`JustShown` with the person's `MeansVersion` is needed here too.** Made from a plain `SignedInBy` it turns away everybody who ever took a passkey away.
+- **Whoever turns off, changes or removes a login can shut out an organization that takes nothing else,** its owners too. R19 looks at the rules when they change, and not at this.
+- **`Taken` gets its value from 44**, which then takes `NobodyYet` away. `outside_login_stands` has to learn of it as well: it lets a login count for its own organization alone.
 
 ## Build
 
