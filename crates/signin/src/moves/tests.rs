@@ -201,6 +201,7 @@ fn the_numbers_add_up() {
     set_here(&mut list, 4, HereAlready::Waits);
     set_here(&mut list, 5, HereAlready::Came);
     let stays = |name: &str, why| Stays {
+        person: None,
         name: name.to_owned(),
         login: "x".to_owned(),
         address: None,
@@ -293,6 +294,7 @@ fn whoever_could_open_nothing_here_is_named_at_the_top() {
 fn whoever_stays_is_named_for_the_owner_and_mended_by_the_other() {
     let mut list = list(2);
     let stays = |name: &str, why| Stays {
+        person: None,
         name: name.to_owned(),
         login: name.to_lowercase(),
         address: None,
@@ -536,6 +538,7 @@ fn what_whoever_runs_the_move_has_to_know_begins_with_the_login_to_the_database(
         has_no_end: false,
     });
     list.stay = vec![Stays {
+        person: None,
         name: "Kim".to_owned(),
         login: "kim".to_owned(),
         address: None,

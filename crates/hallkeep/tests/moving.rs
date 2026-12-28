@@ -1,0 +1,571 @@
+//! Moving in from an authentik with the real program (ticket 36d): an owner is asked, says yes, and whoever still is
+//! as they read is brought.
+
+#![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
+
+mod support;
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+use hallkeep_keys::Totp;
+use hallkeep_store::testing::until;
+use serde_json::{Value, json};
+use support::authentik::{ItsDatabase, an_authentik};
+use support::{Browser, Passkey, Server};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+/// With the password of this hash.
+const PASSWORD: &str = "correct horse battery staple";
+const HASH: &str =
+    "pbkdf2_sha256$1000000$Jm2sQ0dVbT7xYp4cRk9LwA$LCIqolhHUvuyW9ecXmNkmXeMiTXI+sttKJPOtTUlcnk=";
+const SET_AT: &str = "2026-01-05T09:00:00Z";
+
+fn person(number: u64, name: &str) -> Value {
+    json!({
+        "pk": number, "uuid": Uuid::from_u128(u128::from(number)), "uid": format!("hash-{number}"),
+        "username": format!("login{number}"), "name": name, "email": format!("person{number}@example.com"),
+        "is_active": true, "date_joined": "2020-01-01T09:00:00Z", "password_change_date": SET_AT,
+        "type": "internal", "groups": [Uuid::from_u128(2)], "attributes": {},
+    })
+}
+
+/// Hallkeep with its owner, and an authentik beside it.
+struct Move {
+    server: Server,
+    owner: (Browser, Passkey),
+    people: Arc<Mutex<Value>>,
+    authentik: String,
+    its: ItsDatabase,
+}
+
+impl Move {
+    async fn of(all: Vec<Value>) -> Self {
+        let its = ItsDatabase::create().await;
+        for one in &all {
+            let number = one["pk"].as_u64().unwrap();
+            its.password(number, HASH, SET_AT).await;
+            if one["has_digits"] == true {
+                its.digits(number).await;
+            }
+        }
+        let people = Arc::new(Mutex::new(json!(all)));
+        let server = Server::start().await;
+        Self {
+            owner: server.set_up().await,
+            server,
+            authentik: an_authentik(people.clone()).await,
+            people,
+            its,
+        }
+    }
+
+    fn command(&self, more: &str) -> Command {
+        let typed = format!(
+            "import authentik people {} --authentik-database {} {more}",
+            self.authentik,
+            self.its.address()
+        );
+        let typed: Vec<_> = typed.split_whitespace().collect();
+        let mut command = support::command(&self.server.database, &typed);
+        command
+            .env("AUTHENTIK_TOKEN", "open-sesame")
+            .env("AUTHENTIK_DATABASE_PASSWORD", ItsDatabase::PASSWORD)
+            .env("HALLKEEP_KEY_RING", self.server.ring());
+        command
+    }
+
+    fn types(&self, more: &str) -> (i32, String) {
+        let done = self.command(more).output().unwrap();
+        let said = [done.stdout, done.stderr].map(|said| String::from_utf8(said).unwrap());
+        let said = said.concat();
+        println!("$ ... people {more}\n{said}\n");
+        for never in [
+            PASSWORD,
+            HASH,
+            "open-sesame",
+            ItsDatabase::PASSWORD,
+            "3132333435",
+        ] {
+            assert!(!said.contains(never), "{said}");
+        }
+        (done.status.code().unwrap(), said)
+    }
+
+    /// The id of a page that was made, and its path.
+    fn asks(&self) -> (String, String) {
+        let (exit, said) = self.types("--json");
+        assert_eq!(exit, 0, "{said}");
+        let asked: Value = serde_json::from_str(&said).unwrap();
+        let link = asked["link"].as_str().unwrap();
+        let path = link[link.find("/moves/").unwrap()..].to_owned();
+        (asked["move"].as_str().unwrap().to_owned(), path)
+    }
+
+    async fn says_yes(&mut self, path: &str) {
+        let (browser, _) = &mut self.owner;
+        let page = browser.get(path).await;
+        let seen = support::field(&page.body, "seen");
+        let sent = format!("form={}&seen={seen}", page.form_token());
+        browser.submit(path, sent).await;
+        let page = browser.get(path).await;
+        assert!(page.body.contains("said yes just now"), "{}", page.body);
+    }
+
+    async fn agreed(&mut self) -> String {
+        let (id, path) = self.asks();
+        self.says_yes(&path).await;
+        id
+    }
+
+    fn brings(&self, id: &str, more: &str) -> Value {
+        let (exit, said) = self.types(&format!("--move {id} --json {more}"));
+        assert_eq!(exit, 0, "{said}");
+        serde_json::from_str(&said).unwrap()
+    }
+
+    async fn value(&self, sql: &str) -> String {
+        self.server.database.value(sql).await
+    }
+
+    /// Whoever comes third is held up for some seconds, halfway into the database.
+    async fn slow_third(&self) {
+        let third = Uuid::from_u128(3);
+        self.server
+            .database
+            .run(format!(
+                "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS
+                    $$ BEGIN PERFORM pg_sleep(5); RETURN NEW; END $$;
+                CREATE TRIGGER slow BEFORE INSERT ON known_elsewhere FOR EACH ROW
+                    WHEN (NEW.id_there = '{third}') EXECUTE FUNCTION slow();"
+            ))
+            .await;
+    }
+
+    async fn is_slow(&self, is: bool) {
+        until("the third is held up", async || {
+            self.value(SLEEPS).await == if is { "1" } else { "0" }
+        })
+        .await;
+    }
+}
+
+const SLEEPS: &str = "SELECT count(*) FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event = 'PgSleep'";
+/// Of each: a member, a person, who they were there, and a password.
+const WHOLE: &str =
+    "SELECT concat_ws(' ', count(*), count(DISTINCT m.person_id), count(DISTINCT k.id_there),
+        count(p.person_id), count(DISTINCT m.address))
+    FROM memberships m JOIN known_elsewhere k ON k.membership_id = m.id
+    LEFT JOIN passwords p ON p.person_id = m.person_id";
+/// Of anybody there is nothing halfway.
+const HALF: &str = "SELECT (SELECT count(*) FROM people) - (SELECT count(*) FROM memberships)";
+
+fn names(all: &Value) -> Vec<(&str, &str)> {
+    let all = all.as_array().unwrap().iter();
+    all.map(|one| (one["name"].as_str().unwrap(), one["code"].as_str().unwrap()))
+        .collect()
+}
+
+/// Refusal R41: whoever is not as the owner read them any more is left out, by name, and nobody comes with a
+/// password that was set since. Whoever is, signs in with what they had there.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_still_is_as_the_owner_read_them_comes_with_what_they_had() {
+    let mut kim = person(3, "Kim Aziz");
+    kim["has_digits"] = json!(true);
+    let all = [
+        person(1, "Same Alone"),
+        person(2, "New Password"),
+        kim,
+        person(4, "New Address"),
+        person(5, "New Name"),
+        person(6, "Gone Since"),
+        person(7, "Writes Address"),
+        person(8, "Locked Since"),
+    ];
+    let mut there = Move::of(all.to_vec()).await;
+    let (id, path) = there.asks();
+    let with = format!("--move {id}");
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    for (more, exit, code) in [
+        (with.as_str(), 8, "move_not_agreed"),
+        (
+            "--move 019b5e0c-6b1f-7c52-8a43-0d6f1c2b7e90",
+            5,
+            "move_not_there",
+        ),
+        ("--move nothing", 5, "move_not_there"),
+        ("--move 1 --let-past sign-in", 2, "--let-past"),
+        ("--into somewhere", 2, "--move"),
+    ] {
+        let (is, said) = there.types(more);
+        assert!(is == exit && said.contains(code), "{is} {said}");
+    }
+    there.says_yes(&path).await;
+    // Without its database everybody would come without a password, and by another authentik's the wrong ones.
+    for (typed, code) in [
+        (there.authentik.clone(), "authentik_database_not_given"),
+        ("http://127.0.0.1:1".to_owned(), "move_from_elsewhere"),
+    ] {
+        let typed = ["import", "authentik", "people", &typed, "--move", &id];
+        let mut command = support::command(&there.server.database, &typed);
+        command.env("AUTHENTIK_TOKEN", "open-sesame");
+        let done = command
+            .env("HALLKEEP_KEY_RING", there.server.ring())
+            .output();
+        let done = done.unwrap();
+        let said = String::from_utf8(done.stderr).unwrap();
+        assert!(
+            done.status.code() == Some(2) && said.contains(code),
+            "{said}"
+        );
+    }
+    let mut command = there.command(&with);
+    let other = hallkeep_keys::KeyRing::new_line().unwrap();
+    let done = command.env("HALLKEEP_KEY_RING", other.as_str()).output();
+    let said = String::from_utf8(done.unwrap().stderr).unwrap();
+    assert!(said.contains("[key_ring_wrong]"), "{said}");
+    assert_eq!(
+        there.value("SELECT count(*) FROM known_elsewhere").await,
+        "0"
+    );
+
+    // All this happens between the owner's look and the doing.
+    {
+        let mut people = there.people.lock().unwrap();
+        let all = people.as_array_mut().unwrap();
+        all[1]["password_change_date"] = json!("2026-06-06T09:00:00Z");
+        all[3]["email"] = json!("boss@example.com");
+        all[4]["name"] = json!("The Boss");
+        all[5]["is_active"] = json!(false);
+        all[6]["attributes"] = json!({ "goauthentik.io/user/can-change-email": true });
+        all[7]["password_locked"] = json!(true);
+        all.push(person(9, "Never Read Of"));
+    }
+    there.its.password(2, HASH, "2026-06-06T09:00:00Z").await;
+    there.its.password(9, HASH, SET_AT).await;
+    let into = format!("--into {}", folder.display());
+    let done = there.brings(&id, &into);
+    let counts = ["brought", "of", "new", "were_members", "came_before"];
+    assert_eq!(counts.map(|of| done[of].as_u64().unwrap()), [3, 8, 3, 0, 0]);
+    let left_out = [
+        ("Gone Since", "gone_there"),
+        ("Locked Since", "stays_behind"),
+        ("New Address", "changed_there"),
+        ("New Name", "changed_there"),
+        ("Writes Address", "stays_behind"),
+    ];
+    assert_eq!(names(&done["not_brought"]), left_out);
+    assert_eq!(
+        names(&done["need_a_letter"]),
+        [("New Password", "password_changed")]
+    );
+    let here = "SELECT string_agg(name || ' ' || address, ', ' ORDER BY address) FROM memberships
+        WHERE address <> 'robin@example.com'";
+    assert_eq!(
+        there.value(here).await,
+        "Same Alone person1@example.com, New Password person2@example.com, Kim Aziz person3@example.com"
+    );
+    assert_eq!(there.value(WHOLE).await, "3 3 3 2 3");
+
+    // The files name them and nobody else, so that they can be planned as they are.
+    let groups = folder.join("groups.toml");
+    let text = std::fs::read_to_string(&groups).unwrap();
+    let members =
+        "members = [\"person1@example.com\", \"person2@example.com\", \"person3@example.com\"]";
+    assert!(text.contains(members), "{text}");
+    assert!(folder.join("app-wiki.toml").exists());
+    // Again: they are here, no file is written over, and one that is gone comes back.
+    std::fs::write(&groups, "# Mine").unwrap();
+    std::fs::remove_file(folder.join("app-wiki.toml")).unwrap();
+    let again = there.brings(&id, &into);
+    assert_eq!(
+        counts.map(|of| again[of].as_u64().unwrap()),
+        [3, 8, 0, 0, 3]
+    );
+    assert_eq!(again["files_left_as_they_were"], json!(["groups.toml"]));
+    assert_eq!(std::fs::read_to_string(&groups).unwrap(), "# Mine");
+    assert!(folder.join("app-wiki.toml").exists());
+    assert_eq!(there.value(WHOLE).await, "3 3 3 2 3");
+
+    // The password and the digits that they had there are enough here, by the usual rules.
+    let mut browser = there.server.browser();
+    let sent = [("address", "person3@example.com"), ("password", PASSWORD)];
+    let page = browser.fill_in("/sign-in/password", &sent).await;
+    let digits = Totp::kept(ItsDatabase::KEY).unwrap();
+    let digits = digits.digits_at(OffsetDateTime::now_utc());
+    let page = browser.fill_in(&page.onward(), &[("code", &digits)]).await;
+    assert_eq!(page.onward(), "/", "{}", page.body);
+    // Whose password changed there since gets in with neither.
+    let sent = [("address", "person2@example.com"), ("password", PASSWORD)];
+    let page = there
+        .server
+        .browser()
+        .fill_in("/sign-in/password", &sent)
+        .await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    let (_, said) = there.types(&with);
+    assert!(
+        said.contains("Brought 3 of 8 to Northwind Dental. 5 were not brought."),
+        "{said}"
+    );
+    assert!(
+        said.contains("Not as the owner read it any more: their address."),
+        "{said}"
+    );
+    assert!(
+        said.contains("3 of them came with an earlier run."),
+        "{said}"
+    );
+    assert!(said.contains("login-remove.sql"), "{said}");
+
+    // An owner who is none any more has said yes to nothing.
+    let no_owner = "SET session_replication_role = replica;
+        UPDATE membership_roles SET role_id = (SELECT id FROM roles WHERE app_id IS NULL AND key = 'admin')";
+    there.server.database.run(no_owner).await;
+    let (exit, said) = there.types(&with);
+    assert!(exit == 6 && said.contains("move_not_agreed"), "{said}");
+}
+
+/// Broken off by a program that is killed and by a database that goes away, the same command brings the rest, and
+/// nobody twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_that_is_broken_off_goes_on_with_the_same_command() {
+    let all = (1..=6).map(|number| person(number, &format!("Person {number}")));
+    let mut there = Move::of(all.collect()).await;
+    let id = there.agreed().await;
+    let with = format!("--move {id}");
+    there.slow_third().await;
+
+    let mut killed = there.command(&with);
+    let mut killed = killed
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    there.is_slow(true).await;
+    killed.kill().unwrap();
+    assert!(!killed.wait().unwrap().success());
+    // Postgres ends what it was at when it has something to tell the one who is gone.
+    there.is_slow(false).await;
+    until("the first two are here and nobody else", async || {
+        there.value(WHOLE).await == "2 2 2 2 2"
+    })
+    .await;
+    assert_eq!(there.value(HALF).await, "0");
+
+    let cut = there
+        .command(&with)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let cut = cut.unwrap();
+    there.is_slow(true).await;
+    let ours = there.value("SELECT current_database()").await;
+    let opens = |is: bool| format!("ALTER DATABASE {ours} ALLOW_CONNECTIONS {is}");
+    there.its.run_beside(opens(false)).await;
+    let ends =
+        format!("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{ours}'");
+    there.its.run_beside(ends).await;
+    let done = cut.wait_with_output().unwrap();
+    let said = String::from_utf8(done.stderr).unwrap();
+    assert_eq!(done.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("2 people were brought by then, of 6"),
+        "{said}"
+    );
+    assert!(said.contains("Give the same command again"), "{said}");
+    there.its.run_beside(opens(true)).await;
+    assert_eq!(there.value(WHOLE).await, "2 2 2 2 2");
+
+    there
+        .server
+        .database
+        .run("DROP TRIGGER slow ON known_elsewhere")
+        .await;
+    let done = there.brings(&id, "");
+    let counts = ["brought", "of", "new", "came_before"];
+    assert_eq!(counts.map(|of| done[of].as_u64().unwrap()), [6, 6, 4, 2]);
+    assert_eq!(names(&done["not_brought"]), []);
+    assert_eq!(there.value(WHOLE).await, "6 6 6 6 6");
+    assert_eq!(there.value(HALF).await, "0");
+    assert!(!Path::new("from-authentik").exists());
+}
+
+/// Ticket 36d: whoever runs Hallkeep asks, an owner reads who comes and says yes on the page, and nobody else can.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
+    let person = |number: u64, name: &str| {
+        json!({
+            "pk": number, "uuid": Uuid::from_u128(u128::from(number)), "uid": format!("hash-{number}"),
+            "username": format!("login{number}"), "name": name,
+            "email": format!("person{number}@example.com"), "is_active": number != 9, "date_joined": "2020-01-01T09:00:00Z",
+            "type": "internal", "groups": [Uuid::from_u128(2)], "attributes": {},
+        })
+    };
+    let mut odd = person(8, "Sam Writes");
+    odd["attributes"] = json!({ "goauthentik.io/user/can-change-email": true });
+    let all = json!([person(7, "Robin <b>Lee</b>"), odd, person(9, "Gone")]);
+    let people = Arc::new(Mutex::new(all));
+    let authentik = an_authentik(people.clone()).await;
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let types = |more: &str, set: &[(&str, &str)]| {
+        let typed = format!("import authentik people {authentik} {more}");
+        let typed: Vec<_> = typed.split_whitespace().collect();
+        let mut command = support::command(&server.database, &typed);
+        command
+            .env("AUTHENTIK_TOKEN", "open-sesame")
+            .envs(set.iter().copied());
+        let done = command.output().unwrap();
+        let said = [done.stdout, done.stderr].map(|said| String::from_utf8(said).unwrap());
+        (done.status.code().unwrap(), said.concat())
+    };
+    let database = "--authentik-database postgres://hallkeep_import@127.0.0.1:1/authentik";
+    let with_password =
+        "--authentik-database postgres://hallkeep_import:hunter2/@127.0.0.1:1/authentik";
+    let known: &[(&str, &str)] = &[("AUTHENTIK_DATABASE_PASSWORD", "hidden")];
+    for (more, set, exit, code) in [
+        (
+            "--server https://login.example.com",
+            &[][..],
+            2,
+            "machine_and_server_given",
+        ),
+        ("--organization nowhere", &[], 2, "organization_unclear"),
+        ("--unused-days 0", &[], 2, "unused-days"),
+        ("--let-past nothing", &[], 5, "authentik_no_such_flow"),
+        (database, &[], 2, "authentik_database_password_not_given"),
+        (
+            with_password,
+            known,
+            2,
+            "authentik_database_password_in_address",
+        ),
+        (database, known, 1, "authentik_database_unreachable"),
+    ] {
+        let (is, said) = types(more, set);
+        assert!(is == exit && said.contains(code), "{more}: {is} {said}");
+        assert!(
+            !said.contains("hunter2") && !said.contains("hidden"),
+            "{said}"
+        );
+        // The login is there until somebody removes it, also when it was of no use.
+        assert_eq!(said.contains("login-remove.sql"), exit == 1, "{said}");
+    }
+    assert_eq!(
+        server.database.value("SELECT count(*) FROM moves").await,
+        "0"
+    );
+
+    let (exit, said) = types("--json", &[]);
+    assert_eq!(exit, 0, "{said}");
+    let asked: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(
+        (
+            &asked["come"],
+            &asked["stay"],
+            &asked["need_a_letter"],
+            &asked["reminder"]
+        ),
+        (&json!(1), &json!(2), &json!(1), &Value::Null)
+    );
+    let link = asked["link"].as_str().unwrap();
+    let path = &link[link.find("/moves/").unwrap()..];
+    let page = browser.get(path).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    for part in [
+        "Copy 1 person from your old login to the new one?",
+        "<dd>127.0.0.1:",
+        "Robin &#60;b&#62;Lee&#60;/b&#62;",
+        "person7@example.com",
+        "the new login cannot send mail yet",
+        "nobody can tell whether they typed their own address",
+        "Sam Writes",
+        "login9",
+        "3 people are in the old login: 1 comes, 2 stay behind.",
+        "Put this right before any app is switched",
+        "What cannot be undone",
+        "Yes, copy 1 person",
+    ] {
+        assert!(page.body.contains(part), "{part}: {}", page.body);
+    }
+    for never in ["hash-7", "open-sesame"] {
+        assert!(!page.body.contains(never), "{never}: {}", page.body);
+    }
+
+    // Whoever is not signed in signs in first, and to an admin it is not there.
+    let mut nobody = server.browser();
+    let there = nobody.get(path).await;
+    assert!(
+        there.header("location").contains("/sign-in?request="),
+        "{}",
+        there.body
+    );
+    assert_eq!(browser.get(&format!("{path}/people")).await.status, 404);
+    let becomes = |role: &str| {
+        format!(
+            "UPDATE membership_roles SET role_id = (SELECT id FROM roles WHERE app_id IS NULL AND key = '{role}')"
+        )
+    };
+    let is_admin = format!(
+        "SET session_replication_role = replica; {}",
+        becomes("admin")
+    );
+    server.database.run(is_admin).await;
+    assert_eq!(browser.get(path).await.status, 404);
+    let sent = |page: &support::Page| {
+        let seen = support::field(&page.body, "seen");
+        format!("form={}&seen={seen}", page.form_token())
+    };
+    assert_eq!(browser.submit(path, sent(&page)).await.status, 404);
+    let is_owner = format!(
+        "SET session_replication_role = replica; {}",
+        becomes("owner")
+    );
+    server.database.run(is_owner).await;
+
+    // A yes to something else, and one long after they signed in.
+    let agreed = "SELECT count(*) FROM moves WHERE agreed_at IS NOT NULL";
+    let other = format!("form={}&seen={}", page.form_token(), "A".repeat(43));
+    browser.submit(path, other).await;
+    assert_eq!(server.database.value(agreed).await, "0");
+    let long_ago = "SET session_replication_role = replica;
+        UPDATE session_proofs SET proven_at = proven_at - interval '16 minutes'";
+    server.database.run(long_ago).await;
+    browser.submit(path, sent(&page)).await;
+    assert_eq!(server.database.value(agreed).await, "0");
+    let late = browser.get(path).await;
+    assert!(late.body.contains("Sign in again") && !late.body.contains("Yes, copy"));
+    let again = browser.get(&format!("{path}/sign-in")).await;
+    let to_sign_in = again.header("location").to_owned();
+    let to_sign_in = &to_sign_in[to_sign_in.find("/sign-in").unwrap()..];
+    let done = browser.sign_in(to_sign_in, &mut passkey).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+
+    let page = browser.get(path).await;
+    let done = browser.submit(path, sent(&page)).await;
+    assert_eq!(server.database.value(agreed).await, "1", "{}", done.body);
+    let page = browser.get(path).await;
+    assert!(page.body.contains("said yes just now") && !page.body.contains("Yes, copy"));
+    // The print is of what is kept, whatever the database made of the text.
+    let read = "SELECT shown::text FROM moves WHERE agreed_at IS NOT NULL";
+    let read: hallkeep_core::MoveList =
+        serde_json::from_str(&server.database.value(read).await).unwrap();
+    let print = hallkeep_keys::text_print(&serde_json::to_string(&read).unwrap());
+    let kept = "SELECT encode(print, 'hex') FROM moves WHERE agreed_at IS NOT NULL";
+    let print: String = print.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(server.database.value(kept).await, print);
+
+    // Nobody is left who could come.
+    *people.lock().unwrap() = json!([person(9, "Gone")]);
+    let (exit, said) = types("", &[]);
+    assert!(
+        exit == 7 && said.contains("nobody_to_bring"),
+        "{exit} {said}"
+    );
+}

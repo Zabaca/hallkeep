@@ -179,6 +179,8 @@ pub enum HereAlready {
 /// Somebody who does not come.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
+    /// Their id there. None for whoever is disabled.
+    pub person: Option<String>,
     pub name: String,
     pub login: String,
     pub address: Option<String>,

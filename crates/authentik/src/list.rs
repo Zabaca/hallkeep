@@ -13,9 +13,9 @@ use hallkeep_keys::can_check;
 use time::OffsetDateTime;
 
 use crate::{
-    About, Access, App, Authentik, ByLog, Condition, Connection, Database, Digits, Form, KnownBy,
-    Moving, NotOpened, NotRead, OwnChanges, Person, Proofs, Said, SecondStep, SignsIn, TheirApp,
-    TheirPerson, Told, ToldTo, Why, Wrote, seen,
+    About, Access, App, Authentik, ByLog, Condition, Connection, Database, Digits, DigitsKey,
+    Files, Form, KnownBy, Moving, NoFile, NotOpened, NotRead, OwnChanges, Password, Person, Proofs,
+    Said, SecondStep, SignsIn, TheirApp, TheirPerson, Told, ToldTo, Why, Wrote, seen,
 };
 
 /// So many who cannot open an app are named beside it.
@@ -122,6 +122,7 @@ impl Reading {
                     people.insert(id_there, comes);
                 }
                 (why, address) => stay.push(Stays {
+                    person: Some(id_there),
                     name: person.name.clone(),
                     login: seen(&person.known_as.login),
                     address: address.clone(),
@@ -132,6 +133,7 @@ impl Reading {
         let disabled = self.moving.left.iter();
         stay.extend(disabled.filter_map(|left| match (&left.why, &left.about) {
             (Why::Disabled, About::Person(id)) => Some(Stays {
+                person: None,
                 name: left.called.clone(),
                 login: left.called.clone(),
                 address: self.moving.disabled.get(id).cloned(),
@@ -161,6 +163,45 @@ impl Reading {
         let apps = apps.map(|(id, app)| self.app(id, app, names.get(id).cloned(), &list));
         list.apps = apps.collect();
         list
+    }
+
+    /// What each who comes with a password can show, by their ids there: the password, and the key of the app that
+    /// shows digits when that was asked for beside it.
+    pub fn passwords(&self) -> BTreeMap<String, (&Password, Option<&DigitsKey>)> {
+        let mut passwords = BTreeMap::new();
+        let Some(proofs) = &self.proofs else {
+            return passwords;
+        };
+        for (id, person) in &self.moving.people {
+            let digits = match self.comes_in(*id) {
+                ComesIn::Letter(_) => continue,
+                ComesIn::Password(_) => None,
+                ComesIn::PasswordAndDigits(_) => match proofs.digits.get(id).map(Vec::as_slice) {
+                    Some([Digits::Come(key)]) => Some(key),
+                    _ => continue,
+                },
+            };
+            if let Some(password) = proofs.passwords.get(id) {
+                passwords.insert(person.known_as.uuid.to_string(), (password, digits));
+            }
+        }
+        passwords
+    }
+
+    /// The configuration files, with those people alone who are members here, each by the address that they have
+    /// here. The people are named by their ids there.
+    pub fn files(
+        &self,
+        organization: &str,
+        members: &BTreeMap<String, String>,
+    ) -> Result<Files, NoFile> {
+        let people = self.moving.people.iter();
+        let people = people.filter_map(|(id, person)| {
+            let address = members.get(&person.known_as.uuid.to_string())?;
+            Some((*id, address.as_str()))
+        });
+        self.moving
+            .files(organization, &self.said, people.collect())
     }
 
     fn comes_in(&self, id: TheirPerson) -> ComesIn {

@@ -1,10 +1,12 @@
 //! `hallkeep import authentik people`: an owner is asked whether these people may come from an authentik (ticket
 //! 36d). It is done at the machine itself, since it takes the word of whoever runs Hallkeep for what it read. An
-//! owner says yes to it on their page (`signin`), and nobody is brought here before.
+//! owner says yes to it on their page (`signin`), and nobody is brought before ([`bring`]).
+
+mod bring;
 
 use std::collections::BTreeMap;
 
-use hallkeep_authentik::Reading;
+use hallkeep_authentik::{Reading, seen};
 use hallkeep_cli::{Exit, PeopleToBring, Problem, Source};
 use hallkeep_core::{
     ComesIn, HereAlready, MOVE_LASTS, Mention, MoveId, MoveList, NewMove, OrganizationId, SignIns,
@@ -52,6 +54,10 @@ pub async fn ask(
     };
     let all = store.organizations().await.map_err(stored)?;
     let to = the_one(&all, asked.organization.as_deref())?;
+    if let Some(id) = &asked.agreed {
+        let brought = bring::bring(id, asked, source, &url, to, json).await;
+        return brought.map_err(|problem| reminded(problem, source));
+    }
     let read = read(asked, source, &store, to).await;
     let (reading, list) = read.map_err(|problem| reminded(problem, source))?;
     let (shown, print) = written(&list)?;
@@ -72,6 +78,7 @@ pub async fn ask(
     });
     let by_letter = by_letter.count();
     let reminder = source.has_database().then(|| reminder(&reading));
+    let next = next(asked, source, to, new.id);
     if json {
         let asked = json!({
             "move": new.id,
@@ -80,6 +87,7 @@ pub async fn ask(
             "come": list.people.len(),
             "stay": list.stay.len(),
             "need_a_letter": by_letter,
+            "then": next,
             "reminder": reminder,
         });
         return Ok(format!("{asked:#}"));
@@ -98,9 +106,39 @@ pub async fn ask(
             to.title,
             day_and_time(until),
         ),
+        format!("Once they have said yes, this brings them, until then too:\n\n  {next}"),
     ];
     said.extend(reminder);
     Ok(said.join("\n\n"))
+}
+
+/// What to type after the yes. Neither the token nor a password is in it.
+fn next(
+    asked: &PeopleToBring<DatabaseSetting>,
+    source: &Source,
+    to: &Mention<OrganizationId>,
+    id: MoveId,
+) -> String {
+    let mut words = vec![
+        "hallkeep import authentik people".to_owned(),
+        quoted(asked.address.trim()),
+    ];
+    if let Some(database) = &asked.authentik_database {
+        words.push(format!("--authentik-database {}", quoted(database)));
+    }
+    if asked.organization.is_some() {
+        words.push(format!("--organization {}", to.name));
+    }
+    if source.allow_http {
+        words.push("--allow-http".to_owned());
+    }
+    words.push(format!("--move {id} --into from-authentik"));
+    words.join(" ")
+}
+
+/// For a shell, which takes some signs in an address for its own.
+fn quoted(word: &str) -> String {
+    format!("'{}'", seen(word).replace('\'', "'\\''"))
 }
 
 async fn read(

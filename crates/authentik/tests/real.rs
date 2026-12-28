@@ -427,7 +427,7 @@ async fn who_can_change_an_address(
 }
 
 fn the_plan_reads_the_files(moving: &Moving, said: &Said) {
-    let files = moving.files("northwind", said).unwrap();
+    let files = moving.files("northwind", said, moving.reached()).unwrap();
     let without: Vec<_> = files.without.iter().map(|app| app.0.as_str()).collect();
     assert_eq!(without, ["ledger", "lounge", "scanner"]);
     let (mut groups, mut apps) = (0, 0);

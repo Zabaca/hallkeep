@@ -9,7 +9,7 @@ use hallkeep_core::{
     Changed, FullySignedIn, JustShown, KeptTotp, MeansChange, MeansVersion, Method, PersonId,
     Proven, SecondStep, SignInRefusal, Try,
 };
-use hallkeep_keys::{Place, Purpose, RecoveryCode, Sealed, Totp};
+use hallkeep_keys::{Place, RecoveryCode, Sealed, Totp};
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -33,18 +33,12 @@ pub struct Typed {
     code: String,
 }
 
-fn place(person: PersonId, id: Uuid) -> Place {
-    Place {
-        purpose: Purpose::SecondStep,
-        owner: person.as_uuid(),
-        row: id,
-    }
-}
-
 impl<S: Storage> App<S> {
     fn open_totp(&self, person: PersonId, kept: KeptTotp) -> Result<Totp, Problem> {
         let sealed = Sealed::from_bytes(kept.sealed);
-        let secret = self.ring.open(&place(person, kept.id), &sealed);
+        let secret = self
+            .ring
+            .open(&Place::second_step(person, kept.id), &sealed);
         let secret = secret.map_err(Problem::failed)?;
         Totp::kept(secret.expose()).ok_or_else(|| Problem::failed("a second step is no secret"))
     }
@@ -236,7 +230,9 @@ async fn begun<S: Storage>(app: &App<S>, full: &FullySignedIn) -> Result<(Uuid, 
         return Ok((kept.id, app.open_totp(person, kept)?));
     }
     let (id, totp) = (Uuid::now_v7(), Totp::new().map_err(Problem::failed)?);
-    let sealed = app.ring.seal(&place(person, id), totp.expose());
+    let sealed = app
+        .ring
+        .seal(&Place::second_step(person, id), totp.expose());
     let sealed = sealed.map_err(Problem::failed)?.as_bytes().to_vec();
     change(app, full, &MeansChange::BeginTotp { id, sealed }).await?;
     Ok((id, totp))

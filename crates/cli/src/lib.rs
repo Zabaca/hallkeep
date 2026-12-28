@@ -23,7 +23,7 @@ mod shown;
 mod templates;
 
 pub use commands::{Command, KeyToCreate};
-pub use import::{PeopleToBring, Source};
+pub use import::{PeopleToBring, Source, no_file, write_the_rest};
 pub use organization::OrganizationToCreate;
 pub use problem::{EXIT_CODES, Exit, Problem};
 pub use run::run;

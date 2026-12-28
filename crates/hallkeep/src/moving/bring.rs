@@ -1,0 +1,448 @@
+//! Bringing those whom an owner said yes to (ticket 36d-2). All is read anew, and each person is held against what
+//! the owner read of them. One comes after the other, each in a change of their own, so whatever breaks it off
+//! leaves everybody whole or not here, and the same command goes on. No record is kept of how far it is: who is
+//! here says it.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use hallkeep_authentik::{DigitsKey, Password, Reading};
+use hallkeep_cli::{Exit, PeopleToBring, Problem, Source, no_file, write_the_rest};
+use hallkeep_core::{
+    Beside, Brought, Comes, ComesIn, ComesPassword, HereAlready, Meets, Mention, MoveId, MoveList,
+    MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
+};
+use hallkeep_keys::{KeyRing, Place, RingWarning};
+use hallkeep_store::Store;
+use serde_json::{Value, json};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use super::{at_the_machine, many, reminder, stored, written};
+use crate::config::DatabaseSetting;
+use crate::keys::Opened;
+
+/// Somebody who was left out, or who came without a password.
+struct Named {
+    name: String,
+    login: String,
+    address: String,
+    code: &'static str,
+    why: String,
+    fix: String,
+}
+
+impl Named {
+    fn of(person: &PersonComes, code: &'static str, why: String, fix: String) -> Self {
+        Self {
+            name: person.name.clone(),
+            login: person.login.clone(),
+            address: person.address.clone(),
+            code,
+            why,
+            fix,
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "name": self.name, "login": self.login, "address": self.address,
+            "code": self.code, "detail": self.why,
+            "fix": (!self.fix.is_empty()).then_some(&self.fix),
+        })
+    }
+}
+
+#[derive(Default)]
+struct Done {
+    new: usize,
+    were_members: usize,
+    came_before: usize,
+    left_out: Vec<Named>,
+    need_a_letter: Vec<Named>,
+}
+
+impl Done {
+    fn brought(&self) -> usize {
+        self.new + self.were_members + self.came_before
+    }
+}
+
+fn ring() -> Result<(KeyRing, Option<RingWarning>), Problem> {
+    let file = std::env::var_os(KeyRing::FILE_VARIABLE).filter(|file| !file.is_empty());
+    let content = std::env::var(KeyRing::VARIABLE).ok().map(Zeroizing::new);
+    let content = content.as_ref().map(|content| content.as_str());
+    let ring = KeyRing::load(
+        file.map(PathBuf::from).as_deref(),
+        content.filter(|content| !content.is_empty()),
+    );
+    ring.map_err(|error| at_the_machine(format!("{error} [{}]", error.code())))
+}
+
+pub async fn bring(
+    id: &str,
+    asked: &PeopleToBring<DatabaseSetting>,
+    source: &Source,
+    url: &str,
+    to: &Mention<OrganizationId>,
+    json: bool,
+) -> Result<String, Problem> {
+    let (ring, warning) = ring()?;
+    let opened = Opened::open(url, ring).await;
+    let opened = opened.map_err(|error| at_the_machine(format!("{error} [{}]", error.code())))?;
+    let store = opened.store();
+    let (id, agreed) = agreed(store, to, id).await?;
+    let (_, print) = written(&agreed)?;
+    if agreed.from != asked.address.trim() {
+        return Err(Problem::new(
+            Exit::Usage,
+            "move_from_elsewhere",
+            format!(
+                "The owner said yes to people from {}. Nothing was done.",
+                agreed.from
+            ),
+            "Give that address.",
+        ));
+    }
+    if agreed.login.is_some() && !source.has_database() {
+        return Err(Problem::new(
+            Exit::Usage,
+            "authentik_database_not_given",
+            "The owner said yes to people who come with their passwords, and those are in authentik's database. Nobody was brought.",
+            "Name it with --authentik-database, as before.",
+        ));
+    }
+    let flows: Vec<_> = agreed.let_past.iter().map(|one| one.flow.clone()).collect();
+    let reading = source.read(&flows).await?;
+    let meets = store.who_meets(to.id, &reading.asks_about()).await;
+    let now = reading.list(&agreed.from, &meets.map_err(stored)?, agreed.unused_days);
+    let move_in = MoveIn {
+        store,
+        ring: &opened.ring(),
+        to: to.id,
+        by: (id, print),
+        agreed: &agreed,
+        now: &now,
+    };
+    let done = move_in.all(&reading).await?;
+    if done.brought() == 0 {
+        let mut why: Vec<_> = done.left_out.iter().map(Named::why_and_fix).collect();
+        why.sort();
+        why.dedup();
+        return Err(Problem::new(
+            Exit::Refused,
+            "nobody_brought",
+            format!(
+                "Nobody was brought: {}.",
+                many(
+                    done.left_out.len(),
+                    "person was left out",
+                    "people were left out"
+                )
+            ),
+            why.join(" "),
+        ));
+    }
+    let files = match &asked.into {
+        Some(folder) => Some(files(store, &reading, to, folder.clone()).await?),
+        None => None,
+    };
+    let reminder = source.has_database().then(|| reminder(&reading));
+    let warning = warning.map(|warning| warning.to_string());
+    if json {
+        let named = |all: &[Named]| all.iter().map(Named::json).collect::<Vec<_>>();
+        let files = files.as_ref();
+        let said = json!({
+            "move": id,
+            "brought": done.brought(),
+            "of": agreed.people.len(),
+            "new": done.new,
+            "were_members": done.were_members,
+            "came_before": done.came_before,
+            "not_brought": named(&done.left_out),
+            "need_a_letter": named(&done.need_a_letter),
+            "folder": files.map(|files| files.folder.display().to_string()),
+            "files": files.map(|files| &files.names),
+            "files_left_as_they_were": files.map(|files| &files.others),
+            "reminder": reminder,
+            "warning": warning,
+        });
+        return Ok(format!("{said:#}"));
+    }
+    let mut said = words(&done, &agreed, to);
+    said.extend(files.map(|files| files.words()));
+    said.extend(reminder);
+    said.extend(warning);
+    Ok(said.join("\n\n"))
+}
+
+/// What the owner of this move read and said yes to.
+async fn agreed(
+    store: &Store,
+    to: &Mention<OrganizationId>,
+    id: &str,
+) -> Result<(MoveId, MoveList), Problem> {
+    let not_there = || {
+        Problem::new(
+            Exit::NotFound,
+            "move_not_there",
+            format!(
+                "There is no such page for {}, or its day is over. Nobody was brought.",
+                to.title
+            ),
+            "Give the id at the end of the page's address. If its day is over, make a new one with the same command without --move. Whoever was brought already stays.",
+        )
+    };
+    let id: MoveId = id.trim().parse().map_err(|_| not_there())?;
+    let kept = store.move_kept(to.id, id, OffsetDateTime::now_utc()).await;
+    let kept = kept.map_err(stored)?.ok_or_else(not_there)?;
+    if kept.agreed.is_none() {
+        return Err(Problem::new(
+            Exit::Later,
+            "move_not_agreed",
+            format!(
+                "No owner of {} has said yes yet. Nobody was brought.",
+                to.title
+            ),
+            "Have an owner read the page and say yes, and give the same command again.",
+        ));
+    }
+    let changed = |_| {
+        Problem::new(
+            Exit::Conflict,
+            "move_changed",
+            "What is kept is not what the owner said yes to, or another version of Hallkeep wrote it. Nobody was brought.",
+            "Ask an owner anew, with the same command without --move.",
+        )
+    };
+    let list: MoveList = serde_json::from_str(&kept.shown).map_err(|_| changed(()))?;
+    if written(&list)?.1 != kept.print {
+        return Err(changed(()));
+    }
+    Ok((id, list))
+}
+
+struct MoveIn<'a> {
+    store: &'a Store,
+    ring: &'a KeyRing,
+    to: OrganizationId,
+    by: (MoveId, [u8; 32]),
+    agreed: &'a MoveList,
+    now: &'a MoveList,
+}
+
+impl MoveIn<'_> {
+    async fn all(&self, reading: &Reading) -> Result<Done, Problem> {
+        let passwords = reading.passwords();
+        let mut done = Done::default();
+        for (id_there, person) in &self.agreed.people {
+            let held = match self.agreed.held(self.now, id_there) {
+                Ok(held) => held,
+                Err(why) => {
+                    let named = Named::of(person, why.code(), why.says(), why.fix().to_owned());
+                    done.left_out.push(named);
+                    continue;
+                }
+            };
+            let password = match held {
+                PasswordHeld::Same => passwords.get(id_there).copied(),
+                PasswordHeld::None | PasswordHeld::Another => None,
+            };
+            let has_password = password.is_some();
+            let brought = self.one(id_there, person, password).await;
+            let brought = brought.map_err(|problem| {
+                let came = many(done.brought(), "person was", "people were");
+                problem.and(&format!(
+                    "{came} brought by then, of {}, and perhaps one more. They are here whole. Give the same command again: it brings the rest, and nobody twice.",
+                    self.agreed.people.len(),
+                ))
+            })?;
+            match brought {
+                Ok(Brought::New(_)) => done.new += 1,
+                Ok(Brought::WasHere(_)) => done.were_members += 1,
+                Ok(Brought::Again(_)) => done.came_before += 1,
+                // It is so for everybody who is left.
+                Err(refused @ (MoveRefused::NotAgreed | MoveRefused::Changed)) => {
+                    let came = many(done.brought(), "person was", "people were");
+                    let said = refused.to_string();
+                    let (detail, fix) = said.split_once(". ").unwrap_or((&said, ""));
+                    let detail = format!(
+                        "{detail}. {came} brought by then, of {}, and stay.",
+                        self.agreed.people.len()
+                    );
+                    return Err(Problem::new(Exit::Conflict, refused.code(), detail, fix));
+                }
+                Err(refused) => {
+                    let said = refused.to_string();
+                    let (why, fix) = said.split_once(". ").unwrap_or((&said, ""));
+                    let named =
+                        Named::of(person, refused.code(), format!("{why}."), fix.to_owned());
+                    done.left_out.push(named);
+                    continue;
+                }
+            }
+            let is_here = self
+                .now
+                .people
+                .get(id_there)
+                .is_some_and(|one| matches!(one.here, HereAlready::Member | HereAlready::Came));
+            if !has_password && !is_here {
+                let (code, why) = match person.comes_in {
+                    ComesIn::Letter(why) => ("no_password", why.says()),
+                    _ => (
+                        "password_changed",
+                        "Their password there, or what is asked for beside it, is another than when the owner read the list.",
+                    ),
+                };
+                done.need_a_letter
+                    .push(Named::of(person, code, why.to_owned(), String::new()));
+            }
+        }
+        for all in [&mut done.left_out, &mut done.need_a_letter] {
+            all.sort_by(|a, b| (&a.name, &a.login).cmp(&(&b.name, &b.login)));
+        }
+        Ok(done)
+    }
+
+    /// The outer error ends all of it. The inner one is about this person.
+    async fn one(
+        &self,
+        id_there: &str,
+        person: &PersonComes,
+        password: Option<(&Password, Option<&DigitsKey>)>,
+    ) -> Result<Result<Brought, MoveRefused>, Problem> {
+        let came = self.store.who_came(self.to, id_there).await;
+        let as_whom = came.map_err(stored)?.unwrap_or_else(PersonId::new);
+        let now = OffsetDateTime::now_utc();
+        let password = match password {
+            Some((password, digits)) => Some(ComesPassword {
+                hash: Zeroizing::new(password.hash.show().to_owned()),
+                since: password.set_at,
+                unused_until: now + Duration::days(self.agreed.unused_days.into()),
+                beside: match digits {
+                    Some(key) => self.sealed(as_whom, key)?,
+                    None => Beside::Nothing,
+                },
+            }),
+            None => None,
+        };
+        let who = Comes {
+            person: as_whom,
+            id_there: id_there.to_owned(),
+            name_there: person.login.clone(),
+            name: person.name.clone(),
+            address: person.address.clone(),
+            password,
+        };
+        let brought = self.store.bring(self.to, self.by, &who, now).await;
+        brought.map_err(stored)
+    }
+
+    fn sealed(&self, person: PersonId, key: &DigitsKey) -> Result<Beside, Problem> {
+        let id = Uuid::now_v7();
+        let sealed = self.ring.seal(&Place::second_step(person, id), key.show());
+        let sealed = sealed.map_err(|error| at_the_machine(error.to_string()))?;
+        Ok(Beside::Digits {
+            id,
+            sealed: sealed.as_bytes().to_vec(),
+        })
+    }
+}
+
+struct Written {
+    folder: PathBuf,
+    names: Vec<String>,
+    /// Those that were there with something else in them.
+    others: Vec<String>,
+}
+
+impl Written {
+    fn words(&self) -> String {
+        let folder = hallkeep_authentik::seen(&self.folder.display().to_string());
+        let mut said = format!(
+            "The groups and the apps are in {folder}, with whoever is a member here in them. Look at each with \"hallkeep plan\", the groups first.\nSwitch no app yet: the ids by which the apps know people do not come yet, and each would take everybody for somebody new."
+        );
+        if !self.others.is_empty() {
+            said += &format!(
+                "\nThese were there already with something else in them, and were left as they are: {}. Name another folder to have them as they would be now.",
+                self.others.join(", ")
+            );
+        }
+        said
+    }
+}
+
+/// It asks once more who is here, since a file with anybody else in it is refused.
+async fn files(
+    store: &Store,
+    reading: &Reading,
+    to: &Mention<OrganizationId>,
+    folder: PathBuf,
+) -> Result<Written, Problem> {
+    let and = "Whoever was brought stays. Give the same command again to have the files.";
+    let meets = store.who_meets(to.id, &reading.asks_about()).await;
+    let meets = meets.map_err(|error| stored(error).and(and))?;
+    let members = meets.into_iter().filter_map(|(id, meets)| match meets {
+        Meets::Here { address, .. } => Some((id, address)),
+        Meets::Stays(_) => None,
+    });
+    let members: BTreeMap<_, _> = members.collect();
+    let files = reading.files(&to.name, &members);
+    let files = files.map_err(|why| no_file(&why).and(and))?;
+    let others = write_the_rest(&folder, &files).map_err(|problem| problem.and(and))?;
+    Ok(Written {
+        folder,
+        names: files.all.into_iter().map(|file| file.name).collect(),
+        others,
+    })
+}
+
+impl Named {
+    fn why_and_fix(&self) -> String {
+        format!("{} {}", self.why, self.fix).trim().to_owned()
+    }
+}
+
+fn words(done: &Done, agreed: &MoveList, to: &Mention<OrganizationId>) -> Vec<String> {
+    let mut first = format!(
+        "Brought {} of {} to {}.",
+        done.brought(),
+        agreed.people.len(),
+        to.title
+    );
+    if !done.left_out.is_empty() {
+        first += &format!(" {} not brought.", many(done.left_out.len(), "was", "were"));
+    }
+    if done.were_members > 0 {
+        let were = many(done.were_members, "of them was", "of them were");
+        first += &format!(" {were} in the organization before.");
+    }
+    if done.came_before > 0 {
+        first += &format!(" {} of them came with an earlier run.", done.came_before);
+    }
+    let mut said = vec![first];
+    if !done.left_out.is_empty() {
+        said.push(list("Not brought:", &done.left_out));
+    }
+    if !done.need_a_letter.is_empty() {
+        let title = "Came without a password. An admin has a link sent to each of them, from their page here:";
+        said.push(list(title, &done.need_a_letter));
+    }
+    said
+}
+
+/// Each reason once, with everybody of whom it is so.
+fn list(title: &str, all: &[Named]) -> String {
+    let mut by_why: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for one in all {
+        let who = format!("    {} ({})", one.name, one.address);
+        by_why.entry(one.why_and_fix()).or_default().push(who);
+    }
+    let mut lines = vec![title.to_owned()];
+    for (why, who) in by_why {
+        lines.push(format!("  {why}"));
+        lines.extend(who);
+    }
+    lines.join("\n")
+}
