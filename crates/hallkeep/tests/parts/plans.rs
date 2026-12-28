@@ -1360,3 +1360,71 @@ async fn a_file_sets_first_and_last_names_and_its_export_says_them() {
     api.have("names.toml", "", json!({}), &owner).await;
     assert_eq!(names().await, (Value::Null, json!("de la Cruz")));
 }
+
+/// A template counts when the app is made and never after: for one that is there, a file manages
+/// what it says itself, and no version of a template changes it.
+#[tokio::test]
+async fn a_template_changes_nothing_of_an_app_that_is_there() {
+    let api = Api::start().await;
+    let by = api.owner().await;
+    let apps = format!("{HERE}/apps");
+    let file = |name: &str, host: &str| {
+        format!("[apps.{name}]\ntemplate = \"grafana\"\nblanks = {{ app_url = \"{host}\" }}\n")
+    };
+    let app = async |name: &str| api.get(&format!("{apps}/{name}"), &by).await.good();
+    // The plan for this text, which changes nothing and says so of the template once.
+    let nothing = async |file: &str, text: &str| {
+        let plan = api.plan(file, text, json!({}), &by).await.good();
+        assert_eq!(plan["changes"], json!([]), "{plan}");
+        let notes = plan["notes"].as_array().unwrap().iter();
+        let notes: Vec<_> = notes
+            .filter(|note| note["code"] == "template_left")
+            .collect();
+        assert_eq!(notes.len(), 1, "{plan}");
+        api.apply(&plan, &by).await.good();
+        format!("{} {}", notes[0]["detail"], notes[0]["fix"])
+    };
+
+    // Made by the file, then changed by hand: as after an upgrade whose template says otherwise.
+    let dash = file("dash", "grafana.example.com");
+    api.have("a.toml", &dash, json!({}), &by).await;
+    assert_eq!(app("dash").await["title"], "Grafana");
+    let change = json!({ "title": "Mine", "launch_address": null, "oidc": {
+        "pkce_required": false, "groups_in_id_token": false,
+        "redirect_addresses": ["https://grafana.example.com/login/generic_oauth", "https://two.example.com/back"] } });
+    let path = format!("{apps}/dash");
+    api.send(api.request(&Method::PATCH, &path, &by).json(&change))
+        .await
+        .good();
+    let before = app("dash").await;
+    let note = nothing("a.toml", &dash).await;
+    assert!(
+        note.contains("is there already") && !note.contains("blanks"),
+        "{note}"
+    );
+    let note = nothing("a.toml", &file("dash", "new.example.com")).await;
+    assert!(
+        note.contains("neither do the blanks")
+            && note.contains(r#"redirect_addresses = [\"https://new.example.com/login/generic_oauth\"] under [apps.dash]"#),
+        "{note}"
+    );
+    assert_eq!(app("dash").await, before);
+
+    // One that was made by hand, and a file that only names the template.
+    let by_hand = json!({ "name": "hand", "title": "By hand", "launch_address": "https://grafana.example.com/d/home",
+        "oidc": { "redirect_addresses": ["https://old.example.com/back"] } });
+    api.post(&apps, by_hand, &by).await.good();
+    let before = app("hand").await;
+    nothing("b.toml", &file("hand", "grafana.example.com")).await;
+    let after = app("hand").await;
+    for field in ["title", "launch_address", "oidc"] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+    // What the file says itself it manages, and nothing else with it.
+    let text = format!("{}title = \"Said\"\n", file("hand", "grafana.example.com"));
+    api.have("b.toml", &text, json!({}), &by).await;
+    let after = app("hand").await;
+    assert_eq!(after["title"], "Said");
+    assert_eq!(after["oidc"], before["oidc"]);
+    assert_eq!(after["launch_address"], before["launch_address"]);
+}

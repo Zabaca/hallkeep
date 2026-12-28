@@ -74,6 +74,7 @@ async function walk(
   const app = await App.listen("/login/generic_oauth");
   await page.goto(`${hallkeep.address}/console/northwind-dental`);
   await page.getByRole("link", { name: "Add an app" }).click();
+  await page.getByRole("button", { name: /Any app with OpenID Connect/ }).click();
   await page.getByLabel("What is it called?").fill("Metrics");
   await page.getByLabel("Its address").fill(app.address);
   await see("add");
@@ -182,7 +183,7 @@ test("an app is added with three things, and nobody need know what a redirect is
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
   await expect(page.locator("details.advanced")).toHaveCount(0);
   await page.getByRole("button", { name: "Add the app" }).click();
@@ -206,6 +207,7 @@ test("an app is added with three things, and nobody need know what a redirect is
   });
   await page.getByRole("button", { name: "I have saved it" }).click();
   await page.getByRole("button", { name: "Add an app" }).click();
+  await page.getByRole("button", { name: /Any app with OpenID Connect/ }).click();
   await page.getByLabel("What is it called?").fill("Wiki");
   await page.getByLabel("Its address").fill("other.example.com");
   await page.getByLabel("Yes", { exact: true }).check();
@@ -225,6 +227,7 @@ test("an app whose setting nobody knows yet is added, and its page says how to g
   const app = await App.listen("/login/generic_oauth");
   await page.goto(`${home}/apps`);
   await page.getByRole("button", { name: "Add an app" }).click();
+  await page.getByRole("button", { name: /Any app with OpenID Connect/ }).click();
   await page.getByLabel("What is it called?").fill("Stock room");
   await page.getByLabel("I am not sure").check();
   await page.getByLabel("Its address").fill("no address at all");
@@ -267,6 +270,7 @@ test("an app whose setting nobody knows yet is added, and its page says how to g
 
   // One with no such setting gets a front check, with the same one press.
   await page.getByRole("button", { name: "Add an app" }).click();
+  await page.getByRole("button", { name: /Any app with OpenID Connect/ }).click();
   await page.getByLabel("What is it called?").fill("Rota");
   await page.getByLabel("Its address").fill("rota.example.com");
   await page.getByLabel("I am not sure").check();
@@ -576,7 +580,7 @@ test("a secret that nobody saved is called lost, and another is offered", async 
   await setUp(hallkeep, page);
   page.on("dialog", (dialog) => dialog.accept());
   const apps = `${hallkeep.address}/console/northwind-dental/apps`;
-  await page.goto(`${apps}?open=new-app`);
+  await page.goto(`${apps}?open=new-app.any`);
   await add(page, "Wiki", "wiki.example.com");
   await expect(page.getByRole("heading", { name: "Copy the client secret now" })).toBeVisible();
   await page.reload();
@@ -595,7 +599,7 @@ test("a secret whose answer was lost is not called saved", async ({
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   await page.route("**/organizations/*/apps", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     await route.fetch();
@@ -707,7 +711,7 @@ test("a stranger's request does not make the page of a new app ask", async ({
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   const app = await App.listen();
   // Added here just now, with its right address.
   await add(page, "Metrics", `${app.address}/callback`);
@@ -741,7 +745,7 @@ test("what a link on a page asked before the button was pressed is not the try",
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   const app = await App.listen("/login/generic_oauth");
   await add(page, "Metrics", app.address);
   const made = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
@@ -768,7 +772,7 @@ const LOOKS = "**/explanation?*person=*";
 /** A new app on its page, whose own try will stop: it comes back to a path that nobody was told. */
 async function untried(hallkeep: Hallkeep, page: Page) {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   const app = await App.listen("/login/generic_oauth");
   await add(page, "Metrics", app.address);
   app.use((await ask<Made>(page, hallkeep, "GET", "/apps/metrics")).settings);
@@ -940,7 +944,7 @@ test("an app behind a front check is told the careful way", async ({
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   await page.getByLabel("No, it has none").check();
   await add(page, "Status page", "status.example.com");
   await page.getByRole("button", { name: "I have saved it" }).click();
@@ -982,7 +986,7 @@ test("an app without single sign-on gets a front check, its file and its key onc
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   await page.getByLabel("No, it has none").check();
   await add(page, "Status page", "https://status.example.com/");
   const key = await copy(page, "proxy key");
@@ -1011,7 +1015,7 @@ test("a host that is taken leaves no app behind", async ({ hallkeep, device: _, 
   const { home, apps } = await northwind(hallkeep, page);
   const there = `/apps/${apps.get("wiki")}/front-check`;
   await ask(page, hallkeep, "POST", there, { host: "status.example.com" });
-  await page.goto(`${home}/apps?open=new-app`);
+  await page.goto(`${home}/apps?open=new-app.any`);
   await page.getByLabel("No, it has none").check();
   await page.getByLabel("What is it called?").fill("Status page");
   await page.getByLabel("Its address").fill("status.example.com");
@@ -1188,7 +1192,7 @@ test("whoever may only look is offered no change", async ({ hallkeep, device: _,
   await expect(page.getByLabel("Let someone in")).toHaveCount(0);
   await page.locator("details.advanced > summary").click();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-  await page.goto(`${home}/apps?open=new-app`);
+  await page.goto(`${home}/apps?open=new-app.any`);
   await expect(page.getByLabel("What is it called?")).toHaveCount(0);
 });
 
@@ -1336,7 +1340,7 @@ test("an app that shows its own address is given it, and the first try goes thro
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   const app = await App.listen("/login/generic_oauth");
   await add(page, "Metrics", app.address);
   // What comes with the page, already worded, is said.
@@ -1373,7 +1377,7 @@ test("an app that never asks who came is let be, and the page says what to try",
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   const app = await App.listen();
   app.asksNothing = true;
   await add(page, "Metrics", `${app.address}/callback`);
@@ -1530,7 +1534,7 @@ test("the next address, typed before one is added, stays when the answer comes",
   page,
 }) => {
   await setUp(hallkeep, page);
-  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
   const app = await App.listen("/login/generic_oauth");
   await add(page, "Metrics", app.address);
   const field = page.getByLabel("Does Metrics show you an address to give back");
