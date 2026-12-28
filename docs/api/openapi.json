@@ -1747,6 +1747,10 @@
             "example": "3F:0A:99",
             "type": "string"
           },
+          "for_app": {
+            "$ref": "#/components/schemas/Short",
+            "description": "The app that an organization was made for, as a customer of whoever has the app."
+          },
           "from": {
             "$ref": "#/components/schemas/Holding",
             "description": "Who lost the role or the access."
@@ -2051,7 +2055,8 @@
               "saml_person_id_changed",
               "saml_name_refused",
               "saml_answer_too_long",
-              "saml_id_shared"
+              "saml_id_shared",
+              "signed_up"
             ],
             "examples": [
               "app_added"
@@ -10984,7 +10989,8 @@
                 "saml_person_id_changed",
                 "saml_name_refused",
                 "saml_answer_too_long",
-                "saml_id_shared"
+                "saml_id_shared",
+                "signed_up"
               ],
               "type": "string"
             }
@@ -11226,7 +11232,8 @@
                 "saml_person_id_changed",
                 "saml_name_refused",
                 "saml_answer_too_long",
-                "saml_id_shared"
+                "saml_id_shared",
+                "signed_up"
               ],
               "type": "string"
             }

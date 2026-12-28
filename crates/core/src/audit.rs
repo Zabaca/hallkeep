@@ -1088,13 +1088,6 @@ mod tests {
                 json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki }),
             ),
             (
-                Event::SignedUp {
-                    member: member.clone(),
-                    app: app.clone(),
-                },
-                json!({ "kind": "signed_up", "member": robin, "app": wiki }),
-            ),
-            (
                 Event::RecoveryLinkMade {
                     owner: member.clone(),
                 },
@@ -1729,6 +1722,13 @@ mod tests {
                     }],
                 }),
             ),
+            (
+                Event::SignedUp {
+                    member: member.clone(),
+                    app: app.clone(),
+                },
+                json!({ "kind": "signed_up", "member": robin, "app": wiki }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
@@ -1764,7 +1764,7 @@ mod tests {
             let is_person =
                 has("member") || person(&stored["owner"]) || holder.iter().any(|one| person(one));
             for (kind, expected) in [
-                (KnownKind::App, has("app") || has("apps")),
+                (KnownKind::App, has("app") || has("apps") || has("for_app")),
                 (KnownKind::AppRole, has("app") && has("role")),
                 (
                     KnownKind::Group,

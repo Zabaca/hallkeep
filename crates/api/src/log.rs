@@ -345,6 +345,10 @@ pub struct Details {
     /// addresses. This app itself is among them when it got another id than the one that it had people under.
     #[schema(nullable = false)]
     others: Option<Vec<AppBefore>>,
+    // 40
+    /// The app that an organization was made for, as a customer of whoever has the app.
+    #[schema(nullable = false)]
+    for_app: Option<Short>,
 }
 
 #[derive(ToSchema)]
