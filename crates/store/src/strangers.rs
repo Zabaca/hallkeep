@@ -394,6 +394,7 @@ const HELD: &[(&str, Held)] = &[
     ("jobs::job_done", Not("the program itself")),
     ("jobs::job_failed", Not("the program itself")),
     ("jobs::note_given_up", Not("the program itself")),
+    ("jobs::hold_job", Not("the program itself")),
     (
         "oidc::app_request_refused",
         Not(
@@ -416,7 +417,24 @@ const HELD: &[(&str, Held)] = &[
     ("front_check::free_host", Not("the machine itself")),
     ("invitations::find_invitations", Together(&[INVITATION])),
     ("invitations::holder", Together(&[INVITATION])),
-    ("invitations::join_as_new", After(&[Try::Link], &[JOIN])),
+    ("invitations::new_person", After(&[Try::Link], &[JOIN])),
+    // Nobody can ask these yet. Ticket 41 counts whoever begins to sign up, before their address is shown.
+    (
+        "customers::asked_at_sign_up",
+        Not("someone who is signed in, in turn"),
+    ),
+    (
+        "customers::sign_up",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
+        "customers::was_here_with",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
+        "customers::new_customer",
+        Not("whoever manages the app, or signs up to it"),
+    ),
     (
         "invitations::let_go",
         Not("someone who joins by a link that works"),

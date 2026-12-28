@@ -94,7 +94,10 @@ impl SignIns for Store {
             let mut tx = tx.in_organization(organization.id).await?;
             let owner = tx.create_roles().await?;
             let id = organization.id;
-            let event = Event::OrganizationMade { organization };
+            let event = Event::OrganizationMade {
+                organization,
+                for_app: None,
+            };
             tx.record(Actor::Operator, &event).await?;
 
             let mut tx = tx.joining(id, new.person).await?;
@@ -112,7 +115,7 @@ impl SignIns for Store {
                 id: membership,
                 name: new.name.clone(),
             };
-            tx.make_first_owner(to, owner).await?;
+            tx.make_first_owner(Actor::Operator, to, owner).await?;
             Ok((tx.enter(System::Setup).await?, true))
         })
         .await
@@ -366,7 +369,7 @@ impl Tx<AsPerson> {
 /// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
 /// count any other index would seem as good, such as that of when something is over, and a join of all
 /// with all as good as a question for each.
-const EXPIRED: [&str; 29] = [
+const EXPIRED: [&str; 30] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -406,6 +409,8 @@ const EXPIRED: [&str; 29] = [
     "DELETE FROM app_person_ids WHERE app_id = ANY (ARRAY(
         SELECT app_id FROM removed_apps WHERE removed_at < now() - interval '30 days'))",
     "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
+    // 42a
+    "DELETE FROM offers_taken_back WHERE taken_at < now() - interval '1 day'",
     "DELETE FROM refresh_tokens WHERE hash = ANY (ARRAY(
         SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000))",
     // Sign-ins to apps, with all that hangs on them. A day after the end nobody asks about one.
@@ -743,9 +748,14 @@ impl Tx<InOrganization> {
     }
 
     /// Nobody is here yet who could give a role, so this one is not judged like the others. It is
-    /// only for the transaction that makes the installation, which a setup link from the machine
-    /// itself has allowed. So the log names the operator.
-    async fn make_first_owner(&mut self, to: Named<MembershipId>, owner: RoleId) -> Result<()> {
+    /// only for the transaction that makes the organization: the first one, which a setup link from the
+    /// machine itself has allowed, so the log names the operator, or a customer of an app.
+    pub(crate) async fn make_first_owner(
+        &mut self,
+        by: Actor,
+        to: Named<MembershipId>,
+        owner: RoleId,
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO membership_roles (organization_id, membership_id, role_id)
             VALUES ($1, $2, $3)",
@@ -756,8 +766,7 @@ impl Tx<InOrganization> {
         .execute(self.connection())
         .await?;
         let role = Role::Owner;
-        self.record(Actor::Operator, &Event::RoleGiven { to, role })
-            .await
+        self.record(by, &Event::RoleGiven { to, role }).await
     }
 }
 

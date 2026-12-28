@@ -478,6 +478,8 @@ const SIDES: [(&str, Side); 37] = [
     ("last_opened", Side::Stay),
     ("last_told", Side::Stay),
     ("not_told", Side::Stay),
+    // A no to one of them still counts.
+    ("offers_taken_back", Side::Stay),
     ("oidc_connections", Side::Again),
     ("pending_requests", Side::Stay),
     ("provisioning", Side::Again),

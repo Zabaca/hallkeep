@@ -15,7 +15,9 @@ use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open};
 /// ended, that member joining A (which adds only what neither may do alone), and the system scopes
 /// that may do anything at all.
 ///
-/// Every system scope also writes to the audit log, for what concerns no organization.
+/// Every system scope also writes to the audit log, for what concerns no organization. And `new_customer`
+/// reads the organization that it has just made and opens an app to it, which no row here is about: see
+/// `customers::nobody_says_that_an_organization_was_made_for_an_app_but_by_making_it`.
 const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
@@ -68,8 +70,9 @@ moves             | siud |      |      |      |
 named_in_files    | siud |      |      |      |
 named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
+offers_taken_back | sid  |      |      |      |
 oidc_connections  | siud |      |      |      | find_app s
-organizations     | su   | s    |      |      | setup si, operator si, upkeep s
+organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_editions  | sid  | s    |      |      |
 outside_logins    | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid

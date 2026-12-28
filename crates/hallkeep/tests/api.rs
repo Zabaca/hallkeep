@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
-    ASKS, Acting, Asking, Event, GroupId, KeyId, Mail, Management, MayTry, NewKey, OrganizationId,
-    Organizations, OwnMailServer, PersonId, Postbox, Role, SamlLogins, SamlSetup, Sessions,
-    SignedInBy, Undelivered,
+    ASKS, Acting, Asking, Customers, Event, ForCustomer, GroupId, KeyId, Mail, Management, MayTry,
+    NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer, PersonId, Postbox,
+    Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy, Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
@@ -525,12 +525,19 @@ async fn no_route_reaches_another_organization() {
             let said = api
                 .ask(&route.method, &asked(route, &ids_a, named), &admin_b)
                 .await;
-            assert_eq!(
-                said.problem(),
-                "organization_not_found",
-                "{place} as {named}"
+            let code = said.problem();
+            assert_ne!(
+                said.status, 503,
+                "Hallkeep gave up on its database, so nobody was let through and this says nothing about the wall. \
+                It is the machine's load when it does not come again. {place} as {named}: {}",
+                said.text
             );
-            assert_eq!(said.status, 404);
+            assert_eq!(
+                code, "organization_not_found",
+                "{place} as {named}: {}",
+                said.text
+            );
+            assert_eq!(said.status, 404, "{place} as {named}: {}", said.text);
         }
 
         // In their own organization, with what belongs to the other one.
@@ -540,7 +547,8 @@ async fn no_route_reaches_another_organization() {
         if takes_ids {
             held += 1;
             assert_eq!(said.status, 404, "{place}: {}", said.text);
-            assert!(said.problem().ends_with("_not_found"), "{place}");
+            let code = said.problem();
+            assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
         } else if said.status == 409 {
             // The key made the same before.
             assert!(console, "{place}: {}", said.text);
@@ -576,6 +584,96 @@ async fn no_route_reaches_another_organization() {
     );
     assert_eq!(api.get(&about, &admin_b).await.good()["items"], json!([]));
     assert_eq!(api.all_of(a, &admin_a).await, before);
+}
+
+/// The routes by which a key of an app does something at a customer of it, and what each does there. Ticket 42
+/// makes them. Every other route knows nothing of customers.
+const AT_A_CUSTOMER: &[(&str, ForCustomer)] = &[];
+
+/// Refusal R52: a key of the app that an organization was made for gets into it by no route but those that ask
+/// `decide_for_customer`. To the others the organization is not there, as to anybody else.
+#[tokio::test]
+async fn an_apps_key_reaches_a_customer_by_no_other_route() {
+    let api = Api::start().await;
+    let (a, store) = (&api.fixture.a, &api.fixture.store);
+    let now = OffsetDateTime::now_utc();
+    let new = NewCustomer {
+        id: OrganizationId::new(),
+        app: a.app,
+        title: "Lakeside Bakery".to_owned(),
+        owner: "owner@example.com".to_owned(),
+        link: NewLink {
+            hash: [7; 32],
+            letter: None,
+            handed: false,
+        },
+    };
+    let owner = Acting::operator(a.organization);
+    store.make_customer(&owner, &new, now).await.unwrap();
+    let ids = api.ids(a).await;
+    let customer = new.id.to_string();
+    let short_name = format!("SELECT name FROM organizations WHERE id = '{customer}'");
+    let short_name = api.fixture.database.value(short_name).await;
+    let there = ["organizations", "app_organizations", "invitations", "audit_log"].map(|table| {
+        let whose = match table {
+            "organizations" => "id",
+            "app_organizations" => "served_organization_id",
+            _ => "organization_id",
+        };
+        format!(
+            "(SELECT string_agg(t::text, ' ' ORDER BY t::text) FROM {table} t WHERE {whose} = '{customer}')"
+        )
+    });
+    let there = format!("SELECT concat_ws(' ', {})", there.join(", "));
+    let before = api.fixture.database.value(&there).await;
+
+    let routes = table::<Store>();
+    let of_customers = |route: &&Route<Store>| AT_A_CUSTOMER.iter().any(|(id, _)| *id == route.id);
+    assert_eq!(
+        routes.iter().filter(of_customers).count(),
+        AT_A_CUSTOMER.len()
+    );
+    let mut tried = 0;
+    for route in routes.iter().filter(|route| route.needs().is_some()) {
+        if of_customers(&route) {
+            continue;
+        }
+        // One for each, or it would soon ask for more than a key may.
+        let secret = RandomToken::new(TokenKind::Key).unwrap();
+        let hash = *secret.hash().as_bytes();
+        let key = NewKey {
+            agent: "app".to_owned(),
+            role: Some(Role::Admin),
+            read_only: false,
+            apps: Some(vec![Ref::Id(a.app)]),
+            expires_at: now + Duration::HOUR,
+            may_end_sooner: false,
+            hash,
+        };
+        store.add_key(&owner, &key, None, now).await.unwrap();
+        // It is good, and for this very customer.
+        let door = decide_for_customer(store, hash, a.app, new.id, now).await;
+        assert_eq!(door.unwrap().unwrap().customer(), new.id);
+        let by = As::Key(secret.expose().to_owned());
+        for named in [&customer, &short_name] {
+            let said = api
+                .ask(&route.method, &asked(route, &ids, named), &by)
+                .await;
+            assert_eq!(
+                (said.status, said.problem().as_str()),
+                (404, "organization_not_found"),
+                "{} as {named}: {}",
+                route.id,
+                said.text
+            );
+        }
+        tried += 1;
+        // An agent has only so many keys at once.
+        let end = "UPDATE keys SET ended_at = now() WHERE ended_at IS NULL AND only_named_apps";
+        api.fixture.database.run(end).await;
+    }
+    assert!(tried > 50, "{tried}");
+    assert_eq!(api.fixture.database.value(&there).await, before);
 }
 
 /// Someone who belongs to both acts in the one that the address names, with the role they have there.
@@ -1432,7 +1530,11 @@ async fn the_description_is_true() {
         (*kind, serde_json::from_str(&details).unwrap())
     });
     for (kind, details) in [
-        ("organization_made", json!({ "organization": wiki })),
+        (
+            "organization_made",
+            json!({ "organization": wiki, "for_app": wiki }),
+        ),
+        ("signed_up", json!({ "member": robin, "app": wiki })),
         ("recovery_link_made", json!({ "owner": robin })),
         ("app_opened", json!({ "app": wiki })),
         (
