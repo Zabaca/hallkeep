@@ -1,0 +1,98 @@
+[
+ {
+  "name": "authentik-assertion",
+  "takes": "60ec6b12cd872cf6c8905f3e6867edee5f799a94e996b688da9b68b278ef7680",
+  "given": {
+   "at": "2026-12-28T00:55:03Z",
+   "us": "https://login.example.com/outside/assertion/metadata",
+   "back_to": "https://login.example.com/outside/7/answer",
+   "them": "https://authentik.example.com/metadata",
+   "asked": "_asked-1",
+   "certificate": "authentik-assertion.pem"
+  }
+ },
+ {
+  "name": "authentik-both",
+  "takes": "60ec6b12cd872cf6c8905f3e6867edee5f799a94e996b688da9b68b278ef7680",
+  "given": {
+   "at": "2026-12-28T00:55:03Z",
+   "us": "https://login.example.com/outside/both/metadata",
+   "back_to": "https://login.example.com/outside/7/answer",
+   "them": "https://authentik.example.com/metadata",
+   "asked": "_asked-1",
+   "certificate": "authentik-both.pem"
+  }
+ },
+ {
+  "name": "authentik-response",
+  "takes": "60ec6b12cd872cf6c8905f3e6867edee5f799a94e996b688da9b68b278ef7680",
+  "given": {
+   "at": "2026-12-28T00:55:04Z",
+   "us": "https://login.example.com/outside/response/metadata",
+   "back_to": "https://login.example.com/outside/7/answer",
+   "them": "https://authentik.example.com/metadata",
+   "asked": "_asked-1",
+   "certificate": "authentik-response.pem"
+  }
+ },
+ {
+  "name": "keycloak-assertion",
+  "takes": "robin",
+  "given": {
+   "at": "2026-12-28T00:47:17Z",
+   "us": "https://login.example.com/outside/assertion/metadata",
+   "back_to": "https://login.example.com/outside/7/answer",
+   "them": "https://keycloak.example.com/realms/northwind",
+   "asked": "_asked-1",
+   "certificate": "keycloak-assertion.pem"
+  }
+ },
+ {
+  "name": "keycloak-both",
+  "takes": "robin",
+  "given": {
+   "at": "2026-12-28T00:47:17Z",
+   "us": "https://login.example.com/outside/both/metadata",
+   "back_to": "https://login.example.com/outside/7/answer",
+   "them": "https://keycloak.example.com/realms/northwind",
+   "asked": "_asked-1",
+   "certificate": "keycloak-both.pem"
+  }
+ },
+ {
+  "name": "keycloak-default",
+  "takes": "robin",
+  "given": {
+   "at": "2026-12-28T00:47:17Z",
+   "us": "https://login.example.com/outside/default/metadata",
+   "back_to": "https://login.example.com/outside/7/answer",
+   "them": "https://keycloak.example.com/realms/northwind",
+   "asked": "_asked-1",
+   "certificate": "keycloak-default.pem"
+  }
+ },
+ {
+  "name": "simplesamlphp-default",
+  "takes": "_e18a009859d15d073ae73b9b42b493a903748c4551",
+  "given": {
+   "at": "2026-12-28T00:46:57Z",
+   "us": "https://login.example.com/outside/default/metadata",
+   "back_to": "https://login.example.com/outside/7/answer",
+   "them": "https://sso.example.com/metadata",
+   "asked": "_asked-1",
+   "certificate": "simplesamlphp-default.pem"
+  }
+ },
+ {
+  "name": "simplesamlphp-mail",
+  "takes": "robin@example.com",
+  "given": {
+   "at": "2026-12-28T00:46:57Z",
+   "us": "https://login.example.com/outside/mail/metadata",
+   "back_to": "https://login.example.com/outside/7/answer",
+   "them": "https://sso.example.com/metadata",
+   "asked": "_asked-1",
+   "certificate": "simplesamlphp-mail.pem"
+  }
+ }
+]
