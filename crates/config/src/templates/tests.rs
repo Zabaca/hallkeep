@@ -353,6 +353,7 @@ fn every_app_with_saml_that_is_ready_is_made_of_its_examples() {
             "aws-iam-identity-center",
             "figma",
             "github",
+            "gitlab",
             "hubspot",
             "linear",
             "notion",
