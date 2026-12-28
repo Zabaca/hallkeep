@@ -9,7 +9,7 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
-use hallkeep_core::{Outage, Storage};
+use hallkeep_core::{A_MOMENT, Outage, Storage};
 use serde::Serialize;
 use time::Duration;
 
@@ -352,6 +352,11 @@ impl Problem {
                 "This was answered already",
                 "If you pressed twice, your first answer counts: look in the program whether it was let in. It is also over an hour after it began, and in another browser. Then begin again in the program.",
             ),
+            Self::TooManyTries { wait } | Self::SignUpHeld { wait, .. } if *wait <= A_MOMENT => (
+                "try_again",
+                "Try again in a moment",
+                "Nothing was done with this try, and nothing that you typed was looked at. Go back and do it once more.",
+            ),
             Self::TooManyTries { .. } => (
                 "too_many_tries",
                 "That was tried too often",
@@ -536,6 +541,28 @@ mod tests {
         let told = serde_json::to_string(&shown).unwrap();
         assert!(!told.contains("database"), "{told}");
     }
+
+    /// Whoever pressed a button once is told so when there was no turn to count it, and that is no fault of theirs.
+    #[test]
+    fn whoever_waits_for_a_moment_did_nothing_too_often() {
+        let tried = |wait| Problem::TooManyTries { wait };
+        let held = |by| move |wait| Problem::SignUpHeld { by, wait };
+        let all: [(&dyn Fn(Duration) -> Problem, &str); 4] = [
+            (&tried, "too_many_tries"),
+            (&held(Held::Address), "sign_up_address_held"),
+            (&held(Held::Network), "sign_up_network_held"),
+            (&held(Held::App), "sign_up_app_held"),
+        ];
+        for (problem, code) in all {
+            assert_eq!(problem(A_MOMENT).shown().code, "try_again");
+            let longer = problem(A_MOMENT + Duration::SECOND);
+            assert_eq!(longer.shown().code, code);
+            for one in [problem(A_MOMENT), longer] {
+                assert_eq!(one.status(), StatusCode::TOO_MANY_REQUESTS);
+            }
+        }
+    }
+
     #[test]
     fn a_database_that_is_away_or_busy_is_no_fault_of_hallkeeps() {
         for (outage, code) in [

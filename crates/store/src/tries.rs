@@ -1731,6 +1731,8 @@ mod tests {
         let turns = all_turns_to_count(&store).await;
         let wrong = about(Try::Password, "somebody", "192.0.2.1");
         assert_eq!(store.may_try(wrong, at).await, Ok(after(1)));
+        // What the pages tell them by: they have done nothing too often.
+        assert!(matches!(after(1), MayTry::After(wait) if wait <= hallkeep_core::A_MOMENT));
         store.it_worked(robin).await;
         let network = "SELECT held_until FROM tries WHERE kind = 'password'
             AND held_until <> '-infinity'";

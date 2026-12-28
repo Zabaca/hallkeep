@@ -183,10 +183,15 @@ Somebody new signs up to an app that takes people: "New to Notes? Sign up" on th
 - **A yes holds although the customer that waits has another id by then.** An agent that asks again would otherwise ask for something else each time. What the yes is compared by leaves out the id and the short name of the customer to be made.
 - **Whoever is known is signed in by the digits.** Until part 2 they cannot sign up with what they have: where the app does not open for them, its page says that it takes people who are new, and that for them an admin opens it.
 - **The last button is counted for each network before the line of 100** in which everybody waits who signs up there: 50 at once, two more each second, and nothing gives them back. Before that, whoever had good digits could have kept the line full. It is done in the pages' time (3 s), so whoever waits in vain hears it soon, and their digits are still good.
+- **A letter counts for the network, the address and the app as one,** or for none of them. While an app had no letters left, each try cost the address one of its own, and after six it read that letters enough had gone to it.
+- **A wait of two seconds or less is told as that alone,** on every page of the sign-in: "Try again in a moment". It is also what somebody gets when there was no turn to count their try. Of 80 people who pressed once at the same moment, each from a network of their own while the counting was held up, 36 had read that they tried too often and 40 that many sign up from where they are.
+- **The yes begins with the strangers,** and says that whoever was ended in the app's own organization can come as somebody new. That stays so, since any second address does the same.
 - **The page for whoever is invited is the page of the name,** with one sentence more and another button.
 - **A file does not say whether people can sign up** (part 5), and an export does not mention it.
 
 **Two walls:** that the organization is the one the app names is asked in the statement and held by row security as well, so taking it out of the statement turned no test red. The same for the purpose of the digits, which the table's own checks hold. **One wall:** that the organization was made for the app is asked by the statements alone. The key to `app_organizations` asks only whether the app is open there. Nothing writes a row that names another one, and `sign_ups::nobody_signs_up_into_an_organization_that_was_not_made_for_the_app` writes it by hand.
+
+**Measured by a reader** (debug build, a busy Mac): with up to 10 networks that press the last button without a pause, at the most 1 honest person in 100 is turned away, with 40 networks some 10 to 20 in 100, and they get in on the third try with the same digits. A hall of 300 behind one address is in after 2 to 3 minutes.
 
 **Not checked:** how the pages are with 100,000 people behind them (the questions are held to what they read, `strangers.rs`, and the lock was measured in PR 187); a mail server that is slow; the app's limit used up by many networks against a real mail server.
 

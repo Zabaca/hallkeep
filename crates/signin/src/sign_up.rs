@@ -14,9 +14,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use hallkeep_core::{
-    CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MayTry, MeansVersion, PersonId, Role,
-    ShownCode, SignInRefusal, SignedInBy, SignedUp, SignsUp, SignsUpTo, TakesPeople, Try,
-    WhoSignsUp,
+    CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion, PersonId, Role, ShownCode,
+    SignInRefusal, SignedInBy, SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -369,12 +368,8 @@ async fn join<S: Storage>(
     };
     // Before the line in which all wait who sign up there, and nothing gives it back: whoever has one code that is
     // good could otherwise fill that line with it, and everybody else would be told to try again.
-    let attempt = here.attempt_of_nobody(Try::SignUp, None);
-    let may = app.storage.may_try(attempt, now()).await;
-    if let MayTry::After(wait) = may.map_err(Problem::stored::<S>)? {
-        let by = Held::Network;
-        return Err(Problem::SignUpHeld { by, wait });
-    }
+    app.may_try(here.attempt_of_nobody(Try::SignUp, None))
+        .await?;
     let person = PersonId::new();
     let signs_up = SignsUp {
         app: page.takes.app.id,

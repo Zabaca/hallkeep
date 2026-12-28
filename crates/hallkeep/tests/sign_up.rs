@@ -595,23 +595,17 @@ async fn no_network_fills_the_line_of_those_who_sign_up() {
         all.join_all().await
     };
     let ((), pages) = tokio::join!(place.server.database.run(holds), sends);
-    let held = pages.iter().filter(|page| page.status == 429);
-    // A machine that is very busy has no turn left to count some of them, who are told that before anything else.
-    let (held, uncounted): (Vec<_>, Vec<_>) =
-        held.partition(|page| page.body.contains("from where you are"));
-    for page in &uncounted {
-        let says = "That was tried too often";
+    let held: Vec<_> = pages.iter().filter(|page| page.status == 429).collect();
+    for page in &held {
+        let says = "Try again in a moment";
         assert!(page.body.contains(says), "{}", page.body);
     }
 
     // Whoever waited in vain is not in, is not told that they are, and has their digits still.
     let waited: Vec<_> = pages.iter().filter(|page| page.status == 503).collect();
-    let all = waited.len() + held.len() + uncounted.len();
-    assert_eq!(all, SENT, "nobody could get in");
-    // One more each half second, and they may come over some.
-    assert!(waited.len() <= 65, "{}", waited.len());
-    assert!(waited.len() + uncounted.len() >= 50, "{}", waited.len());
-    assert!(!held.is_empty());
+    assert_eq!(waited.len() + held.len(), SENT, "nobody could get in");
+    // One more each half second, and they may come over some. A very busy machine has no turn to count some others.
+    assert!((1..=65).contains(&waited.len()), "{}", waited.len());
     for page in waited {
         assert!(!page.body.contains("signed up"), "{}", page.body);
     }
@@ -625,6 +619,59 @@ async fn no_network_fills_the_line_of_those_who_sign_up() {
     let on = browser.send_in(&to, &form, &[("name", "Kim")]).await;
     assert!(on.body.contains("Going on to Notes"), "{}", on.body);
     assert_eq!(place.value(THERE).await, "kim@example.com true");
+}
+
+/// While Hallkeep has no turn left to count a try, whoever presses a button once is not told that they, or others
+/// where they are, tried too often, nor that letters enough went to them.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_has_no_turn_to_be_counted_is_not_told_that_they_tried_too_often() {
+    let mut place = Place::open().await;
+    place.server.restart_behind_a_proxy();
+    let mut browser = place.server.browser();
+    let to = place.to_the_name(&mut browser, KIM, 0).await;
+    let form = browser.get(&to).await.form_token();
+    let (_, request) = to.split_once('?').unwrap();
+    let mut letter = place.server.browser();
+    let sign_up = place.signs_up(&mut letter).await;
+    let letters = letter.get(&sign_up).await.form_token();
+    let holds = "BEGIN; LOCK TABLE tries; SELECT pg_sleep(8); COMMIT";
+    let begun = "SELECT count(*) FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event = 'PgSleep'";
+    let sends = async {
+        while place.value(begun).await == "0" {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let mut all = tokio::task::JoinSet::new();
+        for n in 0..40 {
+            // Each from a network of their own, whose tries are counted by themselves.
+            let from: reqwest::header::HeaderValue = format!("198.51.{n}.1").parse().unwrap();
+            let (mut browser, form) = (browser.clone(), form.clone());
+            browser.headers.insert("x-forwarded-for", from.clone());
+            let id = format!("01890a5d-ac96-774b-bcce-b302099a{n:04}");
+            let to = format!("/sign-up/{id}/name?{request}");
+            all.spawn(async move { browser.send_in(&to, &form, &[("name", "Robin")]).await });
+            let (mut letter, form, to) = (letter.clone(), letters.clone(), sign_up.clone());
+            letter.headers.insert("x-forwarded-for", from);
+            all.spawn(async move {
+                let address = format!("new{n}@example.com");
+                letter.send_in(&to, &form, &[("address", &address)]).await
+            });
+        }
+        all.join_all().await
+    };
+    let ((), pages) = tokio::join!(place.server.database.run(holds), sends);
+    let mut told = std::collections::BTreeMap::new();
+    for page in &pages {
+        let title = page.body.split("<h1>").nth(1).unwrap_or_default();
+        let title = title.split("</h1>").next().unwrap_or_default().to_owned();
+        *told.entry((page.status, title)).or_insert(0) += 1;
+    }
+    let moment = (429, "Try again in a moment".to_owned());
+    assert!(told.contains_key(&moment), "{told:?}");
+    assert!(
+        told.keys().all(|one| one.0 == 503 || *one == moment),
+        "{told:?}"
+    );
 }
 
 #[tokio::test]

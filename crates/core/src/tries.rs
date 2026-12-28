@@ -270,6 +270,10 @@ pub struct Attempt<'a> {
     pub session: Option<[u8; 32]>,
 }
 
+/// No longer than this has whoever made a try to wait when there was no turn to count it, which comes of what others
+/// do. So a wait as short as this is told as that alone, and never as too many tries.
+pub const A_MOMENT: Duration = Duration::seconds(2);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a try that has to wait must not be looked at"]
 pub enum MayTry {
