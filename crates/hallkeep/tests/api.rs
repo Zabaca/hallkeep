@@ -2002,6 +2002,11 @@ async fn access_is_given_to_one_and_names_what_is_not_there() {
         given.as_object_mut().unwrap().remove("lacking_names"),
         Some(Value::Null)
     );
+    let looked = given
+        .as_object_mut()
+        .unwrap()
+        .remove("lacking_names_not_looked_up");
+    assert_eq!(looked, Some(json!(false)));
     assert_eq!(
         api.send(api.request(&Method::DELETE, &path, &admin))
             .await
