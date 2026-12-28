@@ -768,6 +768,10 @@
           },
           {
             "properties": {
+              "in_the_app": {
+                "$ref": "#/components/schemas/InTheApp",
+                "description": "What to put where in the app, when a template made it just now."
+              },
               "notes": {
                 "description": "What is still to be done, or to be known.",
                 "items": {
@@ -1221,6 +1225,61 @@
         ],
         "type": "string"
       },
+      "AppTemplate": {
+        "description": "An app that Hallkeep knows how to connect.",
+        "properties": {
+          "blanks": {
+            "description": "What has to be given, when it can be connected.",
+            "items": {
+              "$ref": "#/components/schemas/TemplateBlank"
+            },
+            "type": "array"
+          },
+          "cannot": {
+            "description": "Why Hallkeep cannot connect it. Null when it can.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Give this as \"template\" when the app is added.",
+            "example": "grafana",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/TemplatePlan"
+          },
+          "title": {
+            "example": "Grafana",
+            "type": "string"
+          },
+          "tried": {
+            "description": "Whether somebody signed in to it by what Hallkeep says of it, and did not only read its\ndocumentation.",
+            "example": true,
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The version of the app that was tried or read about.",
+            "example": "13.4.1",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "tried",
+          "version",
+          "plan",
+          "cannot",
+          "blanks"
+        ],
+        "type": "object"
+      },
       "AppToAdd": {
         "description": "An app to add.",
         "example": {
@@ -1233,13 +1292,26 @@
           "title": "Grafana"
         },
         "properties": {
+          "blanks": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What the template asks for, by name, such as {\"app_url\": \"https://grafana.example.com\"}.",
+            "example": {
+              "app_url": "https://grafana.example.com"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "launch_address": {
             "description": "Where the page with a person's apps leads. Without one the app is named there and is no link.",
             "maxLength": 2000,
             "type": "string"
           },
           "name": {
-            "description": "Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.",
+            "description": "Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.\nHas to be there without a template.",
             "maxLength": 63,
             "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
             "type": "string"
@@ -1249,7 +1321,13 @@
             "type": "boolean"
           },
           "oidc": {
-            "$ref": "#/components/schemas/OidcToAdd"
+            "$ref": "#/components/schemas/OidcToAdd",
+            "description": "Has to be there without a template."
+          },
+          "template": {
+            "description": "The name of a template (`GET .../templates`). What it says of the app stands for whatever is\nleft out here, and the answer says what to put where in the app.",
+            "example": "grafana",
+            "type": "string"
           },
           "title": {
             "description": "What people read. Without it, the name.",
@@ -1257,10 +1335,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "oidc"
-        ],
         "type": "object"
       },
       "AppToChange": {
@@ -3231,6 +3305,59 @@
           }
         ]
       },
+      "InTheApp": {
+        "description": "What to put where in an app that a template made.",
+        "properties": {
+          "notes": {
+            "description": "What costs an hour if nobody says it.",
+            "example": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "description": "In the order of doing it.",
+            "items": {
+              "$ref": "#/components/schemas/SettingInApp"
+            },
+            "type": "array"
+          },
+          "template": {
+            "example": "grafana",
+            "type": "string"
+          },
+          "title": {
+            "example": "Grafana",
+            "type": "string"
+          },
+          "tried": {
+            "example": true,
+            "type": "boolean"
+          },
+          "version": {
+            "example": "13.4.1",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "$ref": "#/components/schemas/PlaceInApp",
+            "description": "Where in the app its settings for signing in are."
+          }
+        },
+        "required": [
+          "template",
+          "title",
+          "where",
+          "settings",
+          "notes",
+          "tried",
+          "version"
+        ],
+        "type": "object"
+      },
       "Invitation": {
         "description": "An invitation, without its link.",
         "properties": {
@@ -5053,6 +5180,27 @@
         ],
         "description": "A person, with what whoever manages them has to know."
       },
+      "PlaceInApp": {
+        "properties": {
+          "address": {
+            "description": "The page of the app, when it has one address.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "example": "In the settings, under Authentication, Generic OAuth.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "address"
+        ],
+        "type": "object"
+      },
       "Plan": {
         "description": "What a configuration file changes.",
         "properties": {
@@ -5633,6 +5781,49 @@
         ],
         "type": "object"
       },
+      "SettingInApp": {
+        "description": "One setting of the app.",
+        "properties": {
+          "field": {
+            "description": "As the app calls it.",
+            "example": "client_id",
+            "type": "string"
+          },
+          "note": {
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "optional": {
+            "description": "The app works without it.",
+            "example": false,
+            "type": "boolean"
+          },
+          "secret": {
+            "description": "Whether it holds the secret.",
+            "example": false,
+            "type": "boolean"
+          },
+          "value": {
+            "description": "What to put there. Null when it holds the secret, which is shown only when it is made.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "field",
+          "value",
+          "secret",
+          "optional",
+          "note"
+        ],
+        "type": "object"
+      },
       "SettingShown": {
         "description": "A setting that changes. A secret is never among them.",
         "properties": {
@@ -6000,6 +6191,71 @@
         ],
         "example": "access",
         "type": "string"
+      },
+      "TemplateBlank": {
+        "properties": {
+          "example": {
+            "example": "https://grafana.example.com",
+            "type": "string"
+          },
+          "find": {
+            "description": "Where to find it.",
+            "example": "The address at which people open Grafana.",
+            "type": "string"
+          },
+          "name": {
+            "example": "app_url",
+            "type": "string"
+          },
+          "title": {
+            "example": "Grafana's address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "find",
+          "example"
+        ],
+        "type": "object"
+      },
+      "TemplatePlan": {
+        "description": "Whether the app has to be paid for before single sign-on works in it.",
+        "properties": {
+          "needs": {
+            "description": "Which plans of the app have it.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "single_sign_on": {
+            "description": "`free`, `paid` or `unknown`.",
+            "example": "free",
+            "type": "string"
+          }
+        },
+        "required": [
+          "single_sign_on",
+          "needs"
+        ],
+        "type": "object"
+      },
+      "Templates": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppTemplate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
       },
       "ToldApp": {
         "description": "What the app was answered.",
@@ -7992,6 +8248,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "needs_full_name": false,
@@ -8080,6 +8356,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "needs_full_name": false,
@@ -8560,6 +8856,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "lacking_names": {
                     "people": [
                       {
@@ -8714,6 +9030,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "lacking_names": {
                     "people": [
                       {
@@ -10769,6 +11105,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "needs_full_name": false,
@@ -16867,6 +17223,63 @@
           }
         },
         "summary": "Says whom a change of the sign-in rules would touch, in counts, and changes nothing."
+      }
+    },
+    "/api/v1/organizations/{organization}/templates": {
+      "get": {
+        "description": "Give the name of one as \"template\" when an app is added, with what it asks for as \"blanks\". Needs the permission `read`.",
+        "operationId": "app_templates",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "blanks": [
+                        {
+                          "example": "https://grafana.example.com",
+                          "find": "The address at which people open Grafana.",
+                          "name": "app_url",
+                          "title": "Grafana's address"
+                        }
+                      ],
+                      "cannot": null,
+                      "name": "grafana",
+                      "plan": {
+                        "needs": null,
+                        "single_sign_on": "free"
+                      },
+                      "title": "Grafana",
+                      "tried": true,
+                      "version": "13.4.1"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Templates"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists the apps that Hallkeep knows how to connect, with what each asks for."
       }
     }
   },
