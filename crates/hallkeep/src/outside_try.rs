@@ -418,7 +418,7 @@ async fn a_try_shows_who_came_and_gives_nothing() {
         "People works",
         "Robin &#60;Vega&#62;",
         "robin@northwind.example",
-        "which it calls verified",
+        "(verified, it says)",
         "Robin-0042",
         "Nobody yet.",
         "would need an invitation",
@@ -724,7 +724,8 @@ async fn the_page_of_a_try_says_what_is_missing_and_what_is_given_away() {
         .asks(&admin, &all.page_of(&all.fixture.a, slash.id), None)
         .await;
     assert!(
-        page.body.contains("says that it is another issuer"),
+        page.body.contains("says that it is another issuer")
+            && page.body.contains("Add another login with that issuer"),
         "{}",
         page.body
     );

@@ -904,6 +904,11 @@ noscript .trouble {
 }
 .trial dd {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+.trial form,
+.trial p:has(> .b) {
+  margin-top: var(--space-5);
 }
 
 /* Narrow: the question above, the answer below, near the thumb */

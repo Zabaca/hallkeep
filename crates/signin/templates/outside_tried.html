@@ -18,7 +18,7 @@
 {% endif %}{% if let Some(came) = &came %}<h2>Who came</h2>
 <p>All of this is what the other server says.</p>
 <dl><dt>Name</dt><dd>{% if let Some(name) = &came.name %}<bdi>{{ name }}</bdi>{% else %}It gives none.{% endif %}</dd>
-<dt>Address</dt><dd>{% for (address, verified) in &came.addresses %}<bdi>{{ address }}</bdi>{% if *verified %}, which it calls verified{% else %}, which it does not call verified{% endif %}{% if !loop.last %}<br>{% endif %}{% else %}It gives none.{% endfor %}</dd>
+<dt>Address</dt><dd>{% for (address, verified) in &came.addresses %}<bdi>{{ address }}</bdi> {% if *verified %}(verified, it says){% else %}(not verified, it says){% endif %}{% if !loop.last %}<br>{% endif %}{% else %}It gives none.{% endfor %}</dd>
 <dt>Its own id for them</dt><dd><code>{{ came.subject }}</code></dd></dl>
 <p>Hallkeep knows somebody again by that id alone, and never by an address that came from there.</p>
 <h2>Who that would be here</h2>

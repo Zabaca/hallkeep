@@ -282,6 +282,30 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 - That GitHub says who somebody is in an ID token too is not in its pages, and is not used.
 - Signing out there when somebody signs out here, or the other way round, is not part of this.
 
+## Result of part 1
+
+Built 2026-12-28: an owner or an admin adds a login by the API, enters its return address at the other server, gives client ID and secret, and opens `try_address` in their browser. They go there and back and read who came. It cannot be turned on, by nobody and in no way: there is no such route, no such function of the store, and a new login has `disabled_at`.
+
+**Where things are:** the settings in `api` `outside_logins.rs`, the pages in `signin` `outside.rs`, what is kept in `store` `outside_settings.rs`, the sender in `outgoing.rs`. The words on who could come and what is given away stand once, in `outside` `words.rs`, for the API, the pages, and later the console and the command.
+
+**Decided here**
+
+- **What came is shown at the return address itself.** The crate's page says that whoever comes back is led on at once, so that the code does not stay in the address. But then what came would have to be kept, and a try keeps nothing. The code is used up by then, the page sends no referrer (`no-referrer`, also when something went wrong), and nothing on it leads to another site.
+- **"Before anything is saved"** is `kinds` in `GET /outside-logins`: for each kind what that server learns, whose accounts could come, what whoever runs it can do. The page of the try says it again before the button. The console's page comes with part 4, and takes the same words.
+- **One can be read by itself** (`GET /outside-logins/{outside_login}`), which the paper did not have: only so can a change be tied to what was read.
+- **Which server it is never changes.** So the page of one that calls itself something else says to add another login.
+- **`believes_others` comes with part 2.** In part 1 nothing would wait: a login that is off believes nobody, by section 4.
+- **Everything that was begun names its version of the login.** The page looks before it asks the other server, and the store looks once more as it writes down that it was tried.
+- **The document of a server counts an hour in each copy.** Whoever mends something there and tries again within the hour can still read the old fault for keys and addresses that were found, but never for one that was not found: only what was found is kept.
+
+**Checked with:** a server made up in the test, through the pages and the database, that signs with another key, answers another sign-in, speaks to another app or for another server, refuses the secret, or answers nothing. The first test compares every table before and after. Broken by hand, one at a time, and each seen by a test: a session begun by a try, no look at who set off, at which login's address they came back, and at the version.
+
+**Not checked**
+
+- **No real server through the program:** the made-up one stands where the sender is, since the program takes no certificate that the machine does not trust. Keycloak and a second Hallkeep are asked by the crate's own tests only. Nobody has signed in to Google or GitHub, still.
+- In a real browser (`tests/browser/journeys/onward.spec.ts`, three of them) somebody goes as far as GitHub's address, where the browser is stopped, and comes back with a no. A yes is walked only without a browser.
+- That fifty questions at once are the right number, and how long a small server takes.
+
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
 - **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.
