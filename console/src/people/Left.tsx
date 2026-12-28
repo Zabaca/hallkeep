@@ -10,6 +10,7 @@ import { Button } from "../kit/Button.tsx";
 import { CopyButton } from "../kit/CopyButton.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Name } from "../kit/Name.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import "../kit/Waiting.css";
 import { byName } from "../lib/by-name.ts";
 import { clockTime, dayName } from "../lib/time.ts";
@@ -78,7 +79,7 @@ const Headline = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     const at = document.activeElement;
     if (at === document.body || at?.classList.contains("leaf-thing")) {
-      line.current?.focus({ preventScroll: true });
+      moveFocus(line.current, { preventScroll: true });
     }
   }, []);
   return (
@@ -94,7 +95,7 @@ export const OnlyReport = ({ report, self = false }: { report: Departure; self?:
   const top = useRef<HTMLDivElement>(null);
   // It takes the place of the question, and of the button that had the focus.
   useEffect(() => {
-    if (self) top.current?.focus();
+    if (self) moveFocus(top.current);
   }, [self]);
   return (
     <div className="stack" ref={top} tabIndex={-1}>

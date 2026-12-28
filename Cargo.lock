@@ -1443,6 +1443,7 @@ name = "hallkeep-cli"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "hallkeep-authentik",
  "hallkeep-config",
  "hallkeep-mcp",
  "reqwest",

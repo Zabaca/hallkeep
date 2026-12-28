@@ -9,7 +9,7 @@ use hallkeep_config::values;
 use hallkeep_core::Holder;
 use uuid::Uuid;
 
-use crate::theirs::{Application, Binding, Flow, OAuth2, StageBinding, Theirs};
+use crate::theirs::{Application, Attributes, Binding, Flow, OAuth2, StageBinding, Theirs, User};
 use crate::{
     About, Access, App, Condition, Connection, Frozen, Gate, Group, KnownAs, KnownBy, Left, Moving,
     NotRead, Oidc, Person, Saml, TheirApp, TheirGroup, TheirPerson, Turns, Why, file, seen,
@@ -58,9 +58,43 @@ struct Judge<'a> {
     group_names: HashMap<Uuid, &'a str>,
     /// Those who come.
     people: BTreeMap<TheirPerson, Person>,
+    disabled: BTreeMap<TheirPerson, String>,
     groups: BTreeMap<TheirGroup, Group>,
     left: Vec<Left>,
     steps: Cell<usize>,
+}
+
+/// Who can change their own address.
+struct Changes {
+    /// Whoever nothing else is said of.
+    usual: bool,
+    groups: HashMap<Uuid, bool>,
+}
+
+impl Changes {
+    fn of(&self, user: &User) -> bool {
+        if let Some(own) = &user.attributes.can_change_email {
+            return counts(own);
+        }
+        let groups = user
+            .groups
+            .iter()
+            .filter_map(|group| self.groups.get(group));
+        groups.copied().reduce(|a, b| a || b).unwrap_or(self.usual)
+    }
+}
+
+/// As authentik takes it, where a yes can be written in many ways. What is not surely a no is one.
+fn counts(value: &serde_json::Value) -> bool {
+    use serde_json::Value::{Array, Bool, Null, Number, Object, String};
+    match value {
+        Null => false,
+        Bool(yes) => *yes,
+        Number(number) => number.as_f64() != Some(0.0),
+        String(text) => !text.is_empty(),
+        Array(all) => !all.is_empty(),
+        Object(all) => !all.is_empty(),
+    }
 }
 
 fn by<T, K: Eq + Hash>(all: &[T], key: impl Fn(&T) -> K) -> HashMap<K, &T> {
@@ -107,6 +141,7 @@ impl<'a> Judge<'a> {
             below: HashMap::new(),
             group_names: HashMap::new(),
             people: BTreeMap::new(),
+            disabled: BTreeMap::new(),
             groups: BTreeMap::new(),
             left: Vec::new(),
             steps: Cell::new(0),
@@ -199,11 +234,15 @@ impl<'a> Judge<'a> {
 
     fn people(&mut self) -> Result<(), NotRead> {
         let mut addresses: HashMap<String, Vec<TheirPerson>> = HashMap::new();
+        let changes = self.changes_addresses()?;
         for user in &self.theirs.users {
             let id = TheirPerson(user.pk);
             let about = About::Person(id);
             if !user.is_active {
                 self.leave(about, &user.username, Why::Disabled);
+                if let Ok(address) = hallkeep_core::mail_address(&user.email) {
+                    self.disabled.insert(id, address);
+                }
                 continue;
             }
             // A kind that is new is no person until somebody says so.
@@ -235,6 +274,7 @@ impl<'a> Judge<'a> {
                     &user.name
                 }),
                 address,
+                changes_address: changes.of(user),
                 known_as: KnownAs {
                     hashed: user.uid.clone(),
                     number: id,
@@ -246,6 +286,9 @@ impl<'a> Judge<'a> {
             };
             self.people.insert(id, person);
         }
+        // Whoever came back has another number there, and mostly the same address.
+        self.disabled
+            .retain(|_, address| !addresses.contains_key(&address.to_ascii_lowercase()));
         let mut shared: Vec<_> = addresses
             .into_iter()
             .filter(|(_, who)| who.len() > 1)
@@ -255,6 +298,30 @@ impl<'a> Judge<'a> {
             self.leave(About::Installation, &address, Why::SameAddress(who));
         }
         Ok(())
+    }
+
+    /// Who can write another address for themselves, by the settings of authentik's own page for that.
+    fn changes_addresses(&self) -> Result<Changes, NotRead> {
+        let says = |attributes: &Attributes| attributes.can_change_email.as_ref().map(counts);
+        let brands = self.theirs.brands.iter();
+        let mut changes = Changes {
+            usual: self.theirs.settings.default_user_change_email
+                || brands
+                    .filter_map(|one| says(&one.attributes))
+                    .any(|yes| yes),
+            groups: HashMap::new(),
+        };
+        // For those in the groups below it too. Which of two groups counts, their names decide there: here a
+        // yes does.
+        for group in &self.theirs.groups {
+            let Some(yes) = says(&group.attributes) else {
+                continue;
+            };
+            for below in self.with_those_below(group.pk)? {
+                *changes.groups.entry(below).or_default() |= yes;
+            }
+        }
+        Ok(changes)
     }
 
     fn moving(mut self, yes: &[String]) -> Result<Moving, NotRead> {
@@ -335,6 +402,7 @@ impl<'a> Judge<'a> {
         Ok(Moving {
             version: seen(&self.theirs.version),
             people: self.people,
+            disabled: self.disabled,
             groups: self.groups,
             apps,
             gates: gates.into_values().collect(),
@@ -793,11 +861,6 @@ impl<'a> Judge<'a> {
     ) -> (Connection, Option<KnownBy>) {
         let about = About::App(TheirApp(app.slug.clone()));
         let public = found.client_type == "public";
-        let secret = found.client_secret.clone();
-        let secret = secret.filter(|secret| !public && !secret.show().is_empty());
-        if secret.is_none() && !public {
-            self.leave(about.clone(), &app.name, Why::SecretNotSeen);
-        }
         let has = |grant: &str| found.grant_types.iter().any(|one| one == grant);
         if !has("authorization_code") && (has("implicit") || has("hybrid")) {
             self.leave(about.clone(), &app.name, Why::TokensInBrowser);
@@ -883,9 +946,9 @@ impl<'a> Judge<'a> {
             }
         };
         let oidc = Oidc {
+            number: found.pk,
             client_id: found.client_id.clone(),
             public,
-            secret,
             redirect_addresses,
             logout_addresses,
             tell_sign_out_address,
