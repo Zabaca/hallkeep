@@ -505,10 +505,17 @@ async fn no_route_reaches_another_organization() {
             let said = api
                 .ask(&route.method, &asked(route, &ids_a, named), &admin_b)
                 .await;
+            let code = said.problem();
+            assert_ne!(
+                said.status, 503,
+                "Hallkeep gave up on its database, so nobody was let through and this says nothing about the wall. \
+                It is the machine's load when it does not come again. {place} as {named}: {}",
+                said.text
+            );
             assert_eq!(
-                said.problem(),
-                "organization_not_found",
-                "{place} as {named}"
+                code, "organization_not_found",
+                "{place} as {named}: {}",
+                said.text
             );
             assert_eq!(said.status, 404);
         }
