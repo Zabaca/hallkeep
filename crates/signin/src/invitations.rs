@@ -37,7 +37,7 @@ use crate::when::{When, day, moment};
 use crate::{App, Storage};
 
 /// Where someone comes back to who had to sign in first.
-const BACK: &str = "/invitation";
+pub const BACK: &str = "/invitation";
 const SIGN_IN: &str = "/sign-in";
 
 /// The same whether a link was used, ended or never was one.

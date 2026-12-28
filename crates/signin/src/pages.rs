@@ -7,8 +7,8 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, Has, Home, Method, Next, OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions,
-    RecoveryNeeds, SessionId, SetUp, Show, ToShow,
+    AskedState, Has, Home, Method, Next, OutsideButton, OwnAddress, OwnKey, OwnMeans, OwnSession,
+    OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -253,6 +253,7 @@ pub struct SignInPage {
     pub has_password: bool,
     /// Where they make a passkey, when they have none and it would do as well as what is asked for.
     pub new_passkey: Option<String>,
+    pub outside: Vec<OutsideButton>,
     pub takes_password: bool,
     pub takes_code: bool,
 }
@@ -261,6 +262,10 @@ const BY_PASSWORD: &str = "Use your password";
 const BY_CODE: &str = "Get a code by email";
 
 impl SignInPage {
+    fn way_to(&self, button: &OutsideButton) -> String {
+        crate::coming::way_to(button.login)
+    }
+
     /// Whether nothing but a passkey helps somebody who may have lost it, so that the way back stands in the
     /// open.
     fn is_for_a_passkey(&self) -> bool {

@@ -12,6 +12,8 @@
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Use your passkey<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
+{% endif %}{% if !outside.is_empty() %}<div class="stack">{% for button in &outside %}<a class="b" href="{{ frame.issuer }}{{ asked.at(self.way_to(button).as_str()) }}">Go on with {{ button.title }}</a>
+{% endfor %}</div>
 {% endif %}{% if self.is_for_a_passkey() %}<p class="other">Lost your passkey? <a href="{{ frame.issuer }}{{ asked.at("/recover") }}">I cannot get in</a></p>
 {% endif %}<details class="other">
 <summary>Another way</summary>

@@ -1,9 +1,9 @@
 //! Trying an outside login (ticket 44, part 1): its page, the way to the other server, and the address that it sends
-//! people back to.
+//! people back to, also those who came to sign in, with whom `coming` goes on.
 //!
 //! **A try signs nobody in, connects nobody and lets nobody join.** Whoever tries is signed in already, and may change
-//! the organization. They are shown what came, and all that is written down is that it was tried. Nothing here has
-//! a way to a session: what was begun names who tried, and gives nothing else back.
+//! the organization. They are shown what came, and all that is written down is that it was tried. No try has a way
+//! to a session: what was begun names who tried, and gives nothing else back.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,8 +18,9 @@ use axum::{Extension, Form, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{
-    Acting, BegunTry, Failure, LetsIn, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
-    OutsideLoginToTry, Permission, Try, outside_returns_to, outside_tried_at,
+    Acting, BegunOutside, BegunTry, Failure, LetsIn, OrganizationId, OutsideLoginFailure,
+    OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, Permission, Try, outside_returns_to,
+    outside_tried_at,
 };
 use hallkeep_keys::{Sealed, outside_begun_place, outside_secret_place};
 use hallkeep_outside::{
@@ -37,7 +38,7 @@ use crate::approvals::{path_of, stored_or_missing};
 use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::site::{Here, Part};
-use crate::{App, Storage};
+use crate::{App, Storage, coming};
 
 const AT: &str = "/outside/try";
 
@@ -69,6 +70,7 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
             "/outside/try/{organization}/{login}",
             get(page::<S, O>).post(go::<S, O>),
         )
+        .route("/outside/go/{login}", get(coming::go::<S, O>))
         .route("/outside/back/{login}", get(back::<S, O>))
         .layer(Extension(Arc::new(Others {
             sends,
@@ -78,7 +80,7 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
 }
 
 /// The servers of the outside logins, as this copy knows them.
-struct Others<O> {
+pub struct Others<O> {
     sends: O,
     /// What each says of itself. It is the same for everybody, and counts for an hour.
     servers: Mutex<HashMap<OutsideLoginId, Server>>,
@@ -88,7 +90,7 @@ struct Others<O> {
 impl<O: Sends> Others<O> {
     /// What is known of the login's server, asked for where it is not known or too old. Nobody has to be asked for a
     /// login that was looked up within the hour, so it takes no turn.
-    async fn server(
+    pub async fn server(
         &self,
         id: OutsideLoginId,
         login: &Login,
@@ -225,22 +227,22 @@ impl Came {
 }
 
 /// Which browser it is. What it holds is a secret, and only its hash is used here.
-fn browser(here: &Here) -> Result<Browser, Problem> {
+pub fn browser(here: &Here) -> Result<Browser, Problem> {
     Browser::of(&URL_SAFE_NO_PAD.encode(here.browser())).map_err(Problem::failed)
 }
 
 /// The login as it is used, or None while its client ID or its secret is missing.
-fn whole<S: Storage>(
+pub fn whole<S: Storage>(
     app: &App<S>,
     here: &Here,
-    by: &Acting,
+    of: OrganizationId,
     login: &OutsideLoginToTry,
 ) -> Result<Option<Result<Login, Fault>>, Problem> {
     let OutsideLoginToTry { settings, secret } = login;
     let (Some(client_id), Some(secret)) = (&settings.client_id, secret) else {
         return Ok(None);
     };
-    let place = outside_secret_place(by.organization(), settings.id);
+    let place = outside_secret_place(of, settings.id);
     let opened = app.ring.open(&place, &Sealed::from_bytes(secret.0.clone()));
     let opened = opened.map_err(Problem::failed)?;
     let secret = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
@@ -293,7 +295,7 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
     };
     let login = app.to_try(&by, &names.1).await?;
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
-    let used = whole(&app, &here, &by, &login)?;
+    let used = whole(&app, &here, by.organization(), &login)?;
     let found = match &used {
         None => None,
         Some(Err(fault)) => Some(Err(NotFound::from(*fault))),
@@ -355,7 +357,7 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
     let again = outside_tried_at(&here.site.issuer, by.organization(), login.settings.id);
     let failed = |fault| not_gone(&here, &login.settings.title, Some(again), fault);
-    let used = match whole(&app, &here, &by, &login)? {
+    let used = match whole(&app, &here, by.organization(), &login)? {
         Some(Ok(used)) => used,
         Some(Err(fault)) => return failed(fault),
         None => return failed(Fault::UnfitClient),
@@ -436,20 +438,30 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
 ) -> Result<Response, Problem> {
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
     // Until it is known whose it is, nothing is said of any login.
-    let over = |fault| not_gone(here, "This outside login", None, fault);
+    let over = |fault| coming::over(here, fault);
     let returned = match Returned::read(query) {
         Ok(returned) => returned,
         Err(fault) => return over(fault),
     };
     let now = OffsetDateTime::now_utc();
-    let taken = app.storage.take_outside_try(returned.by().0, now).await;
+    let taken = app.storage.take_outside_begun(returned.by().0, now).await;
     let Some(begun) = taken.map_err(Problem::stored::<S>)? else {
         return over(Fault::Over);
     };
+    let id = match &begun {
+        BegunOutside::Try(begun) => begun.login,
+        BegunOutside::SignIn(begun) => begun.login.id,
+    };
     // It counts at the login's own address and nowhere else (RFC 9700, 4.4).
-    if begun.login.to_string() != login {
+    if id.to_string() != login {
         return over(Fault::Over);
     }
+    let begun = match begun {
+        BegunOutside::Try(begun) => begun,
+        BegunOutside::SignIn(begun) => {
+            return coming::comes(app, here, others, begun, returned, now).await;
+        }
+    };
     let Some(session) = here.session(app).await? else {
         return over(Fault::Over);
     };
@@ -468,31 +480,15 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     if login.settings.version != begun.version {
         return failed(Fault::Over);
     }
-    let Some(Ok(used)) = whole(app, here, &by, &login)? else {
+    let Some(Ok(used)) = whole(app, here, by.organization(), &login)? else {
         return failed(Fault::Over);
     };
     let place = outside_begun_place(begun.login, begun.id);
     let opened = app.ring.open(&place, &Sealed::from_bytes(begun.sealed));
     let opened = opened.map_err(Problem::failed)?;
     let text = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
-    let kept = match Begun::read(text) {
-        Ok(kept) => kept,
-        Err(fault) => return failed(fault),
-    };
-    let mut server = match others.server(begun.login, &used, now).await? {
-        Ok(server) => server,
-        Err(not) => return failed(not.fault),
-    };
-    let came = match kept.back(returned, &used, &server, browser(here)?, now) {
-        Ok(came) => came,
-        Err(fault) => return failed(fault),
-    };
-    let said = others
-        .asks(came.finish(&others.sends, &mut server, now))
-        .await;
-    // Also after a fault: it knows when it was last asked for its keys.
-    others.keep(begun.login, server, now);
-    let came = said?.and_then(|said| Came::of(&said, &login.settings));
+    let said = said(here, others, begun.login, &used, text, returned, now).await?;
+    let came = said.and_then(|said| Came::of(&said, &login.settings));
     let came = match came {
         Ok(came) => came,
         Err(fault) => return failed(fault),
@@ -511,6 +507,37 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
         trouble: None,
         came: Some(came),
     })
+}
+
+/// What the other server says of whoever came back, with everything about it checked. `begun` is what was kept when
+/// they left.
+pub async fn said<O: Sends>(
+    here: &Here,
+    others: &Others<O>,
+    id: OutsideLoginId,
+    used: &Login,
+    begun: &str,
+    returned: Returned,
+    now: OffsetDateTime,
+) -> Result<Result<Said, Fault>, Problem> {
+    let kept = match Begun::read(begun) {
+        Ok(kept) => kept,
+        Err(fault) => return Ok(Err(fault)),
+    };
+    let mut server = match others.server(id, used, now).await? {
+        Ok(server) => server,
+        Err(not) => return Ok(Err(not.fault)),
+    };
+    let came = match kept.back(returned, used, &server, browser(here)?, now) {
+        Ok(came) => came,
+        Err(fault) => return Ok(Err(fault)),
+    };
+    let said = others
+        .asks(came.finish(&others.sends, &mut server, now))
+        .await;
+    // Also after a fault: it knows when it was last asked for its keys.
+    others.keep(id, server, now);
+    said
 }
 
 #[cfg(test)]

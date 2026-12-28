@@ -1,0 +1,15 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}{{ place }} does not know this account yet{% endblock %}
+{% block question %}{{ place }} does not know this {{ login }} account yet{% endblock %}
+{% block more %}<p class="lede"><b class="address"><bdi>{{ called }}</bdi></b></p>{% endblock %}
+{% block note %}Nobody was signed in, and nothing was changed.{% endblock %}
+{% block answer %}
+<p class="big">If you sign in here another way, do that once. Then you can connect the two.</p>
+<form class="stack" method="post" action="{{ at }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">I sign in here already</button></form>
+<details class="other">
+<summary>I have an invitation</summary>
+<p>Open the link that you were sent and join with it first. After that this account can be connected.</p>
+</details>
+<p class="other"><a href="{{ another }}">Use another {{ login }} account</a></p>
+{% endblock %}

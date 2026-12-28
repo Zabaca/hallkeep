@@ -25,7 +25,7 @@ use crate::{App, Storage};
 
 /// How old a sign-in may be to change how one signs in. Whoever finds an open browser is not to make
 /// themselves a way in that lasts.
-const FRESH_FOR: Duration = Duration::minutes(15);
+pub const FRESH_FOR: Duration = Duration::minutes(15);
 
 fn is_fresh(shown_at: OffsetDateTime, now: OffsetDateTime) -> bool {
     now - shown_at < FRESH_FOR
