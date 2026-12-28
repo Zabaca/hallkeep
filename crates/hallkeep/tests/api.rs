@@ -537,7 +537,7 @@ async fn no_route_reaches_another_organization() {
                 "{place} as {named}: {}",
                 said.text
             );
-            assert_eq!(said.status, 404);
+            assert_eq!(said.status, 404, "{place} as {named}: {}", said.text);
         }
 
         // In their own organization, with what belongs to the other one.
@@ -547,7 +547,8 @@ async fn no_route_reaches_another_organization() {
         if takes_ids {
             held += 1;
             assert_eq!(said.status, 404, "{place}: {}", said.text);
-            assert!(said.problem().ends_with("_not_found"), "{place}");
+            let code = said.problem();
+            assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
         } else if said.status == 409 {
             // The key made the same before.
             assert!(console, "{place}: {}", said.text);
@@ -661,8 +662,9 @@ async fn an_apps_key_reaches_a_customer_by_no_other_route() {
             assert_eq!(
                 (said.status, said.problem().as_str()),
                 (404, "organization_not_found"),
-                "{} as {named}",
-                route.id
+                "{} as {named}: {}",
+                route.id,
+                said.text
             );
         }
         tried += 1;
