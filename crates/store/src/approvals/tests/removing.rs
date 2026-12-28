@@ -68,6 +68,12 @@ enum Kept {
     Came,
     /// The member of A has one, given by an admin.
     IdByHand,
+    /// Hallkeep looks after the accounts in it.
+    Accounts,
+    /// It was told of the member of A, and it is not known which account is theirs.
+    Told,
+    /// It is known which account is that of each: of the member of A and of so many others.
+    Known(usize),
     /// The member of A and so many others had one before the app came here.
     Brought(usize),
 }
@@ -92,6 +98,23 @@ impl Kept {
                 VALUES ('{here}', {id}, '{}', 'robin')",
                 member.membership
             ),
+            Self::Accounts => format!(
+                "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
+                VALUES ('{here}', {id}, 'https://{app}.example.com', 'sealed', '{{}}', 'deactivate', false)"
+            ),
+            Self::Told => format!(
+                "INSERT INTO app_accounts (organization_id, app_id, membership_id, known_as)
+                VALUES ('{here}', {id}, '{}', ARRAY['robin@example.com'])",
+                member.membership
+            ),
+            Self::Known(more) => format!(
+                "INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                SELECT '{here}'::uuid, {id}, '{}'::uuid, 'robin'
+                UNION ALL SELECT '{here}', {id}, md5('m' || n)::uuid, n::text
+                    FROM generate_series(1, {more}) AS n
+                ON CONFLICT DO NOTHING",
+                member.membership
+            ),
             Self::Brought(more) => format!(
                 "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
                 SELECT '{here}'::uuid, {id}, '{person}'::uuid, 'before'
@@ -110,7 +133,15 @@ impl Kept {
 async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
     let nothing = ForGood::default();
     let ids = |ids| ForGood { ids, ..nothing };
-    let saml = |ids| ForGood { ids, saml: true };
+    let saml = |ids| ForGood {
+        ids,
+        saml: true,
+        ..nothing
+    };
+    let accounts = |accounts| ForGood {
+        accounts,
+        ..nothing
+    };
     for (kept, for_good) in [
         (&[][..], nothing),
         // It is set up, and nobody has come to it yet.
@@ -124,10 +155,22 @@ async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
         (&[Kept::Saml, Kept::Brought(36)], saml(37)),
         // It is one person who has both.
         (&[Kept::IdByHand, Kept::Brought(2)], ids(3)),
+        // Whoever connected it can do so again, and an address that it was told is no account.
+        (&[Kept::Accounts], nothing),
+        (&[Kept::Accounts, Kept::Told], nothing),
+        (&[Kept::Accounts, Kept::Known(0)], accounts(1)),
+        (&[Kept::Accounts, Kept::Known(2)], accounts(3)),
     ] {
         let place = Place::with(&["one", "two", "full"]).await;
         // What is kept with another app is that one's.
-        let everything = [Kept::Saml, Kept::Came, Kept::IdByHand, Kept::Brought(5)];
+        let everything = [
+            Kept::Saml,
+            Kept::Came,
+            Kept::IdByHand,
+            Kept::Brought(5),
+            Kept::Accounts,
+            Kept::Known(5),
+        ];
         place.keep("full", &everything).await;
         for app in ["one", "two"] {
             place.keep(app, kept).await;
@@ -168,11 +211,12 @@ async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
 /// the log says how much went. What was not among them when it was shown is shown first.
 #[tokio::test]
 async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
-    let place = Place::with(&["one", "two"]).await;
+    let place = Place::with(&["one", "two", "three", "four"]).await;
     let store = &place.fixture.store;
     let person = owner(&place.fixture).await;
     let ask = async |app: &str| {
-        place.keep(app, &[Kept::Saml, Kept::Brought(0)]).await;
+        let kept = [Kept::Saml, Kept::Brought(0), Kept::Accounts, Kept::Known(0)];
+        place.keep(app, &kept).await;
         // Nobody has come to it by SAML, but with an id it is set up for somebody.
         let asked = waits(place.remove(&place.by, app).await);
         let waits = store.ask(&place.by, &to_ask(asked.clone()), now()).await;
@@ -183,32 +227,69 @@ async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
         })
     };
     let allowed = ask("one").await;
-    place.keep("one", &[Kept::Brought(37)]).await;
+    place
+        .keep("one", &[Kept::Brought(37), Kept::Known(4)])
+        .await;
     let one = Ref::Name("one".to_owned());
     allowed.remove_app(&place.by, &one, None).await.unwrap();
     let went = "SELECT details ->> 'for_good' FROM audit_log WHERE kind = 'app_removed'";
     let went = place.fixture.database.value(went).await;
-    assert_eq!(went, r#"{"ids": 38, "saml": true}"#);
+    assert_eq!(went, r#"{"ids": 38, "saml": true, "accounts": 5}"#);
 
-    place.keep("two", &[Kept::Brought(0)]).await;
-    let asked = waits(place.remove(&place.by, "two").await);
-    let waiting = store.ask(&place.by, &to_ask(asked.clone()), now()).await;
-    let allowed = store.with_yes(Yes {
-        approval: waiting.unwrap().id,
-        by: person.clone(),
-        seen: asked.seen,
-    });
-    place.keep("two", &[Kept::Saml]).await;
-    let two = Ref::Name("two".to_owned());
-    let changed = allowed.remove_app(&place.by, &two, None).await;
-    let Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(asked)))) = changed else {
-        panic!("{changed:?}");
+    let ids = &[Kept::Brought(0)][..];
+    let accounts = &[Kept::Accounts, Kept::Known(0)][..];
+    for (app, shown, comes) in [
+        ("two", ids, &[Kept::Saml][..]),
+        ("three", ids, accounts),
+        ("four", accounts, ids),
+    ] {
+        place.keep(app, shown).await;
+        let asked = waits(place.remove(&place.by, app).await);
+        let waiting = store.ask(&place.by, &to_ask(asked.clone()), now()).await;
+        let allowed = store.with_yes(Yes {
+            approval: waiting.unwrap().id,
+            by: person.clone(),
+            seen: asked.seen,
+        });
+        place.keep(app, comes).await;
+        let named = Ref::Name(app.to_owned());
+        let changed = allowed.remove_app(&place.by, &named, None).await;
+        let Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(now)))) = changed
+        else {
+            panic!("{app}: {changed:?}");
+        };
+        assert_ne!(now.events, asked.events, "{app}");
+        assert!(place.is_there(app).await);
+    }
+}
+
+/// Refusal R26. Whose an account is can be written down while the app is being removed. That is waited for, and it
+/// counts.
+#[tokio::test]
+async fn an_account_that_becomes_known_meanwhile_is_asked_about_too() {
+    let place = Place::with(&["one"]).await;
+    place.keep("one", &[Kept::Accounts]).await;
+    let mut keeps = place.fixture.database.superuser().await;
+    let known = Kept::Known(0).sql(&place.fixture, "one");
+    let begins = format!(
+        "SET session_replication_role = replica; BEGIN;
+        SELECT FROM provisioning FOR NO KEY UPDATE; {known}"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(begins))
+        .execute(&mut keeps)
+        .await
+        .unwrap();
+    let kept = async {
+        place.fixture.database.until_one_waits().await;
+        sqlx::raw_sql("COMMIT").execute(&mut keeps).await.unwrap();
     };
+    let (removed, ()) = tokio::join!(place.remove(&place.by, "one"), kept);
+    let asked = waits(removed);
     let [Event::AppRemoved { for_good, .. }] = asked.events.as_slice() else {
         panic!("{:?}", asked.events);
     };
-    assert!(for_good.saml);
-    assert!(place.is_there("two").await);
+    assert_eq!(for_good.accounts, 1);
+    assert!(place.is_there("one").await);
 }
 
 /// What becomes of a table's rows when an app of theirs is removed.
@@ -223,11 +304,12 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 32] = [
+const SIDES: [(&str, Side); 36] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
     ("admissions", Side::Stay),
+    ("app_accounts", Side::ForGood),
     ("app_offers", Side::Again),
     ("app_organizations", Side::Again),
     ("app_person_ids", Side::ForGood),
@@ -246,6 +328,10 @@ const SIDES: [(&str, Side); 32] = [
     ("not_told", Side::Stay),
     ("oidc_connections", Side::Again),
     ("pending_requests", Side::Stay),
+    ("provisioning", Side::Again),
+    // What was shown is worked out anew. Whose an account is by a yes to it is in `app_accounts`.
+    ("provisioning_previews", Side::Again),
+    ("provisioning_steps", Side::Again),
     ("refresh_tokens", Side::Stay),
     ("removed_apps", Side::Stay),
     ("roles", Side::Again),

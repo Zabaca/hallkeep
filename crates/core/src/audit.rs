@@ -1262,9 +1262,10 @@ mod tests {
                     for_good: ForGood {
                         ids: 37,
                         saml: true,
+                        accounts: 3,
                     },
                 },
-                json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true } }),
+                json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true, "accounts": 3 } }),
             ),
             (
                 Event::AppSecretMade { app: app.clone() },

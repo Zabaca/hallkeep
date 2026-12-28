@@ -25,7 +25,7 @@ use crate::approvals::words;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
-use crate::plans::words::{count, quoted};
+use crate::plans::words::{count, listed, quoted};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -370,6 +370,9 @@ pub struct GoneForGood {
     /// Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
     /// that nobody had come to so, and that knew nobody by an id of their own.
     saml: bool,
+    /// Of how many people it was known which account there is theirs.
+    #[schema(example = 0)]
+    accounts: usize,
 }
 
 #[derive(ToSchema)]
@@ -647,17 +650,25 @@ fn asked_for(what: &str, about: &Gravest) -> String {
 
 /// What went with an app and cannot be made again.
 fn lost(for_good: &ForGood) -> String {
-    let ForGood { ids, saml } = *for_good;
+    let ForGood {
+        ids,
+        saml,
+        accounts,
+    } = *for_good;
     let ids = (ids > 0).then(|| {
         let people = count(ids, "person", "people");
         format!("the ids of their own by which it knew {people}")
     });
     let saml = saml.then(|| "what was set up for SAML".to_owned());
-    let lost: Vec<_> = ids.into_iter().chain(saml).collect();
+    let accounts = (accounts > 0).then(|| {
+        let people = count(accounts, "person", "people");
+        format!("what was known of the accounts of {people} in it")
+    });
+    let lost: Vec<_> = ids.into_iter().chain(saml).chain(accounts).collect();
     if lost.is_empty() {
         return String::new();
     }
-    format!(", with {}", lost.join(" and "))
+    format!(", with {}", listed(&lost))
 }
 
 /// What a person answered an agent, with what it had asked for.

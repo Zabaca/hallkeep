@@ -1717,9 +1717,9 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
     let entry = &log["items"][0];
     assert_eq!(
         entry["details"]["for_good"],
-        json!({ "ids": 2, "saml": true })
+        json!({ "ids": 2, "saml": true, "accounts": 1 })
     );
-    let says = "removed the app Wiki and all access to it, with the ids of their own by which it knew 2 people and what was set up for SAML.";
+    let says = "removed the app Wiki and all access to it, with the ids of their own by which it knew 2 people, what was set up for SAML and what was known of the accounts of 1 person in it.";
     assert_eq!(entry["sentence"], format!("member {says}"));
 }
 

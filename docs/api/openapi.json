@@ -3055,6 +3055,12 @@
       },
       "GoneForGood": {
         "properties": {
+          "accounts": {
+            "description": "Of how many people it was known which account there is theirs.",
+            "example": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
           "ids": {
             "description": "How many people it knew by an id of their own.",
             "example": 37,
@@ -3068,7 +3074,8 @@
         },
         "required": [
           "ids",
-          "saml"
+          "saml",
+          "accounts"
         ],
         "type": "object"
       },

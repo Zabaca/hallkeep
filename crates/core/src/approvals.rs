@@ -150,20 +150,32 @@ pub struct ForGood {
     /// How it signs people in by SAML, its addresses and its certificates, once somebody came to it so or has an
     /// id of their own there. Before that, whoever set it up can do so again.
     pub saml: bool,
+    /// Of how many people it is known which account there is theirs. People said yes to that, or it is found again
+    /// only for those who are still here: nobody closes the account of whoever has left then.
+    pub accounts: usize,
 }
 
 impl ForGood {
     pub fn is_nothing(&self) -> bool {
-        let Self { ids, saml } = *self;
-        ids == 0 && !saml
+        let Self {
+            ids,
+            saml,
+            accounts,
+        } = *self;
+        ids == 0 && !saml && accounts == 0
     }
 
     /// Of what there is something, without how much.
     fn kinds(self) -> Self {
-        let Self { ids, saml } = self;
+        let Self {
+            ids,
+            saml,
+            accounts,
+        } = self;
         Self {
             ids: ids.min(1),
             saml,
+            accounts: accounts.min(1),
         }
     }
 }

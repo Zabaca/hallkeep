@@ -2745,6 +2745,11 @@ export interface components {
         };
         GoneForGood: {
             /**
+             * @description Of how many people it was known which account there is theirs.
+             * @example 0
+             */
+            accounts: number;
+            /**
              * @description How many people it knew by an id of their own.
              * @example 37
              */
