@@ -96,3 +96,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | One sign-in that somebody holds stops the rest of upkeep for that round, since its token fails first and then the sign-in itself | What is over stays an hour longer and is not good by it | PR 70 |
 | `connections_that_hang_are_let_go_of` failed once at a load of 50, cause unknown | A red run that says nothing | PR 67 |
 | Where a press replaces what was pressed (an invitation, a removal, a saved secret) the focus goes to what came of it, also while somebody types | Keys pressed at that moment are lost. Nothing is shown in a wrong field | PR 133 |
+| Two agents ask for the same plan, and the first one's yes applies it: a yes to the second says that the plan is outdated, though nothing is left. `plan_applied` in `plans.rs` drops what was wanted when a yes applies it; hk-r16-1's mend is with hk-b17 | One plan made for nothing. The safe side | PR 136 |
+| `leaves_nothing` takes every `TooMuch` for "time over", also too many steps or too much to keep | A file that grew past those says "try again" at each yes until its time runs out | PR 136 |
+| No test notices when the letter to an admin about a request says that an address is known though the person has not said it here (`asking.rs:564`) | A change there could tell it by letter | PR 136 |
