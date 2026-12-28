@@ -47,6 +47,12 @@ const FILES: [(&str, &str, &str, &[u8]); 10] = [
     ),
     (
         "scripts",
+        "focus.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/focus.js"),
+    ),
+    (
+        "scripts",
         "copy.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/copy.js"),

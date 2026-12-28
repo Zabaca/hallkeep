@@ -293,8 +293,9 @@ fn to_look_at(told: &[&Known]) -> Option<String> {
         to_look_at.push(format!("{} invited by an agent", were(by_agent)));
     }
     if not_shown > 0 {
+        let have = if not_shown == 1 { "has" } else { "have" };
         to_look_at.push(format!(
-            "{not_shown} never showed that their address is theirs"
+            "{not_shown} {have} an address which nothing here shows to be theirs"
         ));
     }
     (!to_look_at.is_empty()).then(|| {
@@ -1227,6 +1228,38 @@ mod tests {
         assert_eq!(folds[0].1.len(), 7);
         assert!(says[1].contains("invited by the agent"), "{says:?}");
         assert!(says[2].contains("nothing here shows"), "{says:?}");
+    }
+
+    #[test]
+    fn of_many_it_is_said_whom_to_look_at_first() {
+        let person = |shown| Known {
+            came: Some(Came {
+                since: OffsetDateTime::UNIX_EPOCH,
+                invited: None,
+                shown,
+                like_them: Vec::new(),
+            }),
+            ..known(KnownKind::Person)
+        };
+        let said = |not_shown| {
+            let all: Vec<_> = (0..FEW + 1).map(|n| person(n >= not_shown)).collect();
+            to_look_at(&all.iter().collect::<Vec<_>>())
+        };
+        let all = FEW + 1;
+        assert_eq!(said(0), None);
+        // Whether they have shown it elsewhere is not known here, and so not said.
+        assert_eq!(
+            said(1).unwrap(),
+            format!(
+                "Of the {all} people told of here, 1 has an address which nothing here shows to be theirs. They stand first."
+            )
+        );
+        assert_eq!(
+            said(2).unwrap(),
+            format!(
+                "Of the {all} people told of here, 2 have an address which nothing here shows to be theirs. They stand first."
+            )
+        );
     }
 
     #[test]
