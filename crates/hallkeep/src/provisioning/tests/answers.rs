@@ -563,3 +563,38 @@ async fn an_account_that_becomes_anothers_meanwhile_is_not_closed_for_robin() {
         }
     }
 }
+
+/// Refusal R40. An account with the id of somebody who has left, of whom nothing is kept for this app, goes to nobody along
+/// with others. A yes that names them gives it to Robin.
+#[tokio::test]
+async fn the_account_of_somebody_who_left_is_given_alone() {
+    let peer = StandIn::new(STRICT);
+    let world = World::before(&STRICT).await;
+    let left = world.fixture.a.ended.membership;
+    let mut account = there(ROBIN);
+    account["externalId"] = json!(left.as_uuid().to_string());
+    let id = peer.put_there(account).await;
+    let mut second = there("admin-a@example.com");
+    second["externalId"] = json!("elsewhere-9");
+    peer.put_there(second).await;
+    let preview = world.reads(&peer).await;
+    world.agrees(preview, Part::Usual).await;
+    world.works(&peer).await;
+
+    let (robins, other) = (
+        world.asked_of("member").await,
+        world.asked_of("admin").await,
+    );
+    assert_eq!(
+        (robins.answer, other.answer),
+        (other.answer, Some(YesTo::TakeOver))
+    );
+    assert_eq!(robins.had_by.as_ref().map(|had| had.id), Some(left));
+    let alone: hallkeep_store::Result<()> = Err(ProvisioningFailure::OneByOne.into());
+    assert_eq!(world.yes_to(&[&robins, &other]).await, alone);
+    world.yes_to(&[&robins]).await.unwrap();
+    world.hours(&peer).await;
+    let robin = world.robin().membership.as_uuid().to_string();
+    assert_eq!(one(&peer, &id).await["externalId"], robin.as_str());
+    assert_eq!(world.robins().await, None);
+}

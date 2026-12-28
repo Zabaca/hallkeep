@@ -4,16 +4,20 @@
 //! account does by it what was read, or asks anew.
 
 use hallkeep_core::provisioning::{
-    AGREED_FOR, ANSWERED_AT_ONCE, ProvisioningFailure, Read, State, Waiting, YesTo,
+    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, ProvisioningFailure, Read, State, Waiting, YesTo,
 };
-use hallkeep_core::{Acting, Actor, AppId, Event, MembershipId, Named, Permission, Ref};
+use hallkeep_core::{
+    Acting, Actor, AppId, Event, MembershipId, Named, NotAllowed, Permission, Ref,
+};
+use serde::Deserialize;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::{if_name_in, name_in};
+use crate::called::{Called, if_name_in, name_in};
 use crate::error::{Error, Result};
 use crate::manage::each;
 use crate::settling::waits_about;
@@ -28,26 +32,57 @@ macro_rules! question {
         WHEN waits #>> '{step,close,how}' = 'delete' THEN 'delete'
         WHEN waits #> '{step,close}' IS NOT NULL THEN 'turn_off'
         WHEN seen ->> 'should' IS DISTINCT FROM 'have' THEN NULL
-        WHEN waits #> '{step,unclear,another_id}' IS NOT NULL THEN 'take_over'
+        WHEN waits #> '{step,unclear,another_id}' IS NOT NULL
+            THEN CASE WHEN o.id IS NULL OR o.ended_at IS NOT NULL THEN 'take_over' END
         WHEN o.id IS NOT NULL THEN 'hand_over'
     END AS answer,
     o.id IS NOT NULL OR jsonb_path_exists(waits, '$.step.*.strange[*].of[*]') AS is_alone,
     o.id AS had_id, o.name::text AS had_by,
+    (SELECT coalesce(jsonb_agg(jsonb_build_array(b.id, b.name) ORDER BY b.name, b.id), '[]') FROM memberships b
+        WHERE b.organization_id = $1 AND b.id IN (SELECT (one #>> '{}')::uuid
+            FROM jsonb_path_query(waits, '$.step.*.strange[*].of[*].member') one)) AS beside,
+    coalesce(waits #> '{step,matched,account}', waits #> '{step,change,account}', waits #> '{step,close,account}',
+        waits #> '{step,unclear,another_id}', waits #> '{step,unclear,somebody_elses,account}',
+        waits #> '{step,unclear,several_people,account}') AS account,
     sha256(convert_to(waits::text, 'UTF8')) AS read"
     };
 }
 
-/// Whose they are, with the one other person here who has the account that a question is about. Two whom the
+/// Our id for somebody, where the account at this place of `waits` has one, and no id from elsewhere.
+macro_rules! id_of_ours {
+    ($account:literal) => {
+        concat!(
+            "CASE WHEN k.waits #>> '{",
+            $account,
+            ",external_id}' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+                THEN (k.waits #>> '{",
+            $account,
+            ",external_id}')::uuid END"
+        )
+    };
+}
+
+/// Whose they are, with the one other person here who has the account that a question is about, or who had it: an id of
+/// somebody who has left is no id from elsewhere. Where it would be two, nobody can say it here. Two whom the
 /// organization shows with one address are told apart by no account, so that is put right here first.
 macro_rules! whose {
     () => {
-        "FROM app_accounts k
+        concat!(
+            "FROM app_accounts k
         JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
         LEFT JOIN memberships o ON o.organization_id = $1
-            AND o.id = coalesce(k.waits #>> '{step,unclear,somebody_elses,who,member}',
+            AND o.id = coalesce((k.waits #>> '{step,unclear,somebody_elses,who,member}')::uuid,
                 CASE WHEN jsonb_array_length(k.waits #> '{step,unclear,several_people,who}') = 1
                     AND k.waits #> '{step,unclear,several_people,account}' <> 'null'
-                    THEN k.waits #>> '{step,unclear,several_people,who,0,member}' END)::uuid
+                    AND NOT EXISTS (SELECT FROM memberships l WHERE l.organization_id = $1 AND l.id <> m.id
+                        AND l.id::text <> k.waits #>> '{step,unclear,several_people,who,0,member}'
+                        AND l.id = ",
+            id_of_ours!("step,unclear,several_people,account"),
+            ")
+                    THEN (k.waits #>> '{step,unclear,several_people,who,0,member}')::uuid END,
+                ",
+            id_of_ours!("step,unclear,another_id"),
+            ")
             AND (o.ended_at IS NOT NULL OR o.address IS DISTINCT FROM m.address)
         WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL
             -- Somebody has said by name that it is another person's now, so nobody is asked about it for this one.
@@ -56,21 +91,66 @@ macro_rules! whose {
                 AND (g.waits #>> '{agreed,until}')::bigint > extract(epoch FROM now())
                 AND jsonb_path_exists(k.waits, '$.**.id ? (@ == $ids[*])', jsonb_build_object('ids',
                     jsonb_path_query_array(g.waits, '$.**.id'))))"
+        )
     };
 }
 
-/// Its answer, and whether it is to be given alone.
-fn question(row: &PgRow) -> Result<(Option<YesTo>, bool, Read)> {
+struct Question {
+    answer: Option<YesTo>,
+    is_alone: bool,
+    had_by: Option<Named<MembershipId>>,
+    beside: Vec<Named<MembershipId>>,
+    read: Read,
+}
+
+fn question(row: &PgRow) -> Result<Question> {
     let answer: Option<&str> = row.try_get("answer")?;
     let read: Vec<u8> = row.try_get("read")?;
     let read = read.try_into().map_err(|_| Error::Refused {
         state: "read".to_owned(),
     })?;
-    Ok((
-        answer.and_then(YesTo::from_word),
-        row.try_get("is_alone")?,
-        Read(read),
-    ))
+    let named = |(id, name)| Named {
+        id: MembershipId::from_uuid(id),
+        name,
+    };
+    let had: Option<Uuid> = row.try_get("had_id")?;
+    let Json(beside): Json<Vec<(Uuid, Called)>> = row.try_get("beside")?;
+    Ok(Question {
+        answer: answer.and_then(YesTo::from_word),
+        is_alone: row.try_get("is_alone")?,
+        had_by: had.zip(if_name_in(row, "had_by")?).map(named),
+        beside: beside
+            .into_iter()
+            .map(|(id, Called(name))| named((id, name)))
+            .collect(),
+        read: Read(read),
+    })
+}
+
+/// The account that it is about, for whoever says yes to it. `Waits` of the crate `scim` has it so.
+fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
+    #[derive(Deserialize)]
+    struct Account {
+        id: String,
+        name: Option<String>,
+        #[serde(default)]
+        user_name: String,
+        #[serde(default)]
+        addresses: Vec<String>,
+    }
+    let Json(Account {
+        id,
+        name,
+        user_name,
+        addresses,
+    }) = row.try_get("account")?;
+    Ok(AccountShown {
+        member,
+        id,
+        name,
+        user_name,
+        addresses,
+    })
 }
 
 impl Store {
@@ -104,16 +184,18 @@ impl Store {
             .fetch_all(tx.connection())
             .await?;
             let read = |row: &PgRow| -> Result<Waiting> {
-                let (answer, is_alone, read) = question(row)?;
+                let question = question(row)?;
                 Ok(Waiting {
                     member: Named {
                         id: MembershipId::from_uuid(row.try_get("membership_id")?),
                         name: name_in(row, "name")?,
                     },
                     since: row.try_get("waits_since")?,
-                    answer,
-                    is_alone,
-                    read,
+                    answer: question.answer,
+                    is_alone: question.is_alone,
+                    had_by: question.had_by,
+                    beside: question.beside,
+                    read: question.read,
                     waits: row.try_get("waits")?,
                 })
             };
@@ -127,7 +209,8 @@ impl Store {
     /// long as the account is as it was. What somebody has said of the same account for another person before counts no more.
     /// It is a question again, since a deletion that has waited for a person's word is never done without one.
     ///
-    /// All of them or none: [`ProvisioningFailure::QuestionOld`] and [`ProvisioningFailure::OneByOne`].
+    /// All of them or none: [`ProvisioningFailure::QuestionOld`] and [`ProvisioningFailure::OneByOne`]. It takes a role that
+    /// reaches that of everybody whom it names: whoever has somebody's account in an app is them there.
     pub async fn agree_to_accounts(
         &self,
         by: &Acting,
@@ -135,7 +218,7 @@ impl Store {
         whom: &[(MembershipId, Read)],
         now: OffsetDateTime,
     ) -> Result<()> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.change(by, Permission::ManageApps, |mut tx, own| async move {
             let app = tx.hold_app(app).await?;
             tx.hold_connection(app).await?;
             let is = tx.provisioned(app).await?;
@@ -188,32 +271,38 @@ impl Store {
             .await?;
             let mut all = Vec::with_capacity(rows.len());
             for row in &rows {
-                let id: Uuid = row.try_get("membership_id")?;
-                let (answer, is_alone, read) = question(row)?;
-                let is_read = whom.contains(&(MembershipId::from_uuid(id), read));
-                let answer = answer.filter(|_| is_read);
+                let id = MembershipId::from_uuid(row.try_get("membership_id")?);
+                let asked = question(row)?;
+                let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));
                 let answer = answer.ok_or(ProvisioningFailure::QuestionOld)?;
                 let member = Named {
-                    id: MembershipId::from_uuid(id),
+                    id,
                     name: name_in(row, "name")?,
                 };
-                let had: Option<Uuid> = row.try_get("had_id")?;
-                let had = had.map(MembershipId::from_uuid);
-                let had_by = had.zip(if_name_in(row, "had_by")?);
-                let had_by = had_by
-                    .filter(|_| answer == YesTo::HandOver)
-                    .map(|(id, name)| Named { id, name });
-                all.push((member, answer, is_alone, had_by));
+                let event = Event::AccountAnswered {
+                    app: is.app.clone(),
+                    member,
+                    answer,
+                    had_by: asked.had_by,
+                    beside: asked.beside,
+                };
+                all.push((answer, asked.is_alone, event, account(row, id)?));
             }
             if all.is_empty() || all.len() != whom.len() {
                 return Err(ProvisioningFailure::QuestionOld.into());
             }
             let is_same = all.windows(2).all(|two| match two {
-                [(_, one, ..), (_, other, ..)] => one == other,
+                [(one, ..), (other, ..)] => one == other,
                 _ => true,
             });
-            if all.len() > 1 && (!is_same || all.iter().any(|(_, _, is_alone, _)| *is_alone)) {
+            if all.len() > 1 && (!is_same || all.iter().any(|(_, is_alone, ..)| *is_alone)) {
                 return Err(ProvisioningFailure::OneByOne.into());
+            }
+            let people = all
+                .iter()
+                .flat_map(|(_, _, event, _)| event.changes_people());
+            if !own.reaches(tx.highest_of(&people.collect::<Vec<_>>()).await?) {
+                return Err(NotAllowed::AboveOwnRole.into());
             }
             sqlx::query(
                 "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,
@@ -223,7 +312,7 @@ impl Store {
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
-            .bind(each(&all, |(member, ..)| member.id.as_uuid()))
+            .bind(each(whom, |(id, _)| id.as_uuid()))
             .bind(now)
             .bind((now + AGREED_FOR).unix_timestamp())
             .execute(tx.connection())
@@ -245,14 +334,9 @@ impl Store {
             .execute(tx.connection())
             .await?;
             tx.begin_finds(tx.organization(), Some(app), None).await?;
-            for (member, answer, _, had_by) in all {
-                let event = Event::AccountAnswered {
-                    app: is.app.clone(),
-                    member,
-                    answer,
-                    had_by,
-                };
+            for (_, _, event, account) in all {
                 tx.record(by.actor(), &event).await?;
+                tx.watched.saw_account(account);
             }
             Ok((tx, ()))
         })

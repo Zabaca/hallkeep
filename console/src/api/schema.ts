@@ -2402,7 +2402,7 @@ export interface components {
             /** @description What would have been right, when that is a list. */
             allowed?: string[];
             /**
-             * @description What a yes to somebody's account in an app was: `theirs`, `take_over`, `turn_off` or `delete`.
+             * @description What a yes to somebody's account in an app was: `theirs`, `take_over`, `hand_over`, `turn_off` or `delete`.
              * @example theirs
              */
             answer?: string;
@@ -2432,6 +2432,8 @@ export interface components {
             back?: boolean;
             /** @description Whose app was offered, in the log of whoever answered. */
             belongs_to?: components["schemas"]["Short"];
+            /** @description Others here who had one of the addresses that were in the account. */
+            beside?: components["schemas"]["Who"][];
             /** @description The organization that answered an offer, and what it said. */
             by?: components["schemas"]["Short"];
             /** @description Whether no letter brings the link, and whether the agent that invited was handed it. */
@@ -2474,7 +2476,10 @@ export interface components {
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
             groups?: components["schemas"]["Short"][];
-            /** @description Whose the account was here until then, and who has none in the app now. */
+            /**
+             * @description Whose the account was here until then, and who has none in the app now. With `take_over` it is somebody who had
+             *     left, and whose id was in it.
+             */
             had_by?: components["schemas"]["Who"];
             handed?: boolean;
             /**

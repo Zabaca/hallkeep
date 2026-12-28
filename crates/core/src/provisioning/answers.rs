@@ -1,5 +1,7 @@
 //! Accounts in an app that wait for a person by name, and the yes to them (ticket 33).
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -41,8 +43,32 @@ pub struct Waiting {
     pub answer: Option<YesTo>,
     /// Whether it names somebody else here. Then it is answered by itself, by whoever has read both names.
     pub is_alone: bool,
+    /// Whose the account was here until now, whom a yes takes it from, or whose id is in it and who has left.
+    pub had_by: Option<Named<MembershipId>>,
+    /// Others here who have one of the addresses in it.
+    pub beside: Vec<Named<MembershipId>>,
     pub read: Read,
     /// JSON of the crate `scim`'s `Waits`. None for an agent, which gets no address out of an app that nobody here
     /// wrote.
     pub waits: Option<String>,
+}
+
+/// Which account it is that somebody is asked about, as the app shows it, for whoever says yes to what an agent asks for.
+/// The log does not have it, and no agent is told it: nobody here wrote it. `Debug` shows whose it is.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountShown {
+    pub member: MembershipId,
+    /// The app's own id of it.
+    pub id: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub user_name: String,
+    #[serde(default)]
+    pub addresses: Vec<String>,
+}
+
+impl fmt::Debug for AccountShown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "AccountShown({:?})", self.member)
+    }
 }

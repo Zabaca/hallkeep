@@ -1864,7 +1864,7 @@
             "type": "array"
           },
           "answer": {
-            "description": "What a yes to somebody's account in an app was: `theirs`, `take_over`, `turn_off` or `delete`.",
+            "description": "What a yes to somebody's account in an app was: `theirs`, `take_over`, `hand_over`, `turn_off` or `delete`.",
             "example": "theirs",
             "type": "string"
           },
@@ -1910,6 +1910,13 @@
           "belongs_to": {
             "$ref": "#/components/schemas/Short",
             "description": "Whose app was offered, in the log of whoever answered."
+          },
+          "beside": {
+            "description": "Others here who had one of the addresses that were in the account.",
+            "items": {
+              "$ref": "#/components/schemas/Who"
+            },
+            "type": "array"
           },
           "by": {
             "$ref": "#/components/schemas/Short",
@@ -1983,7 +1990,7 @@
           },
           "had_by": {
             "$ref": "#/components/schemas/Who",
-            "description": "Whose the account was here until then, and who has none in the app now."
+            "description": "Whose the account was here until then, and who has none in the app now. With `take_over` it is somebody who had\nleft, and whose id was in it."
           },
           "handed": {
             "type": "boolean"

@@ -21,7 +21,7 @@ mod everybody;
 mod previews;
 mod settling;
 
-pub use answers::{ANSWERED_AT_ONCE, Read, Waiting, YesTo};
+pub use answers::{ANSWERED_AT_ONCE, AccountShown, Read, Waiting, YesTo};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{
     AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,
