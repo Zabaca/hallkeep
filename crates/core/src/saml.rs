@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AppId, Change, Granted, Listed, MembershipId, Mention, Named, NewSamlKey, NotKept,
-    Once, OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, SamlMove, Storage,
+    Once, OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, SamlDoes, Storage,
     manage::Setter, shown_fingerprint,
 };
 
@@ -560,13 +560,13 @@ pub trait SamlApps: Storage {
         change: &SamlChange,
     ) -> impl Future<Output = Result<SamlApp, Self::Error>> + Send;
 
-    /// What another set of addresses would do to what was said of the app's people. It changes nothing.
-    fn saml_move(
+    /// What a change would bring with it. It is refused as the change itself is, and changes nothing.
+    fn saml_would(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
-        addresses: &[SamlAddress],
-    ) -> impl Future<Output = Result<SamlMove, Self::Error>> + Send;
+        change: &SamlChange,
+    ) -> impl Future<Output = Result<SamlDoes, Self::Error>> + Send;
 
     /// Who is called at the app what they were called there before.
     fn saml_person_ids(

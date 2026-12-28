@@ -3,13 +3,15 @@
 //! there before says what the first one is told, and an agent waits for a person with that (ticket 32d).
 
 use hallkeep_core::{
-    Acting, AppId, Event, Mention, OrganizationId, SamlAccount, SamlAppBefore, SamlAppNow,
-    SamlAttribute, SamlConnection, SamlMove, saml_server,
+    Acting, AppId, Event, Mention, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow,
+    SamlAttribute, SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove, SamlNaming,
+    saml_server,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use crate::called::name_in;
 use crate::error::Result;
 use crate::manage::{each, mention};
 use crate::scope::{InOrganization, Tx};
@@ -101,6 +103,100 @@ impl Tx<InOrganization> {
         .fetch_one(self.connection())
         .await?;
         Ok(is_fixed)
+    }
+
+    /// Whether an app can be connected like this from now on. The database has the same rules, for two at once.
+    pub(super) async fn may_become(
+        &mut self,
+        app: AppId,
+        was: &SamlConnection,
+        is: &SamlConnection,
+    ) -> Result<()> {
+        if is.id != was.id && self.saml_id_is_fixed(app).await? {
+            return Err(SamlFailure::IdFixed.into());
+        }
+        let addresses = each(&is.addresses, |one| one.address.clone());
+        let is_taken: bool = sqlx::query_scalar(
+            "SELECT (SELECT count(*) <> count(DISTINCT one) FROM unnest($4::text[]) AS one)
+                OR EXISTS (SELECT FROM saml_addresses WHERE organization_id = $1 AND app_id <> $2
+                    AND entity_id = $3 AND address = ANY ($4))",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(&is.id)
+        .bind(addresses)
+        .fetch_one(self.connection())
+        .await?;
+        if is_taken {
+            return Err(SamlFailure::AddressTaken.into());
+        }
+        Ok(())
+    }
+
+    /// What a change brings with it, or why it is none.
+    pub(super) async fn saml_would(
+        &mut self,
+        app: &SamlApp,
+        change: &SamlChange,
+    ) -> Result<SamlDoes> {
+        let (id, was) = (app.app.id, &app.connection);
+        let (becomes, _) = was.changed(change);
+        self.may_become(id, was, &becomes).await?;
+        let mut does = SamlDoes::default();
+        // When it says in the same breath that they are two accounts, that goes on.
+        if !change.another_account {
+            let addresses = each(&becomes.addresses, |one| one.address.clone());
+            does.moves = self.saml_move(id, &addresses).await?;
+            if becomes.id != was.id {
+                does.same_id = self.apps_called(id, &becomes.id).await?;
+            }
+        }
+        if becomes.naming != was.naming {
+            let is_other_kind = SamlNaming {
+                from: was.naming.from,
+                ..becomes.naming.clone()
+            } != was.naming;
+            does.renamed = self.known_by_name(id, is_other_kind).await?;
+        }
+        Ok(does)
+    }
+
+    /// The titles of the other apps that have this id now.
+    async fn apps_called(&mut self, app: AppId, id: &str) -> Result<Vec<String>> {
+        let rows = sqlx::query(
+            "SELECT a.title::text FROM saml_connections c
+            JOIN apps a ON a.organization_id = $1 AND a.id = c.app_id
+            WHERE c.organization_id = $1 AND c.entity_id = $3 AND c.app_id <> $2 ORDER BY a.id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(id)
+        .fetch_all(self.connection())
+        .await?;
+        let titles = rows.iter().map(|row| name_in(row, "title"));
+        Ok(titles.collect::<Result<_, _>>()?)
+    }
+
+    /// How many people who are still here the app has been told of under the id that it has. An id of their own stays what it is
+    /// whatever the others are called, but not when all names are of another kind.
+    async fn known_by_name(&mut self, app: AppId, with_own: bool) -> Result<u32> {
+        let people: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT n.person_id) FROM saml_names n
+            JOIN saml_connections c ON c.organization_id = $1 AND c.app_id = $2
+                AND c.entity_id = n.entity_id
+            WHERE n.organization_id = $1 AND n.app_id = $2 AND ($3 OR NOT EXISTS (
+                SELECT FROM saml_person_ids i JOIN memberships m
+                    ON m.organization_id = $1 AND m.id = i.membership_id
+                WHERE i.organization_id = $1 AND i.app_id = $2 AND m.person_id = n.person_id))
+                AND NOT EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1
+                    AND m.person_id = n.person_id AND m.ended_at IS NOT NULL)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(with_own)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(u32::try_from(people).unwrap_or(u32::MAX))
     }
 
     /// What [`Tx::end_other_accounts`] would do with these addresses, in numbers. A name is kept as a hash that
@@ -746,8 +842,13 @@ mod tests {
         let by = admin(&fixture, a).await;
         let robot = agent(store, a, "caller", [5; 32]).await.0;
         let does = async |app: &Ref<AppId>, to: &[&str]| {
-            let to = each(to, |one| address(one));
-            store.saml_move(&by, app, &to).await.unwrap()
+            let to = SamlChange {
+                addresses: Some(each(to, |one| address(one))),
+                ..SamlChange::default()
+            };
+            let does = store.saml_would(&by, app, &to).await.unwrap();
+            assert_eq!((does.renamed, does.same_id), (0, Vec::new()));
+            does.moves
         };
         let none = SamlMove::default();
         let word = |people| SamlMove { apps: 1, people };
@@ -770,9 +871,16 @@ mod tests {
         assert_eq!(does(&first, &[ASIDE]).await, word(2));
 
         // An agent may ask what it would do, and nothing happens by it.
-        let to = [address(ASIDE)];
-        let asked = store.saml_move(&robot, &first, &to).await;
-        assert_eq!(asked.unwrap(), word(2));
+        let to = answers_at(ASIDE);
+        let asked = store.saml_would(&robot, &first, &to).await;
+        assert_eq!(asked.unwrap().moves, word(2));
+        // Said again in the same breath, the word goes on.
+        let again = SamlChange {
+            another_account: true,
+            ..to.clone()
+        };
+        let asked = store.saml_would(&by, &first, &again).await;
+        assert_eq!(asked.unwrap(), SamlDoes::default());
         // Whoever left waits for nothing.
         let left = format!(
             "SET session_replication_role = replica;
@@ -791,7 +899,7 @@ mod tests {
         );
         // Nobody asks of an app of another organization.
         let theirs = admin(&fixture, &fixture.b).await;
-        let refused = store.saml_move(&theirs, &first, &to).await;
+        let refused = store.saml_would(&theirs, &first, &to).await;
         assert!(matches!(
             refused,
             Err(Error::Management(Failure::NotFound(Thing::App)))

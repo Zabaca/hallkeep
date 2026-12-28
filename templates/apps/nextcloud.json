@@ -45,7 +45,7 @@
     {
       "type": "saml",
       "hallkeep": "not_yet",
-      "why": "Hallkeep does not sign in by SAML yet. Nextcloud can be connected by OpenID Connect today.",
+      "why": "Hallkeep does not set SAML up from a template yet. Nextcloud can be connected by OpenID Connect today.",
       "app": {
         "acs_address": "{app_url}/apps/user_saml/saml/acs",
         "entity_id": "{app_url}/apps/user_saml/saml/metadata",

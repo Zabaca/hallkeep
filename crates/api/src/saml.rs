@@ -3,9 +3,9 @@
 use axum::http::Method;
 use hallkeep_core::{
     App, AppChange, AppId, MOST_SAML_ATTRIBUTES, NewSamlApp, Permission, Ref, SamlAddress,
-    SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection, SamlFailure,
-    SamlMove, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSetup, SamlSigned, SamlSource, Thing,
-    saml_login_id, saml_signs_in_at, shown_fingerprint,
+    SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection, SamlDoes,
+    SamlFailure, SamlKeyState, SamlMove, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSetup,
+    SamlSigned, SamlSource, Thing, saml_login_id, saml_signs_in_at, shown_fingerprint,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -20,6 +20,7 @@ use crate::fields::{Fields, Read, each, flag, object, text, wrong};
 use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
+use crate::saml_keys::closed;
 use crate::shown::Note;
 
 /// So many of each are read. `saml-sign-in` says how many an app can have.
@@ -186,8 +187,12 @@ impl From<SamlCertificateText> for CertificateShown {
 }
 
 /// What an app's settings page is told of the organization's login, for one that uses SAML. It is told beside
-/// the app, so where it cannot be read the app is shown all the same.
-pub async fn settings<S: Storage>(call: &Call<S>, app: &App) -> Option<SamlSettings> {
+/// the app, so where it cannot be read the app is shown all the same. With it comes what is wrong with the key
+/// that signs, as the login itself says it.
+pub async fn settings<S: Storage>(
+    call: &Call<S>,
+    app: &App,
+) -> Option<(SamlSettings, Option<Note>)> {
     app.saml()?;
     let keys = match call.storage.saml_keys(&call.by).await {
         Ok(keys) => keys,
@@ -196,15 +201,23 @@ pub async fn settings<S: Storage>(call: &Call<S>, app: &App) -> Option<SamlSetti
             return None;
         }
     };
-    let told = keys.map(|keys| call.saml.told(&keys)).unwrap_or_default();
+    let (told, note) = match &keys {
+        Some(keys) => {
+            let told = call.saml.told(keys);
+            let signs = told.iter().any(|(id, _)| *id == keys.active().id);
+            (told, (!signs).then(|| closed(SamlKeyState::Active)))
+        }
+        None => (Vec::new(), None),
+    };
     let certificates = told.into_iter().map(|(_, text)| text.into());
     let id = saml_login_id(&call.issuer, call.by.organization());
-    Some(SamlSettings {
+    let settings = SamlSettings {
         sign_in_address: saml_signs_in_at(&id),
         metadata_address: id.clone(),
         id,
         certificates: certificates.collect(),
-    })
+    };
+    Some((settings, note))
 }
 
 /// How to connect an app with SAML.
@@ -528,23 +541,30 @@ pub async fn add<S: Storage>(
     let note = if new.another_account {
         None
     } else {
-        same_id(call, &app, &new.connection.id).await
+        about_same_id(&others_called(call, &app, &new.connection.id).await)
     };
     Ok((app, before, note))
 }
 
-/// What goes for people when apps have one id, which nobody may have meant.
-async fn same_id<S: Storage>(call: &Call<S>, app: &App, id: &str) -> Option<Note> {
+/// The titles of the other apps with this id. The app is there already, so it is no failure when they cannot
+/// be read.
+async fn others_called<S: Storage>(call: &Call<S>, app: &App, id: &str) -> Vec<String> {
     let same = call.storage.saml_apps_called(call.by.organization(), id);
-    let same = match same.await {
-        Ok(same) => same,
+    match same.await {
+        Ok(same) => {
+            let others = same.into_iter().filter(|one| one.app.id != app.id);
+            others.map(|one| one.app.title).collect()
+        }
         Err(error) => {
             tracing::warn!(code = "saml_apps_not_read", %error, "Which apps have the same id could not be read, so whoever added one is not told.");
-            return None;
+            Vec::new()
         }
-    };
-    let others = same.iter().filter(|one| one.app.id != app.id);
-    let others: Vec<_> = others.map(|one| quoted(&one.app.title)).collect();
+    }
+}
+
+/// What goes for people when apps have one id, which nobody may have meant.
+fn about_same_id(others: &[String]) -> Option<Note> {
+    let others: Vec<_> = others.iter().map(|title| quoted(title)).collect();
     let (few, more) = others.split_at(others.len().min(3));
     let more = match more.len() {
         0 => String::new(),
@@ -563,7 +583,7 @@ pub async fn change<S: Storage>(
     app: App,
     others: &AppChange,
     sent: Sent,
-) -> Result<(App, Option<Note>), Problem> {
+) -> Result<(App, Vec<Note>), Problem> {
     let Some(was) = app.saml() else {
         return Err(SamlFailure::AnotherWay.into());
     };
@@ -577,12 +597,9 @@ pub async fn change<S: Storage>(
         .into());
     }
     let (change, _) = sent.of(was, &*call.saml)?;
-    let new_id = change
-        .id
-        .clone()
-        .filter(|id| *id != was.id && !change.another_account);
     let id = Ref::Id(app.id);
-    let does = moves(call, &id, &change).await?;
+    let does = call.storage.saml_would(&call.by, &id, &change).await;
+    let does = does.map_err(failed)?;
     // What was held together above is this version, and the store does not look at that again.
     let version = call.version.or(Some(app.version));
     let changed = call
@@ -594,28 +611,38 @@ pub async fn change<S: Storage>(
         connection: hallkeep_core::AppConnection::Saml(Box::new(changed.connection)),
         ..app
     };
-    // An app that was said to be another account keeps its id, so there is never more than one of these.
-    let note = match new_id {
-        Some(id) => same_id(call, &app, &id).await,
-        None => about_move(does, true),
-    };
-    Ok((app, note))
+    Ok((app, about(&does, true)))
 }
 
-/// What the change does to those whom two accounts know. When it says in the same breath that they are two,
-/// that goes on.
-async fn moves<S: Storage>(
-    call: &Call<S>,
-    app: &Ref<AppId>,
-    change: &SamlChange,
-) -> Result<SamlMove, Problem> {
-    match &change.addresses {
-        Some(addresses) if !change.another_account => {
-            let does = call.storage.saml_move(&call.by, app, addresses).await;
-            does.map_err(failed)
-        }
-        _ => Ok(SamlMove::default()),
-    }
+/// What a change brings with it, in words: the same before it is done and after.
+fn about(does: &SamlDoes, is_done: bool) -> Vec<Note> {
+    let notes = [
+        about_same_id(&does.same_id),
+        about_move(does.moves, is_done),
+        about_names(does.renamed, is_done),
+    ];
+    notes.into_iter().flatten().collect()
+}
+
+/// An app that is told another name takes whoever comes for somebody else.
+fn about_names(renamed: u32, is_done: bool) -> Option<Note> {
+    let who = match renamed {
+        0 => return None,
+        1 => "1 person whom the app knows".to_owned(),
+        renamed => format!("{renamed} people whom the app knows"),
+    };
+    let are = match (is_done, renamed) {
+        (false, _) => "would be",
+        (true, 1) => "is",
+        (true, _) => "are",
+    };
+    Some(Note::new(
+        "saml_names_changed",
+        format!(
+            "{who} {are} called something else there from now on. An app often takes that for somebody else: for somebody new, or for whoever has that name there already."
+        ),
+        "Look at the app's own list of people for what it calls them. The way back is \"saml.naming\" as it was, before they open the app again.",
+    ))
 }
 
 /// The two numbers in words, before it is done or after.
@@ -675,12 +702,14 @@ async fn check<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     body.done(Some(()))?;
     let was = was.map_err(failed)?;
     let (change, becomes) = sent.of(&was.connection, &*call.saml)?;
-    let does = moves(&call, &Ref::Id(was.app.id), &change).await?;
+    let id = Ref::Id(was.app.id);
+    let does = call.storage.saml_would(&call.by, &id, &change).await;
+    let does = does.map_err(failed)?;
     Ok(Answer::of(&SamlChecked {
         saml: becomes.into(),
-        accounts_over: does.apps,
-        people_who_would_wait: does.people,
-        notes: about_move(does, false).into_iter().collect(),
+        accounts_over: does.moves.apps,
+        people_who_would_wait: does.moves.people,
+        notes: about(&does, false),
     }))
 }
 

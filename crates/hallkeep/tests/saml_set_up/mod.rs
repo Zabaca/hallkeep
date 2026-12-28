@@ -376,6 +376,18 @@ async fn a_key_that_does_not_open_is_not_let_sign() {
     let login = api.get(SAML, &admin).await.good();
     assert_eq!(login["keys"][1]["certificate"], Value::Null);
     assert_eq!(login["notes"][0]["code"], "saml_key_closed");
+    let closed = |of: &Value| {
+        let notes = of["notes"].as_array().unwrap().iter();
+        let closed = notes.filter(|note| note["code"] == "saml_key_closed");
+        closed.cloned().collect::<Vec<_>>()
+    };
+    // The one that signs is whole, and what is beside it is nothing to an app.
+    api.post(APPS, notes(), &admin).await.good();
+    let app = format!("{APPS}/notes");
+    assert_eq!(
+        closed(&api.get(&app, &admin).await.good()),
+        Vec::<Value>::new()
+    );
     for other in ["wiki", &KeyId::new().to_string()] {
         let said = api.post(&sign(other), json!({}), &admin).await;
         assert_eq!(
@@ -388,4 +400,110 @@ async fn a_key_that_does_not_open_is_not_let_sign() {
         .await
         .good();
     assert_eq!(ids(&ended).len(), 1);
+
+    // When the one that signs is lost, an app is shown the next one's certificate, which signs nothing yet.
+    // The app says the same of it as the login does.
+    api.post(&keys, json!({}), &admin).await.good();
+    let lost = "SET session_replication_role = replica;
+        UPDATE saml_keys SET private_key = 'sealed' WHERE id = 'ACTIVE'"
+        .replace("ACTIVE", &both[1].0);
+    api.fixture.database.run(lost).await;
+    let shown = api.get(&app, &admin).await.good();
+    let certificates = &shown["saml_settings"]["certificates"];
+    assert_eq!(certificates.as_array().unwrap().len(), 1);
+    let login = api.get(SAML, &admin).await.good();
+    assert_eq!(login["keys"][0]["certificate"], Value::Null);
+    let said = closed(&shown);
+    assert_eq!((said.len(), &said), (1, &closed(&login)));
+    assert!(
+        said[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("The key that signs does not open")
+    );
+}
+
+/// Whatever is known of a change is said before it as it is said after, and one that is refused is refused
+/// before too.
+#[tokio::test]
+async fn a_check_says_what_the_change_itself_does() {
+    let (api, admin) = start().await;
+    let made = api.post(APPS, notes(), &admin).await.good();
+    let mut other = notes();
+    other["name"] = json!("other");
+    other["title"] = json!("Other");
+    other["saml"]["id"] = json!("https://other.example.com");
+    api.post(APPS, other, &admin).await.good();
+    let at = format!("{APPS}/notes");
+    let known = format!(
+        "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+        SELECT '{0}', '{1}', 'https://notes.example.com', pg_catalog.sha256('one'::bytea), 1, '{2}'",
+        api.fixture.a.organization,
+        made["id"].as_str().unwrap(),
+        api.fixture.a.member.person.as_uuid(),
+    );
+    let codes = |of: &Value| {
+        let notes = of["notes"].as_array().unwrap().iter();
+        let about = [
+            "another_account_over",
+            "saml_id_shared",
+            "saml_names_changed",
+        ];
+        let notes = notes.map(|note| note["code"].as_str().unwrap().to_owned());
+        notes
+            .filter(|code| about.contains(&code.as_str()))
+            .collect::<Vec<_>>()
+    };
+    let both = async |change: Value| {
+        let change = json!({ "saml": change });
+        let was = api.get(&at, &admin).await.good()["saml"].clone();
+        let checked = api
+            .post(&format!("{at}/saml/check"), change.clone(), &admin)
+            .await;
+        // Asking changes nothing.
+        assert_eq!(api.get(&at, &admin).await.good()["saml"], was);
+        let changed = api.patch(&at, change, &admin).await;
+        if changed.status != 200 {
+            assert_eq!(
+                (checked.status, checked.problem()),
+                (changed.status, changed.problem())
+            );
+            return vec![changed.problem()];
+        }
+        let (checked, changed) = (checked.good(), changed.good());
+        assert_eq!(checked["saml"], changed["saml"]);
+        assert_eq!(codes(&checked), codes(&changed));
+        codes(&changed)
+    };
+    let none = Vec::<String>::new();
+    let id = |id: &str| json!({ "id": id });
+    let named = |from: &str| json!({ "naming": { "from": from } });
+
+    // Nobody is known to it yet, so nobody is called something else.
+    assert_eq!(both(named("permanent_id")).await, none);
+    assert_eq!(both(named("address")).await, none);
+    api.fixture.database.run(known).await;
+    assert_eq!(both(named("permanent_id")).await, ["saml_names_changed"]);
+    assert_eq!(both(named("permanent_id")).await, none);
+    assert_eq!(both(json!({ "signed": "answer" })).await, none);
+
+    // The other one has this id, and with it an address that this one has too.
+    let shared = "https://other.example.com";
+    assert_eq!(both(id(shared)).await, ["saml_address_taken"]);
+    let aside = json!({ "id": shared,
+        "addresses": [{ "address": "https://notes.example.com/aside" }] });
+    assert_eq!(both(aside).await, ["saml_id_shared"]);
+    let taken = json!({ "addresses": [{ "address": "https://notes.example.com/saml" }] });
+    assert_eq!(both(taken).await, ["saml_address_taken"]);
+
+    // Once somebody was given an id of their own, it is fixed.
+    let own = format!(
+        "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called)
+        SELECT '{}', '{}', '{}', 'boss'",
+        api.fixture.a.organization,
+        made["id"].as_str().unwrap(),
+        api.fixture.a.member.membership,
+    );
+    api.fixture.database.run(own).await;
+    assert_eq!(both(id("https://new.example.com")).await, ["saml_id_fixed"]);
 }
