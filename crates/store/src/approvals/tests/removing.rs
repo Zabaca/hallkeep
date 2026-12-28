@@ -278,7 +278,7 @@ async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
     }
 }
 
-/// Whoever applies a plan was told what goes for good. When something of another kind goes too by then, the plan is
+/// Refusal R26. Whoever applies a plan was told what goes for good. When something of another kind goes too by then, the plan is
 /// to be read again. How much it is changes all the time, and an app that stays loses nothing.
 #[tokio::test]
 async fn a_plan_says_what_goes_for_good_and_is_held_to_the_kinds() {
