@@ -6,7 +6,6 @@ use uuid::Uuid;
 use crate::access::role;
 use crate::called::Called;
 use crate::error::Result;
-use crate::looks::{COLUMNS, look_of};
 use crate::scope::{AsPerson, Tx};
 
 impl Tx<AsPerson> {
@@ -93,17 +92,21 @@ impl Tx<AsPerson> {
             shown_by,
             is_said,
         });
-        let look = match shown.as_slice() {
-            &[only] => {
-                let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-                    "SELECT {COLUMNS} FROM looks WHERE organization_id = $1 AND app_id IS NULL"
-                )))
-                .bind(only)
-                .fetch_optional(self.connection())
-                .await?;
-                row.as_ref().map(look_of).transpose()?.unwrap_or_default()
-            }
-            _ => Look::default(),
+        // The colour alone, which is all that this page takes of a look, and all that a person's own
+        // view of one has behind it: the pictures are their organization's to read.
+        let colour = match shown.as_slice() {
+            &[only] => sqlx::query_scalar::<_, Option<String>>(
+                "SELECT colour FROM looks WHERE organization_id = $1 AND app_id IS NULL",
+            )
+            .bind(only)
+            .fetch_optional(self.connection())
+            .await?
+            .flatten(),
+            _ => None,
+        };
+        let look = Look {
+            colour,
+            ..Look::default()
         };
         let app = |(id, Called(title), launch_address)| HomeApp {
             id: AppId::from_uuid(id),

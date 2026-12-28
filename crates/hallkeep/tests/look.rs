@@ -212,10 +212,15 @@ async fn an_invitation_and_my_apps_look_as_their_organization() {
         assert!(!answer.contains(part), "{part}: {answer}");
     }
 
+    // With a picture too, which the page of apps does not show, and neither does signing out fail.
+    let own = format!("{LOOK}/picture");
+    let said = owner.put_file(&own, "image/png", file(PALE)).await;
+    assert_eq!(said.status, 200, "{}", said.body);
     let page = owner.get("/apps").await;
-    assert_eq!(page.status, 200);
+    assert_eq!(page.status, 200, "{}", page.body);
     assert!(page.body.contains("/look/1a7f64.css"), "{}", page.body);
     assert!(!page.body.contains("example.com/terms"), "{}", page.body);
+    assert_eq!(owner.get("/sign-out").await.status, 200);
 }
 
 /// A page that decides about Hallkeep itself, and a page that says that something is wrong, is never

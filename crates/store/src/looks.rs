@@ -20,7 +20,7 @@ use crate::error::Result;
 use crate::scope::{InOrganization, System, Tx};
 
 /// The columns of a [`Look`], as [`look_of`] reads them, of the table `looks` by that name.
-pub(crate) const COLUMNS: &str = "looks.colour, looks.help_address, looks.terms_address,
+const COLUMNS: &str = "looks.colour, looks.help_address, looks.terms_address,
     looks.privacy_address, looks.organization_id AS of_organization,
     encode(looks.picture, 'hex') AS picture,
     (SELECT ARRAY[p.width, p.height] FROM pictures p
@@ -59,7 +59,7 @@ fn kept_as(organization: OrganizationId, picture: &NewPicture) -> PictureOf {
     }
 }
 
-pub(crate) fn look_of(row: &PgRow) -> Result<Look> {
+fn look_of(row: &PgRow) -> Result<Look> {
     Ok(Look {
         picture: picture_of(row, "picture", "picture_sides")?,
         picture_dark: picture_of(row, "picture_dark", "dark_sides")?,

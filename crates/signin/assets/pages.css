@@ -868,8 +868,7 @@ noscript .trouble {
 }
 /* A picture on the ground that it is made for. */
 .shown {
-  display: inline-block;
-  max-width: 100%;
+  display: block;
   padding: var(--space-2);
   color-scheme: light;
   background: var(--ground);
@@ -976,7 +975,7 @@ noscript .trouble {
     min-width: 0;
   }
   .mark {
-    max-width: 9rem;
+    max-width: min(9rem, 100%);
     max-height: 2.5rem;
   }
   /* With links under it, a heading that names much gives up a line, and the answer stays near. */
