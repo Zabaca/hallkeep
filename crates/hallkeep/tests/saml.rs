@@ -877,7 +877,8 @@ async fn github_is_told_what_its_pages_ask_for() {
     server.database.run(IS_THEIRS).await;
     let template = hallkeep_config::templates::find("github").unwrap();
     let given = [("organization".to_owned(), "example-org".to_owned())];
-    let filled = template.saml_app(&given.into()).unwrap();
+    // That it fits is held for every template in `templates.rs`.
+    let filled = template.saml_app(&given.into(), |_| Ok(())).unwrap();
     let app = connect(&server, "GitHub", |connection| {
         *connection = filled.connection;
     })

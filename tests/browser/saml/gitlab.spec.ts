@@ -85,11 +85,10 @@ const runs = (page: Page) =>
     })
     .toBe(200);
 
-/** Has it read gitlab.rb again, as its docs say. */
+/** Has it read gitlab.rb again, as its docs say. That starts its web server anew too. To ask for that once more
+ * while it starts can leave it hanging. */
 async function reads() {
   inside("app", "gitlab-ctl", "reconfigure");
-  // Its command waits a minute at most, unless told otherwise.
-  inside("app", "env", "SVWAIT=300", "gitlab-ctl", "restart", "puma");
   await runs(admin);
 }
 
