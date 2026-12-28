@@ -57,3 +57,51 @@ test("whoever has not begun finds the cursor in the field that comes first", asy
   await expect(password).toBeFocused();
   await context.close();
 });
+
+test("an answer leaves whoever types in the field that they are in", async ({ hallkeep, page }) => {
+  await page.context().credentials.install();
+  await page.goto(await hallkeep.setupLink());
+  const [name, address] = [page.getByLabel("Your name"), page.getByLabel("Your email address")];
+  await page.getByLabel("Your organization's name").fill("Northwind Dental");
+  await name.fill("Robin");
+  await address.fill("robin");
+  let answer = () => {};
+  const held = new Promise<void>((done) => {
+    answer = done;
+  });
+  await page.route("**/setup/*/start", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const button = page.getByRole("button", { name: "Make your passkey" });
+  await button.press("Enter");
+  await name.focus();
+  await name.evaluate((field: HTMLInputElement) => field.setSelectionRange(5, 5));
+  await page.keyboard.type(" Oa");
+  answer();
+  await expect(address).toHaveAttribute("aria-invalid", "true");
+  await page.keyboard.type("kes");
+  await expect(name).toHaveValue("Robin Oakes");
+  await expect(address).toHaveValue("robin");
+  // They are told all the same, and whoever waits is led there.
+  await expect(page.getByRole("alert")).toContainText("Write the whole address");
+  await button.press("Enter");
+  await expect(address).toBeFocused();
+});
+
+test("an address that is refused has the cursor, and is told", async ({ hallkeep, page }) => {
+  await page.context().credentials.install();
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/sign-in/password`);
+  const { address, password } = fieldsOf(page);
+  // As a browser does that looks at no address itself.
+  await page.locator("form").evaluate((form: HTMLFormElement) => {
+    form.noValidate = true;
+  });
+  await address.fill("robin");
+  await password.fill(PASSWORD);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Write the whole address");
+  await expect(address).toBeFocused();
+  await expect(address).toHaveValue("robin");
+});

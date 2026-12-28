@@ -13,6 +13,7 @@ import {
 } from "react-aria-components";
 import { Icon, type IconName } from "../kit/Icon.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import type { Load } from "../lib/load.ts";
 import { words } from "./FindLine.words.ts";
 import "../kit/Button.css";
@@ -138,7 +139,7 @@ export const FindLine = ({
       const at = event.target as HTMLElement;
       if (at.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
       event.preventDefault();
-      input.current?.focus();
+      moveFocus(input.current);
       input.current?.click();
     };
     document.addEventListener("keydown", listen);

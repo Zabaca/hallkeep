@@ -4,6 +4,7 @@ import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useList, useRead } from "../api/read.ts";
 import { Section } from "../app/Page.tsx";
 import { ActionButton } from "../kit/Button.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { moment, until } from "./moment.ts";
 import { words } from "./Person.words.ts";
 import { inReach } from "./roles.ts";
@@ -133,4 +134,4 @@ const Recovery = ({ person }: { person: Person }) => {
   );
 };
 
-const takeFocus = (element: HTMLElement | null) => element?.focus();
+const takeFocus = (element: HTMLElement | null) => moveFocus(element);
