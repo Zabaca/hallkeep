@@ -4,6 +4,72 @@
 
 **Owns:** everything, for as long as it takes. Nobody else builds meanwhile.
 
+## The shape (2026-12-27, a proposal, by reading alone)
+
+Nothing here is built or tried. **(Owner)** marks what is the owner's to choose; the proposal beside it is what gets built if nobody says otherwise.
+
+**One idea carries it.** A customer is an organization like any other, with walls of its own. The maker of an app gets no way into it but one narrow door, and nothing that the maker sets up is believed there unless the program itself can check it.
+
+### Where today's rules give way
+
+| Today | In stage 5 |
+|---|---|
+| Only `setup` and the operator make an organization | So does a sign-up, and an app's key. A scope of its own (`new_customer`) makes the organization, its roles, the opening of that one app, and the first owner or an invitation for one. The operator's way (`people.rs`, with its link) is the pattern |
+| An app opens to another organization by an offer and a yes | For one that is made in the same step, making it is the yes. For all others nothing changes |
+| An agent acts in its own organization alone | An app's key may act for a customer by **a fourth door**, `decide_for_customer(key, app, organization)`. It gives an `ActingForApp`, which is no `Acting`, so nothing that exists takes it by mistake |
+| The owner of an app does not see who has access elsewhere (ADR 0002) | It sees that for organizations made for this app, and for no others. The customer reads so when it joins |
+| An outside login proves something for one organization (ADR 0007) | **Still for its own alone, with one exception:** Google and GitHub, whose addresses are fixed in the program, can be opened to the customers of an app, and each customer can refuse. A login with an address that somebody typed can never be opened: whoever runs that server could sign in as anybody at every customer |
+| The page of a sign-in loads no pictures (ADR 0008) | `img-src 'self'`, and the colour as a small stylesheet at an address of ours. Still nothing inline |
+
+### What does not give way
+
+- **One issuer and one passkey domain.** A maker's own address for signing in is not in the first version.
+- **`decide_access` is the only way in,** also after a sign-up. Signing up writes a membership and access, and then the usual question is asked.
+- **No admin, no maker and no key of an app resets how somebody signs in,** or writes an address that counts. A customer that lost its last owner is helped by the operator, never by the maker.
+- **The id that an app gets for a person** stays one for each organization that owns apps. Two makers cannot compare people.
+- **An address is proven by a letter of Hallkeep's own mail server.** Not by a maker's mail server, and not by what Google says of it.
+- **Nobody learns whether an address is known** (R13, R43): not a stranger who signs up, not a maker who invites.
+
+### What each needs
+
+| | Tables and columns | Walls | Refused, each with a test |
+|---|---|---|---|
+| **41** sign-up | `sign_ups` (app, on or off, which organization or a new one for each, waits for a yes, allowed domains, terms and privacy addresses); `begun_sign_ups` (browser, address, sealed code, a day at most); `agreed` (person, app, which text, when) | The app's owner writes the first. A stranger reads it by `find_app`. The second belongs to a browser, as `email_codes` does | A sign-up where it is off; into the organization that owns the app; a role inside Hallkeep by it; a code from another browser; a different page, time or status for an address that is known |
+| **42** customers | On `app_organizations`: whether the customer was made for the app, the maker's own id for it, unique for each app. `domains` (organization, domain, record to set, proven when, looked at last). `last_chosen` (person, app, organization). On `organizations`: `ended_at` | The maker reads and writes only its own opening. `last_chosen` is the person's alone. No organization learns that another proved the same domain | Every route with an app's key at a customer, held against one table; at an organization not made for it; after the customer closed the app; changing rules, sign-in methods, owners or agents there; joining by a domain that is not proven any more |
+| **43** look | `looks` (organization, and an app or none): title, line, colour, addresses for help, terms and privacy. `pictures` (hash, PNG). `organizations.look`, which nothing uses, goes | Written by the owner of the app. Read by `find_app` with the app, and never as a list | A picture that is broken, huge or something else; SVG; a colour that cannot be read; an address that is not `https`; a page without the line that says whose sign-in this is |
+| **44** outside logins | `outside_logins` (organization, kind, settings, secret sealed for its row, its own return address, unique; whether its second step is trusted); `outside_people` (login, subject, person); `outside_begun` (browser, sealed, ten minutes); `outside_login_organizations` (which customers take it). On `session_proofs`: which login | Settings are the organization's. `outside_people` is the person's, found under a purpose of its own by login and subject | What 44 lists, and: a login of one organization that counts at another; opening one whose address was typed; linking without the person's own sign-in; adding a passkey with an outside login alone |
+| **45** SAML in | `outside_logins` with another kind, the certificates of the customer's server; `saml_seen` (assertion, until when) | As 44 | What 45 lists |
+| **46** library | none | none | A token for another app, another issuer or another organization than the one asked for |
+
+### Choices, with a proposal
+
+1. **Consumers without a business** go into one organization that is made for them, with a click ("Customers of Notes"). Never into the one that owns the app: strangers would stand among colleagues, could take a colleague's name, and could ask for access to every app.
+2. **The short name of a customer is made by the server** at sign-up, and its owner may change it later. Short names are public and unique, so a chosen one would tell any stranger which businesses are customers here.
+3. **(Owner) How customers sign in at first:** with a passkey or a code by mail, and no second step. That is lighter than for a company's own people, who need a passkey, or a password with a second step. The customer's owner can ask for more. One organization's lighter rules open nothing elsewhere, as today.
+4. **(Owner) Who signs up with Google types one code from a letter, once.** Others do not ask for that step. Without it the person has no proven address for the app, and no way of their own back in when they lose their way into Google.
+5. **(Owner) What an app's key may do at a customer made for it:** see its title and who has access to this app; invite people as plain members; give and take access to this app and roles in it. Not: rules, sign-in methods, roles inside Hallkeep, other apps, the log. It invites the first owner, and nobody as owner after that.
+6. **Outside people are known for each login,** and not once for all of Google. 44a gives the same `Outsider` everywhere, but the table does not join them: whoever comes by a second organization's Google proves once that they are here already. So no organization's login touches what hangs on another's.
+7. **`organization` in an app's request** becomes the `through` that `decide_access` takes today. Whoever does not belong there gets the usual refusal. What was chosen last stands first on the page that asks and is not taken silently: ADR 0007 has the person asked, also when only one would do.
+8. **Ending an organization:** its owner or the operator, never the maker. From that moment `ended_at` shuts it like an app that is off. An export is offered first, and a job removes what it had after 30 days. Some 55 columns in the migrations point at `organizations` and one of them removes by itself, so the job goes table by table, with a test that finds a new one.
+9. **(Owner) A limit on new organizations:** ten for each person, and by network as for tries. The operator can change both.
+10. **The browser and SAML (45):** the answer comes by a POST from the customer's site, and our cookies are `SameSite=Lax`, so the browser leaves them out. That sign-in needs one short-lived cookie of its own with `SameSite=None`, good for that address alone. The ADR of 45 has to carry that exception.
+
+### In what order
+
+- **At once, touching nothing of others,** as 32a and 44a were: **41a** the sum for the browser and the list of throwaway domains; **43a** cleaning pictures, and the shades of a colour in Rust against the same cases as `accentFor`; **45a** the decision on reading signed XML, by trying; **46a** the library over what 11 has: signing in and out, refreshing, checking a token.
+- **Then 40, by one builder:** the proof that names its login, in `core` and the store; the scope `new_customer`; the fourth door with its table of what it may do; `ended_at`; an empty module for each ticket. **Two reviewers,** since it changes the decision and the walls. Each ticket brings its own tables, so 40's migration stays small.
+- **Then side by side: 41, 42, 43 and 44.** They meet in one place, the function by which somebody joins at sign-up. 40 writes it, 41 and 44 call it, and 42 adds the new organization to it.
+- **Last: 45** after 44, and **46b**, the example with two customers, after 41 and 42.
+- **Before a real maker uses it:** the sweep of the log at 5,000 organizations (40c), since every customer is one more.
+
+### Left out of the first version
+
+A maker's own address for signing in. A second language (43 asks for it; it touches every page and every test of words, so it should be a ticket of its own). Letters through a maker's mail server at sign-up. Phone numbers. Merging two people into one. Extra fields at sign-up. Billing. Customers' own provisioning over SCIM into Hallkeep. A captcha: there is a place to plug one in, and none is shipped.
+
+### Not known
+
+How well a sum in the browser holds up a patient script, and what it costs an old phone: 41a measures both. Whether `samael` can be trusted to read: 45a. What the page of a sign-in costs with a picture and a second stylesheet. Whether 100,000 organizations are still quick: 40a had 5,000. Whether opening Google to customers holds against a maker who uses the same client ID and secret on a site of its own: the state, the nonce, PKCE and the return address should each stop that, and whoever attacks 44 has to try it.
+
 ## Build
 
 - **One migration:** sign-up settings of an app, tries and scores against fake sign-ups, look of an organization and of an app, outside logins with their sealed settings, outside identities (unique on login and their subject), the state of a sign-in that is away at another server, domains an organization has proven. Walls, policies, rows in the walking tests.
@@ -40,8 +106,8 @@ To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a c
 | What | How it is with 40,000 people | Why, as far as it is known |
 |---|---|---|
 | ~~Whom a second step for all touches~~ | **Mended** (PR 121): 0.4 to 0.9 s, in one statement. It was stopped at 5 s, and nobody could turn it on | `what_members_have` went through the members in a loop, each in their own scope |
-| The log's first page when Postgres has no statistics yet | stopped at 1 s | it expects 62 entries of the organization, so it collects all 670,000 and sorts them, and does not go along `audit_log_pages` |
-| The whole organization for a file, without statistics | stopped at 1 s | it expects one person, so it puts the roles of all together again for each of them (`PEOPLE` in `plans/setup.rs`, the join with `GROUP BY`) |
+| ~~The log's first page when Postgres has no statistics yet~~ | **Mended**: 3 ms and 57 rows. It was stopped at 1 s | it expects 62 entries of the organization, so it collects all 670,000 and sorts them, and does not go along `audit_log_pages` |
+| ~~The whole organization for a file, without statistics~~ | **Mended**: 0.4 to 0.6 s. It was stopped at 1 s | it expects one person, so it puts the roles of all together again for each of them (`PEOPLE` in `plans/setup.rs`, the join with `GROUP BY`) |
 | The sweep of the log | 12 to 60 s with nothing to do, and once it gave up with old statistics | 13 statements in a transaction of its own for each of 5,000 organizations, whether it has something to remove or not |
 | Who cannot open an app | about 1 s, 5.6 million rows | when nobody is left out it goes through all people in batches, and in each batch reads what was given to the groups of each person, and that is the same group for all |
 | How sign-ins to 50 apps went | 0.7 to 1.2 s, 325,000 rows | all open sign-ins of each app are read along `app_sessions_open_of_app` to find a few, twice |
@@ -54,3 +120,5 @@ The first page of keys (0.9 s) was the same fault as each request with a key, an
 Not measured: a cold disk, making a plan from a file.
 
 **Result, first row (2026-12-27):** whom a rule touches is one statement for all members. It goes into the scope of each person itself, so no wall was opened and no migration was needed. With 40,000 people, of whom 38,352 are members now, it takes 0.4 s in place of being refused after 5 s, and 4 statements in place of over 50,000; about ten rows are read for each. The old way stays in the database as the function `what_members_have`, which only tests call: `touches::one_statement_says_of_all_what_one_for_each_said` compares both on people made by chance. The next migration may drop it, and that test's comparison with it. `touches::more_people_take_no_more_statements` goes red when the statements grow with the people, or what is read for each does.
+
+**Result, second and third row (2026-12-27):** both hold now whatever Postgres has counted, without a migration. The log is asked with sorting turned off, since an index has the order for whatever is asked; "of a kind" and "200 days ago" had the same fault and read 66,728 and 203,734 rows, now about 50. For a file, the people and who has which role are two plain reads that the program puts together. A look-up for each person was tried first and left: on a small database Postgres reads all roles for each, and a connection keeps that way while the organization grows. With counts from when it was empty, an organization of 1,000 people was already refused. `audit::a_page_is_read_alone_whatever_postgres_counted` and `plans::a_file_reads_each_person_once` hold it. All calls of the log and of the file were measured again in all four states, and a plan made from a file was not.

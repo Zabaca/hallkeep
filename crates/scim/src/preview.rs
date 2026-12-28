@@ -1,0 +1,214 @@
+//! What would be done, before anything is.
+
+use std::fmt;
+
+use hallkeep_core::MembershipId;
+use serde::{Deserialize, Serialize};
+
+use crate::{AccountId, AppAccount, Closing, Profile};
+
+/// All that would be done in an app, and what is left alone. It can be kept, and shown again as it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preview {
+    /// One for each person who was asked about, in that order.
+    pub steps: Vec<(MembershipId, Step)>,
+    /// There, and nobody's here. They are only shown: no step is about one of them.
+    pub not_known: Vec<AppAccount>,
+    /// Accounts that the app counts and that were not read: one without an id, or one that it left out.
+    pub unread: usize,
+    /// Accounts that its list leaves out, and that are there when they are asked for by their id. Such a
+    /// list may leave out others too.
+    pub left_out: Vec<AccountId>,
+    /// Of all that stands here, the app's address, its ways and what closing is.
+    pub print: Print,
+}
+
+/// What a preview says, as SHA-256. Whoever says yes says it to this.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Print(pub(crate) [u8; 32]);
+
+impl fmt::Display for Print {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl fmt::Debug for Print {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+/// What is to be done for one person. It holds the account as it was read, so that taking the step can
+/// tell whether it still is so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// The account is as it should be. `by` says how it is known. Taking it reads the account once more,
+    /// and the caller keeps its id.
+    Matched {
+        account: AppAccount,
+        by: By,
+        strange: Vec<StrangeAddress>,
+    },
+    /// There is none.
+    Make(Profile),
+    Change {
+        account: AppAccount,
+        by: By,
+        /// Never empty. That a closed account is opened again is one of them.
+        differences: Vec<Difference>,
+        strange: Vec<StrangeAddress>,
+    },
+    Close {
+        account: AppAccount,
+        by: By,
+        strange: Vec<StrangeAddress>,
+        /// What closing was when this was worked out. A yes to the one is none to the other.
+        how: Closing,
+    },
+    /// They should have none, and none that is open is known.
+    Nothing,
+    /// It cannot be told whose account it is. Only this person is left alone: the others go on.
+    Unclear(Unclear),
+}
+
+impl Step {
+    /// The account that is there, where one is.
+    pub fn account(&self) -> Option<&AppAccount> {
+        match self {
+            Self::Matched { account, .. }
+            | Self::Change { account, .. }
+            | Self::Close { account, .. } => Some(account),
+            Self::Make(_) | Self::Nothing | Self::Unclear(_) => None,
+        }
+    }
+
+    /// The addresses in that account that are not known as this person's. They are said wherever the step is,
+    /// also where it does not wait.
+    pub fn strange(&self) -> &[StrangeAddress] {
+        match self {
+            Self::Matched { strange, .. }
+            | Self::Change { strange, .. }
+            | Self::Close { strange, .. } => strange,
+            Self::Make(_) | Self::Nothing | Self::Unclear(_) => &[],
+        }
+    }
+
+    /// Whether a person has to say yes to this step by itself. After the first preview nobody looks at each
+    /// step any more, so whoever takes them by itself asks this first. It waits
+    ///
+    /// - when nothing in the account says that it is theirs: it has no id of ours, and only an address leads
+    ///   to it, or an id of the app's that was kept and that no longer counts;
+    /// - when something would be written over or deleted, and the account has an address that is not known as
+    ///   theirs ([`StrangeAddress`]), whatever id is in it. Somebody in the app may have handed it on.
+    ///
+    /// With our id in it an account is closed all the same, since that can be taken back, and it is theirs who
+    /// should no longer be in there. Without our id that waits too.
+    pub fn waits_for_a_person(&self) -> bool {
+        let is_strange = !self.strange().is_empty();
+        match self {
+            Self::Matched { by, .. } => *by == By::Address,
+            Self::Change { by, .. } => *by == By::Address || is_strange,
+            Self::Close { by, how, .. } => {
+                let says_whose = *by == By::ExternalId && *how == Closing::Deactivate;
+                *by == By::Address || is_strange && !says_whose
+            }
+            Self::Make(_) | Self::Nothing | Self::Unclear(_) => false,
+        }
+    }
+}
+
+/// An address in an account that is not known as the person's whose step this is: the app was never told it
+/// for them, and it did not stand in the account when somebody said yes to it
+/// ([`Person::known_as`](crate::Person::known_as)). Or somebody else shows it here by now, as an address of an
+/// office goes from who leaves to who comes after. `Debug` does not show it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrangeAddress {
+    /// As the app has it. What does not read as an address is in here too, and the user name or the name of
+    /// an account that has no address at all, where neither is theirs.
+    pub address: String,
+    /// Others here whose [`Profile::address`] it is. Only they are named to anybody. Whatever else is known
+    /// of an address is not said, and it is not said that something is.
+    pub of: Vec<MembershipId>,
+}
+
+impl fmt::Debug for StrangeAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "StrangeAddress(of {:?})", self.of)
+    }
+}
+
+/// How an account is known to be somebody's. An account that has an id from somewhere else is nobody's here,
+/// whatever else leads to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    /// It was theirs before, in an app that does not take our id for it, and it still has an address or
+    /// the user name of theirs. That a person said yes to it once counts for as long as that is so.
+    Account,
+    /// It has our id for them.
+    ExternalId,
+    /// It has no id of ours, and it has their address, or it was theirs before and does not say so any
+    /// more. Somebody who should have no account is led to one only by the latter.
+    Address,
+}
+
+/// `Debug` shows which field alone.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Difference {
+    pub field: Field,
+    /// None where the app says nothing.
+    pub from: Option<String>,
+    pub to: String,
+}
+
+impl fmt::Debug for Difference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Difference({:?})", self.field)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    ExternalId,
+    UserName,
+    /// The main address in `emails`.
+    Address,
+    Name,
+    GivenName,
+    FamilyName,
+    /// Whether it is open.
+    Active,
+}
+
+/// Why it cannot be told whose an account is.
+///
+/// Two addresses are the same as everywhere in Hallkeep: each is brought into the form that `core`'s
+/// `mail_address` gives it, where a domain in another alphabet is written as `xn--`, and then capitals do
+/// not count. What that takes for no address is nobody's. An account has all the addresses in `emails`, and
+/// its `userName` where that is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unclear {
+    /// Several accounts have their address, or our id for them. One of them can have an id from somewhere
+    /// else.
+    SeveralAccounts(Vec<AccountId>),
+    /// Others here have the same address, or the one account is just as much theirs: by its id, or because
+    /// one of its addresses is this person's and another one is theirs. They are named.
+    SeveralPeople(Vec<MembershipId>),
+    /// The account with their address, or the one that was theirs before, is known to be another person's
+    /// here.
+    SomebodyElses(MembershipId),
+    /// That account has an id from somewhere else: another system looks after it, or the app gave its own id
+    /// out a second time. Its `external_id` says which. It is left alone until a person says yes to it for
+    /// them, which is [`App::take_over`](crate::App), or takes that id out in the app.
+    AnotherId(AppAccount),
+    /// The account was theirs before, in an app that does not say whose one is, and nothing in it is theirs
+    /// any more. They should have none, and it cannot be made sure that this is still the one to close.
+    NoLongerFits(AppAccount),
+    /// The app's list leaves accounts out, and theirs may be one of them. [`App::ask_for`](crate::App) asks
+    /// for the ones that are known, and [`App::look_up`](crate::App) for one person.
+    LeftOut,
+}

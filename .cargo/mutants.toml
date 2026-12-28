@@ -15,6 +15,7 @@ examine_globs = [
     "crates/outside/**",
     "crates/saml/**",
     "crates/saml-sign-in/**",
+    "crates/scim/**",
     "crates/signin/**",
     "crates/store/**",
 ]
@@ -24,6 +25,7 @@ exclude_globs = [
     "crates/oidc/src/fuzz.rs",
     "crates/outside/src/fuzz.rs",
     "crates/saml/src/fuzz.rs",
+    "crates/scim/src/fuzz.rs",
 ]
 
 # To skip something, add it here with the reason above it.
