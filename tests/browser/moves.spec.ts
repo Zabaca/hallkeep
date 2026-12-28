@@ -32,9 +32,10 @@ function person(number: number) {
     address: `${login}@example.com`,
     address_here: null as string | null,
     login,
+    login_here: null as string | null,
     ids: { hashed_user_id: `hash-${number}` },
     comes_in: (number % 3 === 0
-      ? { password_and_digits: password }
+      ? { password_and_digits: { password, app: number } }
       : { password }) as unknown,
     here: "no",
   };
@@ -61,7 +62,7 @@ function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
     // `MoveList::PAGE`: a list of another page is not shown.
-    page: 1,
+    page: 2,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
@@ -95,6 +96,8 @@ function odd() {
   of(2).here = "member";
   of(9).here = "waits";
   of(9).address_here = "ngozi@example.com";
+  of(11).here = "came";
+  of(11).login_here = "boss";
   of(7).login = "snyberg";
   of(3).comes_in = { letter: "beside" };
   of(4).comes_in = { letter: "no_password" };
@@ -121,6 +124,7 @@ function odd() {
   nextcloud.only_there = [id(6)];
   nextcloud.closed_to = [id(6)];
   nextcloud.tells_login = true;
+  nextcloud.without = { [id(11)]: "came_with_another_login" };
   nextcloud.nobody_knows = [id(9), id(10)];
   return all;
 }
@@ -201,7 +205,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText('First read the 3 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText('First read the 4 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");

@@ -472,7 +472,9 @@ async fn the_files_name_nobody_of_whom_the_owner_did_not_read() {
         UPDATE memberships SET address_said = true;
         WITH p AS (INSERT INTO people (id, name) VALUES (gen_random_uuid(), 'Lee Hart') RETURNING id)
         INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
-            SELECT gen_random_uuid(), o.id, p.id, 'Lee Hart', 'lee@example.com', true FROM organizations o, p";
+            SELECT gen_random_uuid(), o.id, p.id, 'Lee Hart', 'lee@example.com', true FROM organizations o, p;
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), person_id, address, now() FROM memberships";
     there.server.database.run(members).await;
     let id = there.agreed().await;
     {
@@ -502,9 +504,22 @@ async fn the_files_name_nobody_of_whom_the_owner_did_not_read() {
     );
     let (_, said) = there.types(&format!("--move {id}"));
     assert!(
-        said.contains("in no file, since no owner has read of them"),
+        said.contains("Not in the files, since the owner did not read that they come"),
         "{said}"
     );
+
+    // Whoever came before and stays behind on the next page is in no file by the yes to it, whatever they are by then.
+    let locks = |is: bool| there.people.lock().unwrap()[0]["password_locked"] = json!(is);
+    locks(true);
+    let (id, path) = there.asks();
+    locks(false);
+    there.says_yes(&path).await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    let done = there.brings(&id, &format!("--into {}", folder.display()));
+    assert_eq!(names(&done["not_read_of"]), [("As Before", "not_read_of")]);
+    let groups = std::fs::read_to_string(folder.join("groups.toml")).unwrap();
+    assert!(!groups.contains("person1@example.com"), "{groups}");
 }
 
 /// Refusal R41: what somebody signed in as when they came stays. The page of a later move says that one, asks the

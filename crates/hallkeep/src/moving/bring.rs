@@ -178,7 +178,7 @@ pub async fn bring(
     }
     let mut said = words(&done, &agreed, to);
     if !not_read_of.is_empty() {
-        let title = "In authentik too by now, and in no file, since no owner has read of them:";
+        let title = "Not in the files, since the owner did not read that they come:";
         said.push(list(title, &not_read_of));
     }
     said.extend(files.map(|files| files.words()));
@@ -417,7 +417,7 @@ impl Written {
     }
 }
 
-/// Whoever would come by now, or stays there, and was not in the list that the owner read.
+/// Whoever would come by now without an owner having read it, and whoever was added there since and stays.
 fn not_read_of(agreed: &MoveList, now: &MoveList) -> Vec<Named> {
     let stayed = |id: &String| {
         let mut stay = agreed.stay.iter();
@@ -437,7 +437,7 @@ fn not_read_of(agreed: &MoveList, now: &MoveList) -> Vec<Named> {
             login: login.clone(),
             address: address.cloned().unwrap_or_default(),
             code: "not_read_of",
-            why: "They were not among those whom the owner read of.".to_owned(),
+            why: "The owner did not read that they come.".to_owned(),
             fix: "The next page has them: ask an owner anew, with the same command without --move."
                 .to_owned(),
         })
