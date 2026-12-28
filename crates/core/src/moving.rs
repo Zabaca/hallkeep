@@ -1,6 +1,7 @@
 //! Coming from another login server: who somebody was there, and an owner's one yes to all that comes (tickets
 //! 31 and 36).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use time::{Duration, OffsetDateTime};
@@ -118,6 +119,22 @@ pub fn can_be_called(called: &str) -> bool {
         && called.trim() == called
 }
 
+/// As whom an app knows somebody who came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdAtApp {
+    pub called: String,
+    /// What they signed in as there, when the app was told it and goes on being told it.
+    pub login: Option<String>,
+}
+
+/// What would come of keeping the ids of an app, for everybody at once and before any is kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IdsLookedAt {
+    /// Those whose id is kept already, by their ids there.
+    pub kept: BTreeSet<String>,
+    pub refused: BTreeMap<String, MoveRefused>,
+}
+
 /// What came of bringing somebody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Brought {
@@ -180,6 +197,10 @@ pub enum MoveRefused {
     IdTaken,
     #[error("An id for an app has 1 to 255 letters, digits and signs, and no space at either end.")]
     IdInvalid,
+    #[error(
+        "They came when they signed in there as somebody else, and the app would be told that name. Change it back there, and have an owner read the list again."
+    )]
+    OtherLogin,
 }
 
 impl MoveRefused {
@@ -200,6 +221,7 @@ impl MoveRefused {
             Self::ServesOthers => "app_serves_others",
             Self::IdTaken => "app_person_id_taken",
             Self::IdInvalid => "app_person_id_invalid",
+            Self::OtherLogin => "came_with_another_login",
         }
     }
 }

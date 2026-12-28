@@ -232,7 +232,7 @@ fn report(seen: &Seen) -> Value {
             "can_change_their_address": changes.count(),
         },
         "to_look_at": as_json(&left(seen, false)),
-        "notes": [{ "code": "ids_do_not_come", "detail": IDS.0, "fix": IDS.1 }],
+        "notes": [{ "code": "ids_are_not_kept", "detail": IDS.0, "fix": IDS.1 }],
         "folder": null,
         "files": [],
     })

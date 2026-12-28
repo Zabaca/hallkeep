@@ -1,7 +1,11 @@
 //! Whether somebody still is as an owner read them, when they are brought (ticket 36d-2). What was read then and
 //! what is read now are made by the same code. Whoever is not the same is left out, and named.
 
-use crate::{ComesIn, MoveList, PersonComes, WhyStays};
+use std::collections::BTreeMap;
+
+use crate::{
+    AppComes, ComesIn, IdAtApp, IdsOf, MoveList, PersonComes, WhyNoId, WhyNoIds, WhyStays,
+};
 
 /// What of somebody is another than an owner read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +113,202 @@ impl MoveList {
     }
 }
 
+/// Why an app keeps no id of anybody by this yes, though the owner read that it would.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppNotAsRead {
+    Gone,
+    /// It has another short name here by now, as when an app with its name was added there.
+    NamedOtherwise,
+    /// authentik tells it something else of people than it did.
+    ToldOtherwise,
+    /// None can be kept for it any more.
+    None(WhyNoIds),
+    /// It knows people by what they are called, and of so many that is another by now.
+    SomeDiffer(usize),
+}
+
+impl AppNotAsRead {
+    /// A name for programs, which never changes.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Gone => "app_gone_there",
+            Self::NamedOtherwise => "app_named_otherwise",
+            Self::ToldOtherwise => "app_told_otherwise",
+            Self::None(_) => "app_keeps_no_ids",
+            Self::SomeDiffer(_) => "ids_changed_there",
+        }
+    }
+
+    pub fn says(&self) -> String {
+        match self {
+            Self::Gone => "It was removed there since the owner read the list.".to_owned(),
+            Self::NamedOtherwise => {
+                "It would have another short name here by now, so this can be another app."
+                    .to_owned()
+            }
+            Self::ToldOtherwise => {
+                "authentik tells it something else of people than when the owner read the list."
+                    .to_owned()
+            }
+            Self::None(why) => why
+                .says()
+                .map_or("Nobody can open it there any more.", |(says, _)| says)
+                .to_owned(),
+            Self::SomeDiffer(count) => format!(
+                "It knows people by what they are called there, and that was changed for {count} of them since the owner read the list. Two of them can have been changed for each other."
+            ),
+        }
+    }
+
+    pub fn fix(&self) -> &'static str {
+        const ANEW: &str = "Look at it in authentik. If it is right as it is, ask an owner anew, with the same command without --move.";
+        match self {
+            Self::None(why) => why.says().map_or(ANEW, |(_, fix)| fix),
+            _ => ANEW,
+        }
+    }
+}
+
+/// Why no id is kept of somebody whom the owner read of with one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdNotAsRead {
+    /// They are not among those who come any more.
+    Person(NotAsRead),
+    /// authentik does not say as whom the app knows them, since they cannot open it there any more.
+    NotTold,
+    Another,
+    /// What they sign in as there is another, and the app is told it.
+    AnotherLogin,
+    /// They may have written it themselves, and the owner did not read that.
+    InDoubt,
+    /// Somebody else there has the same by now, or one that differs only in capitals.
+    Alike,
+}
+
+impl IdNotAsRead {
+    /// A name for programs, which never changes.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Person(why) => why.code(),
+            Self::NotTold => "id_not_told",
+            Self::Another => "id_changed_there",
+            Self::AnotherLogin => "login_changed_there",
+            Self::InDoubt => "id_in_doubt",
+            Self::Alike => "id_alike_there",
+        }
+    }
+
+    pub fn says(&self) -> String {
+        match self {
+            Self::Person(why) => why.says(),
+            Self::NotTold => {
+                "They cannot open it there any more, so authentik does not say as whom it knows them.".to_owned()
+            }
+            Self::Another => "authentik tells it another id of them than when the owner read the list.".to_owned(),
+            Self::AnotherLogin => {
+                "What they sign in as there is another than when the owner read the list, and the app is told it.".to_owned()
+            }
+            Self::InDoubt => "They may have written what it knows them by themselves, since the owner read the list.".to_owned(),
+            Self::Alike => "Somebody else there has the same id by now, or one that differs only in capitals.".to_owned(),
+        }
+    }
+
+    pub fn fix(&self) -> &'static str {
+        match self {
+            Self::Person(why) => why.fix(),
+            Self::NotTold => {
+                "Nothing, if they are not to have it. Otherwise give it to them there, and give the same command again."
+            }
+            Self::Another | Self::AnotherLogin | Self::InDoubt | Self::Alike => {
+                "See who changed it there. If it is right, ask an owner anew, with the same command without --move."
+            }
+        }
+    }
+}
+
+/// Whose id at an app still is as an owner read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IdsHeld {
+    pub keep: BTreeMap<String, IdAtApp>,
+    pub not: BTreeMap<String, IdNotAsRead>,
+}
+
+impl MoveList {
+    /// As whom an app of this list knows people, for each of whom authentik says the same today. Whoever differs is
+    /// left out alone, but at an app that knows people by what they are called: there it is nobody or all.
+    pub fn held_ids(&self, now: &Self, app: &AppComes) -> Result<IdsHeld, AppNotAsRead> {
+        let mut apps = now.apps.iter();
+        let today = apps.find(|one| one.app == app.app);
+        let today = today.ok_or(AppNotAsRead::Gone)?;
+        if today.name != app.name {
+            return Err(AppNotAsRead::NamedOtherwise);
+        }
+        if let IdsOf::Nobody(why) = &today.ids {
+            return Err(AppNotAsRead::None(*why));
+        }
+        if !app.ids.is_like(&today.ids) || app.tells_login != today.tells_login {
+            return Err(AppNotAsRead::ToldOtherwise);
+        }
+        let ids = now.ids_of(today);
+        let mut held = IdsHeld::default();
+        for (person, id) in self.ids_of(app) {
+            let read = self.people.get(person);
+            let Some((read, is)) = read.zip(now.people.get(person)) else {
+                let why = self.held(now, person).err().unwrap_or(NotAsRead::Gone);
+                held.not.insert(person.to_owned(), IdNotAsRead::Person(why));
+                continue;
+            };
+            let is_in = |all: &[String]| all.iter().any(|one| one == person);
+            let not = if app.tells_login && read.login != is.login {
+                Some(IdNotAsRead::AnotherLogin)
+            } else if let Some(why) = today.without.get(person) {
+                Some(match why {
+                    WhyNoId::Alike => IdNotAsRead::Alike,
+                    _ => IdNotAsRead::InDoubt,
+                })
+            } else {
+                match ids.get(person) {
+                    None => Some(IdNotAsRead::NotTold),
+                    Some(today) if *today != id => Some(IdNotAsRead::Another),
+                    Some(_) => {
+                        let is_new = |then: bool, now: bool| now && !then;
+                        let at_id = is_new(is_in(&app.nobody_knows), is_in(&today.nobody_knows));
+                        let logins = [self, now].map(|list| list.changed.logins.contains(person));
+                        let at_login = app.tells_login && is_new(logins[0], logins[1]);
+                        (at_id || at_login).then_some(IdNotAsRead::InDoubt)
+                    }
+                }
+            };
+            match not {
+                Some(why) => {
+                    held.not.insert(person.to_owned(), why);
+                }
+                None => {
+                    let at_app = IdAtApp {
+                        called: id.to_owned(),
+                        login: app.tells_login.then(|| read.login.clone()),
+                    };
+                    held.keep.insert(person.to_owned(), at_app);
+                }
+            }
+        }
+        let differ = held.not.values().filter(|why| {
+            matches!(
+                why,
+                IdNotAsRead::Another
+                    | IdNotAsRead::AnotherLogin
+                    | IdNotAsRead::InDoubt
+                    | IdNotAsRead::Alike
+            )
+        });
+        let differ = differ.count();
+        if differ > 0 && app.ids.is_made_of_names() {
+            return Err(AppNotAsRead::SomeDiffer(differ));
+        }
+        Ok(held)
+    }
+}
+
 impl PersonComes {
     fn differs(&self, now: &Self) -> Vec<OtherNow> {
         // An app that was added there since can use another kind of id.
@@ -157,6 +357,7 @@ mod tests {
             name: "Robin Lee".to_owned(),
             address: "robin@example.com".to_owned(),
             address_here: None,
+            login_here: None,
             login: "robin".to_owned(),
             ids: BTreeMap::from([("hashed_user_id".to_owned(), "a1".to_owned())]),
             comes_in: ComesIn::Password(password(0)),

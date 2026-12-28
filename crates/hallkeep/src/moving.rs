@@ -3,6 +3,7 @@
 //! owner says yes to it on their page (`signin`), and nobody is brought before ([`bring`]).
 
 mod bring;
+mod ids;
 
 use std::collections::BTreeMap;
 

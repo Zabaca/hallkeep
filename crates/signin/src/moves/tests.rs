@@ -27,6 +27,7 @@ fn person(number: usize) -> PersonComes {
         name: format!("Person {number}"),
         address: format!("person{number}@example.com"),
         address_here: None,
+        login_here: None,
         login: format!("person{number}"),
         ids: BTreeMap::from([("hashed_user_id".to_owned(), format!("hash-{number}"))]),
         comes_in: ComesIn::PasswordAndDigits(THERE),

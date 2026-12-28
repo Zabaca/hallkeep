@@ -42,6 +42,9 @@ pub struct PersonComes {
     pub address_here: Option<String>,
     /// What they sign in as there.
     pub login: String,
+    /// What they signed in as there when they came before, and it is another by now. It stays: an app that is told
+    /// what they signed in as is told this one.
+    pub login_here: Option<String>,
     /// What apps can know them by, by the kind of id. Only the kinds that some app uses.
     pub ids: BTreeMap<String, String>,
     pub comes_in: ComesIn,
@@ -346,6 +349,8 @@ pub enum WhyNoId {
     Invalid,
     /// It is made of something that they can write there, or wrote at some time. So it may be somebody else's.
     Written,
+    /// The app is told what they sign in as, and they came before with another. It would be told that one.
+    CameWithAnotherLogin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,10 +412,33 @@ pub struct LoginThere {
     pub has_no_end: bool,
 }
 
+impl IdsOf {
+    /// The kind of id that is what they sign in as there.
+    pub const LOGIN: &str = "user_username";
+
+    /// Whether an id is made of what people are called, so that two of them can be changed for each other.
+    pub(crate) fn is_made_of_names(&self) -> bool {
+        match self {
+            Self::Kind(kind) => kind == Self::LOGIN,
+            // By somebody's code, of whatever that reads.
+            Self::Each(_) => true,
+            Self::Nobody(_) => false,
+        }
+    }
+
+    pub(crate) fn is_like(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Kind(one), Self::Kind(other)) => one == other,
+            (Self::Each(_), Self::Each(_)) => true,
+            _ => false,
+        }
+    }
+}
+
 impl MoveList {
     /// Which page an owner reads of this list. It is one more whenever the page names somebody or something that it
     /// did not before a yes: a yes to the one before brings nobody then.
-    pub const PAGE: u16 = 1;
+    pub const PAGE: u16 = 2;
 
     /// Who would find nothing any more in an app that they can open today.
     pub fn who_loses<'a>(
@@ -459,6 +487,8 @@ pub enum Meets {
         already: HereAlready,
         /// The address that this organization has of them.
         address: String,
+        /// What they signed in as there when they came before.
+        login: Option<String>,
     },
     Stays(WhyStays),
 }

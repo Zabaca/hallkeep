@@ -111,6 +111,7 @@ fn member(address: &str) -> Meets {
     Meets::Here {
         already: HereAlready::Member,
         address: address.to_owned(),
+        login: None,
     }
 }
 

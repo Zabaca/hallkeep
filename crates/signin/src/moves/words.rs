@@ -785,6 +785,9 @@ fn why_no_id(why: WhyNoId) -> &'static str {
         WhyNoId::Written => {
             "what it knows them by is something that they wrote themselves, or can write"
         }
+        WhyNoId::CameWithAnotherLogin => {
+            "it is told what they sign in as, and they were copied before with another sign-in name, which stays"
+        }
     }
 }
 
@@ -1131,6 +1134,12 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
             add(
                 format!("{title}: no id is kept for some people"),
                 vec!["Two people have the same id for it, or ids that differ only in capitals, or an id has a letter that no app can be told. Change that in authentik.".to_owned()],
+            );
+        }
+        if has(WhyNoId::CameWithAnotherLogin) {
+            add(
+                format!("{title}: somebody came before with another username"),
+                vec!["The app is told the username, and Hallkeep goes on telling the one with which somebody came. Give them that one again in authentik and have the list read again, or they start from nothing in it.".to_owned()],
             );
         }
         if has(WhyNoId::Written) {

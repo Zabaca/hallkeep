@@ -98,12 +98,20 @@ impl Reading {
         let mut stay = Vec::new();
         for (id, person) in &self.moving.people {
             let id_there = person.known_as.uuid.to_string();
-            let (why, here, address_here) = match (self.stays(*id, person), meets.get(&id_there)) {
-                (Some(why), _) => (Some(why), HereAlready::No, None),
-                (None, Some(Meets::Stays(why))) => (Some(*why), HereAlready::No, None),
-                (None, Some(Meets::Here { already, address })) => (None, *already, Some(address)),
-                (None, None) => (None, HereAlready::No, None),
-            };
+            let (why, here, address_here, login_here) =
+                match (self.stays(*id, person), meets.get(&id_there)) {
+                    (Some(why), _) => (Some(why), HereAlready::No, None, None),
+                    (None, Some(Meets::Stays(why))) => (Some(*why), HereAlready::No, None, None),
+                    (
+                        None,
+                        Some(Meets::Here {
+                            already,
+                            address,
+                            login,
+                        }),
+                    ) => (None, *already, Some(address), login.as_ref()),
+                    (None, None) => (None, HereAlready::No, None, None),
+                };
             match (why, &person.address) {
                 (None, Some(address)) => {
                     let ids = kinds.iter().copied();
@@ -115,6 +123,9 @@ impl Reading {
                             .filter(|here| !here.eq_ignore_ascii_case(address))
                             .cloned(),
                         login: person.known_as.login.clone(),
+                        login_here: login_here
+                            .filter(|here| **here != person.known_as.login)
+                            .cloned(),
                         ids: ids.collect(),
                         comes_in: self.comes_in(*id),
                         here,
@@ -393,6 +404,16 @@ impl Reading {
         for (id, person) in &self.moving.people {
             let named = person.known_as.uuid.to_string();
             if !ids.contains_key(named.as_str()) {
+                continue;
+            }
+            let came_as_another = list
+                .people
+                .get(&named)
+                .is_some_and(|one| one.login_here.is_some());
+            if comes.tells_login && came_as_another {
+                without
+                    .entry(named)
+                    .or_insert(WhyNoId::CameWithAnotherLogin);
                 continue;
             }
             match self.chose(app, told, *id, person) {
