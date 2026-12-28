@@ -962,7 +962,16 @@ pub fn did(event: &Event) -> String {
         Event::SamlKeyActivated { back: true, .. } => {
             "went back to the key for SAML that signed before".to_owned()
         }
+        Event::SamlKeyActivated {
+            apps_stay: true, ..
+        } => "began to sign with another key for SAML, while each app that was there stayed with its own"
+            .to_owned(),
         Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
+        Event::SamlAppKeyChanged { app, back, .. } => format!(
+            "had {} answered with the {} key for SAML",
+            app.title,
+            if *back { "former" } else { "new" }
+        ),
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
         // 32c
         Event::SamlPersonIdChanged {

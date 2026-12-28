@@ -732,6 +732,8 @@ async fn side(
         "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
         "INSERT INTO saml_keys (organization_id, id, signs, has_signed, since, certificate, ends_at, private_key) VALUES ($1, gen_random_uuid(), true, true, now(), 'certificate', now() + interval '5 years', 'sealed')",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
+        // With the key that signs, which is as if it did not stay.
+        "INSERT INTO saml_apps_staying (organization_id, app_id, key_id) SELECT $1, $2, id FROM saml_keys WHERE organization_id = $1",
         "INSERT INTO saml_addresses (organization_id, app_id, entity_id, place, address) VALUES ($1, $2, 'https://wiki.example.com', 1, 'https://wiki.example.com/saml')",
         "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called) VALUES ($1, $2, $7, 'called before')",
         "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id) SELECT $1, $2, 'https://wiki.example.com', $8, row_number() OVER (ORDER BY id), person_id FROM memberships WHERE organization_id = $1",

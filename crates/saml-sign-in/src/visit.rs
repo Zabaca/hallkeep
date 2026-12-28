@@ -566,7 +566,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
     }
 
     fn signer(&self, turn: &Turn) -> Result<Signer, Failed> {
-        open(&self.ring, &turn.keys).map_err(Failed::new)
+        open(&self.ring, &turn.keys, turn.app.app.id).map_err(Failed::new)
     }
 
     /// Tells the app that nothing came of it, and no more than the standard has words for.

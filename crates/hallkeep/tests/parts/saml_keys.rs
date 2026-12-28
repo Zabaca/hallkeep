@@ -30,6 +30,11 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} mana
             r#"{ "key": "{id}", "fingerprint": "AB:CD", "expires_at": "2032-01-09T12:00:00Z",
                 "back": false, "since": "2027-01-10T12:00:00Z" }"#,
         ),
+        (
+            "saml_app_key_changed",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "key": "{id}",
+                "fingerprint": "AB:CD", "expires_at": "2032-01-09T12:00:00Z", "back": false }"#,
+        ),
         ("saml_key_ended", r#"{ "key": "{id}" }"#),
         (
             "saml_person_id_changed",

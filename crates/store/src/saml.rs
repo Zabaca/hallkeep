@@ -449,7 +449,7 @@ pub(crate) struct SamlShares {
 }
 
 impl Tx<InOrganization> {
-    async fn saml_app(&mut self, app: &Ref<AppId>) -> Result<SamlApp> {
+    pub(crate) async fn saml_app(&mut self, app: &Ref<AppId>) -> Result<SamlApp> {
         let (id, name) = id_and_name(app, AppId::as_uuid);
         let row = sqlx::query(select_apps!(
             "WHERE s.organization_id = $1 AND (a.id = $2 OR a.name = $3)"
@@ -906,7 +906,8 @@ mod tests {
 
     use hallkeep_core::{
         ApprovalFailure, Approvals, Decision, Means, NotKept, PendingRequest, RequestId, Risk,
-        Role, SamlKeyId, SamlLogins, SealedSamlKey, Sessions, Visitor, Waiting, Yes, decide_access,
+        Role, SamlKeyId, SamlLogins, SamlSignsFor, SealedSamlKey, Sessions, Visitor, Waiting, Yes,
+        decide_access,
     };
     use time::Duration;
     use tokio::sync::Barrier;
@@ -1225,7 +1226,10 @@ mod tests {
     #[tokio::test]
     async fn the_first_app_makes_the_key_in_the_same_moment() {
         let fixture = Fixture::create().await;
-        fixture.database.run("DELETE FROM saml_keys").await;
+        fixture
+            .database
+            .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+            .await;
         let (store, a) = (&fixture.store, &fixture.a);
         let by = admin(&fixture, a).await;
         let notes = new("notes", connection("https://notes.example.com", ANSWERS));
@@ -1584,7 +1588,9 @@ mod tests {
             }
             let keys = store.saml_keys(&by).await.unwrap().unwrap();
             let next = keys.beside().unwrap().id;
-            store.sign_with_saml_key(&by, next, now()).await
+            store
+                .sign_with_saml_key(&by, next, &SamlSignsFor::Every, now())
+                .await
         };
         // The fixture's app, which people have.
         waits(over().await);

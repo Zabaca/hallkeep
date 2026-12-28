@@ -34,13 +34,21 @@ pub enum SamlCommand {
     /// Make the first key, which signs at once, or the next one beside it. That one signs nothing until
     /// "hallkeep saml sign-with" says so.
     NewKey,
-    /// Go over to another key. Each app has to have its certificate before that, or it lets nobody in.
+    /// Go over to another key: for every app at once, or first for new apps and then for one after the other.
+    /// Each app has to have its certificate before that, or it lets nobody in.
     SignWith {
         /// The key's id, from "hallkeep saml show"
         #[arg(value_name = "KEY")]
         saml_key: String,
+        /// Begin with it: it signs for apps that are added from now on, and each one that is there stays with
+        /// the key that it has. Nobody notices
+        #[arg(long, conflicts_with = "app")]
+        apps_stay: bool,
+        /// Only for this app, which has the certificate now. With the key from before it is the way back
+        #[arg(long)]
+        app: Option<String>,
     },
-    /// End the key that does not sign, for good.
+    /// End the key that does not sign, for good. No app may stay with it.
     EndKey {
         /// The key's id, from "hallkeep saml show"
         #[arg(value_name = "KEY")]
@@ -189,7 +197,29 @@ pub async fn run(server: &Server, command: &Saml) -> Done {
             Ask::post(&["saml", "keys"], json!({})),
             "There is a new key. If there was one before, that one goes on signing: give the new certificate to each app, and then go over with \"hallkeep saml sign-with\".",
         ),
-        SamlCommand::SignWith { saml_key } => (
+        SamlCommand::SignWith {
+            saml_key,
+            apps_stay: true,
+            ..
+        } => (
+            Ask::post(
+                &["saml", "keys", named(saml_key)?, "sign"],
+                json!({ "apps_stay": true }),
+            ),
+            "Apps that are added from now on are answered with this key, and nothing changed for the others. For each of them: put the certificate into the app, and at once \"hallkeep saml sign-with KEY --app APP\".",
+        ),
+        SamlCommand::SignWith {
+            saml_key,
+            app: Some(app),
+            ..
+        } => (
+            Ask::post(
+                &["saml", "keys", named(saml_key)?, "sign"],
+                json!({ "app": app }),
+            ),
+            "The app is answered with this key now, and no other app changed. Open it, and see that it lets you in. The way back is the same command with the other key.",
+        ),
+        SamlCommand::SignWith { saml_key, .. } => (
             Ask::post(&["saml", "keys", named(saml_key)?, "sign"], json!({})),
             "Every answer is signed with this key now. An app that does not have its certificate lets nobody in. The way back is the same command with the other key.",
         ),
@@ -540,7 +570,13 @@ fn shown(login: &Value, begins: &str) -> String {
         let state = match text(key, "/state").as_str() {
             "active" => "signs".to_owned(),
             "next" => "the next one, signs nothing yet".to_owned(),
-            "former" => "signed before".to_owned(),
+            "former" => match items(login, "/apps_staying") {
+                [] => "signed before".to_owned(),
+                stay => {
+                    let stay: Vec<_> = stay.iter().map(|app| text(app, "/title")).collect();
+                    format!("signed before, and still does for {}", stay.join(", "))
+                }
+            },
             other => other.to_owned(),
         };
         said.push_str(&format!("\n\nKey {} ({state})", text(key, "/id")));

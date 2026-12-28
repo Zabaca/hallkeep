@@ -151,6 +151,16 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             "Go back to the certificate for SAML from before".to_owned()
         }
         Event::SamlKeyActivated { .. } => "Change the certificate for SAML".to_owned(),
+        Event::SamlAppKeyChanged {
+            app, back: true, ..
+        } => format!(
+            "Go back to the certificate from before for the app {}",
+            quoted(&app.title)
+        ),
+        Event::SamlAppKeyChanged { app, .. } => format!(
+            "Change the certificate for SAML of the app {}",
+            quoted(&app.title)
+        ),
         // None of these is risky by itself.
         _ => "Change something".to_owned(),
     }
@@ -916,6 +926,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             expires_at,
             back,
             since,
+            apps_stay: false,
             ..
         } => {
             let (since, ends) = (minute(*since), day(*expires_at));
@@ -932,6 +943,31 @@ fn will(event: &Event, known: &[Known]) -> String {
                 "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is."
             )
         }
+        // It waits for nobody by itself, and stands beside what does.
+        Event::SamlKeyActivated {
+            fingerprint,
+            expires_at,
+            ..
+        } => format!(
+            "Sign in to apps that are added from now on with another certificate for SAML. Its fingerprint (SHA-256) is {fingerprint}, and it ends on {}. Each app that is there stays with the one that it has.",
+            day(*expires_at)
+        ),
+        Event::SamlAppKeyChanged {
+            app,
+            fingerprint,
+            expires_at,
+            back,
+            ..
+        } => format!(
+            "Sign in to the app {} with {}. Its fingerprint (SHA-256) is {fingerprint}, and it ends on {}. An app that was not given this very one lets nobody in until it is.",
+            of(app),
+            if *back {
+                "the certificate from before"
+            } else {
+                "the certificate that new apps get"
+            },
+            day(*expires_at)
+        ),
         Event::SamlPersonIdChanged {
             app,
             member,
@@ -1414,6 +1450,7 @@ mod tests {
                 expires_at: datetime!(2032-01-09 12:00 UTC),
                 back,
                 since: datetime!(2027-01-10 01:05 +2),
+                apps_stay: false,
             }])
         };
         assert_eq!(title(&of(false)), "Change the certificate for SAML");

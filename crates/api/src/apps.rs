@@ -487,7 +487,7 @@ impl AppInFull {
                 ),
             ));
         }
-        let (saml_settings, key_closed) = saml::settings(call, &app).await.unzip();
+        let (saml_settings, about_key) = saml::settings(call, &app).await.unzip();
         if app.saml().is_some_and(|one| one.checks_requests) {
             notes.push(Note::new(
                 "saml_requests_checked",
@@ -498,7 +498,7 @@ impl AppInFull {
         if app.saml().is_some_and(|one| one.answers_anyway) {
             notes.push(saml::answered_anyway(&app.title));
         }
-        notes.extend(key_closed.flatten());
+        notes.extend(about_key.into_iter().flatten());
         let settings = oidc.map(|oidc| Settings::of(oidc, call, secret));
         Self {
             app: app.into(),

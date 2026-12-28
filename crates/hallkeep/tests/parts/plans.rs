@@ -312,7 +312,10 @@ async fn an_app_with_saml_is_made_again_from_its_export() {
 
     // It knows whom it knew before, so an agent waits for a word on this too.
     api.delete(&notes, &admin).await.good();
-    api.fixture.database.run("DELETE FROM saml_keys").await;
+    api.fixture
+        .database
+        .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+        .await;
     let plan = api.plan("a.toml", &text, json!({}), &owner).await.good();
     assert_eq!(plan["changes"].as_array().unwrap().len(), 1, "{plan}");
     let done = api.apply(&plan, &admin).await.good();

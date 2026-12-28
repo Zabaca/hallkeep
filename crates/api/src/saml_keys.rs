@@ -2,8 +2,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    NewSamlKey, Permission, SamlKeyFailure, SamlKeyId, SamlKeyState, SamlKeys, saml_login_id,
-    saml_signs_in_at,
+    AppId, NewSamlKey, Permission, SamlKeyFailure, SamlKeyId, SamlKeyState, SamlKeys, SamlSignsFor,
+    saml_login_id, saml_signs_in_at,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -13,11 +13,16 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
+use crate::fields::flag;
+use crate::plans::words::quoted;
 use crate::problem::{Code, Problem};
-use crate::route::{Answer, Call, Route};
+use crate::route::{Answer, Call, Route, a_reference};
 use crate::rules;
 use crate::saml::CertificateShown;
-use crate::shown::Note;
+use crate::shown::{Note, Short};
+
+/// So many apps are named, and the others are a number.
+const NAMED: usize = 10;
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[(
@@ -51,12 +56,13 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Method::POST,
             "/saml/keys/{saml_key}/sign",
             "sign_with_saml_key",
-            "From then on this key signs every answer to apps with SAML. The one that did stays beside it.",
+            "From then on this key signs what apps with SAML are told: every one, new ones, or one alone.",
             Permission::ManageApps,
             Shape::of::<SamlLogin>(),
             sign,
         )
-        .more("An app that does not have its certificate by then lets nobody in. The way back is the same request with the other key."),
+        .more("An app that does not have its certificate by then lets nobody in. Most apps hold one certificate, so begin with \"apps_stay\", which changes nothing for the apps that are there. Then, for each: put the certificate into the app, and send the same request with \"app\". Without either, every app changes at once. The way back is the same request with the other key.")
+        .takes::<SamlSignsForSent>(),
         Route::inside(
             Method::DELETE,
             "/saml/keys/{saml_key}",
@@ -66,7 +72,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SamlLogin>(),
             end,
         )
-        .more("Apps are told of its certificate no longer. End one that somebody else may have at once: until then the metadata names it."),
+        .more("Apps are told of its certificate no longer. It does not end while an app stays with it. When somebody else may have it, have every app change at once and end it: until then the metadata names it. An app goes on trusting its certificate until that is taken out of the app itself."),
     ]
 }
 
@@ -86,8 +92,26 @@ pub struct SamlLogin {
     metadata_address: String,
     /// None, one or two. The one that signs is the first.
     keys: Vec<SamlKeyShown>,
+    /// The apps that are still answered with the key that signed before, by title. Every other app is answered with
+    /// the one that signs.
+    apps_staying: Vec<Short>,
     /// What is to be done. Often there is nothing.
     notes: Vec<Note>,
+}
+
+/// For whom the key signs from then on. Without any of it, for every app at once.
+#[derive(ToSchema)]
+#[schema(as = SamlSignsFor, example = json!({ "app": "notes-prod" }))]
+#[allow(dead_code, reason = "it describes what `sign` reads")]
+pub struct SamlSignsForSent {
+    /// With true, for apps that are added after this. Each that is there stays with the key that it is answered
+    /// with now, so nobody notices.
+    #[schema(nullable = false)]
+    apps_stay: Option<bool>,
+    /// For this app alone, by its id or its short name, once it has the certificate. The key has to be the one that
+    /// signs, or the one before for the way back.
+    #[schema(nullable = false)]
+    app: Option<String>,
 }
 
 /// One of the organization's keys for SAML.
@@ -106,7 +130,8 @@ pub struct SamlKeyShown {
     certificate: Option<CertificateShown>,
 }
 
-/// `active`: it signs. `next`: it was made to sign after that. `former`: it did sign, and can again.
+/// `active`: it signs, but for the apps in `apps_staying`. `next`: it was made to sign after that. `former`: it did
+/// sign, still does for those apps, and can again for the others.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(as = SamlKeyState)]
@@ -163,6 +188,10 @@ fn two_keys(keys: &SamlKeys, organization: &str) -> Option<Note> {
         SamlKeyState::Next => format!(
             "Give the app the other certificate too before you go over to it: \"GET /api/v1/organizations/{organization}/saml\" has both."
         ),
+        // The metadata has the one from before first then.
+        SamlKeyState::Active | SamlKeyState::Former if !keys.staying().is_empty() => {
+            "If the app reads the metadata, look afterwards whether it kept this one: some keep only the first, which is the one from before until no app stays with that.".to_owned()
+        }
         SamlKeyState::Active | SamlKeyState::Former => {
             "Nothing else is to be done for this app.".to_owned()
         }
@@ -192,7 +221,13 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
             let at = told.iter().position(|(id, _)| *id == key.id);
             let certificate = at.map(|at| told.remove(at).1.into());
             if certificate.is_none() {
-                notes.push(closed(key.state));
+                notes.push(
+                    if key.state == SamlKeyState::Former && !keys.staying().is_empty() {
+                        closed_for(&these(keys))
+                    } else {
+                        closed(key.state)
+                    },
+                );
             }
             shown.push(SamlKeyShown {
                 id: key.id.as_uuid(),
@@ -204,6 +239,17 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
                 since: key.since,
                 certificate,
             });
+        }
+        if let Some(before) = keys.beside().filter(|_| !keys.staying().is_empty()) {
+            notes.push(Note::new(
+                "saml_apps_staying",
+                format!(
+                    "Still answered with the key from before, whose certificate ends on {}: {}.",
+                    before.ends_at.date(),
+                    these(keys)
+                ),
+                format!("Give each the certificate of the key that signs, and then say so of it: \"POST /api/v1/organizations/{organization}/saml/keys/{}/sign\" with \"app\". The key from before can be ended when none is left.", keys.active().id),
+            ));
         }
         if keys.ends_soon(call.now) {
             let end = keys.active().ends_at.date();
@@ -225,8 +271,40 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
         metadata_address: id.clone(),
         id,
         keys: shown,
+        apps_staying: keys
+            .map(SamlKeys::staying)
+            .unwrap_or_default()
+            .iter()
+            .map(|app| Short::of(app.clone(), AppId::as_uuid))
+            .collect(),
         notes,
     })
+}
+
+/// The apps that stay with the key from before, some by title and the rest as a number.
+fn these(keys: &SamlKeys) -> String {
+    some_of(keys.staying().iter().map(|app| app.title.as_str()))
+}
+
+fn some_of<'a>(titles: impl ExactSizeIterator<Item = &'a str>) -> String {
+    let all = titles.len();
+    let named: Vec<_> = titles.take(NAMED).map(quoted).collect();
+    let named = named.join(", ");
+    match all.saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
+}
+
+/// Of the key that an app stays with. The other one is no way out by itself, since the app may not have it.
+pub fn closed_for(apps: &str) -> Note {
+    Note::new(
+        "saml_key_closed",
+        format!(
+            "The key from before does not open, so nobody can sign in to the apps that stay with it: {apps}."
+        ),
+        "Whoever runs Hallkeep finds in its log what to do. If the key ring is lost, give the app the certificate of the key that signs, and say so of it.",
+    )
 }
 
 /// Of a key that signs nothing. What is wrong with it is in the log, for whoever runs Hallkeep.
@@ -277,7 +355,23 @@ async fn add<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(answer(&call, Some(&keys.map_err(failed)?)))
 }
 
-async fn sign<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+async fn sign<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let apps_stay = body.may("apps_stay", flag).unwrap_or(false);
+    let app = body.may("app", |value| a_reference(value, AppId::from_uuid));
+    if apps_stay && app.is_some() {
+        body.fault(
+            "app",
+            "It is either for one app, or for new ones while those that are there stay.",
+            "Send \"apps_stay\" first, and then \"app\" once for each app that has the certificate.",
+        );
+    }
+    body.done(Some(()))?;
+    let signs_for = match app {
+        Some(app) => SamlSignsFor::App(app),
+        None if apps_stay => SamlSignsFor::New,
+        None => SamlSignsFor::Every,
+    };
     let wanted = wanted(&call)?;
     // Before anybody is asked for their word, too: what they are shown of the key is what its row says, and
     // one that does not open could be anybody's.
@@ -294,8 +388,14 @@ async fn sign<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
             ));
         }
     }
-    let keys = call.storage.sign_with_saml_key(&call.by, wanted, call.now);
-    Ok(answer(&call, Some(&keys.await.map_err(failed)?)))
+    let keys = call
+        .storage
+        .sign_with_saml_key(&call.by, wanted, &signs_for, call.now);
+    let keys = keys.await.map_err(|error| match failed(error) {
+        problem if problem.code == Code::AppNotFound => problem.at("app"),
+        problem => problem,
+    })?;
+    Ok(answer(&call, Some(&keys)))
 }
 
 async fn end<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -325,6 +425,19 @@ impl From<SamlKeyFailure> for Problem {
                 Code::SamlKeySigns,
                 "This key signs every answer to apps that use SAML, so it cannot be ended.",
                 "Make another key ready, add its certificate at each app and go over to it. Then end this one.",
+            ),
+            SamlKeyFailure::SignsFor(titles) => Self::new(
+                Code::SamlKeySigns,
+                format!(
+                    "This key still signs for {}, so it cannot be ended: nobody could sign in there.",
+                    some_of(titles.iter().map(String::as_str))
+                ),
+                "Give each of them the certificate of the key that signs, and say so of it: \"POST .../saml/keys/{saml_key}/sign\" with \"app\". When somebody else may have this key, have the other one sign for every app at once, and then end this one: nobody gets in to those until each has the new certificate.",
+            ),
+            SamlKeyFailure::NotBegun => Self::new(
+                Code::SamlKeyNotBegun,
+                "This key has signed nothing yet, so no app by itself can go over to it.",
+                "Have it sign for new apps first, while those that are there stay: the same request with \"apps_stay\": true. Then say it of each app that has the certificate.",
             ),
             SamlKeyFailure::Over => Self::new(
                 Code::SamlKeyOver,

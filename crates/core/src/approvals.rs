@@ -262,7 +262,8 @@ impl Event {
             }
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
-            Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
+            Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
+            Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
             // Whoever the real app knew by the others, it knows by this one.
             Self::SamlIdShared { .. } => Some(Risk::ChangesWhoIsWho),
             Self::OrganizationChanged { changes } => {
@@ -601,6 +602,7 @@ impl Event {
             | Self::AccessAsked { app, .. }
             | Self::AccessDeclined { app, .. }
             | Self::SamlPersonIdChanged { app, .. }
+            | Self::SamlAppKeyChanged { app, .. }
             | Self::AppPersonIdKept { app, .. }
             | Self::SamlNameRefused { app, .. }
             | Self::SamlAnswerTooLong { app }
@@ -710,6 +712,9 @@ impl Did {
         let stops = reach.is_none_or(|reach| reach.people > MOST_LOSE_ACCESS || reach.others);
         if risk == Risk::SendsElsewhere && sends {
             Some(Risk::SendsElsewhere)
+        } else if matches!(event, Event::SamlAppKeyChanged { .. }) {
+            // However few have it: the app has the certificate, or lets nobody in.
+            given.then_some(Risk::StopsSignIn)
         } else if event.changes_who_is_who() && given {
             Some(Risk::ChangesWhoIsWho)
         } else if event.asks_less() && given {
@@ -973,7 +978,9 @@ impl Asked {
             }
             Some(Event::KeyMade { agent, .. }) => about.agent = Some(agent.clone()),
             Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
-            Some(Event::SamlKeyActivated { key, .. }) => about.saml_key = Some(*key),
+            Some(Event::SamlKeyActivated { key, .. } | Event::SamlAppKeyChanged { key, .. }) => {
+                about.saml_key = Some(*key);
+            }
             _ => {}
         }
         about
@@ -1698,8 +1705,21 @@ mod tests {
                     expires_at: OffsetDateTime::UNIX_EPOCH,
                     back: false,
                     since: OffsetDateTime::UNIX_EPOCH,
+                    apps_stay: false,
                 },
                 Some(Risk::StopsSignIn),
+                admin,
+            ),
+            (
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: OffsetDateTime::UNIX_EPOCH,
+                    back: false,
+                    since: OffsetDateTime::UNIX_EPOCH,
+                    apps_stay: true,
+                },
+                None,
                 admin,
             ),
             (Event::SamlKeyEnded { key: saml }, None, admin),
@@ -1950,6 +1970,7 @@ mod tests {
             expires_at: OffsetDateTime::UNIX_EPOCH,
             back: false,
             since: OffsetDateTime::UNIX_EPOCH,
+            apps_stay: false,
         };
         for (saml_given, risk) in [(None, stops), (Some(true), stops), (Some(false), None)] {
             let did = Did {
@@ -1957,6 +1978,19 @@ mod tests {
                 ..Did::default()
             };
             assert_eq!(did.risk_of(&over), risk);
+        }
+
+        // One app by itself, as soon as anybody was given it, and also where nobody looked who has it.
+        let alone = Event::SamlAppKeyChanged {
+            app: app.clone(),
+            key: crate::SamlKeyId::new(),
+            fingerprint: "AB:CD".to_owned(),
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+            back: false,
+        };
+        assert_eq!(given(0, false).risk_of(&alone), None);
+        for did in [given(1, false), given(0, true), Did::default()] {
+            assert_eq!(did.risk_of(&alone), stops);
         }
     }
 

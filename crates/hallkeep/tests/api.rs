@@ -167,7 +167,10 @@ impl Api {
             reads: Metadata,
         };
         // Those of the fixture do not open.
-        fixture.database.run("DELETE FROM saml_keys").await;
+        fixture
+            .database
+            .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+            .await;
         for side in [&fixture.a, &fixture.b] {
             let now = OffsetDateTime::now_utc();
             let key = saml.new_key(side.organization, now).unwrap();
@@ -1885,7 +1888,10 @@ async fn what_to_put_into_an_app_with_saml_is_read_before_it_is_added() {
     let admin = api.admin(&api.fixture.a).await;
     let slack = "/api/v1/organizations/org-a/templates/slack";
     let certificate = "x.509 Certificate";
-    api.fixture.database.run("DELETE FROM saml_keys").await;
+    api.fixture
+        .database
+        .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+        .await;
     let without = api.get(slack, &admin).await.good();
     let told = &without["in_the_app"];
     assert_eq!(codes(&without["notes"]), ["no_saml_key"]);

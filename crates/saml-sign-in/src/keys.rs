@@ -1,6 +1,8 @@
 //! What an organization signs with: made, sealed, and opened again.
 
-use hallkeep_core::{NewSamlKey, OrganizationId, SamlKey, SamlKeyId, SamlKeys, SealedSamlKey};
+use hallkeep_core::{
+    AppId, NewSamlKey, OrganizationId, SamlKey, SamlKeyId, SamlKeys, SealedSamlKey,
+};
 use hallkeep_keys::{KeyRing, LibraryFailed, OpenError, Place, Purpose, Sealed};
 use hallkeep_saml::{Certificate, NewKey, OurMetadata, Refusal, Signer};
 use time::OffsetDateTime;
@@ -79,11 +81,23 @@ pub fn new_key(
     })
 }
 
-/// Opens what the organization signs with. The id, the key and the certificate are of one organization, or
+/// Opens what the organization signs with for this app, and nothing else: there is no other way to a signer,
+/// and where the app's own key does not open it gets no answer by the other one, of which it may not have been
+/// told. The id, the key and the certificate are of one organization, or
 /// it does not open: the key is sealed for the organization that the id is made from, and has to be the one
 /// in the certificate.
-pub fn open(ring: &KeyRing, keys: &SamlKeys) -> Result<Signer, KeyError> {
-    opened(ring, keys, keys.active()).map(|(signer, _)| signer)
+pub fn open(ring: &KeyRing, keys: &SamlKeys, app: AppId) -> Result<Signer, KeyError> {
+    open_for(ring, keys, app).map(|(signer, _)| signer)
+}
+
+fn open_for(
+    ring: &KeyRing,
+    keys: &SamlKeys,
+    app: AppId,
+) -> Result<(Signer, Certificate), KeyError> {
+    // An app stays only with a key that is there: the store holds the two together.
+    let key = keys.signs_for(app).ok_or(KeyError::NotMade)?;
+    opened(ring, keys, key)
 }
 
 /// The certificates of an organization that apps may be told of. There is always one.
@@ -117,18 +131,26 @@ pub fn certificates<'a>(ring: &KeyRing, keys: &'a SamlKeys) -> Result<Certificat
 /// What the organization's login says of itself to apps, which send people to `sign_in`. With both
 /// certificates, so that an app which reads them goes on through a change in either direction. Beside it
 /// comes why one of them is left out.
+///
+/// An app that takes one alone takes the first. While apps stay with the key from before, that is the first, or
+/// such an app would be out as soon as it reads this again, though nobody changed anything of it.
 pub fn metadata(
     ring: &KeyRing,
     keys: &SamlKeys,
     sign_in: &str,
 ) -> Result<(String, Option<KeyError>), KeyError> {
     let told = certificates(ring, keys)?;
-    let (key, first) = &told.first;
+    let (key, active) = &told.first;
+    let beside = told.second.as_ref().map(|(_, beside)| beside);
+    let (first, next) = match beside {
+        Some(beside) if !keys.staying().is_empty() => (beside, Some(active)),
+        beside => (active, beside),
+    };
     let ours = OurMetadata {
         id: keys.id(),
         sign_in,
         certificate: first,
-        next: told.second.as_ref().map(|(_, second)| second),
+        next,
     };
     let written = ours.write().map_err(|source| KeyError::Unfit {
         key: key.id,
@@ -163,7 +185,7 @@ fn opened(
 mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
-    use hallkeep_core::SamlKeyState;
+    use hallkeep_core::{Mention, SamlKeyState};
     use time::Duration;
     use time::macros::datetime;
 
@@ -213,14 +235,14 @@ mod tests {
         let of_b = new_key(&ring, b, NOW).unwrap();
         let next = new_key(&ring, a, NOW).unwrap();
 
-        let signer = open(&ring, &signing(a, &of_a, &of_a, &of_a)).unwrap();
+        let signer = open(&ring, &signing(a, &of_a, &of_a, &of_a), AppId::new()).unwrap();
         assert_eq!(signer.id(), format!("{ORIGIN}/saml/{a}"));
 
         let damaged = |key| KeyError::Closed {
             key,
             source: OpenError::Damaged,
         };
-        let refused = |keys: &SamlKeys| open(&ring, keys).unwrap_err();
+        let refused = |keys: &SamlKeys| open(&ring, keys, AppId::new()).unwrap_err();
         // A's row under B's id, whatever else of it is A's.
         assert_eq!(refused(&signing(b, &of_a, &of_a, &of_a)), damaged(of_a.id));
         // A's row with what was sealed for B, and with what was sealed for A's next.
@@ -235,7 +257,12 @@ mod tests {
             };
             assert_eq!(refused(&signing(a, &of_a, other, &of_a)), unfit);
         }
-        let elsewhere = open(&self::ring(), &signing(a, &of_a, &of_a, &of_a)).unwrap_err();
+        let elsewhere = open(
+            &self::ring(),
+            &signing(a, &of_a, &of_a, &of_a),
+            AppId::new(),
+        )
+        .unwrap_err();
         assert_eq!(elsewhere.code(), "saml_key_closed");
     }
 
@@ -257,6 +284,69 @@ mod tests {
         assert!(inside(private.expose()));
         assert!(!inside(&new.private_key.0) && !inside(&new.certificate));
         assert!(format!("{new:?}").contains("private_key: SealedSamlKey }"));
+    }
+
+    fn app() -> Mention<AppId> {
+        Mention {
+            id: AppId::new(),
+            name: "notes".to_owned(),
+            title: "Notes".to_owned(),
+        }
+    }
+
+    /// Refusal R61. The key of another app is no way round the one that an app stays with, also when that one is
+    /// lost: the app was not told of the other.
+    #[test]
+    fn an_app_that_stays_is_answered_with_its_own_key_or_not_at_all() {
+        let (ring, lost) = (ring(), ring());
+        let organization = OrganizationId::new();
+        let now = new_key(&ring, organization, NOW).unwrap();
+        for (made_with, opens) in [(&ring, true), (&lost, false)] {
+            let before = new_key(made_with, organization, NOW).unwrap();
+            let stays = app();
+            let keys = SamlKeys::new(
+                ORIGIN,
+                organization,
+                row(&now, SamlKeyState::Active),
+                Some(row(&before, SamlKeyState::Former)),
+            )
+            .with_staying(vec![stays.clone()]);
+            let der = |app| {
+                let (_, certificate) = open_for(&ring, &keys, app)?;
+                Ok::<_, KeyError>(certificate.der().to_vec())
+            };
+            assert_eq!(der(AppId::new()).unwrap(), now.certificate);
+            match der(stays.id) {
+                Ok(own) => assert!(opens && own == before.certificate),
+                Err(why) => {
+                    assert!(!opens);
+                    assert_eq!(why.code(), "saml_key_closed");
+                    assert!(why.to_string().contains(&before.id.to_string()), "{why}");
+                }
+            }
+        }
+    }
+
+    /// An app that keeps one certificate alone keeps the first, and nobody is out because of what they read again.
+    #[test]
+    fn metadata_begins_with_the_key_from_before_while_an_app_stays_with_it() {
+        let ring = ring();
+        let organization = OrganizationId::new();
+        let [before, now] = [(); 2].map(|()| new_key(&ring, organization, NOW).unwrap());
+        for (staying, first, second) in [(vec![app()], &before, &now), (Vec::new(), &now, &before)]
+        {
+            let keys = SamlKeys::new(
+                ORIGIN,
+                organization,
+                row(&now, SamlKeyState::Active),
+                Some(row(&before, SamlKeyState::Former)),
+            )
+            .with_staying(staying);
+            let written = metadata(&ring, &keys, SIGN_IN).unwrap().0;
+            let written: String = written.split_whitespace().collect();
+            let at = |key: &NewSamlKey| written.find(&STANDARD.encode(&key.certificate)).unwrap();
+            assert!(at(first) < at(second));
+        }
     }
 
     #[test]
@@ -334,9 +424,14 @@ mod tests {
             certificate: b"nonsense".to_vec(),
             ..new.clone()
         };
-        let unfit = open(&ring, &signing(organization, &new, &nonsense, &new)).unwrap_err();
+        let unfit = open(
+            &ring,
+            &signing(organization, &new, &nonsense, &new),
+            AppId::new(),
+        )
+        .unwrap_err();
         let good = signing(organization, &new, &new, &new);
-        let closed = open(&self::ring(), &good).unwrap_err();
+        let closed = open(&self::ring(), &good, AppId::new()).unwrap_err();
         assert_eq!(unfit.code(), "saml_key_unfit");
         for error in [unfit, closed] {
             let said = error.to_string();

@@ -5,13 +5,17 @@
 //! an admin takes when they like: another key is made ready beside the one that signs, the apps are told
 //! of its certificate, and then it signs. The one before stays beside it, so that there is a way back,
 //! until somebody ends it.
+//!
+//! Most apps hold one certificate alone, so nobody can give all of them the next one at the same moment.
+//! Whoever goes over can therefore have the apps that are there stay with the key from before. Each is then
+//! answered with that one until somebody says that it has the new certificate.
 
 use std::fmt;
 use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{Acting, AppId, OrganizationId, SamlKeyId, Storage};
+use crate::{Acting, AppId, Mention, OrganizationId, Ref, SamlKeyId, Storage};
 
 /// So long before a certificate ends, somebody is told. Each app has to be told of the next one by hand.
 pub const SAML_KEY_TOLD_AHEAD: Duration = Duration::days(60);
@@ -19,12 +23,23 @@ pub const SAML_KEY_TOLD_AHEAD: Duration = Duration::days(60);
 /// What a key is for at this moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SamlKeyState {
-    /// It signs.
+    /// It signs, for every app that does not stay with the one before.
     Active,
     /// It has signed nothing yet.
     Next,
-    /// It signed before, and can again.
+    /// It signed before, and can again. It still does for the apps that stay with it.
     Former,
+}
+
+/// For whom a key is to sign from now on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SamlSignsFor {
+    /// For every app, at once.
+    Every,
+    /// For those that are added after this. Each one that is there stays with the key that it is answered with.
+    New,
+    /// For this app, which has its certificate. The others are answered as they were.
+    App(Ref<AppId>),
 }
 
 /// A key as its row says.
@@ -95,6 +110,7 @@ pub struct SamlKeys {
     id: String,
     active: SamlKey,
     beside: Option<SamlKey>,
+    staying: Vec<Mention<AppId>>,
 }
 
 impl SamlKeys {
@@ -111,7 +127,14 @@ impl SamlKeys {
             id: saml_login_id(origin, organization),
             active,
             beside,
+            staying: Vec::new(),
         }
+    }
+
+    /// With the apps that are still answered with the key beside the one that signs, by their titles.
+    #[must_use]
+    pub fn with_staying(self, staying: Vec<Mention<AppId>>) -> Self {
+        Self { staying, ..self }
     }
 
     pub fn organization(&self) -> OrganizationId {
@@ -123,7 +146,7 @@ impl SamlKeys {
         &self.id
     }
 
-    /// The one that signs.
+    /// The one that signs for every app that is not among [`Self::staying`].
     pub fn active(&self) -> &SamlKey {
         &self.active
     }
@@ -131,6 +154,21 @@ impl SamlKeys {
     /// The one that is to sign after it, or that did before. Apps are told of it too.
     pub fn beside(&self) -> Option<&SamlKey> {
         self.beside.as_ref()
+    }
+
+    /// The apps that are answered with the key from before.
+    pub fn staying(&self) -> &[Mention<AppId>] {
+        &self.staying
+    }
+
+    /// The one key that this app is answered with. An app that stays is never answered with the other one, also
+    /// when its own is of no use: it was not told of it, and somebody who has that key could be why.
+    pub fn signs_for(&self, app: AppId) -> Option<&SamlKey> {
+        if self.staying.iter().any(|one| one.id == app) {
+            self.beside()
+        } else {
+            Some(self.active())
+        }
     }
 
     /// Whether it is time to go over to another key, or past it. Apps that look at the certificate let
@@ -151,7 +189,7 @@ pub struct NewSamlKey {
 }
 
 /// Why something was not done with a key. Its words are in `api`'s module of the same name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SamlKeyFailure {
     /// The organization has no app that signs people in by SAML, and never had one.
     NoneYet,
@@ -161,6 +199,10 @@ pub enum SamlKeyFailure {
     AlreadyBeside,
     /// It is the one that signs.
     Signs,
+    /// It still signs for these apps, by their titles.
+    SignsFor(Vec<String>),
+    /// It has signed nothing yet, so it is let sign for new apps before it is for one that is there.
+    NotBegun,
     /// Its certificate has ended.
     Over,
 }
@@ -195,16 +237,17 @@ pub trait SamlLogins: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<SamlKeys, Self::Error>> + Send;
 
-    /// From now on this key signs, and the one that did stays beside it. Nothing happens when it signs
-    /// already.
+    /// From now on this key signs for these apps. For every one or the new ones, the one that did stays beside
+    /// it. Nothing happens when it is so already.
     fn sign_with_saml_key(
         &self,
         by: &Acting,
         key: SamlKeyId,
+        signs_for: &SamlSignsFor,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<SamlKeys, Self::Error>> + Send;
 
-    /// Removes the key beside the one that signs, for good.
+    /// Removes the key beside the one that signs, for good. No app may stay with it.
     fn end_saml_key(
         &self,
         by: &Acting,
