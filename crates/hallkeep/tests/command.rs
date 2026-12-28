@@ -377,6 +377,23 @@ async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
     let said = owner.types_words(&["saml", "read", "--file", file]);
     assert!(said.bad(7, "request_wrong").contains("--file"));
 
+    // The server does not get to see a key. It would answer in its own words, with a 7.
+    let key = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
+    std::fs::write(file, key).unwrap();
+    let read = ["saml", "read", "--file", file];
+    let add = [
+        "saml",
+        "add",
+        "notes",
+        "--id=a",
+        "--address=b",
+        "--certificate",
+        file,
+    ];
+    for words in [&read[..], &add[..]] {
+        owner.types_words(words).bad(2, "private_key_given");
+    }
+
     let missing = owner.types("saml add notes").bad(2, "app_incomplete");
     assert!(
         missing.contains("--id") && missing.contains("--address"),

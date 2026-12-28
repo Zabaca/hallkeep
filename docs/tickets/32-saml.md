@@ -87,6 +87,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32e, from 32c:** `docs/approval/README.md` says what waits of an app with SAML, and that an id which belonged to somebody waits always. The setting for agents in the console says so too.
 - **32e:** when an agent asks for another SAML key, the log says "asked for an approval (stops sign in)", the raw word, since that sentence expects an app. It names the organization's SAML sign-in instead.
 - **32e:** a key for one app cannot make an organization's first SAML key, so it cannot turn its own app to SAML. That stays so, and the refusal says what to do: a person, or an agent for all apps, makes the key once.
+- **32g, from the review of 32e-3:** an id that is given to somebody and that Hallkeep never heard of rests on the admin's word alone. So the page says to look at the app whose it is there, before the yes.
 - **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
 - **32f:** going over is offered only with the sentence that each app has to have the new certificate first, and names the apps that somebody was given.
 - **32e-2, from the review of 32e-1:** who is still in is said wherever somebody acts on it when a person leaves. `hallkeep app remove` answers "Nobody can sign in to it any more" and `hallkeep access remove` says nothing of it; the agents' `person_leaves` says that "every sign-in of theirs to an app" ends; `explain.rs` in `api` says of an app that was turned off "which ends every sign-in to it". None of that is so with SAML.
@@ -316,7 +317,7 @@ Built 2026-12-28. It came out as three parts: with metadata, people's ids and th
 - **`saml-sign-in` does what the API may not know** (`SamlSetup` in `core`): it makes keys, reads certificates and says which setting does not fit.
 - **Who is still in** is said by `hallkeep app remove`, `hallkeep access remove`, the API's description (also where an app is closed to an organization or given up, and where somebody leaves), the agents' `end_access` and `person_leaves`. That an app was turned off is told of OpenID Connect alone where a sign-in is explained.
 - **An explained sign-in** says of an app with SAML what is known, and that the way to mend it is not explained yet (32f). Before that it spoke of a client_id and a secret, and of tokens that such an app never comes for.
-- **A template of a product that takes SAML alone** says that the API can add such an app, and that no template sets it up yet.
+- **A template of a product that takes SAML alone** says that the command and the API can add such an app, and that no template sets it up yet.
 - **In the log** an agent that asks for another key "asked to sign with another key for SAML, whose certificate each app has to have".
 - `docs/signing-key.md` says what to do when such a key does not open and when the ring is lost, `docs/approval/README.md` what waits.
 
@@ -338,8 +339,8 @@ Built 2026-12-28, on 32e-2.
 - **Metadata:** `POST /saml/metadata` takes the text or the address where the app has it, and saves nothing. It says the app's id, its addresses, its certificates, whether it signs, and which apps here have the same id. An address is asked for over https and in public networks, unless `HALLKEEP_OUTGOING_NETWORKS` names others; Hallkeep follows it nowhere and reads 128 KiB. Pasted, it can have 256 KiB.
 - **Ids from before:** `GET` and `POST /apps/{app}/saml/people`, `DELETE .../{person}`. One that was somebody else's is given only with everybody who had it named in `was`. An agent waits for that, as before.
 - **By the command:** `hallkeep saml read`, `add`, `change` (with `--look` it changes nothing and says what would be), `people`, `give-id`, `take-id`. What every app has stays with `hallkeep app change`.
-- **`read` prints the command that adds the app.** Whoever wrote the metadata wrote what is in it, so each part is one word to a shell. When something in it cannot be shown as it is, there is no command.
-- **A file with a private key is not sent** when it is given as a certificate.
+- **`read` prints the command that adds the app.** Whoever wrote the metadata wrote what is in it, so each part is one word to a shell. When something in it cannot be shown as it is, or has a quote, a backslash or an exclamation mark, there is no command, and it says what to type by hand. That the certificates are left out is said beside it.
+- **A file with a private key is not sent,** whatever it is given for, and nor is one on standard input.
 - `add_saml_app.rs` is gone. The tests in a browser add their app with the command.
 
 **Decided here**
