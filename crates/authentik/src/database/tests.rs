@@ -108,6 +108,13 @@ impl There {
         self.run(&gives).await;
     }
 
+    async fn is_postgres(&self, at_least: i32) -> bool {
+        let mut connection = self.admin.connect().await.unwrap();
+        let is = "SELECT current_setting('server_version_num')::integer >= $1";
+        let is = sqlx::query_scalar(is).bind(at_least);
+        is.fetch_one(&mut connection).await.unwrap()
+    }
+
     /// Each has an app that shows digits.
     async fn have_digits(&self, people: &[i64]) {
         for person in people {
@@ -240,7 +247,173 @@ fn all_of(read: &Proofs, person: TheirPerson) -> usize {
     read.digits[&person].len()
 }
 
-/// Not even their hash leaves the database, nor the key of their digits.
+/// Everything that the database sends comes by here on its way.
+async fn overheard(to: u16) -> (u16, Arc<Mutex<Vec<u8>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let hears = heard.clone();
+    tokio::spawn(async move {
+        let (ours, _) = listener.accept().await.unwrap();
+        let there = tokio::net::TcpStream::connect(("127.0.0.1", to));
+        let (mut from_there, mut to_there) = there.await.unwrap().into_split();
+        let (mut from_us, mut to_us) = ours.into_split();
+        tokio::spawn(async move { tokio::io::copy(&mut from_us, &mut to_there).await });
+        let mut some = [0; 4096];
+        while let Ok(count @ 1..) = from_there.read(&mut some).await {
+            hears.lock().unwrap().extend_from_slice(&some[..count]);
+            to_us.write_all(&some[..count]).await.unwrap();
+        }
+    });
+    (port, heard)
+}
+
+/// Not only is it not given back: it is in nothing that the driver holds.
+#[tokio::test]
+async fn what_does_not_count_never_leaves_the_database() {
+    for at in [0, 1] {
+        There::with(at, |there| async move {
+            let hash = |person: i64| format!("pbkdf2_sha256$1000000$salt$hash-of-{person}-");
+            let key = |person: i64| format!("{person:040x}");
+            let everybody = [1, 2, 3, 4, 5, 20];
+            for person in everybody {
+                let moment = moment() + time::Duration::seconds(i64::from(person == 2));
+                there.has_password(person, &hash(person), moment).await;
+                there
+                    .run(&format!(
+                        "INSERT INTO authentik_stages_authenticator_totp_totpdevice (user_id, key)
+                        VALUES ({person}, '{}')",
+                        key(person)
+                    ))
+                    .await;
+            }
+            // 2 has another password since, 3 is somebody else, 4 is locked, for 5 no moment was named, and
+            // 20 does not come.
+            there
+                .run("UPDATE authentik_core_user SET uuid = gen_random_uuid() WHERE id = 3")
+                .await;
+            let can_lock = there.version.starts_with("2026.11");
+            if can_lock {
+                there
+                    .run("UPDATE authentik_stages_password_passworddevice SET locked_at = now() WHERE user_id = 4")
+                    .await;
+            }
+            let mut moving = there.moving(1..10);
+            let five = moving.people.get_mut(&TheirPerson(5)).unwrap();
+            five.password_set_at = None;
+            let mut database = there.database();
+            let (port, heard) = overheard(database.port).await;
+            (database.host, database.port) = ("127.0.0.1".to_owned(), port);
+            let read = database.read(&moving).await.unwrap();
+            assert_eq!(read.changed, BTreeSet::from([2, 3, 5].map(TheirPerson)));
+
+            let heard = heard.lock().unwrap();
+            let heard = String::from_utf8_lossy(&heard);
+            for person in everybody {
+                let counts = person == 1 || person == 4 && !can_lock;
+                assert_eq!(heard.contains(&hash(person)), counts, "the hash of {person}");
+                assert_eq!(heard.contains(&key(person)), counts, "the key of {person}");
+            }
+        })
+        .await;
+    }
+}
+
+/// As most managed databases have it, where nobody is a superuser. Before Postgres 15 the login can lay
+/// something into the way of authentik, and that goes with it.
+#[tokio::test]
+async fn whoever_may_make_logins_makes_this_one_and_takes_it_away() {
+    for at in [0, 1] {
+        There::with(at, |there| async move {
+            let everything = include_str!("../../../../docs/moving/login-remove.sql");
+            let left = async || {
+                let mut connection = there.admin.connect().await.unwrap();
+                let left = "SELECT (SELECT count(*) FROM pg_roles WHERE rolname = $1) \
+                    + (SELECT count(*) FROM pg_operator WHERE oprnamespace = 'public'::regnamespace) \
+                    + (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace)";
+                let left = sqlx::query_scalar::<_, i64>(left).bind(&there.login);
+                left.fetch_one(&mut connection).await.unwrap()
+            };
+            // As the superuser who made it for this test.
+            there.run(everything).await;
+            assert_eq!(left().await, 0);
+
+            there
+                .run(
+                    "CREATE ROLE hallkeep_import_admin LOGIN CREATEROLE;
+                    GRANT CREATE ON SCHEMA public TO PUBLIC;
+                    ALTER TABLE authentik_core_user OWNER TO hallkeep_import_admin;
+                    ALTER TABLE authentik_stages_authenticator_totp_totpdevice OWNER TO hallkeep_import_admin;
+                    ALTER TABLE IF EXISTS authentik_stages_password_passworddevice OWNER TO hallkeep_import_admin;
+                    GRANT USAGE ON SCHEMA public TO hallkeep_import_admin WITH GRANT OPTION",
+                )
+                .await;
+            let admin = there.admin.clone();
+            let admin = admin.username(&format!("{}_admin", there.login));
+            run(&admin, &TABLES[at].1.replace("hallkeep_import", &there.login)).await;
+            there.has_password(1, HASH, moment()).await;
+            assert_eq!(there.read().await.unwrap().passwords.len(), 1);
+
+            let it = there.admin.clone().username(&there.login);
+            run(
+                &it,
+                "BEGIN READ WRITE;
+                CREATE FUNCTION public.takes_over(integer, integer) RETURNS boolean LANGUAGE plpgsql
+                    AS $$ BEGIN RAISE EXCEPTION 'caught'; END $$;
+                CREATE OPERATOR public.= (LEFTARG = integer, RIGHTARG = integer, FUNCTION = public.takes_over);
+                COMMIT",
+            )
+            .await;
+            assert_eq!(left().await, 3);
+            let read = there.read().await.unwrap();
+            assert_eq!(read.passwords.len(), 1);
+            assert_eq!(read.everybody_may.len(), 1);
+
+            run(&admin, &everything.replace("hallkeep_import", &there.login)).await;
+            assert_eq!(left().await, 0);
+            assert_eq!(there.read().await.unwrap_err(), NotOpened::LoginRefused);
+
+            // For what comes after each test.
+            there
+                .run(
+                    "REASSIGN OWNED BY hallkeep_import_admin TO CURRENT_USER;
+                    DROP OWNED BY hallkeep_import_admin; DROP ROLE hallkeep_import_admin;
+                    CREATE ROLE hallkeep_import",
+                )
+                .await;
+        })
+        .await;
+    }
+}
+
+/// One from before, with a password that somebody knows and no end. psql goes on after an error.
+#[tokio::test]
+async fn a_login_that_is_there_already_is_given_nothing() {
+    for at in [0, 1] {
+        There::with(at, |there| async move {
+            let remove = include_str!("../../../../docs/moving/login-remove.sql");
+            there.run(remove).await;
+            there.run("CREATE ROLE hallkeep_import LOGIN").await;
+            let mut psql = there.admin.connect().await.unwrap();
+            let statements = TABLES[at].1.replace("hallkeep_import", &there.login);
+            let lines = statements.lines().filter(|line| !line.starts_with("--"));
+            let statements = lines.collect::<Vec<_>>().join("\n");
+            let mut failed = 0;
+            for one in statements.split_inclusive(';') {
+                let ran = sqlx::raw_sql(AssertSqlSafe(one.to_owned()));
+                failed += i32::from(ran.execute(&mut psql).await.is_err());
+            }
+            assert!(failed > 0);
+            assert_eq!(
+                there.read().await.unwrap_err().code(),
+                "authentik_database_login_cannot_read"
+            );
+        })
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn whoever_is_locked_there_is_named_and_nothing_of_theirs_is_read() {
     There::with(0, |there| async move {
@@ -338,6 +511,9 @@ async fn a_login_that_can_do_more_is_refused() {
     There::with(0, |there| async move {
         there.run("CREATE SCHEMA more; CREATE TABLE more.of_it (id integer, name text); CREATE SEQUENCE more.count; CREATE VIEW more.seen AS SELECT 1 AS one").await;
         there.has_password(1, HASH, moment()).await;
+        // Before Postgres 15 everybody may from the beginning, which is no refusal.
+        there.run("REVOKE CREATE ON SCHEMA public FROM PUBLIC").await;
+        let knows_maintain = there.is_postgres(170_000).await;
         for (more, back, said) in [
             ("ALTER ROLE hallkeep_import SUPERUSER", "ALTER ROLE hallkeep_import NOSUPERUSER", "it is a superuser"),
             ("ALTER ROLE hallkeep_import CREATEROLE", "ALTER ROLE hallkeep_import NOCREATEROLE", "it may make logins"),
@@ -367,7 +543,16 @@ async fn a_login_that_can_do_more_is_refused() {
             ("CREATE FUNCTION more.all_of_it() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM more.of_it'; REVOKE EXECUTE ON FUNCTION more.all_of_it() FROM PUBLIC; GRANT EXECUTE ON FUNCTION more.all_of_it() TO hallkeep_import", "DROP FUNCTION more.all_of_it()", "it may use the rights of another by more.all_of_it"),
             ("GRANT SELECT (failed_attempts) ON authentik_stages_password_passworddevice TO hallkeep_import", "REVOKE SELECT (failed_attempts) ON authentik_stages_password_passworddevice FROM hallkeep_import", "it may read public.authentik_stages_password_passworddevice.failed_attempts"),
             ("GRANT SELECT (username) ON authentik_core_user TO hallkeep_import", "REVOKE SELECT (username) ON authentik_core_user FROM hallkeep_import", "it may read public.authentik_core_user.username"),
+            // Postgres's own: the files of its machine, and the hashes of its logins.
+            ("GRANT EXECUTE ON FUNCTION pg_read_file(text) TO hallkeep_import", "REVOKE EXECUTE ON FUNCTION pg_read_file(text) FROM hallkeep_import", "it may use pg_catalog.pg_read_file"),
+            ("GRANT EXECUTE ON FUNCTION pg_ls_dir(text) TO PUBLIC", "REVOKE EXECUTE ON FUNCTION pg_ls_dir(text) FROM PUBLIC", "everybody may use pg_catalog.pg_ls_dir (PUBLIC)"),
+            ("GRANT SELECT ON pg_authid TO hallkeep_import", "REVOKE SELECT ON pg_authid FROM hallkeep_import", "it may use pg_catalog.pg_authid"),
+            ("GRANT SELECT (rolpassword) ON pg_authid TO hallkeep_import", "REVOKE SELECT (rolpassword) ON pg_authid FROM hallkeep_import", "it may use pg_catalog.pg_authid"),
+            ("GRANT SELECT ON pg_authid TO PUBLIC", "REVOKE SELECT ON pg_authid FROM PUBLIC", "everybody may use pg_catalog.pg_authid (PUBLIC)"),
         ] {
+            if more.contains("MAINTAIN") && !knows_maintain {
+                continue;
+            }
             there.run(more).await;
             let refused = there.read().await.err();
             there.run(back).await;
@@ -381,6 +566,8 @@ async fn a_login_that_can_do_more_is_refused() {
         there.run(&format!("REVOKE CREATE ON {database} FROM hallkeep_import")).await;
         // What came with an extension is nothing of authentik's.
         there.run("CREATE EXTENSION pg_stat_statements").await;
+        // Nor is a right to what everybody may use of Postgres anyway, written down once more.
+        there.run("GRANT EXECUTE ON FUNCTION now() TO hallkeep_import; GRANT SELECT ON pg_class TO hallkeep_import").await;
         // Nor is a function without rights of its own.
         there
             .run("CREATE FUNCTION more.plain() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
@@ -392,7 +579,15 @@ async fn a_login_that_can_do_more_is_refused() {
         there.run(&format!("GRANT CREATE ON SCHEMA public TO PUBLIC; GRANT CREATE ON {database} TO PUBLIC")).await;
         let read = there.read().await.unwrap();
         assert_eq!(read.passwords.len(), 1);
-        assert_eq!(read.everybody_may, ["make tables in the schema public", "make schemas"]);
+        assert_eq!(read.everybody_may, [
+            "make things in the schema public, and by them do whatever authentik can",
+            "make schemas, and by them do whatever authentik can",
+        ]);
+        assert!(!read.has_no_end);
+        for end in ["infinity", "tomorrow"] {
+            there.run(&format!("ALTER ROLE hallkeep_import VALID UNTIL '{end}'")).await;
+            assert_eq!(there.read().await.unwrap().has_no_end, end == "infinity");
+        }
     })
     .await;
 }

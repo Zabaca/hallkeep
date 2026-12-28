@@ -1,5 +1,5 @@
 //! What authentik shows in no answer: the hashes of passwords, and the keys of the apps that show digits.
-//! They come out of its database, by a login that can read them and nothing else (docs/moving).
+//! They come out of its database, by a login that is made for it (docs/moving) and can read nothing else.
 //!
 //! **A hash is only read here.** It is in memory that is wiped, in no error, log or `Debug`, and cannot be
 //! copied or written as JSON. What the driver itself held of it, its rows and the texts of errors, is given
@@ -35,6 +35,9 @@ const MOST: i64 = 200_000;
 /// How many tables a refusal names.
 const NAMED: usize = 5;
 
+/// By an operator, for one, that authentik finds there and that runs with authentik's rights.
+const AND_SO: &str = ", and by them do whatever authentik can";
+
 const PEOPLE: &str = "authentik_core_user";
 const PEOPLE_COLUMNS: &[(&str, &str)] = &[("id", "integer"), ("uuid", "uuid")];
 
@@ -53,6 +56,7 @@ struct Layout {
     table: &'static str,
     /// Beside those of `PEOPLE`.
     columns: &'static [(&'static str, &'static str)],
+    /// Of these people, each with the moment that authentik names. A hash that does not count stays there.
     passwords: &'static str,
 }
 
@@ -65,8 +69,12 @@ const SINCE_2026_11: Layout = Layout {
         ("locked_at", "timestamp with time zone"),
     ],
     passwords: "SELECT user_id::bigint AS person, password_change_date AS set_at, \
-        CASE WHEN locked_at IS NULL THEN password END AS password \
-        FROM authentik_stages_password_passworddevice WHERE user_id = ANY ($1) LIMIT $2",
+        coalesce(password_change_date = known.set_at, false) AS as_known, \
+        locked_at IS NOT NULL AS locked, \
+        CASE WHEN password_change_date = known.set_at AND locked_at IS NULL THEN password END AS password \
+        FROM authentik_stages_password_passworddevice \
+        JOIN unnest($1::bigint[], $2::timestamptz[]) AS known (person, set_at) ON user_id = person \
+        LIMIT $3",
 };
 
 const IN_2026_8: Layout = Layout {
@@ -75,8 +83,12 @@ const IN_2026_8: Layout = Layout {
         ("password", "character varying(128)"),
         ("password_change_date", "timestamp with time zone"),
     ],
-    passwords: "SELECT id::bigint AS person, password_change_date AS set_at, password \
-        FROM authentik_core_user WHERE id = ANY ($1) LIMIT $2",
+    passwords: "SELECT id::bigint AS person, password_change_date AS set_at, \
+        coalesce(password_change_date = known.set_at, false) AS as_known, false AS locked, \
+        CASE WHEN password_change_date = known.set_at THEN password END AS password \
+        FROM authentik_core_user \
+        JOIN unnest($1::bigint[], $2::timestamptz[]) AS known (person, set_at) ON id = person \
+        LIMIT $3",
 };
 
 impl Layout {
@@ -210,10 +222,14 @@ pub struct Proofs {
     /// is from another moment, they are gone, or their number is somebody else's.
     pub changed: BTreeSet<TheirPerson>,
     /// authentik takes their password no more, after too many wrong ones or by an admin's word. Its hash is
-    /// not even asked for, nor are their digits.
+    /// not sent by the database, nor are the keys of their digits.
     pub locked: BTreeSet<TheirPerson>,
     /// What everybody may do in this database beside reading, which nobody can take from this login alone.
+    /// Whoever has its password can become an admin of authentik by it, so it has to be told, and the login
+    /// has to go as soon as this is over.
     pub everybody_may: Vec<String>,
+    /// The login does not end by itself, as one of docs/moving does.
+    pub has_no_end: bool,
 }
 
 /// Why nothing was read. None of them has in it what the database sent, since its own errors can quote a
@@ -438,7 +454,8 @@ impl Database {
         let mut connection = self.open().await?;
         let read = async {
             let mut within = begin(&mut connection).await?;
-            let everybody_may = can_do_no_more(&mut within, layout, &self.login).await?;
+            let (everybody_may, has_no_end) =
+                can_do_no_more(&mut within, layout, &self.login).await?;
             let schema = is_as_known(&mut within, layout).await?;
             sqlx::query("SELECT set_config('search_path', quote_ident($1), true)")
                 .bind(schema)
@@ -447,6 +464,7 @@ impl Database {
             let proofs = proofs(&mut within, layout, moving).await?;
             Ok(Proofs {
                 everybody_may,
+                has_no_end,
                 ..proofs
             })
         };
@@ -475,12 +493,12 @@ async fn begin(connection: &mut PgConnection) -> Result<Transaction<'_, Postgres
 
 /// Refuses a login that somebody took because it was at hand. What everybody may read, write or run counts
 /// too, and is told as that. That everybody may make tables does not, since authentik can live by it: it is
-/// given back, to be told.
+/// given back, to be told, and so is whether this login has no end.
 async fn can_do_no_more(
     within: &mut PgConnection,
     layout: &Layout,
     login: &str,
-) -> Result<Vec<String>, NotOpened> {
+) -> Result<(Vec<String>, bool), NotOpened> {
     let itself = "SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, \
         EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid) AS in_another, \
         has_database_privilege(current_database(), 'CREATE') \
@@ -489,6 +507,7 @@ async fn can_do_no_more(
         EXISTS (SELECT FROM pg_namespace WHERE has_schema_privilege(pg_namespace.oid, 'CREATE') \
             AND NOT has_schema_privilege('public', pg_namespace.oid, 'CREATE') \
             AND nspname !~ '^pg_(toast_)?temp_') AS makes_tables, \
+        coalesce(rolvaliduntil = 'infinity', true) AS has_no_end, \
         current_user <> rolname OR session_user <> rolname AS is_another, \
         current_setting('server_version_num')::integer >= 170000 AS knows_maintain \
         FROM pg_roles WHERE rolname = $1";
@@ -577,6 +596,30 @@ async fn can_do_no_more(
     for row in runs.await? {
         can.push(may("use the rights of another by", &row)?);
     }
+    // Of Postgres's own, all that nobody had when the server was made: its files, its logins' hashes.
+    let own = "WITH own AS ( \
+            SELECT 'pg_class'::regclass AS kind, pg_class.oid, 0 AS part, relname AS called, \
+                relnamespace AS schema, relacl AS acl FROM pg_class \
+            UNION ALL SELECT 'pg_class'::regclass, attrelid, attnum, relname, relnamespace, attacl \
+                FROM pg_attribute JOIN pg_class ON pg_class.oid = attrelid \
+            UNION ALL SELECT 'pg_proc'::regclass, pg_proc.oid, 0, proname, pronamespace, proacl \
+                FROM pg_proc), \
+        given AS (SELECT DISTINCT own.kind, own.oid, part, nspname || '.' || called AS called, \
+                right_to.grantee = 0 AS as_all, right_to.privilege_type AS may \
+            FROM own JOIN pg_namespace ON pg_namespace.oid = schema, aclexplode(acl) AS right_to \
+            WHERE nspname = 'pg_catalog' \
+            AND right_to.grantee IN (0, (SELECT oid FROM pg_roles WHERE rolname = $1))) \
+        SELECT DISTINCT called, as_all FROM given \
+        WHERE NOT EXISTS (SELECT FROM pg_init_privs, aclexplode(initprivs) AS first \
+            WHERE classoid = kind AND objoid = given.oid AND objsubid = part AND privtype = 'i' \
+            AND first.grantee = 0 AND first.privilege_type = may) \
+        AND (kind = 'pg_class'::regclass OR EXISTS (SELECT FROM pg_init_privs \
+            WHERE classoid = kind AND objoid = given.oid)) \
+        ORDER BY 1 LIMIT $2";
+    let own = sqlx::query(own).bind(login).bind(most);
+    for row in own.fetch_all(&mut *within).await? {
+        can.push(may("use", &row)?);
+    }
     if !can.is_empty() {
         return Err(NotOpened::CanDoMore(can));
     }
@@ -585,13 +628,13 @@ async fn can_do_no_more(
     let all = sqlx::query(all).bind(most).fetch_all(&mut *within).await?;
     let all = all.iter().map(|row| {
         let schema = seen(row.try_get("called")?);
-        Ok(format!("make tables in the schema {schema}"))
+        Ok(format!("make things in the schema {schema}{AND_SO}"))
     });
     let mut all = all.collect::<Result<Vec<_>, NotOpened>>()?;
     if itself.try_get("all_make_schemas")? {
-        all.push("make schemas".to_owned());
+        all.push(format!("make schemas{AND_SO}"));
     }
-    Ok(all)
+    Ok((all, itself.try_get("has_no_end")?))
 }
 
 /// What a login may do, by itself or as everybody may.
@@ -675,27 +718,32 @@ async fn proofs(
     if same.is_empty() && !others.is_empty() {
         return Err(NotOpened::OfAnother);
     }
-    let who: Vec<i64> = same.iter().map(|person| person.0).collect();
+    let known = same
+        .iter()
+        .filter_map(|id| Some((id.0, moving.people.get(id)?.password_set_at)));
+    let (who, moments): (Vec<i64>, Vec<Option<OffsetDateTime>>) = known.unzip();
     let mut proofs = Proofs {
         changed: others,
         ..Proofs::default()
     };
-    let rows = sqlx::query(layout.passwords).bind(&who).bind(MOST);
+    let rows = sqlx::query(layout.passwords)
+        .bind(who)
+        .bind(moments)
+        .bind(MOST);
     let rows = rows.fetch_all(&mut *within).await?;
     is_all(&rows)?;
     for row in &rows {
         let person = TheirPerson(row.try_get("person")?);
-        let set_at: OffsetDateTime = row.try_get("set_at")?;
-        let there = moving.people.get(&person);
-        if there.and_then(|there| there.password_set_at) != Some(set_at) {
+        if !row.try_get::<bool, _>("as_known")? {
             proofs.changed.insert(person);
             continue;
         }
-        let Some(hash) = row.try_get("password")? else {
+        if row.try_get("locked")? {
             proofs.locked.insert(person);
             continue;
-        };
-        let hash = Hash(Zeroizing::new(hash));
+        }
+        let set_at = row.try_get("set_at")?;
+        let hash = Hash(Zeroizing::new(row.try_get("password")?));
         if let Some(form) = Form::of(hash.show()) {
             let password = Password { hash, form, set_at };
             proofs.passwords.insert(person, password);
@@ -704,14 +752,15 @@ async fn proofs(
     let rows = "SELECT user_id::bigint AS person, key, step, t0, digits \
         FROM authentik_stages_authenticator_totp_totpdevice \
         WHERE confirmed AND user_id = ANY ($1) LIMIT $2";
-    let rows = sqlx::query(rows).bind(&who).bind(MOST);
+    // Nobody else's key leaves the database.
+    let is_out = |id: &TheirPerson| proofs.changed.contains(id) || proofs.locked.contains(id);
+    let who = same.iter().filter(|id| !is_out(id));
+    let who: Vec<i64> = who.map(|person| person.0).collect();
+    let rows = sqlx::query(rows).bind(who).bind(MOST);
     let rows = rows.fetch_all(&mut *within).await?;
     is_all(&rows)?;
     for row in &rows {
         let person = TheirPerson(row.try_get("person")?);
-        if proofs.changed.contains(&person) || proofs.locked.contains(&person) {
-            continue;
-        }
         let key: Zeroizing<String> = Zeroizing::new(row.try_get("key")?);
         let is_usual = row.try_get::<i16, _>("step")? == 30
             && row.try_get::<i64, _>("t0")? == 0

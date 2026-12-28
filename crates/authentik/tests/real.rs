@@ -268,8 +268,10 @@ async fn what_only_its_database_has(
     ids: &[(&Person, TheirPerson)],
 ) {
     let address = std::env::var("HALLKEEP_TEST_AUTHENTIK_DATABASE").expect("the script sets this");
-    let run = async |statements: &str| {
-        let mut connection = PgConnection::connect(&address).await.unwrap();
+    // As on most managed databases: no superuser, but one that may make logins and has authentik's rights.
+    let admin = address.replace("//authentik@", "//database_admin@");
+    let run = async |address: &str, statements: &str| {
+        let mut connection = PgConnection::connect(address).await.unwrap();
         let ran = sqlx::raw_sql(AssertSqlSafe(statements.to_owned()));
         ran.execute(&mut connection).await.unwrap();
         connection.close().await.unwrap();
@@ -289,13 +291,18 @@ async fn what_only_its_database_has(
     } else {
         include_str!("../../../docs/moving/login-2026.8.sql")
     };
-    run(statements).await;
+    run(
+        &address,
+        "CREATE ROLE database_admin LOGIN CREATEROLE IN ROLE authentik",
+    )
+    .await;
+    run(&admin, statements).await;
     let login = database(&address.replace("//authentik@", "//hallkeep_import@"));
     let read = login.read(&moving).await.unwrap();
 
     assert!(read.changed.is_empty(), "{:?}", read.changed);
     assert!(
-        read.locked.is_empty() && read.everybody_may.is_empty(),
+        read.locked.is_empty() && read.everybody_may.is_empty() && !read.has_no_end,
         "{read:?}"
     );
     // Theirs, and that of the admin whom every authentik has from the beginning.
@@ -324,7 +331,16 @@ async fn what_only_its_database_has(
         refused,
         NotOpened::CanDoMore(vec!["it is a superuser".to_owned()])
     );
-    run(include_str!("../../../docs/moving/login-remove.sql")).await;
+    run(
+        &admin,
+        include_str!("../../../docs/moving/login-remove.sql"),
+    )
+    .await;
+    let mut connection = PgConnection::connect(&address).await.unwrap();
+    let left = "SELECT count(*) FROM pg_roles WHERE rolname = 'hallkeep_import'";
+    let left = sqlx::query_scalar::<_, i64>(left);
+    assert_eq!(left.fetch_one(&mut connection).await.unwrap(), 0);
+    connection.close().await.unwrap();
     let refused = login.read(&moving).await.unwrap_err();
     assert_eq!(refused, NotOpened::LoginRefused);
 }
