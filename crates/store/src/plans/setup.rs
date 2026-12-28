@@ -1,12 +1,12 @@
 //! All of an organization that a file can set. Its rows are read in one transaction, and made into what
 //! they stand for apart from the threads that answer requests, since there can be very many.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
     AccessId, AgentId, AppId, AppRole, AppThere, FrontCheck, FrontCheckThere, GrantThere, Group,
     GroupId, GroupThere, Holder, KeyId, KeyThere, Mark, MembershipId, Mention, Named,
-    OrganizationId, OwnApp, PersonThere, RoleId, Rules, Settings, Setup,
+    OrganizationId, OwnApp, PersonThere, Role, RoleId, Rules, Settings, Setup,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -21,15 +21,13 @@ use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
 
 /// The people whose membership has not ended.
-const PEOPLE: &str = "SELECT m.id, m.name::text, m.address::text, m.last_ended_at,
-        coalesce(h.roles, '{}') AS roles
-    FROM memberships m LEFT JOIN (
-        SELECT h.membership_id, array_agg(r.key::text) AS roles
-        FROM membership_roles h
-        JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-        WHERE h.organization_id = $1 GROUP BY h.membership_id
-    ) h ON h.membership_id = m.id
-    WHERE m.organization_id = $1 AND m.ended_at IS NULL";
+const PEOPLE: &str = "SELECT id, name::text, address::text, last_ended_at
+    FROM memberships WHERE organization_id = $1 AND ended_at IS NULL";
+/// Who has which role inside Hallkeep, put together with the people here and not by Postgres. Before that has
+/// counted an organization it takes it for one person, and would go through all roles again for each.
+const HELD: &str = "SELECT membership_id, role_id FROM membership_roles WHERE organization_id = $1";
+const INSIDE: &str =
+    "SELECT id, key::text FROM roles WHERE organization_id = $1 AND app_id IS NULL";
 const GROUPS: &str =
     "SELECT g.id, g.name::text, g.title::text, g.external_id, g.version, g.created_at,
         ARRAY(SELECT i.membership_id FROM group_members i
@@ -84,6 +82,8 @@ pub(super) struct Rows {
     settings: Settings,
     rules: Rules,
     people: Vec<PgRow>,
+    held: Vec<PgRow>,
+    inside: Vec<PgRow>,
     groups: Vec<PgRow>,
     own_apps: Vec<PgRow>,
     apps: Vec<PgRow>,
@@ -102,6 +102,8 @@ impl Tx<InOrganization> {
             settings: self.settings(None).await?,
             rules: self.rules(None).await?.rules,
             people: self.rows(PEOPLE).await?,
+            held: self.rows(HELD).await?,
+            inside: self.rows(INSIDE).await?,
             groups: self.rows(GROUPS).await?,
             own_apps: self.every_app().await?,
             apps: self.rows(APPS).await?,
@@ -123,7 +125,7 @@ impl Tx<InOrganization> {
 impl Rows {
     pub fn read(self) -> Result<Setup> {
         Ok(Setup {
-            people: self.people.iter().map(person).collect::<Result<_>>()?,
+            people: self.read_people()?,
             groups: self.groups.iter().map(group).collect::<Result<_>>()?,
             apps: self.read_apps()?,
             marks: self.read_marks()?,
@@ -132,6 +134,33 @@ impl Rows {
             settings: self.settings,
             rules: self.rules,
         })
+    }
+
+    fn read_people(&self) -> Result<BTreeMap<MembershipId, PersonThere>> {
+        let inside = self.inside.iter().map(|row| {
+            let key: &str = row.try_get("key")?;
+            Ok((row.try_get("id")?, role(key)?))
+        });
+        let inside: HashMap<Uuid, Role> = inside.collect::<Result<_>>()?;
+        let mut held: HashMap<Uuid, BTreeSet<Role>> = HashMap::new();
+        for row in &self.held {
+            let role: Uuid = row.try_get("role_id")?;
+            let role = inside.get(&role).ok_or_else(|| broken("a role"))?;
+            held.entry(row.try_get("membership_id")?)
+                .or_default()
+                .insert(*role);
+        }
+        let person = |row: &PgRow| {
+            let id: Uuid = row.try_get("id")?;
+            let person = PersonThere {
+                name: name_in(row, "name")?,
+                address: row.try_get("address")?,
+                roles: held.remove(&id).unwrap_or_default(),
+                came_back: row.try_get("last_ended_at")?,
+            };
+            Ok((MembershipId::from_uuid(id), person))
+        };
+        self.people.iter().map(person).collect()
     }
 
     fn read_apps(&self) -> Result<BTreeMap<AppId, AppThere>> {
@@ -220,20 +249,6 @@ impl Rows {
         }
         Ok(marks)
     }
-}
-
-fn person(row: &PgRow) -> Result<(MembershipId, PersonThere)> {
-    let roles: Vec<String> = row.try_get("roles")?;
-    let person = PersonThere {
-        name: name_in(row, "name")?,
-        address: row.try_get("address")?,
-        roles: roles
-            .iter()
-            .map(|name| role(name))
-            .collect::<Result<_, _>>()?,
-        came_back: row.try_get("last_ended_at")?,
-    };
-    Ok((MembershipId::from_uuid(row.try_get("id")?), person))
 }
 
 fn key(row: &PgRow) -> Result<KeyThere> {

@@ -9,6 +9,7 @@ use hallkeep_authentik::{
 use serde_json::{Value, json};
 
 use super::{IDS, many, not_read, some, with};
+use crate::explain::quoted;
 use crate::problem::{Exit, Problem};
 use crate::run::{ALL, Done, Said};
 use crate::server::{Ask, Server};
@@ -106,6 +107,8 @@ struct There {
     addresses: BTreeSet<String>,
     disabled: BTreeSet<String>,
     shared: BTreeSet<String>,
+    /// Those who come and cannot be found here: what they are called there, and why.
+    not_found: BTreeMap<TheirPerson, (String, &'static str)>,
 }
 
 impl There {
@@ -118,7 +121,17 @@ impl There {
             .left
             .iter()
             .filter(|left| matches!(left.why, Why::SameAddress(_)));
+        let not_found = moving.people.iter();
+        let not_found = not_found.filter(|(id, _)| !people.contains_key(id));
+        let not_found = not_found.map(|(id, one)| {
+            let why = match one.address {
+                Some(_) => "several_there_have_the_address",
+                None => "no_address_there",
+            };
+            (*id, (seen(&one.known_as.login), why))
+        });
         Self {
+            not_found: not_found.collect(),
             addresses: people.values().cloned().collect(),
             people,
             disabled: moving.disabled.values().map(|a| a.to_lowercase()).collect(),
@@ -139,6 +152,14 @@ impl There {
         }
     }
 
+    /// Whom of these nobody can say anything about here.
+    fn not_compared(&self, who: &BTreeSet<TheirPerson>) -> Vec<Value> {
+        let not_found = who.iter().filter_map(|id| self.not_found.get(id));
+        not_found
+            .map(|(called, why)| json!({ "called": called, "why": why }))
+            .collect()
+    }
+
     fn named(&self, who: &BTreeSet<TheirPerson>) -> BTreeSet<String> {
         who.iter()
             .filter_map(|id| self.people.get(id).cloned())
@@ -154,12 +175,25 @@ fn compared(
     all: bool,
 ) -> Value {
     let there = There::of(moving);
-    let members: BTreeSet<_> = here.people.values().cloned().collect();
+    let mut members = BTreeSet::new();
+    let mut shared_here = BTreeSet::new();
+    for address in here.people.values() {
+        if !members.insert(address.clone()) {
+            shared_here.insert(address.clone());
+        }
+    }
+    let shared_among = |who: &BTreeSet<String>| {
+        let shared = who.intersection(&shared_here);
+        let shared =
+            shared.map(|one| json!({ "called": one, "why": "several_here_have_the_address" }));
+        shared.collect::<Vec<_>>()
+    };
     let mut same = true;
     let mut apps = Vec::new();
     for (id, app) in &moving.apps {
         let Some(name) = named.get(id) else { continue };
         let could = said.opens.get(id).cloned().unwrap_or_default();
+        let mut not_compared = there.not_compared(&could);
         let could = there.named(&could);
         // authentik's own answer says nothing of these.
         let not_counted: Vec<_> = match &app.access {
@@ -174,7 +208,8 @@ fn compared(
             same = false;
             apps.push(json!({
                 "app": id.0, "name": name, "is_here": false, "both": 0, "only_here": [],
-                "only_there": [], "not_members_yet": [], "not_counted": not_counted,
+                "only_there": [], "not_members_yet": [], "not_compared": not_compared,
+                "not_counted": not_counted,
             }));
             continue;
         };
@@ -185,7 +220,10 @@ fn compared(
         let (only_there, not_yet): (Vec<_>, Vec<_>) = could
             .difference(can)
             .partition(|address| members.contains(*address));
+        not_compared.extend(shared_among(&can.union(&could).cloned().collect()));
         same &= only_here.is_empty() && only_there.is_empty() && not_yet.is_empty();
+        // What nobody can tell is not said to be the same.
+        same &= not_compared.is_empty() && not_counted.is_empty();
         apps.push(json!({
             "app": id.0,
             "name": name,
@@ -194,6 +232,7 @@ fn compared(
             "only_here": only_here,
             "only_there": only_there,
             "not_members_yet": not_yet,
+            "not_compared": not_compared,
             "not_counted": not_counted,
         }));
     }
@@ -215,12 +254,14 @@ fn compared(
         // Whoever joined here meanwhile. It is no difference to mend.
         let only_here: Vec<_> = members.iter().filter(|one| !known(one)).collect();
         let groups = groups(moving, &there, here, &members);
-        same &= not_yet.is_empty() && groups.is_empty();
+        let mut not_compared = there.not_compared(&moving.people.keys().copied().collect());
+        not_compared.extend(shared_among(&members));
+        same &= not_yet.is_empty() && groups.is_empty() && not_compared.is_empty();
         let rest = json!({
             "not_members_yet": not_yet,
             "unknown_there": only_here,
             "groups": groups,
-            "without_an_address_of_their_own": moving.people.len() - there.people.len(),
+            "not_compared": not_compared,
         });
         answer = with(answer, rest);
     }
@@ -253,6 +294,31 @@ fn groups(moving: &Moving, there: &There, here: &Here, members: &BTreeSet<String
     groups
 }
 
+/// Whom nobody can hold against each other, by why.
+fn not_compared(value: &Value) -> Vec<String> {
+    let all = items(value, "/not_compared");
+    let whys = [
+        (
+            "no_address_there",
+            "They have no address there, so nobody can say who they are here",
+        ),
+        (
+            "several_there_have_the_address",
+            "Several there have one address, so nobody can say who of them is meant here",
+        ),
+        (
+            "several_here_have_the_address",
+            "Several members here have the address, so nobody can say who of them is meant",
+        ),
+    ];
+    let told = whys.into_iter().filter_map(|(why, told)| {
+        let who = all.iter().filter(|one| text(one, "/why") == why);
+        let who: Vec<_> = who.map(|one| text(one, "/called")).collect();
+        (!who.is_empty()).then(|| format!("{told}: {}", some(&who)))
+    });
+    told.collect()
+}
+
 fn names(value: &Value, at: &str) -> Vec<String> {
     items(value, at).iter().map(|one| text(one, "")).collect()
 }
@@ -268,8 +334,9 @@ fn words(answer: &Value) -> String {
     let disabled = names(answer, "/disabled_there");
     if let Some(first) = disabled.first() {
         said.push(format!(
-            "Disabled there, and still a member here:\n  {}\n    If they left: hallkeep person end {first}",
-            some(&disabled)
+            "Disabled there, and still a member here:\n  {}\n    If they left: hallkeep person end {}",
+            some(&disabled),
+            quoted(first)
         ));
     }
     let (here, missing): (Vec<_>, Vec<_>) = apps.iter().partition(|app| flag(app, "/is_here"));
@@ -301,20 +368,22 @@ fn words(answer: &Value) -> String {
     let not_yet = names(answer, "/not_members_yet");
     if let Some(first) = not_yet.first() {
         said.push(format!(
-            "{} there and not {} here yet:\n  {}\n    hallkeep person invite {first}",
+            "{} there and not {} here yet:\n  {}\n    hallkeep person invite {}",
             many(not_yet.len(), "person is", "people are"),
             if not_yet.len() == 1 {
                 "a member"
             } else {
                 "members"
             },
-            some(&not_yet)
+            some(&not_yet),
+            quoted(first)
         ));
     }
-    let without = text(answer, "/without_an_address_of_their_own");
-    if !matches!(without.as_str(), "" | "0") {
+    let not_known = not_compared(answer);
+    if !not_known.is_empty() {
         said.push(format!(
-            "{without} there have no address of their own, so nobody can say who they are here. \"hallkeep import authentik look\" names them."
+            "Not compared:\n  {}\n    Give each an address of their own, and check again.",
+            not_known.join("\n  ")
         ));
     }
     let unknown = names(answer, "/unknown_there");
@@ -326,10 +395,24 @@ fn words(answer: &Value) -> String {
     }
     if flag(answer, "/same") {
         said.push("There is no difference.".to_owned());
+    } else if is_open(answer) {
+        said.push(
+            "No difference was found, but not all could be compared: what is said above can hide one."
+                .to_owned(),
+        );
     }
     let (detail, fix) = IDS;
     said.push(format!("{detail}\n  {fix}"));
     said.join("\n\n")
+}
+
+/// Whether all that keeps the two from being the same is what could not be compared.
+fn is_open(answer: &Value) -> bool {
+    let none = |value: &Value, at: &[&str]| at.iter().all(|at| items(value, at).is_empty());
+    none(answer, &["/disabled_there", "/not_members_yet", "/groups"])
+        && items(answer, "/apps").iter().all(|app| {
+            flag(app, "/is_here") && none(app, &["/only_here", "/only_there", "/not_members_yet"])
+        })
 }
 
 fn app(app: &Value) -> String {
@@ -355,22 +438,29 @@ fn app(app: &Value) -> String {
     }
     if !only_here.is_empty() {
         said.push_str(&format!(
-            "\n    By which access they can: hallkeep access who {name} --opens true"
+            "\n    By which access they can: hallkeep access who {} --opens true",
+            quoted(&name)
         ));
     }
     let only_there = names(app, "/only_there");
     if let Some(first) = only_there.first() {
         said.push_str(&format!(
-            "\n  There, and not here: {}\n    Why not: hallkeep explain --person {first} --app {name}",
-            some(&only_there)
+            "\n  There, and not here: {}\n    Why not: hallkeep explain --person {} --app {}",
+            some(&only_there),
+            quoted(first),
+            quoted(&name)
         ));
     }
     let not_yet = names(app, "/not_members_yet");
     if let Some(first) = not_yet.first() {
         said.push_str(&format!(
-            "\n  There, and not a member here yet: {}\n    hallkeep person invite {first}",
-            some(&not_yet)
+            "\n  There, and not a member here yet: {}\n    hallkeep person invite {}",
+            some(&not_yet),
+            quoted(first)
         ));
+    }
+    for not_known in not_compared(app) {
+        said.push_str(&format!("\n  Not compared. {not_known}"));
     }
     if !items(app, "/not_counted").is_empty() {
         said.push_str(&format!(
@@ -387,14 +477,18 @@ fn group(group: &Value) -> String {
     let (only_here, only_there) = (names(group, "/only_here"), names(group, "/only_there"));
     if let Some(first) = only_here.first() {
         said.push_str(&format!(
-            "\n    In it here, and not there: {}\n      hallkeep group remove-member {name} --person {first}",
-            some(&only_here)
+            "\n    In it here, and not there: {}\n      hallkeep group remove-member {} --person {}",
+            some(&only_here),
+            quoted(&name),
+            quoted(first)
         ));
     }
     if let Some(first) = only_there.first() {
         said.push_str(&format!(
-            "\n    In it there, and not here: {}\n      hallkeep group add-member {name} --person {first}",
-            some(&only_there)
+            "\n    In it there, and not here: {}\n      hallkeep group add-member {} --person {}",
+            some(&only_there),
+            quoted(&name),
+            quoted(first)
         ));
     }
     said

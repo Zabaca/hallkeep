@@ -168,7 +168,7 @@ SAML apps come after 32e, by the ids that 32c keeps.
 |---|---|
 | `look ADDRESS` | The report, in words or as JSON: what has to be settled there first, each app with how many can open it there and here, the flows, how people will sign in at best, and the rest with what to do. It needs no Hallkeep |
 | `look --into FOLDER --organization NAME` | The files too: `groups.toml` and an `app-NAME.toml` each, into a new folder that only its owner can open. `--let-past FLOW` says yes to a flow |
-| `check ADDRESS [APP...]` | Who can open an app here and not there, with why, and the other way round; who is no member yet, who is disabled there and still here, whose groups differ. Each with the command. `same` in the JSON says whether nothing differs, and the exit code is 0 either way, as with a plan |
+| `check ADDRESS [APP...]` | Who can open an app here and not there, with why, and the other way round; who is no member yet, who is disabled there and still here, whose groups differ. Each with the command. `same` in the JSON is true only when nothing differs and everybody could be compared. The exit code is 0 either way, as with a plan |
 
 **Decided here**
 
@@ -181,6 +181,10 @@ SAML apps come after 32e, by the ids that 32c keeps.
 - *As whom an app knows somebody is asked of authentik itself* (`preview_user`), for each who can open it. That finds what its settings do not say: code that makes the id, or one id for two people. An app where authentik fails at that is named, and the rest goes on.
 - *The digits of an app count before what else somebody has:* the two together were enough there.
 - *`check` says each time that the ids do not come yet,* since whoever moves an app now gives everybody a second account in it.
+
+**What review found.** `check` said "There is no difference" though somebody had no address there or shared one, there or here, and though a flow can turn people away that authentik's answer leaves out. Now they are named under "Not compared", and `same` is false. An address from authentik, which people can write themselves, stood bare in the commands to copy; now it is one word for a shell. The guide has more steps by now: a group's new name goes into the app's settings when it moves, an invited person is a member only once they used the link, and `check` and `plan` need a key.
+
+**Not seen:** that somebody is disabled there who has no address there and is still a member here. `look` names everybody who is disabled.
 
 **Measured** on a loaded machine, with 200 people and 14 apps: 1,194 questions of what an app is told took 14 to 20 s, and all of `look` 75 to 88 s, by a build that is not optimized.
 
