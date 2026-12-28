@@ -164,3 +164,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No test notices when the way out to an app waits 10 s in place of 30, nor when the token's header is no longer marked as sensitive | 33c | PR 137 |
 | The question about apps at one server names all of them: 60 make 15,000 characters in the log | Name a few and count the rest; 32e-2, if it touches that sentence | PR 153 |
 | `https://xn--notes-.example.com` is an address to a browser and none to our reader, so two paths there count as two servers; `[64:ff9b::192.0.2.7]` is the same server only in networks that translate IPv6 | No real host like it is known | PR 153 |
+| A file that names a template is refused when a blank is missing, also for an app that is there, where the template counts no more: a later version of a template that asks one more blank stops that file until it is given. It is told in words | The blanks are judged only for an app that is made | PR 156 |
