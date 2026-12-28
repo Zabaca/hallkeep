@@ -1460,6 +1460,31 @@ mod tests {
         assert!(trips[0].iter().all(|trips| (5..40).contains(trips)));
     }
 
+    /// What is asked in each organization in turn leaves the transaction in the scope that it was in,
+    /// and not in that of whichever organization came last.
+    #[tokio::test]
+    async fn after_asking_in_each_organization_the_scope_is_as_before() {
+        let fixture = Fixture::create().await;
+        let others = "WITH made AS (
+                INSERT INTO organizations (id, name, title)
+                VALUES (gen_random_uuid(), 'one', 'One'), (gen_random_uuid(), 'two', 'Two') RETURNING id)
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+            SELECT gen_random_uuid(), made.id, i.id, 'wiki', 'Wiki' FROM made, issuers i";
+        fixture.database.run(others).await;
+        let found = fixture.store.system(System::FindApp, |mut tx| async move {
+            const APPS: &str = "SELECT organization_id FROM apps ORDER BY id";
+            let before: Vec<Uuid> = sqlx::query_scalar(APPS).fetch_all(tx.connection()).await?;
+            let asked = before.iter().copied().collect();
+            let question = |id| format!("SELECT FROM organizations WHERE id = '{id}'");
+            tx.of_each_organization(&asked, question).await?;
+            let after: Vec<Uuid> = sqlx::query_scalar(APPS).fetch_all(tx.connection()).await?;
+            Ok((tx, (before, after)))
+        });
+        let (before, after) = found.await.unwrap();
+        assert!(before.len() >= 2);
+        assert_eq!(before, after);
+    }
+
     /// Whoever has begun to sign in is told whose the app is, and strangers ask at one moment about apps of
     /// any number of organizations. Each trip to Postgres counts, so there are as many for two of them
     /// as for very many, and each app gets the title of its own.

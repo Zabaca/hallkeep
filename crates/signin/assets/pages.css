@@ -223,10 +223,28 @@ code {
 .last .line {
   margin-top: var(--space-3);
 }
-/* What somebody else wrote never looks like the words around it, or a title could say them itself. */
+/* What somebody else wrote never looks like the words around it, or a title could say them itself.
+   Letters alone will not do it, since some are drawn thin whatever weight is asked for: each title
+   also stands on a ground of its own, which goes on over a line break. The first of these is the
+   address, which nobody else wrote. */
 .line bdi {
   color: var(--ink);
   font-weight: 600;
+}
+.line bdi ~ bdi {
+  /* More room than this at both ends, and long titles push the answer off a phone's screen. */
+  padding-inline: 0.1em;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: var(--rule);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+/* A ground is dropped where the colours are forced, and an edge stays. */
+@media (forced-colors: active) {
+  .line bdi ~ bdi {
+    border-color: CanvasText;
+  }
 }
 .last p:empty + .line {
   margin-top: 0;
