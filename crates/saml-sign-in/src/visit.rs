@@ -341,6 +341,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             allowed: wrong.allowed,
             asked_at: Some(AskedAt::SignIn),
             told_app: wrong.told,
+            saml: Some(wrong.saml),
         };
         let noted = &self.storage;
         let noted = noted.app_request_refused(Some(owner), by, &event, &reference, self.from);
@@ -496,7 +497,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let decided = Arc::new(Decided::of(&granted, connection));
         let person = granted.person();
         let reference = new_reference().map_err(Failed::new)?;
-        let is_too_much = decided.may_be_too_much(&turn.app) && {
+        let is_too_much = decided.can_be_too_much(&turn.app.connection) && {
             let (decided, signer) = (decided.clone(), signer.clone());
             let (app, request, now) = (turn.app.clone(), request.clone(), turn.now);
             let tried = move || decided.is_too_much(&app, &request, &signer, now);

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SessionRow, Sorted, Words, origin_of,
+    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -420,6 +420,9 @@ impl Event {
             }
             // People come to the app until it goes, and the yes is to what it takes along.
             Self::AppRemoved { for_good, .. } => *for_good = for_good.kinds(),
+            Self::SamlKeyActivated {
+                given: Some(given), ..
+            } => given.more = 0,
             _ => {}
         }
         if let Self::AppChanged { changes, .. } = &mut same {
@@ -662,8 +665,6 @@ pub struct Did {
     pub lately: usize,
     /// Who has the apps that it is about.
     pub reach: BTreeMap<AppId, Reach>,
-    /// Whether somebody was ever given an app that uses SAML. None when nobody looked.
-    pub saml_given: Option<bool>,
     /// What whoever it invites is to be called, where that was given. The log does not have it.
     pub names_given: Vec<String>,
 }
@@ -687,7 +688,8 @@ impl Did {
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let risk = event.risk()?;
         // Nobody signs in with a key while nobody has an app that knows it.
-        if matches!(event, Event::SamlKeyActivated { .. }) && self.saml_given == Some(false) {
+        let nobody = SamlGiven::default();
+        if matches!(event, Event::SamlKeyActivated { given: Some(given), .. } if *given == nobody) {
             return None;
         }
         // Whether anybody had the others is not known of those that are gone, and this one is often new.
@@ -1704,6 +1706,7 @@ mod tests {
                     expires_at: OffsetDateTime::UNIX_EPOCH,
                     back: false,
                     since: OffsetDateTime::UNIX_EPOCH,
+                    given: None,
                 },
                 Some(Risk::StopsSignIn),
                 admin,
@@ -1951,19 +1954,24 @@ mod tests {
         assert!(shared(0).takes_over());
         assert_eq!(shared(7).without_counts(), shared(0));
 
-        let over = Event::SamlKeyActivated {
+        let over = |given| Event::SamlKeyActivated {
             key: crate::SamlKeyId::new(),
             fingerprint: "AB:CD".to_owned(),
             expires_at: OffsetDateTime::UNIX_EPOCH,
             back: false,
             since: OffsetDateTime::UNIX_EPOCH,
+            given,
         };
-        for (saml_given, risk) in [(None, stops), (Some(true), stops), (Some(false), None)] {
-            let did = Did {
-                saml_given,
-                ..Did::default()
-            };
-            assert_eq!(did.risk_of(&over), risk);
+        let one = SamlGiven {
+            apps: vec![app.clone()],
+            more: 0,
+        };
+        for (given, risk) in [
+            (None, stops),
+            (Some(one), stops),
+            (Some(SamlGiven::default()), None),
+        ] {
+            assert_eq!(Did::default().risk_of(&over(given)), risk);
         }
     }
 

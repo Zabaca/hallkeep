@@ -1217,6 +1217,7 @@ impl Everything {
             app: None,
             asked_at: None,
             told_app: None,
+            saml: None,
             why: RequestFault::Unreadable,
             sign_in: None,
             sent: None,

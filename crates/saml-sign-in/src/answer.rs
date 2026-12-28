@@ -1,8 +1,10 @@
 //! What an app is told of somebody who was let in, from how it is set up and what there is to tell.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
-    Granted, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat, SamlSigned,
-    SamlSource, SignInTells,
+    Granted, Named, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat,
+    SamlSigned, SamlSource, SignInTells,
 };
 use hallkeep_saml::{
     Answer, App, Attribute, Called, Ids, NameFormat, Posted, Refusal, Signed, Signer, WantedFormat,
@@ -38,6 +40,25 @@ impl Decided {
         }
     }
 
+    /// Somebody with these groups and roles, of whom nothing else is known. There is an answer about them only
+    /// to be measured.
+    pub fn of_anybody(app: &SamlApp, groups: &BTreeSet<String>, roles: &BTreeSet<String>) -> Self {
+        Self {
+            tells: SignInTells {
+                organization: Named {
+                    id: app.owner,
+                    name: String::new(),
+                },
+                roles: roles.clone(),
+                groups: Some(groups.clone()),
+                auth_time: OffsetDateTime::UNIX_EPOCH,
+                proofs: Vec::new(),
+            },
+            taken: Vec::new(),
+            anyway: app.connection.answers_anyway,
+        }
+    }
+
     /// Whether they signed in as the app asked, by what the organization's own rules took.
     pub fn is_as_asked(&self, request: &KeptRequest) -> bool {
         as_asked(request, &classes(&self.taken)).class().is_some()
@@ -53,17 +74,14 @@ impl Decided {
         }
     }
 
-    /// Whether there is so much to tell that it has to be tried whether the app would take it.
-    pub fn may_be_too_much(&self, saved: &SamlApp) -> bool {
-        let mut attributes = saved.connection.attributes.iter();
+    pub fn can_be_too_much(&self, connection: &SamlConnection) -> bool {
         let groups = self.tells.groups.as_ref().map_or(0, |all| all.len());
-        let many = groups.max(self.tells.roles.len()) > SURELY_FIT;
         let is_told = |from| matches!(from, SamlSource::Groups | SamlSource::Roles);
-        many && attributes.any(|one| is_told(one.from))
+        groups.max(self.tells.roles.len()) > SURELY_FIT
+            && connection.attributes.iter().any(|one| is_told(one.from))
     }
 
-    /// Whether the app would take it all. It is signed for that. The person is anybody here, whose name is as long
-    /// as any can be.
+    /// Whether the app would take it all. The person is anybody here, whose name is as long as any can be.
     pub fn is_too_much(
         &self,
         saved: &SamlApp,
@@ -71,7 +89,11 @@ impl Decided {
         signer: &Signer,
         now: OffsetDateTime,
     ) -> Result<bool, Refusal> {
-        let longest = "a".repeat(hallkeep_saml::LONGEST_NAME);
+        if !self.can_be_too_much(&saved.connection) {
+            return Ok(false);
+        }
+        // The letter that takes the most room where it is written.
+        let longest = "\"".repeat(hallkeep_saml::LONGEST_NAME);
         let anybody = Profile {
             subject: Some(longest.clone()),
             name: longest.clone(),
@@ -176,4 +198,117 @@ pub fn is_name_as_asked(connection: &SamlConnection, request: &KeptRequest) -> b
     let naming = &connection.naming;
     kind_of(&wanted.format).is_met_by(naming.format)
         && (wanted.meant_for.is_none() || wanted.meant_for == naming.meant_for)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use hallkeep_core::{
+        AppId, Mention, Named, OrganizationId, SamlAddress, SamlAttribute, SamlNameFrom, SamlNaming,
+    };
+    use hallkeep_saml::{LONGEST_NAME, NewKey};
+    use time::macros::datetime;
+
+    use super::*;
+
+    const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
+
+    fn app_told_groups() -> SamlApp {
+        SamlApp {
+            app: Mention {
+                id: AppId::new(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
+            },
+            owner: OrganizationId::new(),
+            version: 1,
+            connection: SamlConnection {
+                id: "https://wiki.example.com".to_owned(),
+                addresses: vec![SamlAddress {
+                    address: "https://wiki.example.com/saml".to_owned(),
+                    number: None,
+                }],
+                certificates: Vec::new(),
+                checks_requests: false,
+                naming: SamlNaming {
+                    format: SamlNameFormat::Unspecified,
+                    from: SamlNameFrom::PermanentId,
+                    within: None,
+                    meant_for: None,
+                },
+                attributes: vec![SamlAttribute {
+                    name: "groups".to_owned(),
+                    from: SamlSource::Groups,
+                }],
+                signed: SamlSigned::Assertion,
+                answers_anyway: false,
+            },
+        }
+    }
+
+    fn in_groups(many: usize) -> Decided {
+        let group = |at: usize| format!("{at:0>200}");
+        Decided {
+            tells: SignInTells {
+                organization: Named {
+                    id: OrganizationId::new(),
+                    name: "Northwind".to_owned(),
+                },
+                roles: BTreeSet::new(),
+                groups: Some((0..many).map(group).collect()),
+                auth_time: NOW,
+                proofs: Vec::new(),
+            },
+            taken: Vec::new(),
+            anyway: false,
+        }
+    }
+
+    /// Somebody whose id at the app takes the most room that one can is refused before the app counts as
+    /// opened, and not by a fault once it does.
+    #[test]
+    fn the_longest_id_is_measured_with_the_letter_that_takes_the_most_room() {
+        let app = app_told_groups();
+        let request = KeptRequest::begun_here(&app, NOW);
+        let key = NewKey::make("ours", NOW).unwrap();
+        let signer = Signer::open(
+            "https://login.example.com/saml",
+            key.private_key.expose(),
+            &key.certificate,
+        )
+        .unwrap();
+        let length = |many: usize, letter: &str| {
+            let name = letter.repeat(LONGEST_NAME);
+            let profile = Profile {
+                subject: Some(name.clone()),
+                name: name.clone(),
+                given_name: None,
+                family_name: None,
+                address: None,
+                name_there: None,
+            };
+            let ids = Ids {
+                answer: [0; 20],
+                assertion: [1; 20],
+            };
+            let made = in_groups(many).answer(&app, &request, (&name, &profile), ids, &signer, NOW);
+            match made {
+                Ok(posted) => Some(posted.document().len()),
+                Err(Refusal::TooMuchToSay) => None,
+                Err(other) => panic!("{other}"),
+            }
+        };
+        // Each group takes the same room, so the number that only just does not fit can be reckoned.
+        let (some, more) = (length(300, "\"").unwrap(), length(301, "\"").unwrap());
+        let first_over = 300 + (1024 * 1024 - some) / (more - some) + 1;
+        assert!(length(first_over - 1, "\"").is_some());
+        assert_eq!(length(first_over, "\""), None);
+        // With any plain letter it still fits, so that one measures too little.
+        assert!(length(first_over, "a").is_some());
+        for (many, is_too_much) in [(first_over - 1, false), (first_over, true)] {
+            let measured = in_groups(many).is_too_much(&app, &request, &signer, NOW);
+            assert_eq!(measured.unwrap(), is_too_much, "{many}");
+        }
+    }
 }

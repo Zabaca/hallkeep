@@ -356,3 +356,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `walls::what_is_being_ended_is_given_nothing_meanwhile` gives an insert 300 ms to begin, so on a busy machine it can be red (42501); nobody gets anything | Wait until the insert has begun (`testing::patient`) | 33d-3 |
 | By SAML a quiet no, and "not as asked", are written in the log before the owner of the app is asked, so a second try after a failure there writes a second line | Ask first there too (`visit.rs`) | PR 202 |
 | The API says that an address in a list is none, and not which one; the console finds it by itself | Its place in the list, in the problem | 32g-1 |
+| Provisioning: with 5,000 accounts that wait and 200 of them agreed and not yet done, the list of who waits can end after 1 s with "too much to read", by the plan that Postgres picks (`NOT EXISTS` in `answers.rs`) | Before 33g shows the list; hold it with old counts | PR 198 |
+| Provisioning: 5,000 people with one account between them: one yes marks all 5,000 to be looked at again | Mark only those whom the yes is about | PR 198 |
+| Explaining a refusal by SAML: at an app whose requests are checked, "a link on any page can ask for this in the name of Wiki" and two more sentences are too strong, since its signature held | Words by whether the request was signed; it errs on the safe side | PR 192 |
+| The same: "If it is to be answered at the one that was sent as well" | "Only if its own settings show the one that was sent" | PR 192 |
+| The same: the withheld text for `not_signed` does not say any more that what the app asks for, such as a second step, can be left out on the way | One half sentence | PR 192 |
