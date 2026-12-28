@@ -270,12 +270,13 @@ impl Teller<'_> {
         )
     }
 
-    /// The same where it is all that there is to say first.
-    fn nothing_to_change(&self) -> Option<String> {
-        let answered = self.is_answered()?;
+    /// The same where it is all that there is to say first. People can have been sent there from Hallkeep's own
+    /// page alone, and then the app's own requests may never have been right. `both` says how to bring them
+    /// together, in words and with no command.
+    fn not_for_this_alone(&self, both: &str) -> Option<String> {
+        let (answered, app) = (self.is_answered()?, self.app());
         Some(format!(
-            "There is nothing to change here. {answered}, and not with this request. A link on any page can ask for this in the name of {}.",
-            self.app()
+            "Change nothing here because of this request alone. {answered}, and not with this request. A link on any page can ask for this in the name of {app}. If it happens each time somebody begins in {app} itself, the two are set up differently: {both}"
         ))
     }
 
@@ -312,11 +313,22 @@ impl Teller<'_> {
             }
             _ => format!("have it ask for {gets} (NameIDFormat)"),
         };
-        if let Some(nothing) = self.nothing_to_change() {
+        let here = match fault {
+            SamlFault::EmailNames => {
+                "have Hallkeep call people there by their address, as emailAddress. Whoever is called something else is somebody else to the app"
+            }
+            SamlFault::PersistentNames => {
+                "have Hallkeep call people there by their permanent id, as persistent. Whoever is called something else is somebody else to the app"
+            }
+            SamlFault::NameMeantFor => "have Hallkeep say the one that the app has",
+            _ => "have Hallkeep answer all the same with what there is",
+        };
+        let both = format!("In {app}, {its_own}, or {here}.");
+        if let Some(alone) = self.not_for_this_alone(&both) {
             return match fault {
                 // Whoever signs in in another way gets in.
                 SamlFault::WayNotMet => was.to_owned(),
-                _ => format!("{was} {nothing} If {app} itself was changed, {its_own}."),
+                _ => format!("{was} {alone}"),
             };
         }
         const SOMEBODY_ELSE: &str = "Whoever is called something else is somebody else to the app.";
@@ -354,9 +366,11 @@ impl Teller<'_> {
     /// To check no more whether requests are signed comes last, with what that means.
     fn fix_unchecked(&self, first: String) -> Fix {
         let app = self.app();
-        if let Some(nothing) = self.nothing_to_change() {
-            let detail = format!("{nothing} Only if {app} itself was changed, do this. {first}");
-            return elsewhere(WhoFixes::AppKeeper, detail);
+        let both = format!(
+            "Hallkeep is set to take only what {app} signed. {first} Only if {app} has no such setting, have Hallkeep check no more, and then anybody can begin a sign-in in its name."
+        );
+        if let Some(alone) = self.not_for_this_alone(&both) {
+            return elsewhere(WhoFixes::AppKeeper, alone);
         }
         self.admin(
             Permission::ManageApps,
@@ -385,12 +399,8 @@ impl Teller<'_> {
                     "Set the address in {app} that it wants the answer at to one that it has here."
                 )
             };
-            let detail = match self.nothing_to_change() {
-                Some(nothing) => {
-                    format!("{nothing} Only if {app} itself was changed, do this. {what}{has}")
-                }
-                None => format!("{what}{has}"),
-            };
+            let both = format!("{what}{has}");
+            let detail = self.not_for_this_alone(&both).unwrap_or(both);
             return elsewhere(WhoFixes::AppKeeper, detail);
         };
         let first = format!(
@@ -409,7 +419,7 @@ impl Teller<'_> {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "{answered}, and the address that was sent is not one of those that it has here. A link on any page can ask for this in the name of {app}. Only if {app} itself was changed: its own settings show where it wants the answer (assertion consumer service, or ACS URL), and that has to be {}, letter for letter. If it is to be answered at the one that was sent as well, look at that one twice: {warning} Then {add}",
+                    "{answered}, and the address that was sent is not one of those that it has here. A link on any page can ask for this in the name of {app}. If it happens each time somebody begins in {app} itself, the two are set up differently: its own settings show where it wants the answer (assertion consumer service, or ACS URL), and that has to be {}, letter for letter. If it is to be answered at the one that was sent as well, look at that one twice: {warning} Then {add}",
                     named(&compared.registered)
                 ),
             );

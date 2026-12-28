@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use filled::{APPS, Authentik, Person, company};
 use hallkeep_authentik::{
-    Condition, Connection, Database, Differs, Digits, Form, Moving, NotOpened, NotRead, Said,
-    SecondStep, Secret, TheirApp, TheirPerson, Why, Wrote,
+    ByLog, Condition, Connection, Database, Differs, Digits, Form, Moving, NotOpened, NotRead,
+    Said, SecondStep, Secret, TheirApp, TheirPerson, Why, Wrote,
 };
 use hallkeep_keys::{Checked, Password, Totp};
 use serde_json::json;
@@ -320,7 +320,7 @@ async fn what_only_its_database_has(
 
     // Whoever has not finished with theirs is not among them.
     assert!(read.digits.keys().eq([&ids[10].1]), "{:?}", read.digits);
-    let [Digits::Come(key)] = read.digits[&ids[10].1].as_slice() else {
+    let [Digits::Come { key, .. }] = read.digits[&ids[10].1].as_slice() else {
         panic!("{:?}", read.digits);
     };
     let digits = Totp::kept(key.show())
@@ -362,19 +362,40 @@ async fn who_changed_their_own_details(
         changed.last.is_empty() && changed.signed_up.is_empty(),
         "{changed:?}"
     );
+    // Somebody who chooses a language saves their name with it, and has changed nothing that counts.
+    let as_before = &moving.people[&ids[18].1].name;
+    authentik.renames_themselves("person018", as_before, "");
+    let changed = reader.changed_own(&moving).await.unwrap();
+    assert_eq!(changed.wrote[&ids[18].1], Wrote::default());
+    assert!(changed.last.is_empty(), "{changed:?}");
     let before = OffsetDateTime::now_utc() - Duration::MINUTE;
+    let its_name = &moving.people[&ids[16].1].name;
     authentik.renames_themselves("person016", "Written by themselves", "");
+    let with_it = reader.read(&[]).await.unwrap();
+    let changed = reader.changed_own(&with_it).await.unwrap();
+    assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
+    // An admin gives them back what they had, and then it is nothing that they wrote.
+    authentik.rename(ids[16].1.0, its_name).await;
+    let put_back = reader.read(&[]).await.unwrap();
+    let changed = reader.changed_own(&put_back).await.unwrap();
+    assert_eq!(changed.wrote[&ids[16].1], Wrote::default());
+    authentik.rename(ids[16].1.0, "Written by themselves").await;
+    let moving = reader.read(&[]).await.unwrap();
     let changed = reader.changed_own(&moving).await.unwrap();
     assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
     assert!(changed.last[&ids[16].1] > before, "{changed:?}");
-    // They changed only their name. What they sign in as is on the same page, and the log cannot tell the two apart.
-    let (login, upn) = (true, false);
-    assert_eq!(changed.wrote[&ids[16].1], Wrote { login, upn });
+    // Their page has all of it. They signed in as the same before, and an admin made them with another name.
+    let wrote = changed.wrote[&ids[16].1];
+    assert_eq!(
+        (wrote.login, wrote.upn, wrote.any),
+        (ByLog::Same, ByLog::Same, ByLog::Changed)
+    );
     assert!(!moving.writes_attributes);
     assert_eq!(moving.log_kept, "days=365");
 
     // The one it was done to, and not the admin who did it.
     authentik.renames_themselves("person017", "Written as them", "akadmin");
+    let moving = reader.read(&[]).await.unwrap();
     let changed = reader.changed_own(&moving).await.unwrap();
     let last: Vec<_> = changed.last.keys().collect();
     assert_eq!(last, [&ids[16].1, &ids[17].1], "{changed:?}");
@@ -389,8 +410,7 @@ async fn who_signed_themselves_up(authentik: &Authentik, reader: &hallkeep_authe
     assert!(moving.writes_attributes && moving.writes_upn);
     assert!(moving.people[&signed_up].known_as.upn.is_some());
     let changed = reader.changed_own(&moving).await.unwrap();
-    let (login, upn) = (true, true);
-    assert_eq!(changed.wrote[&signed_up], Wrote { login, upn });
+    assert_eq!(changed.wrote[&signed_up].upn, ByLog::Changed);
     assert!(changed.signed_up.keys().eq([&signed_up]), "{changed:?}");
     assert!(!changed.last.contains_key(&signed_up), "{changed:?}");
     // Its log begins with itself: everybody here was made after that, but for the one that it has from the start.
@@ -419,7 +439,7 @@ async fn who_can_change_an_address(
 }
 
 fn the_plan_reads_the_files(moving: &Moving, said: &Said) {
-    let files = moving.files("northwind", said).unwrap();
+    let files = moving.files("northwind", said, moving.reached()).unwrap();
     let without: Vec<_> = files.without.iter().map(|app| app.0.as_str()).collect();
     assert_eq!(without, ["ledger", "lounge", "scanner"]);
     let (mut groups, mut apps) = (0, 0);

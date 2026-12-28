@@ -639,25 +639,37 @@ impl Tx<InOrganization> {
         Ok(groups.into_iter().collect())
     }
 
-    /// When somebody was last sent with an answer to one of the organization's own apps, since it was last set
-    /// in another way. Of its own people the log says when. That it was somebody of another organization is
-    /// told without a time, as with `works`.
+    /// When somebody was last sent with an answer to one of the organization's own apps, since how it is
+    /// connected was last set. Of its own people the log says when. That it was somebody of another
+    /// organization is told without a time, as with `works`.
+    ///
+    /// Nobody else can undo it: it goes on when they have signed out, and when the app is opened to one more
+    /// organization, which says yes at a moment of its own choosing.
     async fn last_answered(mut self, app: AppId) -> Result<(Self, Option<Works>)> {
         let organization = OrganizationId::from_uuid(self.organization());
-        let sql = format!("SELECT {SET_AT} FROM apps a WHERE a.organization_id = $1 AND a.id = $2");
-        let set_at: OffsetDateTime = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .bind(organization.as_uuid())
-            .bind(app.as_uuid())
-            .fetch_one(self.connection())
-            .await?;
+        let set_at: OffsetDateTime =
+            sqlx::query_scalar("SELECT set_at FROM apps WHERE organization_id = $1 AND id = $2")
+                .bind(organization.as_uuid())
+                .bind(app.as_uuid())
+                .fetch_one(self.connection())
+                .await?;
         let own = self.last_about(app, "l.kind = 'app_opened'").await?;
         if let Some(own) = own.filter(|own| own.at > set_at) {
             return Ok((self, Some(Works::At(own.at))));
         }
         let mut everywhere = self.enter(System::FindToken).await?;
+        // Those that are open and those that are over have an index each. And the app is looked up as one that
+        // is not known beforehand: for one that many use, Postgres would else go through the sign-ins to all
+        // apps since then, and an app that was set wrongly has none of its own.
         let is_answered: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM app_sessions
-                WHERE app_id = $1 AND created_at > $2 AND ended_at IS NULL)",
+            "SELECT EXISTS (SELECT FROM (SELECT $1::uuid AS app, $2::timestamptz AS set_at OFFSET 0) a
+                CROSS JOIN LATERAL (
+                    (SELECT FROM app_sessions
+                        WHERE app_id = a.app AND created_at > a.set_at AND ended_at IS NULL LIMIT 1)
+                    UNION ALL
+                    (SELECT FROM app_sessions
+                        WHERE app_id = a.app AND created_at > a.set_at AND ended_at IS NOT NULL LIMIT 1)
+                ) s)",
         )
         .bind(app.as_uuid())
         .bind(set_at)

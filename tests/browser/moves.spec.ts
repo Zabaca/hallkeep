@@ -32,9 +32,10 @@ function person(number: number) {
     address: `${login}@example.com`,
     address_here: null as string | null,
     login,
+    login_here: null as string | null,
     ids: { hashed_user_id: `hash-${number}` },
     comes_in: (number % 3 === 0
-      ? { password_and_digits: password }
+      ? { password_and_digits: { password, app: number } }
       : { password }) as unknown,
     here: "no",
   };
@@ -60,6 +61,8 @@ const app = (title: string, count: number) => ({
 function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
+    // `MoveList::PAGE`: a list of another page is not shown.
+    page: 2,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
@@ -87,18 +90,20 @@ function odd() {
   all.changed.people = [changed(1, 2), changed(11, 40), changed(5, 200)];
   all.changed.signed_up = [changed(8, 20)];
   all.changed.before = [id(9), id(10)];
-  all.changed.logins = [id(8)];
+  all.changed.logins = [id(8), id(9), id(10)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
   all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
   of(2).here = "member";
   of(9).here = "waits";
   of(9).address_here = "ngozi@example.com";
+  of(11).here = "came";
+  of(11).login_here = "boss";
   of(7).login = "snyberg";
   of(3).comes_in = { letter: "beside" };
   of(4).comes_in = { letter: "no_password" };
   const stays = (name: string, why: string) => {
     const login = name.toLowerCase().replace(" ", ".");
-    return { name, login, address: `${login}@example.com`, why };
+    return { person: null, name, login, address: `${login}@example.com`, why };
   };
   all.stay = [
     stays("Rosa Marin", "writes_address"),
@@ -119,6 +124,7 @@ function odd() {
   nextcloud.only_there = [id(6)];
   nextcloud.closed_to = [id(6)];
   nextcloud.tells_login = true;
+  nextcloud.without = { [id(11)]: "came_with_another_login" };
   nextcloud.nobody_knows = [id(9), id(10)];
   return all;
 }
@@ -145,8 +151,10 @@ test("an owner reads who comes and says yes with the keyboard alone", async ({
   await expect(page.getByText("Nothing changes for anybody tomorrow.")).toBeVisible();
   // A small firm with nothing odd has little to read.
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "No app can be switched yet",
     "What only you can say",
     "What cannot be undone",
+    "What can be undone, and until when",
   ]);
   await expect(page.getByRole("heading", { level: 3 })).toHaveText([
     "Who comes",
@@ -198,8 +206,19 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText('First read the 2 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText('First read the 8 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
+      // Each thing to look at is one step from the yes, and the yes is in reach from there.
+      const leads = page.getByRole("link", { name: "1 person was copied with another sign-in name" });
+      await leads.click();
+      await expect(page.locator("summary", { hasText: "1 person was copied with another sign-in name" })).toBeInViewport();
+      if (width > 360) {
+        const yes = page.getByRole("button", { name: "Yes, copy 12 people" });
+        const before = await page.evaluate(() => scrollY);
+        await yes.focus();
+        await expect(yes).toBeInViewport();
+        expect(await page.evaluate(() => scrollY)).toBe(before);
+      }
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
       while ((await closed.count()) > 0) await closed.first().click();

@@ -60,6 +60,8 @@ pub struct Problem {
     sent: Option<Value>,
     /// Whether a name and an address were given by flags, and not by themselves.
     by_flags: bool,
+    /// More of it for people, after all else.
+    below: Option<String>,
 }
 
 impl Problem {
@@ -70,7 +72,18 @@ impl Problem {
             said: json!({ "code": code, "detail": detail.into(), "fix": fix.into() }),
             sent: None,
             by_flags: false,
+            below: None,
         }
+    }
+
+    /// With those whom it is about: under this name for a program, and written out for people.
+    #[must_use]
+    pub fn naming(mut self, name: &str, all: Vec<Value>, words: String) -> Self {
+        if let Some(said) = self.said.as_object_mut() {
+            said.insert(name.to_owned(), all.into());
+        }
+        self.below = Some(words);
+        self
     }
 
     /// With more to do about it, after what there is.
@@ -176,6 +189,7 @@ impl Problem {
             said,
             sent,
             by_flags: false,
+            below: None,
         })
     }
 
@@ -215,6 +229,7 @@ impl Problem {
             said,
             sent,
             by_flags: false,
+            below: None,
         }
     }
 
@@ -319,6 +334,9 @@ impl fmt::Display for Problem {
         let reference = self.text("reference");
         if self.exit == Exit::Failed && !reference.is_empty() {
             write!(f, "\n  Its reference in the server's log is {reference}.")?;
+        }
+        if let Some(below) = &self.below {
+            write!(f, "\n\n{below}")?;
         }
         Ok(())
     }

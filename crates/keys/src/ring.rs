@@ -10,6 +10,7 @@ use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
 use aws_lc_rs::{digest, hmac, rand};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hallkeep_core::PersonId;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -74,6 +75,16 @@ pub struct Place {
     /// Whose row it is: the organization, or for what no organization owns, the person or issuer.
     pub owner: Uuid,
     pub row: Uuid,
+}
+
+impl Place {
+    pub fn second_step(person: PersonId, step: Uuid) -> Self {
+        Self {
+            purpose: Purpose::SecondStep,
+            owner: person.as_uuid(),
+            row: step,
+        }
+    }
 }
 
 /// An encrypted value as the database keeps it.

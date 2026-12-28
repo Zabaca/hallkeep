@@ -15,7 +15,7 @@ The boundary everything belongs to: its members, apps, rules and look. For compa
 _Avoid_: Tenant, realm, workspace, company (for the record)
 
 **Short name**:
-What something is called in addresses and commands, such as `wiki`. That of an organization is unique in the installation and public: anyone may learn that one is in use. Its title is not, and is told only to those it deals with.
+What something is called in addresses and commands, such as `wiki`. That of an organization is unique in the installation and public: anyone may learn that one is in use. Its title is not, and is told only to those it deals with, among them whoever begins a sign-in to one of its apps.
 _Avoid_: Slug, handle, key
 
 **Title**:
@@ -136,7 +136,7 @@ The use in which a developer's app sends its own customers to sign up and sign i
 _Avoid_: CIAM, customer identity
 
 **Sign-in**:
-One act of proving who you are, from the first screen to a session or a refusal.
+One act of proving who you are, from the first screen to a session or a refusal. The pages on the way say last under their question this server's address as it was stored, and then which app it is and which organization that belongs to. Hallkeep's words and the address come first and whole, before anything that somebody else wrote, and what somebody else wrote is set apart by how it looks, so that no title can pass for those words.
 _Avoid_: Login (for the act), authentication flow
 
 **Sign-in method**:
