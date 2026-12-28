@@ -72,6 +72,12 @@ pub enum Work {
     /// The same for somebody who should have none, as far as is known when it is queued. It has a line of its own,
     /// so that nobody stays in because an app that takes little is busy with those who wait for an account.
     CloseAccount { member: MembershipId },
+    /// Reads the whole list of an app and keeps what would be done there, for somebody to look at (33).
+    ReadAccounts {
+        /// The person or the agent. None when Hallkeep looks by itself, once the accounts of many were made.
+        #[serde(default)]
+        asked_by: Option<Uuid>,
+    },
 }
 
 impl Work {
@@ -92,7 +98,9 @@ impl Work {
             | Self::SendMail
             | Self::SendOwnMail
             | Self::TellWhoWaits { .. }
-            | Self::TellAnswer { .. } => true,
+            | Self::TellAnswer { .. }
+            // Whoever still wants to see it asks again.
+            | Self::ReadAccounts { .. } => true,
             Self::EndSignInsToApp { .. }
             | Self::EndSignInsOfSession { .. }
             | Self::PassOnAsking { .. }

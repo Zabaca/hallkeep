@@ -1,15 +1,16 @@
 //! What the audit log can say.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::provisioning::{Kind, Part};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
-    SamlIdHolder, SamlKeyId, SignInRefusal, SignedInBy,
+    MembershipId, Mention, MoveId, OrganizationId, PlanId, PreviewId, Proven, Reason, Role,
+    SamlAppBefore, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -610,6 +611,19 @@ pub enum Event {
         /// Each as `name=source`.
         attributes: Vec<String>,
         others: Vec<SamlAppBefore>,
+        /// Of an app that was added, all else that it was set up as.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set_up: Option<Box<SamlSetUp>>,
+    },
+
+    // 33
+    /// Somebody said yes to what would be done with the accounts in an app, as they were shown it.
+    AccountsAgreed {
+        app: Mention<AppId>,
+        preview: PreviewId,
+        part: Part,
+        /// How many there were of each kind that the yes covers.
+        counts: BTreeMap<Kind, u32>,
     },
 }
 
@@ -875,7 +889,9 @@ impl Event {
             // 32d
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. }
-            | Self::SamlIdShared { .. } => false,
+            | Self::SamlIdShared { .. }
+            // 33. They can open the app as before.
+            | Self::AccountsAgreed { .. } => false,
         }
     }
 
@@ -979,6 +995,7 @@ impl Event {
         "saml_name_refused",
         "saml_answer_too_long",
         "saml_id_shared",
+        "accounts_agreed",
         // 40
         "signed_up",
     ];
@@ -1788,6 +1805,7 @@ mod tests {
                     saml_id: "https://wiki.example.com".to_owned(),
                     answers_to: vec!["https://wiki.example.com/saml".to_owned()],
                     attributes: vec!["role=name".to_owned()],
+                    set_up: None,
                     others: vec![SamlAppBefore {
                         app: app.clone(),
                         now: crate::SamlAppNow::AnotherId,
@@ -1808,6 +1826,20 @@ mod tests {
                     }],
                 }),
             ),
+            // 33
+            (
+                Event::AccountsAgreed {
+                    app: app.clone(),
+                    preview: PreviewId::from_uuid(id),
+                    part: Part::Usual,
+                    counts: [(Kind::Make, 40), (Kind::TurnOff, 2)].into(),
+                },
+                json!({
+                    "kind": "accounts_agreed", "app": wiki, "preview": id, "part": "usual",
+                    "counts": { "make": 40, "turn_off": 2 },
+                }),
+            ),
+            // 40
             (
                 Event::SignedUp {
                     member: member.clone(),

@@ -259,10 +259,10 @@ async fn an_organization_is_applied_again_as_it_was_exported() {
     assert_eq!(plan["empty"], true, "{plan}");
 }
 
-/// How an app is connected by SAML is in no file yet. The export says so, and applied again, with leave to
-/// remove as well, it takes nothing of that away.
+/// The export says how an app uses SAML, all of it, and applied again with leave to remove as well it changes
+/// nothing. Where the app is gone, the file makes it as it was.
 #[tokio::test]
-async fn an_app_with_saml_stands_when_its_export_is_applied_again() {
+async fn an_app_with_saml_is_made_again_from_its_export() {
     let api = Api::start().await;
     let none = "DELETE FROM saml_connections; DELETE FROM saml_keys";
     api.fixture.database.run(none).await;
@@ -275,13 +275,19 @@ async fn an_app_with_saml_stands_when_its_export_is_applied_again() {
             { "address": "https://notes.example.com/saml", "number": 4 },
             { "address": "https://notes.example.com/other" },
         ],
-        "naming": { "from": "permanent_id" },
-        "attributes": [{ "name": "mail", "from": "address" }],
+        "naming": { "from": "permanent_id", "within": "urn:notes" },
+        "attributes": [{ "name": "mail \"x\"", "from": "address" }],
         "signed": "answer",
+        "answers_anyway": true,
     });
     let new = json!({ "name": "notes", "title": "Notes", "needs_full_name": true, "saml": saml });
     api.post(APPS, new, &admin).await.good();
     let notes = format!("{APPS}/notes");
+    // Any certificate will do, and there is one.
+    let app = api.get(&notes, &owner).await.good();
+    let pem = &app["saml_settings"]["certificates"][0]["pem"];
+    let checks = json!({ "saml": { "certificates": [pem], "checks_requests": true } });
+    api.patch(&notes, checks, &admin).await.good();
     let login = format!("{HERE}/saml");
     let stands = async || {
         let mut app = api.get(&notes, &owner).await.good();
@@ -291,12 +297,6 @@ async fn an_app_with_saml_stands_when_its_export_is_applied_again() {
     let (app, keys, _) = stands().await;
 
     let text = api.exported(&owner).await;
-    let (_, of_notes) = text.split_once("[apps.notes]").unwrap();
-    let of_notes = of_notes.split("\n[").next().unwrap();
-    assert!(
-        of_notes.contains("A file does not say how, and cannot add such an app."),
-        "{text}"
-    );
     // The second time the file has it already, so all that it does not name would go.
     for more in [
         json!({ "allow_remove": true, "takes_over": "main" }),
@@ -310,12 +310,201 @@ async fn an_app_with_saml_stands_when_its_export_is_applied_again() {
         assert_eq!(api.exported(&owner).await, text);
     }
 
-    // Where the app is gone, the file does not make one with OpenID Connect in its place.
-    api.delete(&notes, &owner).await.good();
+    // It knows whom it knew before, so an agent waits for a word on this too.
+    api.delete(&notes, &admin).await.good();
+    api.fixture.database.run("DELETE FROM saml_keys").await;
+    let plan = api.plan("a.toml", &text, json!({}), &owner).await.good();
+    assert_eq!(plan["changes"].as_array().unwrap().len(), 1, "{plan}");
+    let done = api.apply(&plan, &admin).await.good();
+    // It is told where to find what goes into the app's own settings, and has the key that signs.
+    let codes = |plan: &Value| -> Vec<String> {
+        let notes = plan["notes"].as_array().unwrap().iter();
+        notes
+            .map(|note| note["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(
+        !codes(&plan).contains(&"saml_app_to_be_told".to_owned()),
+        "{plan}"
+    );
+    assert!(
+        codes(&done).contains(&"saml_app_to_be_told".to_owned()),
+        "{done}"
+    );
+    assert!(
+        codes(&done).contains(&"saml_answered_anyway".to_owned()),
+        "{done}"
+    );
+    assert_eq!(done["new_apps"], json!([]));
+    let (again, keys, _) = stands().await;
+    assert_eq!(again["saml"], app["saml"]);
+    assert_eq!(keys["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        again["saml_settings"]["certificates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(api.exported(&owner).await, text);
+}
+
+/// What only the server can find wrong is told where it stands in the file, all of it at once, and nothing of
+/// what stands there is said.
+#[tokio::test]
+async fn what_is_wrong_with_saml_in_a_file_is_told_with_its_line() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let pem =
+        "\"\"\"\n-----BEGIN CERTIFICATE-----\nbm90aGluZw==\n-----END CERTIFICATE-----\n\"\"\"";
+    let text = format!(
+        "[apps.notes.saml]\nid = \"https://notes.example.com\"\naddresses = [{{ address = \"https://notes.example.com/saml\" }}]\ncertificates = [{pem}]\n"
+    );
     let said = api.plan("a.toml", &text, json!({}), &owner).await;
     assert_eq!(said.problem(), "file_wrong");
-    let fault = &said.json()["faults"][0];
-    assert_eq!(fault["field"], "apps.notes.redirect_addresses", "{fault}");
+    let told = |said: &Said| -> Vec<(String, u64)> {
+        let faults = said.json()["faults"].as_array().unwrap().clone();
+        let one = |fault: &Value| {
+            let at = fault["field"].as_str().unwrap().to_owned();
+            (at, fault["line"].as_u64().unwrap())
+        };
+        faults.iter().map(one).collect()
+    };
+    assert_eq!(
+        told(&said),
+        [("apps.notes.saml.certificates[0]".to_owned(), 4)]
+    );
+    assert!(!said.json().to_string().contains("bm90"));
+
+    let text = "[apps.notes.saml]\nid = \"not an id\"\naddresses = [{ address = \"http://notes.example.com/saml#a\" }]\nnaming = { within = \"a b\" }\nattributes = [{ name = \"\", from = \"name\" }]\n";
+    let said = api.plan("a.toml", text, json!({}), &owner).await;
+    assert_eq!(said.problem(), "file_wrong");
+    let at = |name: &str, line| (format!("apps.notes.saml.{name}"), line);
+    assert_eq!(
+        told(&said),
+        [
+            at("id", 2),
+            at("addresses", 3),
+            at("naming", 4),
+            at("attributes", 5)
+        ],
+        "{}",
+        said.json()
+    );
+}
+
+/// Refusal R44, as a person reads it who plans: what a change means for whom, before and after, with what to
+/// write into the file.
+#[tokio::test]
+async fn what_a_plan_does_to_who_is_who_is_said_in_the_words_of_a_file() {
+    let api = Api::start().await;
+    // A person, who needs nobody else to allow it.
+    let admin = api.console(api.fixture.a.admin.person).await;
+    let saml = |name: &str, more: &str| {
+        format!(
+            "[apps.{name}]\naccess = [\"staff\"]\n[apps.{name}.saml]\nid = \"https://notes.example.com\"\naddresses = [{{ address = \"https://{name}.example.com/saml\" }}]\n{more}"
+        )
+    };
+    api.have("a.toml", &saml("notes", ""), json!({}), &admin)
+        .await;
+    let both = saml("notes", "") + &saml("second", "");
+    let plan = api.plan("a.toml", &both, json!({}), &admin).await.good();
+    let note = |plan: &Value, code: &str| {
+        let notes = plan["notes"].as_array().unwrap().clone();
+        let note = notes.into_iter().find(|note| note["code"] == code);
+        note.unwrap_or_else(|| panic!("no {code}: {plan}"))
+    };
+    let shared = note(&plan, "saml_id_shared");
+    let detail = shared["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("About the app \"second\" (second): This id is also that of \"notes\"."),
+        "{detail}"
+    );
+    let fix = shared["fix"].as_str().unwrap();
+    assert!(
+        fix.contains("another_account = true under [apps.second.saml]"),
+        "{fix}"
+    );
+    // Said in the file it is no longer so, and is in the plan as something that it does.
+    let apart = saml("notes", "") + &saml("second", "another_account = true\n");
+    let plan = api.plan("a.toml", &apart, json!({}), &admin).await.good();
+    assert!(
+        !plan["notes"].to_string().contains("saml_id_shared"),
+        "{plan}"
+    );
+    assert!(
+        plan["changes"][0]["settings"]
+            .to_string()
+            .contains("saml.another_account")
+    );
+    // Done without that, the file is no longer where it can be said.
+    let plan = api.plan("a.toml", &both, json!({}), &admin).await.good();
+    let done = api.apply(&plan, &admin).await.good();
+    let fix = note(&done, "saml_id_shared")["fix"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(fix.contains("\"another_account\": true"), "{fix}");
+}
+
+/// Refusal R44. Whichever of two new apps says that they are two accounts, the plan says so of both, and so does an
+/// export, from which both are made again as they were.
+#[tokio::test]
+async fn two_accounts_with_one_id_are_made_again_from_an_export() {
+    let api = Api::start().await;
+    let admin = api.console(api.fixture.a.admin.person).await;
+    let saml = |name: &str, more: &str| {
+        format!(
+            "[apps.{name}.saml]\nid = \"https://notes.example.com\"\naddresses = [{{ address = \"https://{name}.example.com/saml\" }}]\n{more}"
+        )
+    };
+    let new = saml("archive", "another_account = true\n") + &saml("notes", "");
+    let plan = api.plan("a.toml", &new, json!({}), &admin).await.good();
+    let done = api.apply(&plan, &admin).await.good();
+    for plan in [plan, done] {
+        assert!(
+            !plan["notes"].to_string().contains("saml_id_shared"),
+            "{plan}"
+        );
+    }
+    let text = api.exported(&admin).await;
+    let of = |name: &str| {
+        let (_, app) = text.split_once(&format!("[apps.{name}.saml]")).unwrap();
+        app.split_once("\n[").map_or(app, |(app, _)| app).to_owned()
+    };
+    let (says, is_said) = (
+        "# said again: another_account = true",
+        "# Another app with its id was said to be",
+    );
+    assert!(
+        of("archive").contains(says) && !of("archive").contains(is_said),
+        "{text}"
+    );
+    assert!(
+        of("notes").contains(is_said) && !of("notes").contains(says),
+        "{text}"
+    );
+    // Said again as it stands there, both are made as they were.
+    api.delete(&format!("{APPS}/notes"), &admin).await.good();
+    api.delete(&format!("{APPS}/archive"), &admin).await.good();
+    api.fixture
+        .database
+        .run("DELETE FROM saml_app_ids WHERE entity_id = 'https://notes.example.com'")
+        .await;
+    let again = text.replace(says, "another_account = true");
+    let plan = api
+        .plan("a.toml", &again, json!({ "takes_over": "main" }), &admin)
+        .await
+        .good();
+    assert!(
+        !plan["notes"].to_string().contains("saml_id_shared"),
+        "{plan}"
+    );
+    api.apply(&plan, &admin).await.good();
+    assert_eq!(api.exported(&admin).await, text);
+    let pairs = "SELECT count(*)::text FROM saml_other_accounts o JOIN apps a ON a.id = o.app_id
+        JOIN apps b ON b.id = o.other_app_id WHERE a.name = 'archive' AND b.name = 'notes'";
+    assert_eq!(api.fixture.database.value(pairs).await, "1");
 }
 
 /// Refusal R27, and what is left of a plan for whoever asks for it in vain.

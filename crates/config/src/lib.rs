@@ -10,7 +10,9 @@ pub mod templates;
 pub mod values;
 pub mod write;
 
-pub use read::{Code, Fault, Faults, File, Kept, SecretKind, SecretRef, read, read_within};
+pub use read::{
+    CertificateText, Code, Fault, Faults, File, Kept, SecretKind, SecretRef, read, read_within,
+};
 pub use schema::schema;
 pub use write::write;
 

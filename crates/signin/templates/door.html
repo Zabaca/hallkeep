@@ -15,7 +15,10 @@
 <h1{% block size %}{% endblock %}>{% block question %}{% endblock %}</h1>
 {% block more %}{% endblock %}
 </div>
+<div class="last">
 <p class="soft small">{% block note %}{% endblock %}</p>
+{% let line = &frame.line %}{% include "line.html" %}
+</div>
 </div>
 <div class="answer {% block tone %}accent{% endblock %}">
 <div>

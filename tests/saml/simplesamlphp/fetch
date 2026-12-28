@@ -1,0 +1,3 @@
+#!/bin/sh
+# What Hallkeep says of itself now. SimpleSAMLphp reads the file at each sign-in.
+exec curl --silent --show-error --fail --cacert /certs/ca.crt --output /tmp/hallkeep.xml "$HALLKEEP_METADATA"

@@ -287,7 +287,8 @@ async fn another_site_cannot_send_our_forms() {
 }
 
 fn title(page: &Page) -> &str {
-    let (_, after) = page.body.split_once("<h1>").unwrap();
+    let (_, after) = page.body.split_once("<h1").unwrap();
+    let (_, after) = after.split_once('>').unwrap();
     after.split_once("</h1>").unwrap().0
 }
 
@@ -608,8 +609,10 @@ fn seen(page: &Page, request: &str) -> String {
 /// `asking::asking_leaves_the_same_whatever_the_reason_was`.
 #[tokio::test]
 async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
+    // It has the title of theirs: the page names whose the app is, which is of the app and not of the
+    // reason.
     let another = "INSERT INTO organizations (id, name, title)
-        VALUES ('0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09', 'southwind', 'Southwind')";
+        VALUES ('0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09', 'southwind', 'Northwind Dental')";
     let elsewhere = "SET session_replication_role = replica;
         UPDATE apps SET organization_id = '0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09';
         DELETE FROM app_organizations";
@@ -941,6 +944,76 @@ async fn an_old_name_is_shown_without_its_marks() {
         let marks = ['\u{202e}', '\u{202c}', '\u{200b}', '\u{2066}'];
         assert!(!page.body.contains(marks), "{path}");
     }
+}
+
+/// The line under the question: who the app is, whose it is, and where this is. The address is the one
+/// that was stored at setup, whatever a request says of itself.
+#[tokio::test]
+async fn the_line_of_a_sign_in_page_is_made_of_what_is_stored() {
+    let server = Server::start().await;
+    let (mut signed_in, _) = server.set_up().await;
+    // An app of another organization than the only one that there was: it is named by its owner.
+    let create = [
+        "organization",
+        "create",
+        "Southwind",
+        "--owner",
+        "sam@example.com",
+    ];
+    run(&server.database, &create);
+    let wiki = Mention {
+        id: AppId::new(),
+        name: "wiki".to_owned(),
+        title: "Wiki".to_owned(),
+    };
+    let insert = "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+        SELECT";
+    let owner = "FROM organizations o, issuers i WHERE o.title = 'Southwind'";
+    server
+        .database
+        .run(format!(
+            "{insert} '{}', o.id, i.id, 'wiki', 'Wiki' {owner}",
+            wiki.id
+        ))
+        .await;
+    // Hallkeep's words and the address first, before anything that somebody else wrote.
+    let named = "<p class=\"soft small line\">This is the sign-in at <bdi>login.example.com</bdi>. It is \
+        for <bdi>Wiki</bdi>, an app of <bdi>Southwind</bdi>.</p>";
+    let unnamed =
+        "<p class=\"soft small line\">This is the sign-in at <bdi>login.example.com</bdi>.</p>";
+
+    let mut browser = server.browser();
+    let id = pending(&server, &mut browser, Some(wiki.clone())).await;
+    let id_of_theirs = pending(&server, &mut signed_in, Some(wiki)).await;
+    for (path, line) in [
+        (format!("/sign-in?request={id}"), named),
+        (format!("/sign-in/password?request={id}"), named),
+        ("/sign-in/password".to_owned(), unnamed),
+        // Another browser's request names nothing.
+        (format!("/sign-in?request={id_of_theirs}"), unnamed),
+    ] {
+        for (name, value) in [
+            ("host", "elsewhere.example.net"),
+            ("x-forwarded-host", "elsewhere.example.net"),
+            ("x-forwarded-proto", "http"),
+            ("forwarded", "host=elsewhere.example.net"),
+        ] {
+            browser.headers.insert(name, value.parse().unwrap());
+        }
+        let page = browser.get(&path).await;
+        assert_eq!(page.status, 200, "{path}");
+        assert!(page.body.contains(line), "{path}: {}", page.body);
+        assert!(!page.body.contains("elsewhere.example.net"), "{path}");
+    }
+    let page = signed_in
+        .get(&format!("/no-access?request={id_of_theirs}"))
+        .await;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains(named), "{}", page.body);
+    // The last page of a sign-out that an app asked for is drawn for `oidc`.
+    let page = server.browser().get("/oauth/signed-out").await;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains(unnamed), "{}", page.body);
 }
 
 /// Names are shown as they are and are never markup.

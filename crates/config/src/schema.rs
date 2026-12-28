@@ -1,9 +1,10 @@
 //! The JSON Schema of a file, with which an editor completes names and says what each is for.
 
+use hallkeep_core::{LONGEST_SAML_URI, MOST_SAML_ATTRIBUTES};
 use serde_json::{Map, Value, json};
 
-use crate::shape::{SECTIONS, Section, Takes, WAYS};
-use crate::values::{MOST_ADDRESSES, MOST_NETWORKS};
+use crate::shape::{SECTIONS, SOURCES, Section, Takes, WAYS};
+use crate::values::{MOST_ADDRESSES, MOST_ANSWER_ADDRESSES, MOST_NETWORKS};
 
 const NAME: &str = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$";
 const ID: &str = "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$";
@@ -127,6 +128,45 @@ fn takes(takes: Takes, at: &str) -> Value {
                 one_place("variable", "The name of a variable where \"hallkeep plan\" runs."),
                 one_place("file", "The path of a file there. It begins at this file's folder."),
             ],
+        }),
+        Takes::Text(most) => json!({ "type": "string", "minLength": 1, "maxLength": most }),
+        Takes::One(of) => json!({ "enum": of }),
+        Takes::AnswerAddresses => json!({
+            "type": "array",
+            "minItems": 1,
+            "maxItems": MOST_ANSWER_ADDRESSES,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "address": {
+                        "type": "string",
+                        "maxLength": LONGEST_SAML_URI,
+                        "description": "Exactly as the app has it, since it compares it."
+                    },
+                    "number": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": u16::MAX,
+                        "description": "What the app's metadata calls it by (index), for one whose requests give only that."
+                    },
+                },
+                "required": ["address"],
+                "additionalProperties": false,
+            },
+        }),
+        Takes::Certificates => json!({ "type": "array", "items": { "type": "string" } }),
+        Takes::Attributes => json!({
+            "type": "array",
+            "maxItems": MOST_SAML_ATTRIBUTES,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "As the app wants it." },
+                    "from": { "enum": SOURCES, "description": "What it is filled from." },
+                },
+                "required": ["name", "from"],
+                "additionalProperties": false,
+            },
         }),
         Takes::Blanks => json!({
             "type": "object",
