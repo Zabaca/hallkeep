@@ -298,7 +298,10 @@ fn fix_of(fault: &Value) -> String {
 /// How a field of the API is given to the command.
 fn given(field: &str) -> String {
     let (name, number) = match field.split_once('[') {
-        Some((name, number)) => (name, number.trim_end_matches(']').parse::<usize>().ok()),
+        Some((name, number)) => {
+            let number = number.split(']').next().unwrap_or_default();
+            (name, number.parse::<usize>().ok())
+        }
         None => (field, None),
     };
     let flag = match name {
@@ -321,6 +324,19 @@ fn given(field: &str) -> String {
         "oidc.offline_access" => "--offline-access",
         "oidc.outlasts_sign_out" => "--outlasts-sign-out",
         "oidc.tell_sign_out_address" => "--tell-sign-out",
+        "saml.id" => "--id",
+        "saml.addresses" => "--address",
+        "saml.certificates" => "--certificate",
+        "saml.checks_requests" => "--checks-requests",
+        "saml.naming.from" => "--name-from",
+        "saml.naming.format" => "--name-format",
+        "saml.naming.within" => "--name-within",
+        "saml.naming.meant_for" => "--name-for",
+        "saml.attributes" => "--attribute",
+        "saml.signed" => "--signed",
+        "saml.another_account" => "--another-account",
+        "id_there" => "--id-there",
+        "text" => "--file",
         "launch_address" => "--launch",
         "host" => "--host",
         "address" => "The address",
@@ -376,6 +392,9 @@ pub(crate) fn with_commands(text: &str) -> String {
     }
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
+    let text = text.replace("\"another_account\": true", "--another-account");
+    let text = text.replace(", with \"saml\"", ", with \"hallkeep saml add\"");
+    let text = text.replace("in `was`", "with --was");
     let parts: Vec<_> = text
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
@@ -408,6 +427,9 @@ fn command_for(request: &str) -> Option<String> {
             | "sender"
     ) {
         return Some(given(request));
+    }
+    if matches!(request, "saml.checks_requests" | "checks_requests") {
+        return Some("--checks-requests".to_owned());
     }
     if matches!(
         request,
@@ -564,6 +586,22 @@ mod tests {
             (
                 "Look: \"GET /api/v1/organizations/northwind/saml\". Or \"POST /api/v1/organizations/northwind/saml/keys\".",
                 "Look: \"hallkeep saml show\". Or \"hallkeep saml new-key\".",
+            ),
+            (
+                "Say so before anybody opens it: \"another_account\": true.",
+                "Say so before anybody opens it: --another-account.",
+            ),
+            (
+                "Add it again under another short name, with \"saml\".",
+                "Add it again under another short name, with \"hallkeep saml add\".",
+            ),
+            (
+                "Send it again with everybody who had it in `was`: 7.",
+                "Send it again with everybody who had it with --was: 7.",
+            ),
+            (
+                "If it posts its requests, change \"saml.checks_requests\" to false.",
+                "If it posts its requests, change \"--checks-requests\" to false.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             (

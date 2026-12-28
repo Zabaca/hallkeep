@@ -16,7 +16,7 @@ use hallkeep_core::{
     SignedInBy, Undelivered,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
-use hallkeep_saml_sign_in::Setup;
+use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
@@ -56,6 +56,23 @@ impl Postbox for Post {
             Ok(())
         };
         Box::pin(async { sent })
+    }
+}
+
+/// The metadata of one app. At any other address there is none.
+struct Metadata;
+
+impl ReadsMetadata for Metadata {
+    fn metadata_at<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+        let read = if address == "https://notes.example.com/metadata" {
+            Ok(saml_set_up::METADATA.to_owned())
+        } else {
+            Err("It answered with 404.".to_owned())
+        };
+        Box::pin(async { read })
     }
 }
 
@@ -145,7 +162,10 @@ impl Api {
         fixture.agents_need_no_approval().await;
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
         let ring = Arc::new(ring);
-        let saml = Setup { ring: ring.clone() };
+        let saml = Setup {
+            ring: ring.clone(),
+            reads: Metadata,
+        };
         // Those of the fixture do not open.
         fixture.database.run("DELETE FROM saml_keys").await;
         for side in [&fixture.a, &fixture.b] {
