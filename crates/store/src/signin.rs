@@ -369,11 +369,12 @@ impl Tx<AsPerson> {
 /// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
 /// count any other index would seem as good, such as that of when something is over, and a join of all
 /// with all as good as a question for each.
-const EXPIRED: [&str; 30] = [
+const EXPIRED: [&str; 31] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
     "DELETE FROM pending_requests WHERE expires_at < now()",
+    "DELETE FROM outside_begun WHERE expires_at < now()",
     "DELETE FROM created_once WHERE expires_at < now()",
     // 10b
     "DELETE FROM tries WHERE kept_until < now()",

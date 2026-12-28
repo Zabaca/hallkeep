@@ -114,7 +114,7 @@ fn remove(table: &str, which: &str) -> String {
 impl Tx<System> {
     /// Makes room for one more in the table, for whoever has this share. Those at once do not see each
     /// other, so it can be a few more.
-    async fn make_room(
+    pub(crate) async fn make_room(
         &mut self,
         table: &'static str,
         share: &[u8; 32],

@@ -352,6 +352,12 @@ impl Event {
             // Nothing is signed with either.
             | Self::SamlKeyAdded { .. }
             | Self::SamlKeyEnded { .. }
+            // None can be turned on yet, and one that is off believes nobody and lets nobody in. Whoever makes
+            // it possible to turn one on says here what waits: see the ticket (44, section 4).
+            | Self::OutsideLoginAdded { .. }
+            | Self::OutsideLoginChanged { .. }
+            | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginRemoved { .. }
             // It says what was not done.
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. } => None,
@@ -641,6 +647,7 @@ impl Event {
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
             // The first one is made with the first app that uses SAML.
             Self::SamlKeyAdded { key } => Some(key.as_uuid()),
+            Self::OutsideLoginAdded { login } => Some(login.id.as_uuid()),
             Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
@@ -1654,6 +1661,10 @@ mod tests {
         };
         let kept = "audit_kept_days";
         let saml = crate::SamlKeyId::new();
+        let google = || Named {
+            id: crate::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -1709,6 +1720,8 @@ mod tests {
                 admin,
             ),
             (Event::SamlKeyEnded { key: saml }, None, admin),
+            (Event::OutsideLoginAdded { login: google() }, None, admin),
+            (Event::OutsideLoginRemoved { login: google() }, None, admin),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
             (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
@@ -2201,6 +2214,12 @@ mod tests {
         assert_eq!(applied.made(), Some(plan.as_uuid()));
         let key = crate::SamlKeyId::new();
         assert_eq!(Event::SamlKeyAdded { key }.made(), Some(key.as_uuid()));
+        let login = Named {
+            id: crate::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let id = login.id.as_uuid();
+        assert_eq!(Event::OutsideLoginAdded { login }.made(), Some(id));
         let removed = Event::AppRemoved {
             app,
             for_good: ForGood::default(),

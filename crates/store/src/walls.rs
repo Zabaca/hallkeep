@@ -72,8 +72,10 @@ not_told          | siud |      |      |      | jobs s
 offers_taken_back | sid  |      |      |      |
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
+outside_begun     | i    |      |      |      | sign_in sd
 outside_editions  | sid  | s    |      |      |
 outside_logins    | siud |      |      |      |
+outside_secrets   | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
 passwords         |      | siud | siud |      | upkeep s
@@ -1425,6 +1427,7 @@ async fn keys_do_not_reach_across_organizations() {
         "invitations_token_hash_key",
         "keys_hash_key",
         "oidc_connections_client_id_key",
+        "outside_begun_state_hash_key",
         "outside_editions_pkey",
         "refresh_tokens_pkey",
         "roles_app_id_id_key",
@@ -1941,6 +1944,7 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "recovery_links",
         "passkey_steps",
         "pending_requests",
+        "outside_begun",
         "created_once",
         "email_codes",
         "first_steps",

@@ -1021,6 +1021,23 @@ pub fn did(event: &Event) -> String {
         }
         Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
+        // 44
+        Event::OutsideLoginAdded { login } => {
+            format!("added the outside login {}", login.name)
+        }
+        Event::OutsideLoginChanged { login, changes } => {
+            format!(
+                "changed {} of the outside login {}",
+                fields(changes),
+                login.name
+            )
+        }
+        Event::OutsideLoginTried { login } => {
+            format!("tried the outside login {}", login.name)
+        }
+        Event::OutsideLoginRemoved { login } => {
+            format!("removed the outside login {}", login.name)
+        }
         // 32c
         Event::SamlPersonIdChanged {
             app, member, was, ..

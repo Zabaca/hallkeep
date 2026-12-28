@@ -46,6 +46,7 @@ mod oidc;
 mod organization;
 #[cfg(test)]
 mod outside_logins;
+mod outside_settings;
 mod people;
 mod plans;
 mod previews;

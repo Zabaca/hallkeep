@@ -9,8 +9,8 @@ use uuid::Uuid;
 use crate::provisioning::{Kind, Part};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, PlanId, PreviewId, Proven, Reason, Role,
-    SamlAppBefore, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
+    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, PlanId, PreviewId, Proven,
+    Reason, Role, SamlAppBefore, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -625,6 +625,23 @@ pub enum Event {
         /// How many there were of each kind that the yes covers.
         counts: BTreeMap<Kind, u32>,
     },
+
+    // 44
+    /// It is turned off, and brings in nobody.
+    OutsideLoginAdded {
+        login: Named<OutsideLoginId>,
+    },
+    OutsideLoginChanged {
+        login: Named<OutsideLoginId>,
+        changes: Vec<Change>,
+    },
+    /// Whoever did this went there and came back, with the login as it is set up now. It signed nobody in.
+    OutsideLoginTried {
+        login: Named<OutsideLoginId>,
+    },
+    OutsideLoginRemoved {
+        login: Named<OutsideLoginId>,
+    },
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -824,6 +841,8 @@ impl Event {
             // 32b. The one before signs no more.
             | Self::SamlKeyActivated { .. }
             | Self::SamlKeyEnded { .. }
+            // 44
+            | Self::OutsideLoginRemoved { .. }
             // 12
             | Self::RecoveryStopped { .. } => true,
             Self::SessionStarted { .. }
@@ -891,7 +910,11 @@ impl Event {
             | Self::SamlAnswerTooLong { .. }
             | Self::SamlIdShared { .. }
             // 33. They can open the app as before.
-            | Self::AccountsAgreed { .. } => false,
+            | Self::AccountsAgreed { .. }
+            // 44. Nobody came in by it yet.
+            | Self::OutsideLoginAdded { .. }
+            | Self::OutsideLoginChanged { .. }
+            | Self::OutsideLoginTried { .. } => false,
         }
     }
 
@@ -998,6 +1021,11 @@ impl Event {
         "accounts_agreed",
         // 40
         "signed_up",
+        // 44
+        "outside_login_added",
+        "outside_login_changed",
+        "outside_login_tried",
+        "outside_login_removed",
     ];
 }
 
@@ -1025,6 +1053,11 @@ mod tests {
             title: "Wiki".to_owned(),
         };
         let saml = SamlKeyId::from_uuid(id);
+        let google = Named {
+            id: OutsideLoginId::from_uuid(id),
+            name: "Google".to_owned(),
+        };
+        let named_google = json!({ "id": id, "name": "Google" });
         let robin = json!({ "id": id, "name": "Robin" });
         let called = vec![Change {
             field: "saml.person_id".to_owned(),
@@ -1847,6 +1880,37 @@ mod tests {
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
             ),
+            // 44
+            (
+                Event::OutsideLoginAdded {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_added", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginChanged {
+                    login: google.clone(),
+                    changes: vec![Change {
+                        field: "client_secret".to_owned(),
+                        from: String::new(),
+                        to: "given".to_owned(),
+                    }],
+                },
+                json!({
+                    "kind": "outside_login_changed", "login": named_google,
+                    "changes": [{ "field": "client_secret", "from": "", "to": "given" }],
+                }),
+            ),
+            (
+                Event::OutsideLoginTried {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_tried", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginRemoved { login: google },
+                json!({ "kind": "outside_login_removed", "login": named_google }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
@@ -1988,6 +2052,7 @@ mod tests {
                     "back": false, "since": "2027-01-10T12:00:00Z" }),
             ),
             ("saml_key_ended", json!({ "key": id })),
+            ("outside_login_removed", json!({ "login": named })),
         ] {
             assert!(ends(kind, told), "{kind}");
         }
