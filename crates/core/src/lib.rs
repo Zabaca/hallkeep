@@ -113,6 +113,7 @@ mod moving;
 mod oidc;
 mod organization;
 mod plans;
+pub mod provisioning;
 mod record;
 mod roles;
 mod rules;

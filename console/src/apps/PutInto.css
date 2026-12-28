@@ -1,0 +1,30 @@
+/* What to put where: a line for each setting of the app, under one another at any width. */
+.put {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-block-start: 1px solid var(--rule);
+}
+.put li {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--rule);
+}
+.put-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.put-value {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+}
+.put-value > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

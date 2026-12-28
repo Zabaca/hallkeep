@@ -61,6 +61,7 @@ test("Grafana is added in the console, tried, and opened", async ({ browser }) =
 
   await page.goto(`${hallkeep}/console`);
   await page.getByRole("link", { name: "Add an app" }).click();
+  await page.getByRole("button", { name: /Any app with OpenID Connect/ }).click();
   await page.getByLabel("What is it called?").fill("Grafana");
   await page.getByLabel("Its address").fill(grafana);
   await page.getByLabel("Yes", { exact: true }).check();

@@ -69,6 +69,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
             "hallkeep-oidc",
             "hallkeep-outside",
             "hallkeep-saml-sign-in",
+            "hallkeep-scim",
             "hallkeep-signin",
             "hallkeep-store",
             "hallkeep-visits",
@@ -138,8 +139,8 @@ fn a_forbidden_or_unlisted_crate_is_reported() {
 }
 
 /// What the decisions in `core` read through. Whoever implements one of these could make up the rows
-/// and with them a `Granted`, so only the store does.
-const JUDGED: [&str; 2] = ["AccessStorage", "KeyStorage"];
+/// and with them a `Granted`, or an `Everybody` with somebody missing, so only the store does.
+const JUDGED: [&str; 3] = ["AccessStorage", "EverybodyStorage", "KeyStorage"];
 
 /// The Rust files under `folder` whose text is as `is` says.
 fn files(folder: &Path, is: &dyn Fn(&str) -> bool) -> Vec<String> {
@@ -220,9 +221,16 @@ fn only_for_tests(file: &Path) -> bool {
 fn only_the_store_gives_the_decisions_their_rows() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let store = crates.join("store/src");
-    let expected =
-        ["access.rs", "keys.rs"].map(|file| store.join(file).to_str().unwrap().to_owned());
+    let own = ["access.rs", "keys.rs", "provisioning.rs"].map(|file| store.join(file));
+    // The crate for SCIM is tried without a database. Neither of these is in the program.
+    let tries = ["src/fuzz.rs", "tests/common/mod.rs"].map(|file| crates.join("scim").join(file));
+    let expected = tries.into_iter().chain(own);
+    let expected: Vec<_> = expected
+        .map(|file| file.to_str().unwrap().to_owned())
+        .collect();
     assert_eq!(files(crates, &implements_judged), expected);
+    let scim = std::fs::read_to_string(crates.join("scim/src/lib.rs")).unwrap();
+    assert!(scim.contains("#[cfg(any(test, feature = \"fuzz\"))]\npub mod fuzz;"));
 }
 
 /// So that another library can take its place (ADR 0009).
