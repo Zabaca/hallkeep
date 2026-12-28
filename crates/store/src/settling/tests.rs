@@ -285,7 +285,7 @@ async fn whoever_differs_is_found_once_and_again_when_something_changes() {
 async fn it_is_looked_at_each_hour() {
     let setup = Setup::new().await;
     let waits =
-        "SELECT coalesce(string_agg(extract(epoch FROM next_at - now())::int / 600 || '', ' '), '')
+        "SELECT coalesce(string_agg(round(extract(epoch FROM next_at - now()) / 600)::text, ' '), '')
         FROM jobs WHERE kind = 'find_accounts' AND done_at IS NULL";
     for _ in 0..3 {
         setup.found().await;

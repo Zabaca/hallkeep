@@ -40,9 +40,21 @@ const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// Less than the two minutes for which a job is this copy's.
 const LONGEST: Duration = Duration::from_secs(110);
 /// What reads the accounts in an app can take longer, since some send a list of thousands by the dozen. It is held
-/// on to this often while it is under way, and for this long at most. Whoever takes longer is too slow for all of it.
-const HOLDS_EVERY: Duration = Duration::from_secs(30);
-const LONGEST_HELD: Duration = Duration::from_secs(10 * 60);
+/// on to while it is under way.
+#[derive(Clone, Copy)]
+struct Pace {
+    holds_every: Duration,
+    /// After this long without a word from the database, another copy may have it.
+    lost_after: Duration,
+    /// Whoever takes longer is too slow for all of it.
+    longest: Duration,
+}
+
+const PACE: Pace = Pace {
+    holds_every: Duration::from_secs(30),
+    lost_after: LONGEST,
+    longest: Duration::from_secs(10 * 60),
+};
 /// How long the end waits for what is still under way, such as for the mail server's word on a letter.
 const LAST_WORK: Duration = Duration::from_secs(2);
 /// How often it is seen whether something that was counted is to be written down.
@@ -52,9 +64,10 @@ const COUNTED_FOR: Duration = Duration::from_secs(60 * 60);
 
 /// Why work could not be done, for whoever looks after the place it goes to. It holds no secret and
 /// names nobody.
+#[derive(Debug)]
 pub struct NotDone {
-    met: Met,
-    why: String,
+    pub met: Met,
+    pub why: String,
 }
 
 impl NotDone {
@@ -387,30 +400,50 @@ async fn look_after(with: &With, job: &Job) -> Result<(), NotDone> {
             _ => Err(NotDone::silence("It is about no account.")),
         }
     };
-    tokio::select! {
-        done = work => done,
-        () = until_lost(&with.store, job) => Err(ended::too_late()),
-        () = sleep(LONGEST_HELD) => {
+    match hold(&with.store, job, PACE, work).await {
+        Ok(done) => done,
+        Err(LetGo::Lost) => Err(ended::too_late()),
+        Err(LetGo::TooLong) => {
             if let Some(asked_with) = asked_with {
                 accounts.stop(&asked_with, Stopped::TooSlow).await?;
             }
-            Err(NotDone::silence("The app takes longer to answer than there is time for."))
+            Err(NotDone::silence(
+                "The app takes longer to answer than there is time for.",
+            ))
         }
     }
 }
 
-/// Holds on to a job, and ends when it is no longer this copy's, or that cannot be said.
-async fn until_lost(store: &Store, job: &Job) {
+/// Why work on a job was given up in the middle of it.
+#[derive(Debug, PartialEq, Eq)]
+enum LetGo {
+    /// It is another copy's by now, or that cannot be told.
+    Lost,
+    TooLong,
+}
+
+/// Holds on to a job until the work is done.
+async fn hold<T>(
+    store: &Store,
+    job: &Job,
+    pace: Pace,
+    work: impl Future<Output = T>,
+) -> Result<T, LetGo> {
     let hold_on = async || {
         loop {
-            sleep(HOLDS_EVERY).await;
+            sleep(pace.holds_every).await;
             match store.hold_job(job, OffsetDateTime::now_utc()).await {
                 Ok(held) => return held,
                 Err(error) => tracing::warn!(code = error.code(), "{error}"),
             }
         }
     };
-    while let Ok(true) = timeout(LONGEST, hold_on()).await {}
+    let until_lost = async { while let Ok(true) = timeout(pace.lost_after, hold_on()).await {} };
+    tokio::select! {
+        done = work => Ok(done),
+        () = until_lost => Err(LetGo::Lost),
+        () = sleep(pace.longest) => Err(LetGo::TooLong),
+    }
 }
 
 async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
@@ -550,8 +583,60 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{JobId, Line};
+    use hallkeep_store::testing::Fixture;
 
     use super::*;
+
+    /// Work that can take longer than any other keeps its job from the other copies, and ends when it has lost it.
+    #[tokio::test]
+    async fn a_job_is_held_for_as_long_as_the_work_on_it_goes_on() {
+        let fixture = Fixture::create().await;
+        let (store, database) = (&fixture.store, &fixture.database);
+        let queued = format!(
+            "DELETE FROM jobs; INSERT INTO jobs (id, organization_id, kind, app_id, key)
+                VALUES (gen_random_uuid(), '{}', 'find_accounts', '{}', 'one')",
+            fixture.a.organization, fixture.a.app
+        );
+        database.run(queued).await;
+        let take = async || {
+            let soon = OffsetDateTime::now_utc() + time::Duration::seconds(5);
+            store.take_jobs(&Doing::default(), soon).await.unwrap()
+        };
+        let job = &take().await[0];
+        let quick = Pace {
+            holds_every: Duration::from_millis(20),
+            lost_after: Duration::from_secs(60),
+            longest: Duration::from_secs(120),
+        };
+        let held = "SELECT (next_at > now() + interval '1 minute')::text FROM jobs";
+        // It had run out, and is held again in a moment.
+        database.run("UPDATE jobs SET next_at = now()").await;
+        let until_held = async {
+            while database.value(held).await != "true" {
+                sleep(Duration::from_millis(5)).await;
+            }
+            take().await.len()
+        };
+        assert_eq!(hold(store, job, quick, until_held).await, Ok(0));
+
+        let longest = Duration::from_millis(100);
+        let short = Pace { longest, ..quick };
+        let never = std::future::pending::<()>;
+        assert_eq!(hold(store, job, short, never()).await, Err(LetGo::TooLong));
+        let lost_after = Duration::from_millis(100);
+        let silent = Pace {
+            holds_every: Duration::from_secs(60),
+            lost_after,
+            ..quick
+        };
+        assert_eq!(hold(store, job, silent, never()).await, Err(LetGo::Lost));
+        database.run("UPDATE jobs SET next_at = now()").await;
+        assert_eq!(take().await.len(), 1);
+        assert_eq!(hold(store, job, quick, never()).await, Err(LetGo::Lost));
+        // Nobody else takes it before this copy has let go of it.
+        assert!(PACE.lost_after + PACE.holds_every < Duration::from_secs(150));
+        assert!(PACE.lost_after < Duration::from_secs(120));
+    }
 
     fn job(place: &str) -> Job {
         Job {

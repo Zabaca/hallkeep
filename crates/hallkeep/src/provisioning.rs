@@ -45,12 +45,12 @@ pub struct Readings {
 type Reading = Mutex<Option<(Instant, Arc<Everybody>)>>;
 
 impl Readings {
-    /// Those who ask at once wait for one reading.
+    /// Everybody as they were at `since` or later. Those who ask at once wait for one reading.
     async fn everybody(
         &self,
         store: &Store,
-        owner: OrganizationId,
-        app: AppId,
+        (owner, app): (OrganizationId, AppId),
+        since: Instant,
     ) -> Result<Arc<Everybody>, NotDone> {
         let own = {
             let mut of = self.of.lock().await;
@@ -62,7 +62,7 @@ impl Readings {
         };
         let mut own = own.lock().await;
         if let Some((at, everybody)) = own.as_ref()
-            && at.elapsed() < GOOD_FOR
+            && *at >= since
         {
             return Ok(everybody.clone());
         }
@@ -373,7 +373,8 @@ impl<S: Sends> Accounts<'_, S> {
         };
         let person = person(&to.known, should);
         let app = self.reached(&to.with)?;
-        let everybody = || self.readings.everybody(self.store, self.owner, self.app);
+        let of = (self.owner, self.app);
+        let everybody = |since| self.readings.everybody(self.store, of, since);
         let settled = |account: Option<&AppAccount>, waits: Option<Waits>| {
             Ok(Some(Settled {
                 side: to.should.side(),
@@ -385,7 +386,8 @@ impl<S: Sends> Accounts<'_, S> {
             }))
         };
 
-        let among = everybody().await?;
+        let began = Instant::now();
+        let among = everybody(began.checked_sub(GOOD_FOR).unwrap_or(began)).await?;
         let step = app.look_up(self.sends, &person, &among, now()).await?;
         if is_waiting(&step) {
             return settled(step.account(), Some(Waits::Step(step.clone())));
@@ -395,7 +397,7 @@ impl<S: Sends> Accounts<'_, S> {
             return settled(None, waits);
         }
         // Somebody can have come, or taken an address, while the app was asked.
-        let step = app.beside(&person, &step, &*everybody().await?);
+        let step = app.beside(&person, &step, &*everybody(Instant::now()).await?);
         if is_waiting(&step) {
             return settled(step.account(), Some(Waits::Step(step.clone())));
         }

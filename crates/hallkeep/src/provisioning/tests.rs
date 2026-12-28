@@ -1,1 +1,675 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use hallkeep_core::provisioning::{ConnectionChange, FindsByAddress, SealedToken, Ways};
+use hallkeep_core::{
+    Acting, Doing, Invitations, Jobs, Management, MemberChange, Ref, Work, decide_inside,
+};
+use hallkeep_scim::{Answer, Method, NotSent, Request, Waits};
+use hallkeep_store::testing::{Fixture, Member, end_membership};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+
+use super::*;
+use app::{Breaks, EVERY_WAY, How, LIKE_SLACK, Peer, Quirks, STRICT, StandIn, TOKEN};
+
+#[path = "../../../scim/tests/common/mod.rs"]
+mod app;
+
+/// An app that keeps no id of ours, as some do.
+const KEEPS_NO_ID: Quirks = Quirks {
+    external_ids: ExternalIds::NotKept,
+    ..STRICT
+};
+
+/// Our program, with an app that is connected and to which somebody has said yes.
+struct World {
+    fixture: Fixture,
+    ring: KeyRing,
+    by: Acting,
+}
+
+impl World {
+    async fn new(ways: Ways) -> Self {
+        let fixture = Fixture::create().await;
+        let sql = "SET session_replication_role = replica;
+            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
+            UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
+                WHERE e.person_id = m.person_id AND m.ended_at IS NULL";
+        fixture.database.run(sql).await;
+        let (a, now) = (&fixture.a, now());
+        let session = a.admin.session;
+        let by = decide_inside(&fixture.store, a.admin.person, a.organization, session, now);
+        let by = by.await.unwrap().unwrap();
+        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+        let world = Self { fixture, ring, by };
+        let change = ConnectionChange {
+            address: Some(StandIn::new(STRICT).address()),
+            ways: Some(ways),
+            ..world.token()
+        };
+        world.connect(change).await;
+        let agree = "UPDATE provisioning SET agreed_at = now()";
+        world.run(agree).await;
+        world
+    }
+
+    /// The right one, sealed anew.
+    fn token(&self) -> ConnectionChange {
+        let place = Place {
+            purpose: Purpose::AppToken,
+            owner: self.fixture.a.organization.as_uuid(),
+            row: self.fixture.a.app.as_uuid(),
+        };
+        let sealed = self.ring.seal(&place, TOKEN.as_bytes()).unwrap();
+        ConnectionChange {
+            token: Some(SealedToken(sealed.as_bytes().to_vec())),
+            ..ConnectionChange::default()
+        }
+    }
+
+    async fn connect(&self, change: ConnectionChange) {
+        let app = Ref::Id(self.fixture.a.app);
+        let changed = self
+            .store()
+            .change_provisioning(&self.by, &app, None, &change);
+        changed.await.unwrap();
+    }
+
+    fn store(&self) -> &Store {
+        &self.fixture.store
+    }
+
+    fn robin(&self) -> &Member {
+        &self.fixture.a.member
+    }
+
+    async fn run(&self, sql: &str) {
+        self.fixture.database.run(sql).await;
+    }
+
+    async fn value(&self, sql: &str) -> String {
+        self.fixture.database.value(sql).await
+    }
+
+    fn accounts<'a, S>(&'a self, sends: &'a S, readings: &'a Readings) -> Accounts<'a, S> {
+        Accounts {
+            store: self.store(),
+            ring: &self.ring,
+            sends,
+            readings,
+            owner: self.fixture.a.organization,
+            app: self.fixture.a.app,
+        }
+    }
+
+    async fn takes(&self) -> Vec<Job> {
+        // The database's clock can be a little ahead.
+        let soon = now() + time::Duration::seconds(5);
+        let taken = self.store().take_jobs(&Doing::default(), soon).await;
+        taken.unwrap()
+    }
+
+    async fn does(&self, sends: &impl Sends, job: &Job) -> Result<(), NotDone> {
+        let readings = Readings::default();
+        let accounts = self.accounts(sends, &readings);
+        let done = match &job.work {
+            Work::FindAccounts { changed } => accounts.find(job, changed).await,
+            Work::SettleAccount { member } => accounts.settle(job, *member, true).await,
+            Work::CloseAccount { member } => accounts.settle(job, *member, false).await,
+            // What ends sign-ins, which is not what this is about.
+            _ => Ok(()),
+        };
+        match &done {
+            Ok(()) => self.store().job_done(job, now()).await.unwrap(),
+            Err(why) => {
+                let failed = self.store().job_failed(job, why.met, &why.why, now());
+                failed.await.unwrap();
+            }
+        }
+        done
+    }
+
+    /// One copy of the program, until nothing is left that can be done now. Those who are to be out come first, or
+    /// the others would wait for them in here.
+    async fn works(&self, sends: &impl Sends) {
+        loop {
+            let mut jobs = self.takes().await;
+            if jobs.is_empty() {
+                return;
+            }
+            jobs.sort_by_key(|job| !matches!(job.work, Work::CloseAccount { .. }));
+            for job in jobs {
+                drop(self.does(sends, &job).await);
+            }
+        }
+    }
+
+    /// Time goes by, and whatever another copy had is free again.
+    async fn later(&self) {
+        self.run(
+            "DELETE FROM silent_lines;
+            UPDATE jobs SET next_at = now() WHERE done_at IS NULL AND next_at < now() + interval '50 minutes'",
+        )
+        .await;
+    }
+
+    async fn looks(&self) {
+        self.run("UPDATE jobs SET next_at = now() WHERE done_at IS NULL")
+            .await;
+    }
+
+    async fn leaves(&self, who: &Member) {
+        let group = Ref::Id(self.fixture.a.group);
+        let left = self
+            .store()
+            .remove_from_group(&self.by, &group, who.membership);
+        left.await.unwrap();
+    }
+
+    async fn comes(&self, who: &Member) {
+        let group = Ref::Id(self.fixture.a.group);
+        let come = self.store().add_to_group(&self.by, &group, who.membership);
+        come.await.unwrap();
+    }
+
+    /// Why something waits for a person, by name.
+    async fn waits(&self) -> Vec<(String, Waits)> {
+        let waits = "SELECT coalesce(json_agg(json_build_array(m.name, k.waits) ORDER BY m.name), '[]')
+            FROM app_accounts k JOIN memberships m ON m.id = k.membership_id WHERE k.waits IS NOT NULL";
+        serde_json::from_str(&self.value(waits).await).unwrap()
+    }
+
+    async fn stopped(&self) -> String {
+        self.value("SELECT coalesce(stopped, 'on') FROM provisioning")
+            .await
+    }
+
+    /// Forgets all that was done, for another turn in the same database.
+    async fn anew(&self) {
+        self.run(
+            "DELETE FROM jobs; DELETE FROM silent_lines; DELETE FROM app_accounts;
+            UPDATE provisioning SET stopped = NULL, agreed_at = now()",
+        )
+        .await;
+    }
+}
+
+/// Who has an open account in there, by the address, and how many accounts there are.
+async fn open(peer: &StandIn) -> (Vec<String>, usize) {
+    let all = peer.all().await;
+    let open = all.iter().filter(|one| one["active"] != json!(false));
+    let mut open: Vec<_> = open.map(address).collect();
+    open.sort();
+    (open, all.len())
+}
+
+fn address(account: &Value) -> String {
+    let address = account["emails"][0]["value"].as_str();
+    address.unwrap_or_default().to_owned()
+}
+
+/// The way to an app, with something in it that a test puts there: whatever this gives is the answer.
+struct Way<'a, F> {
+    peer: &'a StandIn,
+    asked: AtomicUsize,
+    instead: F,
+}
+
+impl<'a, F> Way<'a, F> {
+    fn new(peer: &'a StandIn, instead: F) -> Self {
+        Self {
+            peer,
+            asked: AtomicUsize::new(0),
+            instead,
+        }
+    }
+}
+
+impl<F, A> Sends for Way<'_, F>
+where
+    F: Fn(usize, Method) -> A + Sync,
+    A: Future<Output = Option<Answer>> + Send,
+{
+    async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+        let at = self.asked.fetch_add(1, Ordering::Relaxed);
+        match (self.instead)(at, request.method).await {
+            Some(answer) => Ok(answer),
+            None => self.peer.send(request).await,
+        }
+    }
+}
+
+fn says(status: u16) -> Option<Answer> {
+    Some(Answer {
+        status,
+        retry_after: None,
+        body: b"{}".to_vec(),
+    })
+}
+
+#[tokio::test]
+async fn accounts_follow_who_can_open_the_app() {
+    for quirks in [STRICT, LIKE_SLACK] {
+        let peer = StandIn::new(quirks);
+        let ways = peer_ways(&quirks);
+        let world = World::new(ways).await;
+        let a = &world.fixture.a;
+        world.works(&peer).await;
+        let all = [
+            "admin-a@example.com",
+            "member-a@example.com",
+            "shared@example.com",
+        ];
+        assert_eq!(open(&peer).await, (all.map(str::to_owned).to_vec(), 3));
+        assert_eq!(world.waits().await, []);
+        let writes = peer.writes();
+        world.looks().await;
+        world.works(&peer).await;
+        assert_eq!(
+            peer.writes(),
+            writes,
+            "nothing changed, so nothing is asked for"
+        );
+
+        let change = MemberChange {
+            name: Some("Robin".to_owned()),
+            ..MemberChange::default()
+        };
+        let robin = a.member.membership;
+        let changed = world.store().change_person(&world.by, robin, None, &change);
+        changed.await.unwrap();
+        world.works(&peer).await;
+        let has = |all: &[Value]| all.iter().any(|one| one["displayName"] == "Robin");
+        assert!(has(&peer.all().await));
+
+        world.leaves(&a.member).await;
+        end_membership(world.store(), &world.by, a.shared.membership)
+            .await
+            .unwrap();
+        world.works(&peer).await;
+        assert_eq!(open(&peer).await, (vec![all[0].to_owned()], 3));
+        // Their own account is opened again, and no second one is made.
+        world.comes(&a.member).await;
+        world.works(&peer).await;
+        let two = all[..2].iter().map(|one| (*one).to_owned()).collect();
+        assert_eq!(open(&peer).await, (two, 3));
+        assert_eq!(world.waits().await, []);
+    }
+}
+
+fn peer_ways(quirks: &Quirks) -> Ways {
+    let finds_by_id = quirks.filters.contains(&"externalId");
+    let by_address = if quirks.filters.contains(&"email") {
+        FindsByAddress::Email
+    } else {
+        FindsByAddress::Standard
+    };
+    Ways {
+        external_ids: quirks.external_ids,
+        keeps_user_name: quirks.keeps_user_name,
+        finds_by_external_id: finds_by_id,
+        finds_by_address: by_address,
+        ..Ways::default()
+    }
+}
+
+/// Refusal R40. Wherever our program or the app stops, another copy goes on, nobody gets a second account, and
+/// whoever left has no open one that nobody is told of.
+#[tokio::test]
+async fn stopped_after_any_request_another_copy_ends_it() {
+    tokio::join!(
+        stopped_after_any_request(STRICT),
+        stopped_after_any_request(LIKE_SLACK),
+        stopped_after_any_request(KEEPS_NO_ID),
+    );
+}
+
+async fn stopped_after_any_request(quirks: Quirks) {
+    let world = World::new(peer_ways(&quirks)).await;
+    // One person is enough, and the others would only be asked about as well.
+    world
+        .run(
+            "DELETE FROM access WHERE membership_id IS NOT NULL;
+            SET session_replication_role = replica;
+            UPDATE memberships SET address_said = false WHERE name <> 'member'",
+        )
+        .await;
+    for how in EVERY_WAY {
+        for is_leaving in [false, true] {
+            for after in 0.. {
+                if stops_once(&world, quirks, how, is_leaving, after).await {
+                    assert!(after > 1);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The answer is yes when nothing was stopped, since there were no more requests than that.
+async fn stops_once(
+    world: &World,
+    quirks: Quirks,
+    how: How,
+    is_leaving: bool,
+    after: usize,
+) -> bool {
+    let what = format!("{how:?} after {after}, leaving: {is_leaving}");
+    let peer = StandIn::new(quirks);
+    world.anew().await;
+    world.begins().await;
+    if is_leaving {
+        world.works(&peer).await;
+        world.leaves(world.robin()).await;
+    }
+    let way = Breaks {
+        peer: &peer,
+        how,
+        after,
+        asked: AtomicUsize::new(0),
+        died: Notify::new(),
+    };
+    tokio::select! {
+        () = world.works(&way) => {}
+        () = way.died.notified() => {}
+    }
+    world.later().await;
+    world.works(&peer).await;
+    if !is_leaving {
+        let (is_open, all) = open(&peer).await;
+        assert_eq!((is_open.len(), all), (1, 1), "{what}");
+        world.leaves(world.robin()).await;
+        world.works(&peer).await;
+    }
+    let (is_open, _) = open(&peer).await;
+    let is_told = !world.waits().await.is_empty();
+    assert!(is_open.is_empty() || is_told, "{what}: {is_open:?}");
+    // Our id in an account says whose it is, so there is nothing to ask anybody.
+    assert!(
+        !is_told || quirks.external_ids == ExternalIds::NotKept,
+        "{what}"
+    );
+    world.comes(world.robin()).await;
+    way.asked.load(Ordering::Relaxed) <= after
+}
+
+impl World {
+    /// Has it looked for, as every change does.
+    async fn begins(&self) {
+        self.run(
+            "INSERT INTO jobs (id, organization_id, kind, app_id, data, key)
+            SELECT gen_random_uuid(), organization_id, 'find_accounts', app_id, '{\"changed\": []}',
+                'find_accounts ' || gen_random_uuid() FROM provisioning",
+        )
+        .await;
+    }
+}
+
+/// An app that keeps no id of ours was asked to make an account, and nobody heard whether it did. Then the person
+/// leaves. It is looked for by the address it was told, and never forgotten.
+#[tokio::test]
+async fn an_account_that_may_have_been_made_is_looked_for_when_they_leave() {
+    for was_made in [true, false] {
+        let peer = StandIn::new(KEEPS_NO_ID);
+        let world = World::new(peer_ways(&KEEPS_NO_ID)).await;
+        world.works(&peer).await;
+        world.leaves(world.robin()).await;
+        world.works(&peer).await;
+        for one in peer.all().await {
+            peer.removes(one["id"].as_str().unwrap());
+        }
+        world.anew().await;
+        world.comes(world.robin()).await;
+        let lost = Way::new(&peer, async |_, method| {
+            if method == Method::Post && !was_made {
+                return says(500);
+            }
+            None
+        });
+        world.works(&lost).await;
+        // As if the answer had not come.
+        world
+            .run(
+                "SET session_replication_role = replica;
+                UPDATE app_accounts SET account_id = NULL, unsure_since = now()",
+            )
+            .await;
+        world.run("DELETE FROM jobs WHERE done_at IS NULL").await;
+        world.leaves(world.robin()).await;
+        world.later().await;
+        world.works(&peer).await;
+        let waits = world.waits().await;
+        let of_robin = waits.iter().find(|(name, _)| name == "member");
+        let unsure = "SELECT (unsure_since IS NOT NULL)::text FROM app_accounts k
+            JOIN memberships m ON m.id = k.membership_id WHERE m.name = 'member'";
+        if was_made {
+            let Some((_, Waits::MayBeThere(Some(there)))) = of_robin else {
+                panic!("{waits:?}")
+            };
+            assert_eq!(
+                there.id.as_str(),
+                id_of(&peer, "member-a@example.com").await
+            );
+            assert_eq!(world.value(unsure).await, "true");
+        } else {
+            assert_eq!(of_robin, None);
+            assert_eq!(world.value(unsure).await, "false");
+        }
+    }
+}
+
+async fn id_of(peer: &StandIn, whose: &str) -> String {
+    let all = peer.all().await;
+    let one = all.iter().find(|one| address(one) == whose).unwrap();
+    one["id"].as_str().unwrap().to_owned()
+}
+
+/// A copy stood still for so long that another took its job and ended it. When it goes on, it makes no second
+/// account and does not write over what the other wrote.
+#[tokio::test]
+async fn a_copy_that_comes_back_late_changes_nothing() {
+    let world = World::new(peer_ways(&STRICT)).await;
+    for at in 0..3 {
+        let peer = StandIn::new(STRICT);
+        world.anew().await;
+        world.begins().await;
+        world.finds(&peer).await;
+        let job = world.takes().await.remove(0);
+        let (world, peer) = (&world, &peer);
+        let way = Way::new(peer, async |asked, _| {
+            if asked == at {
+                world.looks().await;
+                world.works(peer).await;
+            }
+            None
+        });
+        drop(world.does(&way, &job).await);
+        assert!(way.asked.load(Ordering::Relaxed) > at);
+        let (is_open, all) = open(peer).await;
+        assert_eq!((is_open.len(), all), (3, 3), "{at}");
+        assert_eq!(world.waits().await, [], "{at}");
+        let known = "SELECT count(DISTINCT account_id)::text FROM app_accounts";
+        assert_eq!(world.value(known).await, "3", "{at}");
+    }
+}
+
+/// Somebody leaves while their account is being made. The same job sees it, whichever request it was at.
+#[tokio::test]
+async fn whoever_leaves_in_the_middle_of_it_is_out() {
+    let world = World::new(peer_ways(&STRICT)).await;
+    for at in 0.. {
+        let peer = StandIn::new(STRICT);
+        world.anew().await;
+        world.begins().await;
+        for job in world.takes().await {
+            world.does(&peer, &job).await.unwrap();
+        }
+        // The others are not what this is about.
+        let others = format!(
+            "DELETE FROM jobs WHERE done_at IS NULL AND membership_id IS DISTINCT FROM '{}'",
+            world.robin().membership
+        );
+        world.run(&others).await;
+        let world = &world;
+        let way = Way::new(&peer, async |asked, _| {
+            if asked == at {
+                world.leaves(world.robin()).await;
+                world.finds(&StandIn::new(STRICT)).await;
+            }
+            None
+        });
+        let job = world.takes().await.remove(0);
+        world.does(&way, &job).await.unwrap();
+        let is_over = way.asked.load(Ordering::Relaxed) <= at;
+        if is_over {
+            world.leaves(world.robin()).await;
+        }
+        world.works(&peer).await;
+        let (is_open, _) = open(&peer).await;
+        assert!(
+            !is_open.contains(&"member-a@example.com".to_owned()),
+            "{at}"
+        );
+        world.comes(world.robin()).await;
+        if is_over {
+            assert!(at > 1);
+            return;
+        }
+    }
+}
+
+impl World {
+    /// Only what looks for who differs.
+    async fn finds(&self, peer: &StandIn) {
+        for job in self.takes().await {
+            if matches!(job.work, Work::FindAccounts { .. }) {
+                self.does(peer, &job).await.unwrap();
+            }
+        }
+    }
+}
+
+/// Refusal R40. With a token that no longer counts nothing more is asked, and nobody is said to be at fault.
+#[tokio::test]
+async fn an_app_that_refuses_the_token_is_asked_no_more() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let refuses = Way::new(&peer, async |_, _| says(401));
+    world.works(&refuses).await;
+    assert_eq!(refuses.asked.load(Ordering::Relaxed), 1);
+    assert_eq!(world.stopped().await, "token_refused");
+    assert_eq!(world.waits().await, []);
+    // Whoever leaves meanwhile is not forgotten.
+    world.leaves(world.robin()).await;
+    world.works(&refuses).await;
+    assert_eq!(refuses.asked.load(Ordering::Relaxed), 1);
+    world.connect(world.token()).await;
+    world.works(&peer).await;
+    let (is_open, _) = open(&peer).await;
+    assert_eq!(is_open, ["admin-a@example.com", "shared@example.com"]);
+}
+
+/// What is said of one person stops nobody else, and what is true of all stops the connection.
+#[tokio::test]
+async fn an_app_may_refuse_one_person() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let refuses = Way::new(&peer, async |_, method| match method {
+        Method::Post => says(403),
+        _ => None,
+    });
+    world.works(&refuses).await;
+    assert_eq!(world.stopped().await, "on");
+    let waits = world.waits().await;
+    assert_eq!(waits.len(), 3);
+    let is_refused = |(_, one): &(String, Waits)| matches!(one, Waits::Refused(_));
+    assert!(waits.iter().all(is_refused), "{waits:?}");
+    // Nothing goes on by itself, also not in an hour.
+    let asked = refuses.asked.load(Ordering::Relaxed);
+    world.looks().await;
+    world.works(&refuses).await;
+    assert_eq!(refuses.asked.load(Ordering::Relaxed), asked);
+
+    world.anew().await;
+    world.begins().await;
+    let refuses = Way::new(&peer, async |_, _| says(403));
+    world.works(&refuses).await;
+    assert_eq!(world.stopped().await, "not_allowed");
+    assert_eq!(world.waits().await, []);
+}
+
+/// Refusal R40. Some apps have one address for all their customers. With the token of another one, nothing is
+/// written, made or closed.
+#[tokio::test]
+async fn a_token_of_another_customer_of_the_app_touches_nothing() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let another = StandIn::new(STRICT);
+    // Somebody of theirs has the same id.
+    let theirs =
+        json!({"userName": "kim", "active": true, "emails": [{"value": "kim@example.org"}]});
+    another.put_there(theirs).await;
+    let known = "UPDATE app_accounts SET account_id = 'there-1' WHERE account_id = 'made-1'";
+    world.run(known).await;
+    world.connect(world.token()).await;
+    assert_eq!(world.stopped().await, "new_token");
+    world.leaves(world.robin()).await;
+    world.works(&another).await;
+    assert_eq!(another.writes(), 0);
+    let agreed = "SELECT (agreed_at IS NULL)::text FROM provisioning";
+    assert_eq!(world.value(agreed).await, "true");
+    assert_eq!(world.stopped().await, "on");
+
+    // The same app goes on, although one of those who are known is gone from it.
+    world.run("UPDATE provisioning SET agreed_at = now()").await;
+    peer.removes(&id_of(&peer, "admin-a@example.com").await);
+    world.connect(world.token()).await;
+    assert_eq!(world.stopped().await, "new_token");
+    world.works(&peer).await;
+    assert_eq!(world.value(agreed).await, "false");
+    let (is_open, _) = open(&peer).await;
+    assert!(!is_open.contains(&"member-a@example.com".to_owned()));
+}
+
+/// The app has not answered for a day. Then it is said, and nobody is asked about until something changes.
+#[tokio::test]
+async fn after_a_day_it_is_given_up_and_said() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let silent = Way::new(&peer, async |_, _| says(503));
+    world.works(&silent).await;
+    assert_eq!(world.waits().await, []);
+    for _ in 0..3 {
+        world
+            .run("UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL")
+            .await;
+        world.later().await;
+        world.works(&silent).await;
+    }
+    let waits = world.waits().await;
+    assert_eq!(waits.len(), 3);
+    let given_up = |(_, one): &(String, Waits)| matches!(one, Waits::GivenUp(_));
+    assert!(waits.iter().all(given_up), "{waits:?}");
+    assert_eq!(world.stopped().await, "on");
+}
+
+/// Everybody is read once for all who ask within a moment, and again for whoever has asked the app since.
+#[tokio::test]
+async fn one_reading_serves_many_and_none_that_is_older_than_the_answer() {
+    let world = World::new(Ways::default()).await;
+    let readings = Readings::default();
+    let of = (world.fixture.a.organization, world.fixture.a.app);
+    let began = Instant::now();
+    let read = async |since| {
+        let read = readings.everybody(world.store(), of, since).await;
+        read.unwrap()
+    };
+    let first = read(began).await;
+    assert!(Arc::ptr_eq(&first, &read(began).await));
+    let second = read(Instant::now()).await;
+    assert!(!Arc::ptr_eq(&first, &second));
+    let since = Instant::now();
+    let (one, other) = tokio::join!(read(since), read(since));
+    assert!(Arc::ptr_eq(&one, &other));
+}

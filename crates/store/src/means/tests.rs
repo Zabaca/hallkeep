@@ -1091,7 +1091,16 @@ async fn an_organization_is_told_of_an_address_only_what_the_person_says_to_it()
         write(address).await;
         assert_eq!(told().await, [false, false], "{address}");
     }
+    // Apps where they have an account are told addresses that are said, so they are looked at now.
+    let looks = |at: &Side| {
+        let of = at.organization;
+        format!(
+            "SELECT count(*) FROM jobs WHERE kind = 'find_accounts' AND organization_id = '{of}'"
+        )
+    };
+    let before = database.value(looks(b)).await;
     assert!(matches!(say(WORK, b).await, Changed::Done(_)));
+    assert_ne!(database.value(looks(b)).await, before);
     assert_eq!(told().await, [false, true]);
     // The page showed another than there is by now, or they have left.
     assert_eq!(say(SHARED, a).await, Changed::Gone);
