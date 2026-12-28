@@ -25,11 +25,10 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::answer::{Decided, is_name_as_asked};
+use crate::keys::open_with_certificate;
 use crate::problem::{PageProblem, Wrong};
 use crate::visit::sign_in_at;
-use crate::{
-    KeptRequest, NoApp, Pages, Storage, TRIED, Visiting, app, certificate, from_which, open,
-};
+use crate::{KeptRequest, NoApp, Pages, Storage, TRIED, Visiting, app, from_which};
 
 /// Bytes that are kept while somebody signs in. Nobody has looked at them by then. After signing in, a link
 /// with more in it can be opened again.
@@ -319,7 +318,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             trial.kept_out = Some(KeptOut::Way(fault.detail));
         }
 
-        let signer = open(&self.ring, &keys).map_err(Failed::new)?;
+        let opened = open_with_certificate(&self.ring, &keys);
+        let (signer, signs) = opened.map_err(Failed::new)?;
         // What is signed to measure it is of nobody, and was over long ago.
         let long_ago = OffsetDateTime::UNIX_EPOCH;
         let too_much = decided.is_too_much(&app, &request, &signer, long_ago);
@@ -336,7 +336,6 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         trial.kept_out = trial.kept_out.or(stop);
         let set_up = crate::app(connection).map_err(Failed::new)?;
         let to = request.to(&set_up).map_err(Failed::new)?;
-        let signs = certificate(&keys.active().certificate).map_err(Failed::new)?;
         let attributes = decided.attributes(connection, &would.profile);
         let attributes = connection.attributes.iter().zip(attributes);
         trial.told = Some(WouldBeTold {
@@ -348,7 +347,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                 .collect(),
             way: decided.class(&request),
             signed: connection.signed,
-            certificate: shown_fingerprint(&signs.fingerprint),
+            certificate: shown_fingerprint(&signs.fingerprint()),
         });
         Ok(Some(trial))
     }

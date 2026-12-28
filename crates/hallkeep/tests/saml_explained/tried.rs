@@ -130,10 +130,12 @@ async fn a_test_sign_in_shows_what_an_app_with_saml_would_be_told_and_makes_noth
 
     let link = world.try_link("");
     assert_eq!(world.browser.head(&link).await.status, 405);
+    // What that ends is cleared away in its own time, so nothing is counted here.
     world
         .helper
         .good("hallkeep app change wiki --enabled false");
-    let page = world.tries(&link).await;
+    let page = world.browser.get(&link).await;
+    has_no_answer(&page);
     has(
         &page,
         &["They read that Wiki is turned off", &in_code(&uid)],
