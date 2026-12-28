@@ -117,6 +117,10 @@ _Avoid_: Access (which is what they may do, whether or not they ever came)
 An organization's wish to open one of its apps to another organization. It takes effect when an admin there says yes.
 _Avoid_: Sharing, invitation (which is for a person)
 
+**Customer** (of an app):
+An organization that was made for one app, by a sign-up or by whoever has the app, and has kept it open since. One that an app was opened to by an offer is none.
+_Avoid_: Tenant, client, account
+
 **Launch address**:
 Where a person's own page of apps leads for an app.
 _Avoid_: Home page, app URL
