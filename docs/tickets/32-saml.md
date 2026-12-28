@@ -373,6 +373,7 @@ Built 2026-12-28, on part one. No migration.
 - **An agent waits** with a plan where it waits with the change alone, since both go through the same place in the store. A plan that is only tried leaves nothing, not even a key.
 - **The first key** is made with the plan that adds the first such app, before the organization is held. The answer then says where the values for the app's own settings are (`saml_app_to_be_told`).
 - **`hallkeep saml read`** says beside `--name-from permanent_id` that an app with people from another login server may take each for somebody new, and how to give them their ids from before; and that the metadata is read again once the app asks for another kind of name.
+- **Whoever is asked for a yes to removing an app that people came to by SAML,** and the agent that asks, read that whoever is in it stays in until the app ends that itself.
 
 **Decided here**
 

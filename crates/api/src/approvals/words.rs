@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::log;
 use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
+use crate::saml::STAY_IN;
 use crate::settings;
 
 /// How much of a name stands in a title. The sentences below have all of it.
@@ -695,11 +696,19 @@ fn will(event: &Event, known: &[Known]) -> String {
             format!("Take {} out of the group {}.", person(member), of(group))
         }
         Event::AppAdded { app } => format!("Add the app {}.", of(app)),
-        Event::AppRemoved { app, for_good } => format!(
-            "Remove the app {}, with all access to it.{}",
-            of(app),
-            lost(for_good)
-        ),
+        Event::AppRemoved { app, for_good } => {
+            // Nobody is in one that nobody came to yet.
+            let stays = if for_good.saml {
+                format!(" {STAY_IN}")
+            } else {
+                String::new()
+            };
+            format!(
+                "Remove the app {}, with all access to it.{}{stays}",
+                of(app),
+                lost(for_good)
+            )
+        }
         Event::AppChanged { app, changes } => match changes.as_slice() {
             [only] if only.field == "enabled" && only.to == "false" => {
                 format!("Turn off the app {}, so nobody can open it.", of(app))
@@ -1612,7 +1621,7 @@ mod tests {
                 removed(1, true, 0),
                 Risk::LosesForGood,
                 "Remove \"Wiki\" for good",
-                "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new. What was set up in it for SAML goes for good: its addresses and its certificates.",
+                "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new. What was set up in it for SAML goes for good: its addresses and its certificates. Whoever is in it already stays in until it ends that itself: an app with SAML is told nothing.",
             ),
             (
                 changed("provisioning.closing", "deactivate", "delete"),
@@ -1777,7 +1786,7 @@ mod tests {
             } else {
                 " Added again, its addresses and its certificates have to be set up anew."
             };
-            format!("{begins}{anew}{} {}", lost(&for_good), crate::saml::STAY_IN)
+            format!("{begins}{anew}{} {}", lost(&for_good), STAY_IN)
         };
         for for_good in [ForGood::default(), for_good] {
             assert_eq!(says(for_good, true), of_saml(for_good));

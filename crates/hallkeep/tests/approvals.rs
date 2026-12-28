@@ -2040,9 +2040,16 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
         approval["says"][0].as_str().unwrap().contains(says),
         "{approval}"
     );
+    // The agent hears it, and whoever is asked.
+    let stays = "Whoever is in it already stays in until it ends that itself";
+    assert!(
+        approval["says"][0].as_str().unwrap().contains(stays),
+        "{approval}"
+    );
     let mut answering = place.signed_in(place.a.admin.person).await;
     let page = answering.get(&asked.page()).await;
     assert!(page.body.contains(says), "{}", page.body);
+    assert!(page.body.contains(stays), "{}", page.body);
 
     place.server.database.run(one(place.a.shared.person)).await;
     place.make_admin(place.a.member.membership.as_uuid()).await;
