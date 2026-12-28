@@ -673,6 +673,7 @@ mod tests {
                     given_name: None,
                     family_name: None,
                     address: None,
+                    name_there: None,
                 },
                 scopes: Vec::new(),
                 claims: ClaimsAsked::default(),

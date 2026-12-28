@@ -1,0 +1,1113 @@
+//! What a move from another login server brings (tickets 31 and 36). An owner says yes to it in person. All else
+//! is done at the machine itself, and nothing that answers the network calls it.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use hallkeep_core::{
+    Acting, Actor, AppId, ApprovalFailure, ApprovalState, Beside, Brought, Comes, ComesPassword,
+    Event, MOVE_LASTS, MembershipId, Mention, Move, MoveId, MoveRefused, Named, NewMove,
+    NotAllowed, OrganizationId, Permission, PersonId, Ref, Role, Thing, Through,
+};
+use sqlx::{AssertSqlSafe, Row};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::called::{Called, if_name_in};
+use crate::error::{Error, Result, Taken};
+use crate::manage::missing;
+use crate::scope::{AsPerson, InOrganization, Tx};
+use crate::sessions::hold;
+use crate::{Store, System};
+
+/// Somebody who came before.
+struct CameBefore {
+    membership: MembershipId,
+    person: PersonId,
+    name: String,
+    /// The move made them, and they never signed in here.
+    waits: bool,
+}
+
+impl Store {
+    /// Keeps what would be brought, for an owner to read. Nothing comes yet.
+    pub async fn ask_for_move(
+        &self,
+        to: OrganizationId,
+        new: &NewMove,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.in_organization(to, |mut tx| async move {
+            sqlx::query(
+                "INSERT INTO moves (organization_id, id, print, shown, made_at, expires_at)
+                VALUES ($1, $2, $3, $4::jsonb, $5, $6)",
+            )
+            .bind(tx.organization())
+            .bind(new.id.as_uuid())
+            .bind(new.print.as_slice())
+            .bind(&new.shown)
+            .bind(now)
+            .bind(now + MOVE_LASTS)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// For an owner alone: it names people whom nobody here knows yet.
+    pub async fn move_shown(&self, by: &Acting, id: MoveId, now: OffsetDateTime) -> Result<Move> {
+        if by.role() != Role::Owner {
+            return Err(NotAllowed::AboveOwnRole.into());
+        }
+        self.read(by, |mut tx| async move {
+            let shown = tx.move_now(id, now).await?;
+            Ok((tx, shown))
+        })
+        .await
+    }
+
+    /// An owner's yes, in person, to what they were shown. It is good for as long as that is kept.
+    pub async fn agree_to_move(
+        &self,
+        by: &Acting,
+        id: MoveId,
+        print: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.change(by, Permission::ManagePeople, |mut tx, judged| async move {
+            let (Actor::Person(member), Through::Session { person, session }) =
+                (by.actor(), by.through())
+            else {
+                return Err(ApprovalFailure::ForPeople.into());
+            };
+            if !judged.reaches(Role::Owner) {
+                return Err(NotAllowed::AboveOwnRole.into());
+            }
+            let shown = tx.move_now(id, now).await?;
+            let over = if shown.agreed.is_some() {
+                Some(ApprovalState::Approved)
+            } else if shown.print != print {
+                Some(ApprovalState::Outdated)
+            } else {
+                None
+            };
+            if let Some(over) = over {
+                return Err(ApprovalFailure::NoLongerWaits(over).into());
+            }
+            if !tx.signed_in_lately(person, session, now).await? {
+                return Err(ApprovalFailure::SignInAgain.into());
+            }
+            sqlx::query(
+                "UPDATE moves SET agreed_by = $3, agreed_at = $4
+                WHERE organization_id = $1 AND id = $2",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .bind(member.as_uuid())
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            tx.record(by.actor(), &Event::MoveAgreed { id }).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// As whom somebody came before, for whoever seals something for them.
+    pub async fn who_came(&self, to: OrganizationId, id_there: &str) -> Result<Option<PersonId>> {
+        self.in_organization(to, |mut tx| async move {
+            let came = tx.came_before(id_there).await?;
+            Ok((tx, came.map(|came| came.person)))
+        })
+        .await
+    }
+
+    /// Brings one person, all of them or nothing. `print` is of what is there now, so nobody comes by a yes to
+    /// something else.
+    pub async fn bring(
+        &self,
+        to: OrganizationId,
+        by: (MoveId, [u8; 32]),
+        who: &Comes,
+        now: OffsetDateTime,
+    ) -> Result<Result<Brought, MoveRefused>> {
+        let brought = self.in_organization(to, |mut tx| async move {
+            tx.hold().await?;
+            if let Err(refused) = tx.is_agreed(by, now).await? {
+                return Ok((tx, Err(refused)));
+            }
+            let password = who.password.as_ref().filter(|password| {
+                now < password.unused_until && !matches!(password.beside, Beside::Other)
+            });
+            if let Some(came) = tx.came_before(&who.id_there).await? {
+                if came.person != who.person {
+                    return Ok((tx, Err(MoveRefused::CameAsAnother)));
+                }
+                return tx.bring_again(came, password, now).await;
+            }
+            if tx.is_name_there_taken(&who.name_there).await? {
+                return Ok((tx, Err(MoveRefused::NameTaken)));
+            }
+            let mut finding = tx.enter(System::FindPerson).await?;
+            if let Some(person) = finding.person_at(&who.address).await? {
+                let mut tx = finding.in_organization(to).await?;
+                match tx.place_of(person).await? {
+                    Some((member, None)) => return tx.was_here(member, person, who, now).await,
+                    Some((_, Some(_))) => return Ok((tx, Err(MoveRefused::Left))),
+                    None => finding = tx.enter(System::FindPerson).await?,
+                }
+            }
+            // Of somebody who belongs nowhere any more it is taken, as when it is shown by a letter.
+            let (finding, is_free) = finding.let_go(&who.address, now).await?;
+            if !is_free {
+                let tx = finding.in_organization(to).await?;
+                return Ok((tx, Err(MoveRefused::BelongsElsewhere)));
+            }
+            let mut joining = finding.joining(to, who.person).await?;
+            let made = joining.join_as_new_person(&who.name, &who.address, Some(now), now);
+            let membership = made.await?;
+            let mut own = joining.as_person(who.person).await?;
+            if let Some(password) = password {
+                own.bring_password(password, now).await?;
+            }
+            let mut tx = own.in_organization(to).await?;
+            tx.was_there(membership, who.person, who, None).await?;
+            let member = Named {
+                id: membership,
+                name: who.name.clone(),
+            };
+            let event = Event::MemberBrought {
+                member,
+                was_here: false,
+                with_password: password.is_some(),
+            };
+            tx.record(Actor::Operator, &event).await?;
+            Ok((tx, Ok(Brought::New(membership))))
+        });
+        match brought.await {
+            // Somebody has shown at the same moment that it is theirs.
+            Err(Error::Taken(Taken::Address)) => Ok(Err(MoveRefused::BelongsElsewhere)),
+            brought => brought,
+        }
+    }
+
+    /// Keeps as whom an app knew those who came, each by their id there. It is done before the app comes here,
+    /// for all of them or for nobody: whoever is left out would be somebody new to it. With `tells_name` it is
+    /// told what they signed in as there too, as it was before. A refusal says whom it is about, if one person.
+    pub async fn keep_app_person_ids(
+        &self,
+        of: OrganizationId,
+        app: &Ref<AppId>,
+        known: &BTreeMap<String, String>,
+        tells_name: bool,
+    ) -> Result<Result<(), (Option<String>, MoveRefused)>> {
+        self.in_organization(of, |mut tx| async move {
+            tx.hold().await?;
+            let id = tx.hold_app(app).await?;
+            if let Some(refused) = tx.keeps_no_ids(id).await? {
+                return Ok((tx, Err((None, refused))));
+            }
+            let new = match tx.ids_to_keep(id, known).await? {
+                Ok(new) => new,
+                Err((who, refused)) => return Ok((tx, Err((Some(who), refused)))),
+            };
+            let (people, called): (Vec<_>, Vec<_>) = new
+                .iter()
+                .map(|(came, called)| (came.person.as_uuid(), *called))
+                .unzip();
+            sqlx::query(
+                "INSERT INTO app_person_ids (organization_id, app_id, person_id, called, tells_name)
+                SELECT $1, $2, person, called, $5 FROM unnest($3::uuid[], $4::text[]) AS one (person, called)",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .bind(people)
+            .bind(called)
+            .bind(tells_name)
+            .execute(tx.connection())
+            .await?;
+            let app = tx.app(&Ref::Id(id)).await?;
+            for (came, _) in new {
+                let event = Event::AppPersonIdKept {
+                    app: Mention {
+                        id,
+                        name: app.name.clone(),
+                        title: app.title.clone(),
+                    },
+                    member: Named {
+                        id: came.membership,
+                        name: came.name,
+                    },
+                };
+                tx.record(Actor::Operator, &event).await?;
+            }
+            Ok((tx, Ok(())))
+        })
+        .await
+    }
+}
+
+impl Tx<InOrganization> {
+    /// One whose time is not over.
+    async fn move_now(&mut self, id: MoveId, now: OffsetDateTime) -> Result<Move> {
+        let row = sqlx::query(
+            "SELECT v.print, v.shown::text, v.made_at, v.expires_at, v.agreed_at, v.agreed_by, m.name::text
+            FROM moves v LEFT JOIN memberships m
+                ON m.organization_id = v.organization_id AND m.id = v.agreed_by
+            WHERE v.organization_id = $1 AND v.id = $2 AND v.expires_at > $3",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(now)
+        .fetch_optional(self.connection())
+        .await?;
+        let row = row.ok_or(missing(Thing::Approval))?;
+        let by: Option<Uuid> = row.try_get("agreed_by")?;
+        let at: Option<OffsetDateTime> = row.try_get("agreed_at")?;
+        let by = by
+            .map(MembershipId::from_uuid)
+            .zip(if_name_in(&row, "name")?);
+        Ok(Move {
+            id,
+            print: row.try_get("print")?,
+            shown: row.try_get("shown")?,
+            made_at: row.try_get("made_at")?,
+            expires_at: row.try_get("expires_at")?,
+            agreed: by.map(|(id, name)| Named { id, name }).zip(at),
+        })
+    }
+
+    /// Whether somebody who is an owner still has said yes to this, and to nothing else.
+    async fn is_agreed(
+        &mut self,
+        (id, print): (MoveId, [u8; 32]),
+        now: OffsetDateTime,
+    ) -> Result<Result<(), MoveRefused>> {
+        let agreed: Option<bool> = sqlx::query_scalar(
+            "SELECT v.print = $3 FROM moves v
+            JOIN memberships m ON m.organization_id = v.organization_id AND m.id = v.agreed_by
+            JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
+            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+            WHERE v.organization_id = $1 AND v.id = $2 AND v.agreed_at IS NOT NULL AND v.expires_at > $4
+                AND m.ended_at IS NULL AND r.app_id IS NULL AND r.key = 'owner'",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(print.as_slice())
+        .bind(now)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(match agreed {
+            Some(true) => Ok(()),
+            Some(false) => Err(MoveRefused::Changed),
+            None => Err(MoveRefused::NotAgreed),
+        })
+    }
+
+    async fn came_before(&mut self, id_there: &str) -> Result<Option<CameBefore>> {
+        let all = self.came(&[id_there]).await?;
+        Ok(all.into_values().next())
+    }
+
+    /// Those who came, by their id there.
+    async fn came(&mut self, ids: &[&str]) -> Result<HashMap<String, CameBefore>> {
+        let rows: Vec<(String, Uuid, Uuid, Called, bool)> = sqlx::query_as(
+            "SELECT k.id_there, k.membership_id, k.person_id, m.name::text,
+                k.was_made AND k.came_at IS NULL AND m.ended_at IS NULL
+            FROM known_elsewhere k
+            JOIN memberships m ON m.organization_id = k.organization_id AND m.id = k.membership_id
+            WHERE k.organization_id = $1 AND k.place = 'authentik' AND k.id_there = ANY($2)",
+        )
+        .bind(self.organization())
+        .bind(ids)
+        .fetch_all(self.connection())
+        .await?;
+        let each = |(id_there, membership, person, Called(name), waits)| {
+            let came = CameBefore {
+                membership: MembershipId::from_uuid(membership),
+                person: PersonId::from_uuid(person),
+                name,
+                waits,
+            };
+            (id_there, came)
+        };
+        Ok(rows.into_iter().map(each).collect())
+    }
+
+    async fn is_name_there_taken(&mut self, name: &str) -> Result<bool> {
+        let is_taken = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM known_elsewhere
+                WHERE organization_id = $1 AND folded = saml_fold($2))",
+        )
+        .bind(self.organization())
+        .bind(name);
+        Ok(is_taken.fetch_one(self.connection()).await?)
+    }
+
+    /// Keeps who somebody was there. `here_since` when the move did not make them.
+    async fn was_there(
+        &mut self,
+        member: MembershipId,
+        person: PersonId,
+        who: &Comes,
+        here_since: Option<OffsetDateTime>,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there,
+                name_there, was_made, came_at)
+            VALUES ($1, $2, $3, 'authentik', $4, $5, $6::timestamptz IS NULL, $6)",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .bind(person.as_uuid())
+        .bind(&who.id_there)
+        .bind(&who.name_there)
+        .bind(here_since)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Somebody who is a member keeps all that they have, and it is only kept who they were there.
+    async fn was_here(
+        mut self,
+        member: MembershipId,
+        person: PersonId,
+        who: &Comes,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Result<Brought, MoveRefused>)> {
+        let found: (Called, bool) = sqlx::query_as(
+            "SELECT m.name::text, EXISTS (SELECT FROM known_elsewhere k
+                WHERE k.organization_id = m.organization_id AND k.membership_id = m.id)
+            FROM memberships m WHERE m.organization_id = $1 AND m.id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let (Called(name), came_as_another) = found;
+        if came_as_another {
+            return Ok((self, Err(MoveRefused::CameAsAnother)));
+        }
+        self.was_there(member, person, who, Some(now)).await?;
+        let event = Event::MemberBrought {
+            member: Named { id: member, name },
+            was_here: true,
+            with_password: false,
+        };
+        self.record(Actor::Operator, &event).await?;
+        Ok((self, Ok(Brought::WasHere(member))))
+    }
+
+    /// Whoever has not come yet can have another password there by now, and the one from before could be known
+    /// to somebody else.
+    async fn bring_again(
+        self,
+        came: CameBefore,
+        password: Option<&ComesPassword>,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Result<Brought, MoveRefused>)> {
+        let done = Ok(Brought::Again(came.membership));
+        if !came.waits {
+            return Ok((self, done));
+        }
+        let to = OrganizationId::from_uuid(self.organization());
+        let mut own = self.as_person(came.person).await?;
+        hold(came.person).fetch_optional(own.connection()).await?;
+        let is_new = own.replace_brought_password(password, now).await?;
+        let mut tx = own.in_organization(to).await?;
+        if is_new {
+            let event = Event::MemberBrought {
+                member: Named {
+                    id: came.membership,
+                    name: came.name,
+                },
+                was_here: false,
+                with_password: password.is_some(),
+            };
+            tx.record(Actor::Operator, &event).await?;
+        }
+        Ok((tx, done))
+    }
+
+    /// Why no id can be kept for this app at all.
+    async fn keeps_no_ids(&mut self, app: AppId) -> Result<Option<MoveRefused>> {
+        let (uses_saml, serves_others): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS (SELECT FROM saml_connections WHERE organization_id = $1 AND app_id = $2),
+                EXISTS (SELECT FROM app_organizations
+                    WHERE organization_id = $1 AND app_id = $2 AND served_organization_id <> $1)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(match (uses_saml, serves_others) {
+            (true, _) => Some(MoveRefused::UsesSaml),
+            // Who opened it through another organization cannot be seen from this one.
+            (_, true) => Some(MoveRefused::ServesOthers),
+            _ => None,
+        })
+    }
+
+    /// Those of them that are new, when all of them can be kept. Otherwise the first who cannot, and why.
+    async fn ids_to_keep<'a>(
+        &mut self,
+        app: AppId,
+        known: &'a BTreeMap<String, String>,
+    ) -> Result<Result<Vec<(CameBefore, &'a str)>, (String, MoveRefused)>> {
+        let ids: Vec<&str> = known.keys().map(String::as_str).collect();
+        let mut came = self.came(&ids).await?;
+        let members: Vec<Uuid> = came.values().map(|one| one.membership.as_uuid()).collect();
+        let people: Vec<Uuid> = came.values().map(|one| one.person.as_uuid()).collect();
+        // Nobody of them begins a sign-in to an app until this is done, and one that began is seen below.
+        sqlx::query(
+            "SELECT FROM memberships WHERE organization_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(&members)
+        .execute(self.connection())
+        .await?;
+        let opened: HashSet<Uuid> = sqlx::query_scalar(
+            "SELECT membership_id FROM app_sessions
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
+            UNION SELECT membership_id FROM last_opened
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(&members)
+        .fetch_all(self.connection())
+        .await?
+        .into_iter()
+        .collect();
+        // Whom the app would take for whom: by an id that is kept, or by the one that all apps are told.
+        let called: Vec<&str> = known.values().map(String::as_str).collect();
+        let taken: Vec<(String, Uuid, bool)> = sqlx::query_as(
+            "SELECT called, person_id, true FROM app_person_ids
+                WHERE organization_id = $1 AND app_id = $2
+                    AND (called = ANY($3) OR person_id = ANY($4))
+            UNION ALL SELECT subject::text, person_id, false FROM subjects
+                WHERE organization_id = $1 AND subject::text = ANY($3)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(&called)
+        .bind(&people)
+        .fetch_all(self.connection())
+        .await?;
+        let mut whose: HashMap<&str, Uuid> = HashMap::new();
+        let mut has: HashMap<Uuid, &str> = HashMap::new();
+        for (called, person, is_kept) in &taken {
+            whose.insert(called, *person);
+            if *is_kept {
+                has.insert(*person, called);
+            }
+        }
+        let mut new = Vec::new();
+        for (id_there, called) in known {
+            let refuse = |why| Ok(Err((id_there.clone(), why)));
+            if !can_be_called(called) {
+                return refuse(MoveRefused::IdInvalid);
+            }
+            let Some(one) = came.remove(id_there) else {
+                return refuse(MoveRefused::Nobody);
+            };
+            let person = one.person.as_uuid();
+            if whose
+                .insert(called, person)
+                .is_some_and(|was| was != person)
+            {
+                return refuse(MoveRefused::IdTaken);
+            }
+            match has.get(&person) {
+                Some(kept) if kept == called => continue,
+                Some(_) => return refuse(MoveRefused::HasAnother),
+                None => {}
+            }
+            if opened.contains(&one.membership.as_uuid()) {
+                return refuse(MoveRefused::OpenedAlready);
+            }
+            new.push((one, called.as_str()));
+        }
+        Ok(Ok(new))
+    }
+}
+
+/// As the table has it.
+fn can_be_called(called: &str) -> bool {
+    (1..=255).contains(&called.len())
+        && called.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+        && called.trim() == called
+}
+
+impl Tx<AsPerson> {
+    async fn bring_password(
+        &mut self,
+        password: &ComesPassword,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO passwords (person_id, hash, changed_at, unused_until) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(self.person())
+        .bind(&password.hash)
+        .bind(password.since)
+        .bind(password.unused_until)
+        .execute(self.connection())
+        .await?;
+        if let Beside::Digits { id, sealed } = &password.beside {
+            sqlx::query(
+                "INSERT INTO second_steps (id, person_id, kind, sealed, created_at, confirmed_at)
+                VALUES ($1, $2, 'totp', $3, $4, $4)",
+            )
+            .bind(id)
+            .bind(self.person())
+            .bind(sealed)
+            .bind(now)
+            .execute(self.connection())
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Behind [`hold`]. False when it is the same as before, or when they came in the meantime.
+    async fn replace_brought_password(
+        &mut self,
+        password: Option<&ComesPassword>,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        let (waits, hash): (bool, Option<String>) = sqlx::query_as(
+            "SELECT NOT EXISTS (SELECT FROM known_elsewhere WHERE person_id = $1 AND came_at IS NOT NULL),
+                (SELECT hash FROM passwords WHERE person_id = $1)",
+        )
+        .bind(self.person())
+        .fetch_one(self.connection())
+        .await?;
+        if !waits || hash.as_deref() == password.map(|password| password.hash.as_str()) {
+            return Ok(false);
+        }
+        for all in ["passwords", "second_steps"] {
+            let gone = format!("DELETE FROM {all} WHERE person_id = $1");
+            sqlx::query(AssertSqlSafe(gone))
+                .bind(self.person())
+                .execute(self.connection())
+                .await?;
+        }
+        if let Some(password) = password {
+            self.bring_password(password, now).await?;
+        }
+        self.next_means_version().await?;
+        Ok(true)
+    }
+}
+
+/// This part's share of the changes that [`crate::changes`] makes.
+#[cfg(test)]
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    let (store, by, side) = (walk.store, walk.by, walk.side);
+    let now = OffsetDateTime::now_utc();
+    walk.prepare(tests::becomes(side, side.admin.membership, "owner"))
+        .await;
+    let new = tests::new_move();
+    let asked = store.ask_for_move(side.organization, &new, now);
+    asked.await.unwrap();
+    let agreed = store.agree_to_move(by, new.id, new.print, now).await;
+    walk.did("agree_to_move", agreed).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{
+        JustShown, Management, Means, NewKey, Sessions, SignedInBy, UNUSED_PASSWORD_LASTS,
+        decide_key,
+    };
+    use time::Duration;
+
+    use super::*;
+    use crate::manage::tests::inside;
+    use crate::testing::{Fixture, Member, Side};
+
+    const PRINT: [u8; 32] = [5; 32];
+    const NEW: &str = "new@example.com";
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    pub(super) fn new_move() -> NewMove {
+        NewMove {
+            id: MoveId::new(),
+            print: PRINT,
+            shown: r#"{"people": 1}"#.to_owned(),
+        }
+    }
+
+    /// Nothing but this role inside Hallkeep, straight into the tables.
+    pub(super) fn becomes(side: &Side, member: MembershipId, role: &str) -> String {
+        format!(
+            "DELETE FROM membership_roles WHERE membership_id = '{member}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT organization_id, '{member}', id FROM roles
+                WHERE organization_id = '{}' AND app_id IS NULL AND key = '{role}'",
+            side.organization
+        )
+    }
+
+    fn password(hash: &str, beside: Beside) -> Option<ComesPassword> {
+        Some(ComesPassword {
+            hash: hash.to_owned(),
+            since: now() - Duration::days(400),
+            unused_until: now() + UNUSED_PASSWORD_LASTS,
+            beside,
+        })
+    }
+
+    fn comes(id_there: &str, address: &str) -> Comes {
+        Comes {
+            person: PersonId::new(),
+            id_there: id_there.to_owned(),
+            name_there: format!("{id_there} there"),
+            name: "Robin Lee".to_owned(),
+            address: address.to_owned(),
+            password: password("theirs", Beside::Nothing),
+        }
+    }
+
+    fn over(state: ApprovalState) -> Error {
+        ApprovalFailure::NoLongerWaits(state).into()
+    }
+
+    /// Two organizations of which nobody came from anywhere, and an owner's yes in the first.
+    struct Moving {
+        fixture: Fixture,
+        by: (MoveId, [u8; 32]),
+    }
+
+    impl Moving {
+        async fn begin() -> Self {
+            let fixture = Fixture::create().await;
+            let a = &fixture.a;
+            let nobody = "DELETE FROM app_person_ids; DELETE FROM known_elsewhere;
+                DELETE FROM saml_connections;";
+            let owner = becomes(a, a.admin.membership, "owner");
+            fixture.database.run(format!("{nobody} {owner}")).await;
+            let new = new_move();
+            let store = &fixture.store;
+            let asked = store.ask_for_move(a.organization, &new, now());
+            asked.await.unwrap();
+            let owner = inside(store, a, &a.admin).await;
+            let agreed = store.agree_to_move(&owner, new.id, new.print, now());
+            agreed.await.unwrap();
+            let by = (new.id, new.print);
+            Self { fixture, by }
+        }
+
+        async fn bring(&self, who: &Comes) -> Result<Brought, MoveRefused> {
+            let to = self.fixture.a.organization;
+            let brought = self.fixture.store.bring(to, self.by, who, now());
+            brought.await.unwrap()
+        }
+
+        /// The member is somebody who came.
+        async fn came(&self, member: &Member, id_there: &str) {
+            let address =
+                "SELECT address FROM person_emails WHERE verified_at IS NOT NULL AND person_id";
+            let address = format!("{address} = '{}'", member.person.as_uuid());
+            let address = self.fixture.database.value(&address).await;
+            let brought = self.bring(&comes(id_there, &address)).await;
+            assert_eq!(brought, Ok(Brought::WasHere(member.membership)));
+        }
+
+        async fn keep(
+            &self,
+            known: &[(&str, &str)],
+            tells_name: bool,
+        ) -> Result<(), (Option<String>, MoveRefused)> {
+            let a = &self.fixture.a;
+            let known = known
+                .iter()
+                .map(|(id, called)| (id.to_string(), called.to_string()));
+            let (known, app) = (known.collect(), Ref::Id(a.app));
+            let store = &self.fixture.store;
+            let kept = store.keep_app_person_ids(a.organization, &app, &known, tells_name);
+            kept.await.unwrap()
+        }
+
+        async fn count(&self, from: &str) -> String {
+            let database = &self.fixture.database;
+            database.value(format!("SELECT count(*) FROM {from}")).await
+        }
+
+        /// Nobody opened the app yet.
+        async fn nobody_opened_it(&self) {
+            let none = "SET session_replication_role = replica; DELETE FROM last_opened;
+                DELETE FROM auth_codes; DELETE FROM refresh_tokens; DELETE FROM front_sessions;
+                DELETE FROM app_sessions";
+            self.fixture.database.run(none).await;
+        }
+    }
+
+    /// Refusal: only an owner says yes, in person and just signed in, once, and to what they were shown.
+    #[tokio::test]
+    async fn only_an_owner_in_person_says_yes_to_a_move() {
+        let fixture = Fixture::create().await;
+        let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+        let new = new_move();
+        let asked = store.ask_for_move(a.organization, &new, now());
+        asked.await.unwrap();
+        let agree = async |by: &Acting, print, at| store.agree_to_move(by, new.id, print, at).await;
+
+        let admin = inside(store, a, &a.admin).await;
+        let above = Error::from(NotAllowed::AboveOwnRole);
+        assert_eq!(agree(&admin, PRINT, now()).await, Err(above.clone()));
+        assert_eq!(store.move_shown(&admin, new.id, now()).await, Err(above));
+        let member = inside(store, a, &a.member).await;
+        let not = Error::from(NotAllowed::Permission);
+        assert_eq!(agree(&member, PRINT, now()).await, Err(not.clone()));
+
+        for side in [a, b] {
+            database
+                .run(becomes(side, side.admin.membership, "owner"))
+                .await;
+        }
+        let key = NewKey {
+            agent: "owners-agent".to_owned(),
+            role: Some(Role::Owner),
+            read_only: false,
+            apps: None,
+            expires_at: now() + Duration::DAY,
+            hash: [9; 32],
+            may_end_sooner: true,
+        };
+        let operator = Acting::operator(a.organization);
+        store.add_key(&operator, &key, None, now()).await.unwrap();
+        let agent = decide_key(store, [9; 32], now()).await.unwrap().unwrap();
+        for nobody in [&operator, &agent] {
+            let refused = Error::from(ApprovalFailure::ForPeople);
+            assert_eq!(agree(nobody, PRINT, now()).await, Err(refused));
+        }
+        // That of another organization is not there.
+        let other = inside(store, b, &b.admin).await;
+        assert_eq!(
+            agree(&other, PRINT, now()).await,
+            Err(missing(Thing::Approval))
+        );
+
+        let owner = inside(store, a, &a.admin).await;
+        let shown = store.move_shown(&owner, new.id, now()).await.unwrap();
+        assert_eq!((shown.print, shown.agreed), (PRINT, None));
+        assert_eq!(
+            agree(&owner, [6; 32], now()).await,
+            Err(over(ApprovalState::Outdated))
+        );
+        let late = now() + MOVE_LASTS;
+        assert_eq!(
+            agree(&owner, PRINT, late).await,
+            Err(missing(Thing::Approval))
+        );
+        let proven = |ago: &str| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE session_proofs SET proven_at = now() - interval '{ago}'"
+            )
+        };
+        database.run(proven("16 minutes")).await;
+        let again = Error::from(ApprovalFailure::SignInAgain);
+        assert_eq!(agree(&owner, PRINT, now()).await, Err(again));
+        database.run(proven("1 minute")).await;
+
+        // Until then nobody comes.
+        let who = comes("7", NEW);
+        let bring = async |print| {
+            let brought = store
+                .bring(a.organization, (new.id, print), &who, now())
+                .await;
+            brought.unwrap()
+        };
+        assert_eq!(bring(PRINT).await, Err(MoveRefused::NotAgreed));
+        assert_eq!(agree(&owner, PRINT, now()).await, Ok(()));
+        assert_eq!(
+            agree(&owner, PRINT, now()).await,
+            Err(over(ApprovalState::Approved))
+        );
+        let shown = store.move_shown(&owner, new.id, now()).await.unwrap();
+        assert_eq!(shown.agreed.unwrap().0.id, a.admin.membership);
+
+        // It counts for nothing else, for nobody else, no longer than what was shown is kept, and while whoever gave it is an owner.
+        assert_eq!(bring([6; 32]).await, Err(MoveRefused::Changed));
+        let elsewhere = store
+            .bring(b.organization, (new.id, PRINT), &who, now())
+            .await;
+        assert_eq!(elsewhere, Ok(Err(MoveRefused::NotAgreed)));
+        let late = now() + MOVE_LASTS + Duration::MINUTE;
+        let late = store
+            .bring(a.organization, (new.id, PRINT), &who, late)
+            .await;
+        assert_eq!(late, Ok(Err(MoveRefused::NotAgreed)));
+        database.run(becomes(a, a.admin.membership, "admin")).await;
+        assert_eq!(bring(PRINT).await, Err(MoveRefused::NotAgreed));
+        database.run(becomes(a, a.admin.membership, "owner")).await;
+        assert!(matches!(bring(PRINT).await, Ok(Brought::New(_))));
+    }
+
+    #[tokio::test]
+    async fn whoever_is_brought_signs_in_with_what_they_had_there() {
+        let moving = Moving::begin().await;
+        let (store, database) = (&moving.fixture.store, &moving.fixture.database);
+        let organization = moving.fixture.a.organization;
+        let mut who = comes("7", NEW);
+        let digits = |sealed: u8| Beside::Digits {
+            id: Uuid::now_v7(),
+            sealed: vec![sealed],
+        };
+        who.password = password("theirs", digits(1));
+        let Ok(Brought::New(member)) = moving.bring(&who).await else {
+            panic!("they are new");
+        };
+        let kept = async || store.password_of("New@example.com").await.unwrap();
+        let first = kept().await;
+        assert_eq!(
+            (first.person, first.hash.as_deref()),
+            (Some(who.person), Some("theirs"))
+        );
+        let step = async || {
+            store
+                .totp(who.person)
+                .await
+                .unwrap()
+                .map(|step| step.sealed)
+        };
+        assert_eq!(step().await, Some(vec![1]));
+        assert_eq!(
+            store.who_came(organization, "7").await,
+            Ok(Some(who.person))
+        );
+        let known = "SELECT concat_ws(' ', m.name, m.address, m.address_said, k.name_there, k.was_made,
+                k.came_at IS NULL, (SELECT count(*) FROM membership_roles h WHERE h.membership_id = m.id))
+            FROM memberships m JOIN known_elsewhere k ON k.membership_id = m.id";
+        let known = format!("{known} WHERE m.id = '{member}'");
+        let is = "Robin Lee new@example.com t 7 there t t 0";
+        assert_eq!(database.value(&known).await, is);
+        let log = async || {
+            let log =
+                "SELECT concat_ws(' ', count(*), max(actor), max(details ->> 'with_password'))
+                FROM audit_log WHERE kind = 'member_brought'";
+            database.value(log).await
+        };
+        assert_eq!(log().await, "1 operator true");
+        // Neither what they sign in with nor its key is in it.
+        assert_eq!(
+            moving
+                .count("audit_log WHERE details::text LIKE '%theirs%'")
+                .await,
+            "0"
+        );
+
+        // The same once more changes nothing.
+        assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
+        assert_eq!(
+            (kept().await.version, log().await),
+            (first.version, "1 operator true".to_owned())
+        );
+        // They chose another one there since. The old one opens nothing, nor is anybody halfway in with it.
+        who.password = password("newer", digits(2));
+        assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
+        let second = kept().await;
+        assert_eq!(second.hash.as_deref(), Some("newer"));
+        assert_ne!(second.version, first.version);
+        assert_eq!(step().await, Some(vec![2]));
+        // None comes that was not enough there by itself, and the one from before goes too.
+        who.password = password("alone", Beside::Other);
+        assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
+        assert_eq!((kept().await.hash, step().await), (None, None));
+        who.password = password("newest", Beside::Nothing);
+        assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
+
+        // Since they signed in here, all that they have is theirs.
+        for (version, gets_in) in [(first.version, false), (kept().await.version, true)] {
+            let shown = JustShown {
+                what: SignedInBy::Password,
+                version,
+                passkey: None,
+            };
+            let begun = store.start_session(who.person, shown, [44; 32], now());
+            assert_eq!(begun.await.unwrap().is_ok(), gets_in);
+        }
+        for password in [None, password("from there", Beside::Nothing)] {
+            who.password = password;
+            assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
+            assert_eq!(kept().await.hash.as_deref(), Some("newest"));
+        }
+        assert_eq!(log().await.split(' ').next(), Some("4"));
+    }
+
+    /// Refusal: a move gives nobody a way in as somebody who is there already, and joins nobody who left.
+    #[tokio::test]
+    async fn nobody_who_is_brought_gets_what_is_somebody_elses() {
+        let moving = Moving::begin().await;
+        let (database, a) = (&moving.fixture.database, &moving.fixture.a);
+        let means = async || {
+            let all = "SELECT md5(concat((SELECT string_agg(p::text, '' ORDER BY person_id) FROM passwords p),
+                (SELECT string_agg(s::text, '' ORDER BY id) FROM second_steps s),
+                (SELECT string_agg(e::text, '' ORDER BY id) FROM person_emails e),
+                (SELECT string_agg(o::text, '' ORDER BY id) FROM people o)))";
+            database.value(all).await
+        };
+        let before = means().await;
+        let here = moving.bring(&comes("1", "Member-A@example.com")).await;
+        assert_eq!(here, Ok(Brought::WasHere(a.member.membership)));
+        let refuses = async |who: &Comes, why| {
+            assert_eq!(moving.bring(who).await, Err(why), "{who:?}");
+        };
+        // They came as somebody else already, or belong to another organization alone.
+        refuses(
+            &comes("2", "member-a@example.com"),
+            MoveRefused::CameAsAnother,
+        )
+        .await;
+        refuses(
+            &comes("2", "member-b@example.com"),
+            MoveRefused::BelongsElsewhere,
+        )
+        .await;
+        // The same id with another person's place, and with a new one.
+        refuses(&comes("1", NEW), MoveRefused::CameAsAnother).await;
+        // An app could read the two names as one.
+        let mut same = comes("2", NEW);
+        same.name_there = "1 THERE".to_owned();
+        refuses(&same, MoveRefused::NameTaken).await;
+        let left = "SELECT address FROM person_emails WHERE verified_at IS NOT NULL AND person_id";
+        let left = format!("{left} = '{}'", a.ended.person.as_uuid());
+        let left = database.value(&left).await;
+        refuses(&comes("2", &left), MoveRefused::Left).await;
+        assert_eq!(means().await, before);
+        assert_eq!(moving.count("known_elsewhere").await, "1");
+        assert_eq!(
+            moving
+                .count("audit_log WHERE kind = 'member_brought'")
+                .await,
+            "1"
+        );
+    }
+
+    /// Refusal: no id makes somebody another person at an app, and either all of them are kept or none.
+    #[tokio::test]
+    async fn an_id_that_an_app_had_is_kept_only_where_it_makes_nobody_somebody_else() {
+        let moving = Moving::begin().await;
+        let (database, a) = (&moving.fixture.database, &moving.fixture.a);
+        moving.came(&a.member, "1").await;
+        moving.came(&a.shared, "2").await;
+        let one = |who: &str, why| Err((Some(who.to_owned()), why));
+        // Both have opened it.
+        let opened = moving.keep(&[("1", "robin")], false).await;
+        assert_eq!(opened, one("1", MoveRefused::OpenedAlready));
+        moving.nobody_opened_it().await;
+        let their = "SELECT subject FROM subjects WHERE organization_id";
+        let their = format!(
+            "{their} = '{}' AND person_id = '{}'",
+            a.organization,
+            a.admin.person.as_uuid()
+        );
+        let their = database.value(&their).await;
+        let long = "k".repeat(256);
+        for (known, who, why) in [
+            (vec![("1", "robin"), ("3", "kim")], "3", MoveRefused::Nobody),
+            (vec![("1", "kim"), ("2", "kim")], "2", MoveRefused::IdTaken),
+            // Everybody else is told their id here, and nobody else may be told it.
+            (vec![("1", their.as_str())], "1", MoveRefused::IdTaken),
+            (vec![("1", "")], "1", MoveRefused::IdInvalid),
+            (vec![("1", "robin ")], "1", MoveRefused::IdInvalid),
+            (vec![("1", "r\u{f6}bin")], "1", MoveRefused::IdInvalid),
+            (vec![("1", "ro\nbin")], "1", MoveRefused::IdInvalid),
+            (vec![("1", long.as_str())], "1", MoveRefused::IdInvalid),
+        ] {
+            assert_eq!(moving.keep(&known, true).await, one(who, why), "{known:?}");
+        }
+        let none = Err((None, MoveRefused::ServesOthers));
+        let serves = format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            VALUES ('{}', '{}', '{}')",
+            a.organization, a.app, moving.fixture.b.organization
+        );
+        database.run(serves).await;
+        assert_eq!(moving.keep(&[("1", "robin")], false).await, none);
+        let closed =
+            "DELETE FROM app_organizations WHERE organization_id <> served_organization_id";
+        database.run(closed).await;
+        assert_eq!(moving.count("app_person_ids").await, "0");
+
+        assert_eq!(
+            moving.keep(&[("1", "robin"), ("2", "Robin")], true).await,
+            Ok(())
+        );
+        // Once more the same, as when the first answer was lost, and then others.
+        assert_eq!(moving.keep(&[("1", "robin")], true).await, Ok(()));
+        let another = moving.keep(&[("1", "robin-2")], true).await;
+        assert_eq!(another, one("1", MoveRefused::HasAnother));
+        let theirs = moving.keep(&[("2", "robin")], true).await;
+        assert_eq!(theirs, one("2", MoveRefused::IdTaken));
+        assert_eq!(moving.count("app_person_ids").await, "2");
+        assert_eq!(
+            moving
+                .count("audit_log WHERE kind = 'app_person_id_kept'")
+                .await,
+            "2"
+        );
+
+        let saml = format!(
+            "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests,
+                name_format, name_from, signed)
+            VALUES ('{}', '{}', 'https://wiki.example.com', false, 'email', 'address', 'both')",
+            a.organization, a.app
+        );
+        database.run(saml).await;
+        let saml = moving.keep(&[("1", "robin")], false).await;
+        assert_eq!(saml, Err((None, MoveRefused::UsesSaml)));
+    }
+
+    /// Refusal: what somebody signed in as elsewhere is told to no app that did not know it.
+    #[tokio::test]
+    async fn only_an_app_that_knew_it_is_told_the_name_from_there() {
+        let moving = Moving::begin().await;
+        let (store, a) = (&moving.fixture.store, &moving.fixture.a);
+        for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
+            moving.came(member, id).await;
+        }
+        moving.nobody_opened_it().await;
+        assert_eq!(moving.keep(&[("1", "robin")], true).await, Ok(()));
+        assert_eq!(moving.keep(&[("2", "kim")], false).await, Ok(()));
+        let told = async |who: &Member, app| {
+            let of = a.organization;
+            let profile = store.as_person(who.person, |mut tx| async move {
+                let profile = tx.profile(of, app, Some(of)).await?;
+                Ok((tx, profile))
+            });
+            profile.await.unwrap().name_there
+        };
+        assert_eq!(
+            told(&a.member, Some(a.app)).await.as_deref(),
+            Some("1 there")
+        );
+        assert_eq!(told(&a.member, Some(AppId::new())).await, None);
+        assert_eq!(told(&a.member, None).await, None);
+        assert_eq!(told(&a.shared, Some(a.app)).await, None);
+        assert_eq!(told(&a.admin, Some(a.app)).await, None);
+    }
+
+    #[test]
+    fn what_is_brought_is_never_written_out() {
+        let sealed = Beside::Digits {
+            id: Uuid::now_v7(),
+            sealed: b"sealed-key".to_vec(),
+        };
+        let who = Comes {
+            password: password("its-hash", sealed),
+            ..comes("7", NEW)
+        };
+        let out = format!("{who:?}");
+        assert!(
+            !out.contains("its-hash") && !out.contains("115, 101"),
+            "{out}"
+        );
+    }
+}

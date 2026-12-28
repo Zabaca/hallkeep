@@ -325,6 +325,16 @@ pub struct Details {
     /// the member when they got back what they were called.
     #[schema(nullable = false)]
     was: Option<WasCalled>,
+    /// The yes to what comes from another login server.
+    #[serde(rename = "move")]
+    #[schema(nullable = false)]
+    a_move: Option<Uuid>,
+    /// Whether whoever was brought from there was a member before. Then they keep all that they had.
+    #[schema(nullable = false)]
+    was_here: Option<bool>,
+    /// Whether the password that they had there opens their place here.
+    #[schema(nullable = false)]
+    with_password: Option<bool>,
 }
 
 #[derive(ToSchema)]
@@ -743,6 +753,24 @@ pub fn did(event: &Event) -> String {
                 member.name, app.title
             )
         }
+        // 31
+        Event::MoveAgreed { .. } => "said yes to what comes from another login server".to_owned(),
+        Event::MemberBrought {
+            member,
+            was_here,
+            with_password,
+        } => {
+            let more = match (was_here, with_password) {
+                (true, _) => ", who was here already",
+                (false, true) => ", with the password that they had there",
+                (false, false) => "",
+            };
+            format!("brought {} from another login server{more}", member.name)
+        }
+        Event::AppPersonIdKept { app, member } => format!(
+            "kept who {} is in the app {}, as another login server had it",
+            member.name, app.title
+        ),
         // 10b
         Event::TriesRefused {
             what,

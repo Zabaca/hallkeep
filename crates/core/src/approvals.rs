@@ -238,6 +238,10 @@ impl Event {
             | Self::Recovered
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
+            // Only whoever runs the machine does the last two, once an owner has said yes in person.
+            | Self::MoveAgreed { .. }
+            | Self::MemberBrought { .. }
+            | Self::AppPersonIdKept { .. }
             // Only whoever runs the machine does these two.
             | Self::AddressTakenBack { .. }
             | Self::HostFreed { .. }
@@ -349,6 +353,8 @@ impl Event {
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }
             | Self::InvitationAccepted { member, .. }
+            | Self::MemberBrought { member, .. }
+            | Self::AppPersonIdKept { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
@@ -457,6 +463,7 @@ impl Event {
             | Self::AccessAsked { app, .. }
             | Self::AccessDeclined { app, .. }
             | Self::SamlPersonIdChanged { app, .. }
+            | Self::AppPersonIdKept { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
         }

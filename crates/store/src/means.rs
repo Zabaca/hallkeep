@@ -1482,7 +1482,7 @@ impl Tx<AsPerson> {
 
     /// For whatever takes away or replaces something that they sign in with, behind [`hold`]. What a later
     /// version adds to that has to raise it too, from its first copy on: a copy of an older one does not.
-    async fn next_means_version(&mut self) -> Result<()> {
+    pub(crate) async fn next_means_version(&mut self) -> Result<()> {
         sqlx::query("UPDATE people SET means_version = means_version + 1 WHERE id = $1")
             .bind(self.person())
             .execute(self.connection())

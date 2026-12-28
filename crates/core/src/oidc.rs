@@ -240,6 +240,9 @@ pub struct Profile {
     /// The one that this organization shows, when they have shown it to be theirs. Otherwise the first
     /// that they have, and never one that only an organization wrote.
     pub address: Option<String>,
+    /// What they signed in as at the login server that they came from. Only for an app that was told it there, and
+    /// of those who came to it with one: another could be read as somebody else there.
+    pub name_there: Option<String>,
 }
 
 /// What the crate `oidc` needs of the database.

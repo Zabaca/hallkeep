@@ -310,6 +310,7 @@ mod tests {
                 given_name: given.map(str::to_owned),
                 family_name: family.map(str::to_owned),
                 address: None,
+                name_there: None,
             };
             let told = tell(&names, &tells, &profile);
             let claim = |name: &str| told.get(name).and_then(Value::as_str);

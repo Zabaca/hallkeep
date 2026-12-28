@@ -290,9 +290,14 @@
         "type": "object"
       },
       "AccountLeft": {
-        "description": "More of these will come. Take one that you do not know for a reason to look in the app.",
+        "description": "What became of their account inside the app. More of these will come. Take one that you do not know for a\nreason to look in the app. Until Hallkeep looks after accounts in apps, it is \"by_hand\" for each.",
         "enum": [
-          "by_hand"
+          "by_hand",
+          "closed",
+          "being_closed",
+          "waits_for_person",
+          "not_sure",
+          "none_known"
         ],
         "example": "by_hand",
         "type": "string"
@@ -1684,6 +1689,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "move": {
+            "description": "The yes to what comes from another login server.",
+            "format": "uuid",
+            "type": "string"
+          },
           "organization": {
             "$ref": "#/components/schemas/Short"
           },
@@ -1750,6 +1760,10 @@
             "$ref": "#/components/schemas/WasCalled",
             "description": "Who was called so at the app until it was taken from them. The member opens there what was theirs. It is\nthe member when they got back what they were called."
           },
+          "was_here": {
+            "description": "Whether whoever was brought from there was a member before. Then they keep all that they had.",
+            "type": "boolean"
+          },
           "what": {
             "description": "What was tried too often, and how many of the tries were not looked at.",
             "example": "password",
@@ -1769,6 +1783,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "with_password": {
+            "description": "Whether the password that they had there opens their place here.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -1930,7 +1948,10 @@
               "saml_key_added",
               "saml_key_activated",
               "saml_key_ended",
-              "saml_person_id_changed"
+              "saml_person_id_changed",
+              "move_agreed",
+              "member_brought",
+              "app_person_id_kept"
             ],
             "examples": [
               "app_added"
@@ -10824,7 +10845,10 @@
                 "saml_key_added",
                 "saml_key_activated",
                 "saml_key_ended",
-                "saml_person_id_changed"
+                "saml_person_id_changed",
+                "move_agreed",
+                "member_brought",
+                "app_person_id_kept"
               ],
               "type": "string"
             }
@@ -11063,7 +11087,10 @@
                 "saml_key_added",
                 "saml_key_activated",
                 "saml_key_ended",
-                "saml_person_id_changed"
+                "saml_person_id_changed",
+                "move_agreed",
+                "member_brought",
+                "app_person_id_kept"
               ],
               "type": "string"
             }

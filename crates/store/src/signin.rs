@@ -353,7 +353,7 @@ impl Tx<AsPerson> {
 /// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
 /// count any other index would seem as good, such as that of when something is over, and a join of all
 /// with all as good as a question for each.
-const EXPIRED: [&str; 27] = [
+const EXPIRED: [&str; 28] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -366,6 +366,7 @@ const EXPIRED: [&str; 27] = [
     "DELETE FROM first_steps WHERE expires_at < now()",
     // 31. Whoever showed one a moment ago gets in with it, as they would have a moment before.
     "DELETE FROM passwords WHERE unused_until < now()",
+    "DELETE FROM moves WHERE expires_at < now()",
     // 13. Its policy keeps each for a while after its time, for whoever looks what became of it.
     "DELETE FROM invitations WHERE expires_at < now()",
     // Begun, and never shown to work.
@@ -1488,6 +1489,7 @@ mod tests {
                 "plans SET expires_at",
                 "approvals SET expires_at",
                 "passwords SET unused_until",
+                "moves SET expires_at",
                 "jobs SET done_at",
                 "removed_apps SET removed_at",
                 "refresh_tokens SET expires_at",

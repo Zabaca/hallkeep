@@ -1229,7 +1229,7 @@ impl Tx<InOrganization> {
     }
 
     /// Someone's place here, and when they left it, if they did.
-    async fn place_of(
+    pub(crate) async fn place_of(
         &mut self,
         person: PersonId,
     ) -> Result<Option<(MembershipId, Option<OffsetDateTime>)>> {
@@ -1404,7 +1404,7 @@ impl Tx<System> {
 
     /// Frees an address for whoever has just shown that it is theirs. Somebody who belongs nowhere any more
     /// loses it: who reads the mail there now need not be who they were. False when it is not free.
-    async fn let_go(self, address: &str, now: OffsetDateTime) -> Result<(Self, bool)> {
+    pub(crate) async fn let_go(self, address: &str, now: OffsetDateTime) -> Result<(Self, bool)> {
         let (tx, holder) = self.holder(address).await?;
         let Holder::Left(person) = holder else {
             return Ok((tx, holder == Holder::Nobody));

@@ -44,6 +44,8 @@ CREATE TABLE app_person_ids (
     -- OpenID Connect Core, section 2: ASCII, 255 at most, and an A is no a. A front check sends it in a header,
     -- which loses a space at either end.
     called text COLLATE "C" NOT NULL CHECK (length(called) <= 255 AND called ~ '^[!-~]([ -~]*[!-~])?$'),
+    -- The app was told `name_there` of `known_elsewhere` as well, and goes on being told it. No other app is.
+    tells_name boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (organization_id, app_id, person_id),
     CONSTRAINT app_person_ids_one_person_key UNIQUE (organization_id, app_id, called),
@@ -119,3 +121,31 @@ CREATE POLICY upkeep_reads ON passwords FOR SELECT
     USING (scope_purpose() = 'upkeep' AND unused_until < now());
 CREATE POLICY upkeep_removes ON passwords FOR DELETE
     USING (scope_purpose() = 'upkeep' AND unused_until < now());
+
+-- What would come from another login server, as an owner read it, and their yes. It names people whom nobody here
+-- knows yet, so it goes after a day.
+CREATE TABLE moves (
+    organization_id uuid NOT NULL REFERENCES organizations,
+    id uuid NOT NULL,
+    -- Of all that was read there. The yes is to this.
+    print sha256 NOT NULL,
+    shown jsonb NOT NULL CHECK (jsonb_typeof(shown) = 'object'),
+    made_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    agreed_by uuid,
+    agreed_at timestamptz,
+    PRIMARY KEY (organization_id, id),
+    CHECK ((agreed_by IS NULL) = (agreed_at IS NULL)),
+    FOREIGN KEY (organization_id, agreed_by) REFERENCES memberships (organization_id, id)
+);
+CREATE INDEX moves_expired ON moves (expires_at);
+ALTER TABLE moves ENABLE ROW LEVEL SECURITY;
+ALTER TABLE moves FORCE ROW LEVEL SECURITY;
+CREATE TRIGGER one_way BEFORE UPDATE ON moves FOR EACH ROW EXECUTE FUNCTION one_way();
+CREATE TRIGGER one_yes BEFORE UPDATE ON moves FOR EACH ROW
+    WHEN (OLD.agreed_at IS NOT NULL
+        OR (OLD.print, OLD.shown, OLD.made_at) IS DISTINCT FROM (NEW.print, NEW.shown, NEW.made_at))
+    EXECUTE FUNCTION refuse('a yes is to what was shown');
+CREATE POLICY organization ON moves USING (organization_id = scope_organization());
+CREATE POLICY upkeep_reads ON moves FOR SELECT USING (scope_purpose() = 'upkeep' AND expires_at < now());
+CREATE POLICY upkeep_removes ON moves FOR DELETE USING (scope_purpose() = 'upkeep' AND expires_at < now());

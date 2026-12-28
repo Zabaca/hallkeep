@@ -638,6 +638,10 @@ impl Tx<AsPerson> {
             "SELECT coalesce(m.name::text, p.name::text) AS name,
                 m.given_name::text AS given_name, m.family_name::text AS family_name,
                 app_calls($2, $4, p.id) AS subject,
+                (SELECT k.name_there FROM app_person_ids i JOIN known_elsewhere k
+                        ON k.organization_id = i.organization_id AND k.person_id = i.person_id
+                    WHERE i.organization_id = $2 AND i.app_id = $4 AND i.person_id = p.id
+                        AND i.tells_name) AS name_there,
                 (SELECT e.address::text FROM person_emails e
                     WHERE m.address_said AND e.person_id = p.id AND e.verified_at IS NOT NULL
                         AND e.address_key = m.address_key
@@ -660,6 +664,7 @@ impl Tx<AsPerson> {
             given_name: name_part_in(&row, "given_name")?,
             family_name: name_part_in(&row, "family_name")?,
             address: row.try_get("address")?,
+            name_there: row.try_get("name_there")?,
         })
     }
 
