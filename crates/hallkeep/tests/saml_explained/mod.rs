@@ -893,18 +893,7 @@ async fn too_many_groups_are_explained() {
         }];
     })
     .await;
-    let many = format!(
-        "SET session_replication_role = replica;
-        WITH made AS (INSERT INTO groups (id, organization_id, name, title)
-            SELECT gen_random_uuid(), o.id, 'group-' || n || repeat('x', 40), 'Group ' || n
-            FROM organizations o, generate_series(1, 6000) n RETURNING id, organization_id),
-        opened AS (INSERT INTO access (id, organization_id, app_id, group_id)
-            SELECT gen_random_uuid(), organization_id, '{}', id FROM made)
-        INSERT INTO group_members (organization_id, group_id, membership_id)
-        SELECT g.organization_id, g.id, m.id FROM made g, memberships m",
-        world.wiki.saml.app.id
-    );
-    world.run(&many).await;
+    world.run(&world.in_groups(6000)).await;
     // As the database does by itself a moment later.
     world.run("ANALYZE").await;
     // Whoever tries it reads that too, and what is measured for it is shown to nobody.

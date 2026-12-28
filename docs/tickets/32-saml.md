@@ -496,7 +496,7 @@ Built 2026-12-28, on part one. No migration.
 
 **Decided here**
 
-- **An answer is signed to measure how long it is,** as at each sign-in with more than 200 groups or roles. It is about nobody, dated 1970, and is on no page and in no log. The database is asked everything before that, since signing takes the thread.
+- **An answer is signed to measure how long it is,** as at each sign-in with more than 200 groups or roles. It has a made-up name and the date 1970, but the person's real groups and roles, and the organization's real key. An app that does not look at the clock would take it, so it never leaves the function that measures it. The database is asked everything before that, since signing takes the thread.
 - **A request by SAML names no organization,** so it is judged at the app's own.
 
 **For whoever joins an app's own key (32g-4) with this:** a trial has to show and to sign with the key of the app that is tried. It has one place, `Visiting::trial` in `crates/saml-sign-in/src/trial.rs`, where `open_with_certificate` gets the app's id as `open` does. An explanation measures in `is_too_much` of `crates/saml-sign-in/src/setup.rs`.

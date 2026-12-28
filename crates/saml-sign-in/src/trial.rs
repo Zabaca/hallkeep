@@ -329,7 +329,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         };
         let opened = open_with_certificate(&self.ring, &keys);
         let (signer, signs) = opened.map_err(Failed::new)?;
-        // What is signed to measure it is of nobody, and was over long ago.
+        // It has a made-up name and was over long ago, but the groups, the roles and the key are the real ones. An
+        // app that does not look at the clock would take it, so it never leaves the function that measures it.
         let long_ago = OffsetDateTime::UNIX_EPOCH;
         let too_much = decided.is_too_much(&app, &request, &signer, long_ago);
         let is_too_much = too_much.map_err(Failed::new)?;

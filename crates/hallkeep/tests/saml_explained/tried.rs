@@ -3,8 +3,25 @@
 use super::super::support::helper::everything;
 use super::*;
 
+/// Something that was signed, or that was made only to be measured (dated 1970), as it is or as it is sent.
+const SIGNED: [&str; 5] = [
+    "SignatureValue",
+    "DigestValue",
+    "PHNhbWw",
+    "1970-01-01",
+    "_0101010101",
+];
+
+fn has_nothing_signed(text: &str) {
+    for part in SIGNED {
+        assert!(!text.contains(part), "{part}: {text}");
+    }
+}
+
 /// What would let somebody in somewhere, or bring them to the app.
 fn has_no_answer(page: &Page) {
+    has_nothing_signed(&page.body);
+    has_nothing_signed(&format!("{:?}", page.headers));
     for part in [
         "SAMLResponse",
         "<form",
@@ -36,14 +53,34 @@ impl World {
         link.unwrap().to_owned()
     }
 
+    /// Puts everybody into so many groups that have the app.
+    pub(super) fn in_groups(&self, many: u32) -> String {
+        format!(
+            "SET session_replication_role = replica;
+        WITH made AS (INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), o.id, 'group-' || n || repeat('x', 40), 'Group ' || n
+            FROM organizations o, generate_series(1, {many}) n RETURNING id, organization_id),
+        opened AS (INSERT INTO access (id, organization_id, app_id, group_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM made)
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+        SELECT g.organization_id, g.id, m.id FROM made g, memberships m",
+            self.wiki.saml.app.id
+        )
+    }
+
     fn try_sent(&self, sent: &str) -> String {
         self.try_link(&format!("--sent '{ISSUER}{sent}'"))
     }
 
-    /// Refusals R2 and R49. Whatever is tried, nothing is written down and no page has an answer in it.
+    /// Refusals R2 and R49. Whatever is tried, nothing is written down, and neither the page nor the program's own
+    /// log has an answer in it.
     pub(super) async fn tries(&mut self, link: &str) -> Page {
+        self.server.logged().await;
         let before = everything(&self.server).await;
         let page = self.browser.get(link).await;
+        let log = self.server.logged().await;
+        assert!(log.contains("try/{app}"), "{log}");
+        has_nothing_signed(&log);
         println!("{}\n", page.body);
         assert_eq!(everything(&self.server).await, before);
         assert!(!page.body.contains('\u{2014}'));
@@ -140,6 +177,36 @@ async fn a_test_sign_in_shows_what_an_app_with_saml_would_be_told_and_makes_noth
         &page,
         &["They read that Wiki is turned off", &in_code(&uid)],
     );
+}
+
+/// Refusal R49. With many groups an answer is signed to see how long it is, with what is true of them and by the key
+/// that the app trusts. An app that does not look at the clock would take it, so it is nowhere to be found.
+#[tokio::test]
+async fn an_answer_that_is_only_measured_stays_where_it_is_measured() {
+    let mut world = World::with(|connection| {
+        connection.attributes = vec![SamlAttribute {
+            name: "groups".to_owned(),
+            from: SamlSource::Groups,
+        }];
+    })
+    .await;
+    world.run(&world.in_groups(300)).await;
+    let link = world.try_link("");
+    let page = world.tries(&link).await;
+    has(&page, &["Wiki opens for you", "group-300"]);
+    world.server.logged().await;
+    let told = world.helper.explain(ROBIN);
+    assert_eq!(told.json["now"]["opens"], true, "{}", told.said);
+    has_nothing_signed(&told.said);
+    has_nothing_signed(&told.json.to_string());
+    has_nothing_signed(&world.server.logged().await);
+
+    // One is measured for a sign-in too, and the one that goes out is the other.
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    let said = world.wiki.answer(&page).said;
+    assert!(said.contains("SignatureValue") && said.contains("group-300"));
+    assert!(!said.contains("1970-01-01") && !said.contains("_0101010101"));
+    has_nothing_signed(&world.server.logged().await);
 }
 
 /// It finds the same fault in the same request as when the app sends it. Refusals R2 and R49.
