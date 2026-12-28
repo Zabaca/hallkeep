@@ -22,6 +22,18 @@
 - **A release** needs a green sweep of exactly its commit. Write it where the release will be made (54) and into `lead.md`.
 - `CLAUDE.md`, `lead.md`, `builder.md`, `reviewer.md` say it as it is then; "green CI" in them means the tiers.
 
+## Where a fault could slip through (hk-r10b-2, before anything was built)
+
+1. **Files that a crate reads and cargo does not name:** `templates/apps/*.json` in `cli`; `docs/signing-key.md`, `docs/api/openapi.json`, `docs/configuration-files/schema.json`, `tests/front-check/another-organization.sql` and two browser specs in `hallkeep`; `docs/roles.md` in `core`. A change of a document can turn a Rust test red, and `!**.md` passes over it. They are found by reading the source for them, not kept as a list by hand.
+2. **The database is an edge that cargo does not show.** A migration, or a function in SQL, reaches `hallkeep`'s own tests: they run with the whole suite of `store`.
+3. **`hallkeep`'s tests are where the refusals run against the real program,** and it uses nearly every crate. Decided: for the places of point 4 all of them run, also when that takes longer than 3 minutes. For everything else the tests that `docs/refusals.md` names for the touched crate, with those of the crates that use it.
+4. **Who lets people in is decided by the crate, not by a file's name:** `core`, `store`, `keys`, `oidc`, `signin`, `saml`, `saml-sign-in`, `front-check`, `outside`, `scim`, `sign-up`, and the routes and approvals of `api` and `mcp`. A new crate counts as one until it is named otherwise, and a test says so.
+5. **Three browsers and the journeys only on `main`:** borne. A page's policy that stops Safari is seen some hours later.
+6. **Base and merge:** what is run is the merge with `main` of that moment, not the branch alone. A branch on top of another is held against its parent. A file that is removed or renamed counts as touched at both names.
+7. **Nothing run is red.** A filter that meets no test, a skipped job, a missing bun or an empty list never counts as green. Each run says what it ran and why.
+8. **What every test rests on runs everything:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo`, `.config`, `clippy.toml`, `scripts/`, `.github/`, the tests' own support files, `Dockerfile`, `compose.yaml`.
+9. **A sweep that was cancelled or dropped is not green.** A red one names each pull request since the last green one, also those whose own sweep was dropped.
+
 ## Done when
 
 - A change of one page, one of `store`, one of `keys` and one of a document each run what the table says, shown on a pull request with the minutes each took.
