@@ -215,3 +215,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | README, "Long requests": say that behind a proxy that was not named everybody shares the room of one address | Words | PR 176 |
 | No test goes red when `is_all_there` says yes to a request that was ended just before | The code is right | PR 176 |
 | Whoever is ended by the limit for unfinished requests while they still send can see a broken connection in place of the answer, and `/mcp` gets a page in place of JSON | Take in what still comes for a moment before the answer; to be weighed with a limit for open connections, since it keeps each open longer | PR 176 |
+| Moving from authentik: whoever came to it through an outside login may be in its log as signed up as well; then "typed their own address" is not true of them, and at an app with ids by code they start from nothing | By reading only; the authentik judge could try it | PR 167 |
+| Moving from authentik: in the list of sign-in names, those from before the log begins have no mark, though nobody can tell of them either | They are named under "Are these addresses still theirs?" | PR 167 |
