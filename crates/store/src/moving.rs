@@ -152,25 +152,30 @@ impl Store {
             tx.only_by_index().await?;
             // Who came before is that person, whatever their address and their name are there by now.
             let rows: Vec<Found> = sqlx::query_as(
-                "SELECT asked.id, k.waits, k.has_left, k.login,
+                // Behind a wall Postgres compares no index with what a function makes of each row, and would go
+                // through everybody for each of them. So that is made first.
+                "WITH asked AS MATERIALIZED (
+                    SELECT id, saml_fold(login) AS folded, lower(address COLLATE \"C\") AS address
+                    FROM unnest($2::text[], $3::text[], $4::text[]) AS one (id, login, address))
+                SELECT asked.id, k.waits, k.has_left, k.login,
                     coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.came,
-                    count(*) OVER (PARTITION BY saml_fold(asked.login)) > 1 OR EXISTS (
+                    count(*) OVER (PARTITION BY asked.folded) > 1 OR EXISTS (
                         SELECT FROM known_elsewhere o WHERE o.organization_id = $1
-                            AND o.folded = saml_fold(asked.login) AND o.id_there <> asked.id) AS alike
-                FROM unnest($2::text[], $3::text[], $4::text[]) AS asked (id, login, address)
+                            AND o.folded = asked.folded AND o.id_there <> asked.id) AS alike
+                FROM asked
                 LEFT JOIN LATERAL (
                     SELECT e.was_made AND e.came_at IS NULL AS waits, h.ended_at IS NOT NULL AS has_left,
                         h.address::text AS address, e.name_there AS login
-                    FROM known_elsewhere e JOIN memberships h
-                        ON h.organization_id = e.organization_id AND h.id = e.membership_id
+                    FROM known_elsewhere e
+                    CROSS JOIN LATERAL (SELECT * FROM memberships WHERE id = e.membership_id OFFSET 0) h
                     WHERE e.organization_id = $1 AND e.place = 'authentik' AND e.id_there = asked.id
                     OFFSET 0) k ON true
                 LEFT JOIN LATERAL (
                     SELECT h.ended_at IS NULL AS is_here, h.address_said, h.address::text AS address,
                         EXISTS (SELECT FROM known_elsewhere e
                             WHERE e.organization_id = $1 AND e.membership_id = h.id) AS came
-                    FROM memberships h
-                    WHERE h.organization_id = $1 AND h.address_key = lower(asked.address COLLATE \"C\")
+                    FROM (SELECT * FROM memberships WHERE address_key = asked.address OFFSET 0) h
+                    WHERE h.organization_id = $1
                     ORDER BY h.ended_at IS NULL DESC, h.address_said DESC, h.id LIMIT 1) m ON true",
             )
             .bind(tx.organization())
@@ -1745,6 +1750,21 @@ mod tests {
         assert_eq!(moving.keep(&known, false).await, Ok(()));
         let read = moving.fixture.all_read().await - before;
         assert_eq!(moving.count("app_person_ids").await, MANY.to_string());
+        assert!(read < 100 * MANY, "{read}");
+
+        // So it is when an owner is shown them the next time.
+        let asked = (1..=MANY).map(|n| AskedAbout {
+            id_there: n.to_string(),
+            login: format!("name {n}"),
+            address: format!("p{n}@example.com"),
+        });
+        let asked: Vec<_> = asked.collect();
+        let before = moving.fixture.all_read().await;
+        let store = &moving.fixture.store;
+        let met = store.who_meets(organization, &asked).await.unwrap();
+        assert_eq!(met.len(), MANY);
+        assert_eq!(store.ids_kept(organization).await.unwrap().len(), MANY);
+        let read = moving.fixture.all_read().await - before;
         assert!(read < 100 * MANY, "{read}");
     }
 
