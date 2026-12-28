@@ -319,12 +319,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             trial.kept_out = Some(KeptOut::Way(fault.detail));
         }
 
-        let opened = open_with_certificate(&self.ring, &keys);
-        let (signer, signs) = opened.map_err(Failed::new)?;
-        // What is signed to measure it is of nobody, and was over long ago.
-        let long_ago = OffsetDateTime::UNIX_EPOCH;
-        let too_much = decided.is_too_much(&app, &request, &signer, long_ago);
-        let is_too_much = too_much.map_err(Failed::new)?;
+        // The last that the database is asked, since signing takes the thread.
         let would = self
             .storage
             .saml_would_tell(person, session.id, app.owner, id)
@@ -332,6 +327,12 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let Some(would) = would.map_err(Failed::stored::<S>)? else {
             return Ok(None);
         };
+        let opened = open_with_certificate(&self.ring, &keys);
+        let (signer, signs) = opened.map_err(Failed::new)?;
+        // What is signed to measure it is of nobody, and was over long ago.
+        let long_ago = OffsetDateTime::UNIX_EPOCH;
+        let too_much = decided.is_too_much(&app, &request, &signer, long_ago);
+        let is_too_much = too_much.map_err(Failed::new)?;
         let stop = is_too_much.then_some(SamlStop::ToldTooMuch).or(would.stop);
         trial.kept_out = trial.kept_out.or(stop.map(KeptOut::Stop));
         let set_up = crate::app(connection).map_err(Failed::new)?;

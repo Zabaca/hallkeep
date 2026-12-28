@@ -496,7 +496,10 @@ Built 2026-12-28, on part one. No migration.
 
 **Decided here**
 
-- **An answer is signed to measure how long it is,** as at each sign-in with more than 200 groups or roles. It is about nobody, dated 1970, and is on no page and in no log.
+- **An answer is signed to measure how long it is,** as at each sign-in with more than 200 groups or roles. It is about nobody, dated 1970, and is on no page and in no log. The database is asked everything before that, since signing takes the thread.
+- **A request by SAML names no organization,** so it is judged at the app's own.
+
+**For whoever joins an app's own key (32g-4) with this:** a trial has to show and to sign with the key of the app that is tried. It has one place, `Visiting::trial` in `crates/saml-sign-in/src/trial.rs`, where `open_with_certificate` gets the app's id as `open` does. An explanation measures in `is_too_much` of `crates/saml-sign-in/src/setup.rs`.
 
 **Tried:** each refusal of part one that can come by redirect, sent to the running program and then tried: the same code, and all tables as before (`saml::saml_explained::tried`). What a trial shows is held against the answer that the app then gets. Twelve lines were broken one at a time, and each was caught.
 
