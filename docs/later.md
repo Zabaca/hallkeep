@@ -208,3 +208,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Moving an address of an app with SAML where one id has two accounts: 422 `too_much_to_read` after 1 s with 10,000 people or more who are known to both, and "try again in a moment", which does not help | `another_account: true` skips the count; the answer could name it | PR 169 |
 | The note on other accounts under one id counts apps that are removed ("19 other apps are other accounts" where one was left) | A number too high in a note | PR 169 |
 | `saml_names_changed` counts people with an id of their own when only its kind changes, and says "called something else" | The id is the same, its kind is another | PR 169 |
+| `hallkeep app remove --for-good` agrees to whatever is there when it is typed: a kind that came after the first message goes without a word, and "was removed" does not say what went | The log says it. Say it in the success message | PR 170 |
+| The approval page and the command do not say that whoever is in an app with SAML stays in when it is removed | The dialog and a plan's line do | PR 170 |
