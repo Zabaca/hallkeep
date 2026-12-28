@@ -181,6 +181,10 @@ _Avoid_: Token
 An admin's offer of a membership, which becomes one when the person accepts. It is made to an address, and its link works once, for whoever has it, for as long as whoever made it may still give what it gives. When they may not, it is **suspended**: its link does nothing and its letter is not sent, until somebody sends it again.
 _Avoid_: Invite (as a noun), sign-up link
 
+**Picture** (of a look):
+What an organization or an app shows of itself on its sign-in page. What was sent is read and its dots are drawn anew as PNG, so nothing but what can be seen is kept: no text, no place a photo was taken, no code. SVG is not taken.
+_Avoid_: Logo (a picture need not be one), Image, Upload
+
 **Address** (of a person):
 An email address in plain letters, the only way Hallkeep keeps, compares and shows one. A domain in another alphabet is written as `xn--`, however it was typed, and before the `@` no letter of another alphabet is taken. So no address looks like somebody else's.
 

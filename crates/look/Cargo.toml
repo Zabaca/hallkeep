@@ -1,0 +1,26 @@
+[package]
+name = "hallkeep-look"
+description = "The look of a sign-in page: pictures made harmless, and the shades of one colour"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# For the targets in `fuzz/` alone.
+fuzz = []
+
+[dependencies]
+image-webp = "0.2.4"
+png = "0.18.1"
+zune-core = { version = "0.5.6", default-features = false, features = ["std"] }
+zune-jpeg = { version = "0.5.19", default-features = false, features = ["std", "x86", "neon"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
