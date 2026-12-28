@@ -3,6 +3,7 @@
 use time::{Duration, OffsetDateTime};
 
 use super::{KnownAccount, OwnConnection};
+use crate::MembershipId;
 use crate::Profile;
 
 /// How it should be for somebody in an app, read when it is needed and never before.
@@ -101,6 +102,8 @@ pub enum Found<'a> {
     Agreed(&'a str, &'a [String]),
     /// The same for one with this id from somewhere else in it, which the app never takes out.
     AgreedWith(&'a str, &'a [String], &'a str),
+    /// The same for one that is this other person's until now, with the id from somewhere else that stays in it.
+    HandedOver(&'a str, &'a [String], Option<&'a str>, MembershipId),
     /// It is there no more.
     Gone,
 }

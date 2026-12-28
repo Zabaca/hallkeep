@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use hallkeep_core::provisioning::{
-    Everybody, Found, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped, ToSettle,
+    Everybody, Found, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped, ToSettle, Who,
 };
 use hallkeep_core::{
     AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile, Work,
@@ -186,6 +186,22 @@ fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> boo
         || step.waits_for_a_person()
         || is_deletion && before.is_some_and(Waits::is_for_a_person);
     waits && !leaving::is_said(step, said)
+}
+
+/// Whose an account is no more, when that is what somebody has said yes to, and the account.
+fn handed_over(step: &Step) -> Option<(MembershipId, &AppAccount)> {
+    let (who, account) = match step {
+        Step::Unclear(Unclear::SomebodyElses { who, account }) => (who, account),
+        Step::Unclear(Unclear::SeveralPeople { who, account }) => match who.as_slice() {
+            [only] => (only, account.as_ref()?),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    match who {
+        Who::Member(id) => Some((*id, account)),
+        Who::Invited(_) => None,
+    }
 }
 
 /// The same person, as if the account that somebody was asked about for them had been theirs, or was agreed to be. It
@@ -583,7 +599,22 @@ impl<S: Sends> Accounts<'_, S> {
             && person.should != Should::HaveNone
         {
             let everybody = everybody(Instant::now()).await?;
-            let taken = self.take_over(&app, to, &person, seen, &everybody).await?;
+            let taken = self
+                .take_over(&app, to, &person, seen, &everybody, None)
+                .await?;
+            return settled(Some(&taken), None);
+        }
+        if let Some((from, seen)) = agreed.and_then(handed_over)
+            && person.should != Should::HaveNone
+        {
+            let everybody = everybody(Instant::now()).await?;
+            if everybody.have_one_address(person.id.into(), from.into()) {
+                return Err(Stop::NotAsAgreed);
+            }
+            let everybody = everybody.without(from.into());
+            let taken = self
+                .take_over(&app, to, &person, seen, &everybody, Some(from))
+                .await?;
             return settled(Some(&taken), None);
         }
         // Somebody can have come, or taken an address, while the app was asked.
@@ -593,6 +624,12 @@ impl<S: Sends> Accounts<'_, S> {
             found
         } else {
             let everybody = everybody(Instant::now()).await?;
+            if everybody.gives_away(person.id) {
+                return Err(NotDone::doubt(
+                    "Somebody has said that this account is another person's now. It is left as it is until that is done.",
+                )
+                .into());
+            }
             let agreed = agreed.filter(|yes| app.is_agreed(&person, yes, &found, &everybody));
             agreed
                 .cloned()
@@ -660,7 +697,8 @@ impl<S: Sends> Accounts<'_, S> {
         settled(taken.account.as_ref(), None)
     }
 
-    /// Has an account that has an id from somewhere else be theirs, as somebody has said yes to it.
+    /// Has an account be theirs that has an id from somewhere else, or that was known as somebody else's until now, as
+    /// somebody has said yes to it.
     async fn take_over(
         &self,
         app: &App,
@@ -668,6 +706,7 @@ impl<S: Sends> Accounts<'_, S> {
         person: &Person,
         seen: &AppAccount,
         everybody: &Everybody,
+        from: Option<MembershipId>,
     ) -> Result<AppAccount, Stop> {
         let tells = match &person.should {
             Should::Have(profile) => Some(profile.address.as_str()),
@@ -679,7 +718,10 @@ impl<S: Sends> Accounts<'_, S> {
             tells,
             stopped: OnceLock::new(),
         };
-        let taken = app.take_over(&sends, person, seen, everybody, now()).await;
+        let taken = match from {
+            Some(_) => app.hand_over(&sends, person, seen, everybody, now()).await,
+            None => app.take_over(&sends, person, seen, everybody, now()).await,
+        };
         if let Some(stopped) = sends.stopped.into_inner() {
             return Err(stopped);
         }
@@ -690,9 +732,11 @@ impl<S: Sends> Accounts<'_, S> {
         let theirs = person.after_a_yes_to(seen);
         let id = taken.id.as_str();
         let stays = app.ways().external_ids == ExternalIds::KeptAsMade;
-        let found = match &theirs.other_id {
-            Some(other) if stays => Found::AgreedWith(id, &theirs.known_as, other),
-            _ => Found::Agreed(id, &theirs.known_as),
+        let other = theirs.other_id.as_deref().filter(|_| stays);
+        let found = match (from, other) {
+            (Some(from), other) => Found::HandedOver(id, &theirs.known_as, other, from),
+            (None, Some(other)) => Found::AgreedWith(id, &theirs.known_as, other),
+            (None, None) => Found::Agreed(id, &theirs.known_as),
         };
         let kept = self.store.keep_found(self.owner, self.app, to, found).await;
         if !kept.map_err(NotDone::silence)? {

@@ -370,6 +370,9 @@ pub struct Details {
     /// What a yes to somebody's account in an app was: `theirs`, `take_over`, `turn_off` or `delete`.
     #[schema(nullable = false, example = "theirs")]
     answer: Option<String>,
+    /// Whose the account was here until then, and who has none in the app now.
+    #[schema(nullable = false)]
+    had_by: Option<Who>,
     // 40
     /// The app that an organization was made for, as a customer of whoever has the app.
     #[schema(nullable = false)]
@@ -1137,6 +1140,7 @@ pub fn did(event: &Event) -> String {
             app: one,
             member,
             answer,
+            had_by,
         } => {
             let (app, whose) = (app(one), member.name.as_str());
             match answer {
@@ -1144,6 +1148,13 @@ pub fn did(event: &Event) -> String {
                 YesTo::TakeOver => format!(
                     "gave {whose} an account in {app} that another system looked after, or that was somebody else's"
                 ),
+                YesTo::HandOver => match had_by {
+                    Some(had) => format!(
+                        "said that an account in {app} is that of {whose} now, and not of {} any more",
+                        had.name
+                    ),
+                    None => format!("gave {whose} an account in {app} that was somebody else's"),
+                },
                 YesTo::TurnOff => format!("had the account of {whose} in {app} closed"),
                 YesTo::Delete => format!("had the account of {whose} in {app} deleted"),
             }

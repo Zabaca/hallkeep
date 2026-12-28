@@ -627,6 +627,9 @@ pub enum Event {
         app: Mention<AppId>,
         member: Named<MembershipId>,
         answer: YesTo,
+        /// Whose it was here until then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<Named<MembershipId>>,
     },
 }
 
@@ -1848,9 +1851,22 @@ mod tests {
                     app: app.clone(),
                     member: member.clone(),
                     answer: YesTo::TakeOver,
+                    had_by: None,
                 },
                 json!({
                     "kind": "account_answered", "app": wiki, "member": robin, "answer": "take_over",
+                }),
+            ),
+            (
+                Event::AccountAnswered {
+                    app: app.clone(),
+                    member: member.clone(),
+                    answer: YesTo::HandOver,
+                    had_by: Some(member.clone()),
+                },
+                json!({
+                    "kind": "account_answered", "app": wiki, "member": robin, "answer": "hand_over",
+                    "had_by": robin,
                 }),
             ),
             // 40

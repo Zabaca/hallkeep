@@ -2449,6 +2449,8 @@ export interface components {
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
             groups?: components["schemas"]["Short"][];
+            /** @description Whose the account was here until then, and who has none in the app now. */
+            had_by?: components["schemas"]["Who"];
             handed?: boolean;
             /**
              * @description Where a front check was put, or where people opened the app until its host was freed for another

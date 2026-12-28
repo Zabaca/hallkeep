@@ -19,6 +19,8 @@ words!(
         /// The same for one that another system looks after, or that was somebody's who has left: our id takes the place of
         /// the one in it, where the app lets it.
         TakeOver = "take_over",
+        /// The same for one that is known as somebody else's here, who has it no more after that.
+        HandOver = "hand_over",
         /// It is theirs, and is closed.
         TurnOff = "turn_off",
         /// It is theirs, and is deleted for good.

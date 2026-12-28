@@ -458,10 +458,15 @@ impl Store {
         self.in_organization(owner, |mut tx| async move {
             tx.hold_connection_at(app, was.with.place).await?;
             let is_new = matches!(found, Found::Made(_));
+            let from = match found {
+                Found::HandedOver(.., from) => Some(from),
+                _ => None,
+            };
             let (id, known_as, other_id) = match found {
                 Found::Made(id) | Found::There(id) => (Some(id), &[][..], None),
                 Found::Agreed(id, known_as) => (Some(id), known_as, None),
                 Found::AgreedWith(id, known_as, other) => (Some(id), known_as, Some(other)),
+                Found::HandedOver(id, known_as, other, _) => (Some(id), known_as, other),
                 Found::Gone => (None, &[][..], None),
             };
             let member = was.known.member;
@@ -472,7 +477,9 @@ impl Store {
             });
             let other = held.iter().find(|one| one.known.member != member);
             // Nobody can have said that it is another's before it was there.
-            let is_free = other.is_none_or(|other| is_new && other.seen_at < Some(was.read_at));
+            let is_free = other.is_none_or(|other| {
+                is_new && other.seen_at < Some(was.read_at) || from == Some(other.known.member)
+            });
             if !is_as_read || !is_free {
                 return Ok((tx, false));
             }

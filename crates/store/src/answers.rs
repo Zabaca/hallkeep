@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::name_in;
+use crate::called::{if_name_in, name_in};
 use crate::error::{Error, Result};
 use crate::manage::each;
 
@@ -26,10 +26,29 @@ macro_rules! question {
         WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
         WHEN waits #>> '{step,close,how}' = 'delete' THEN 'delete'
         WHEN waits #> '{step,close}' IS NOT NULL THEN 'turn_off'
-        WHEN waits #> '{step,unclear,another_id}' IS NOT NULL AND seen ->> 'should' = 'have' THEN 'take_over'
+        WHEN seen ->> 'should' IS DISTINCT FROM 'have' THEN NULL
+        WHEN waits #> '{step,unclear,another_id}' IS NOT NULL THEN 'take_over'
+        WHEN o.id IS NOT NULL THEN 'hand_over'
     END AS answer,
-    jsonb_path_exists(waits, '$.step.*.strange[*].of[*]') AS is_alone,
+    o.id IS NOT NULL OR jsonb_path_exists(waits, '$.step.*.strange[*].of[*]') AS is_alone,
+    o.id AS had_id, o.name::text AS had_by,
     sha256(convert_to(waits::text, 'UTF8')) AS read"
+    };
+}
+
+/// Whose they are, with the one other person here who has the account that a question is about. Two whom the
+/// organization shows with one address are told apart by no account, so that is put right here first.
+macro_rules! whose {
+    () => {
+        "FROM app_accounts k
+        JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
+        LEFT JOIN memberships o ON o.organization_id = $1
+            AND o.id = coalesce(k.waits #>> '{step,unclear,somebody_elses,who,member}',
+                CASE WHEN jsonb_array_length(k.waits #> '{step,unclear,several_people,who}') = 1
+                    AND k.waits #> '{step,unclear,several_people,account}' <> 'null'
+                    THEN k.waits #>> '{step,unclear,several_people,who,0,member}' END)::uuid
+            AND (o.ended_at IS NOT NULL OR o.address IS DISTINCT FROM m.address)
+        WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL"
     };
 }
 
@@ -63,11 +82,9 @@ impl Store {
                 "SELECT k.membership_id, m.name::text AS name, k.waits_since, ",
                 question!(),
                 ",
-                    CASE WHEN NOT $3 THEN k.waits::text END AS waits
-                FROM app_accounts k
-                JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
-                WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL
-                    AND NOT k.waits ? 'agreed'
+                    CASE WHEN NOT $3 THEN k.waits::text END AS waits ",
+                whose!(),
+                "                     AND NOT k.waits ? 'agreed'
                     AND ($4::timestamptz IS NULL OR (k.waits_since, k.membership_id) > ($4, $5))
                 ORDER BY k.waits_since, k.membership_id LIMIT $6"
             ))
@@ -128,11 +145,9 @@ impl Store {
             let rows = sqlx::query(concat!(
                 "SELECT k.membership_id, m.name::text AS name, ",
                 question!(),
-                "
-                FROM app_accounts k
-                JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
-                WHERE k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = ANY ($3)
-                    AND k.waits IS NOT NULL
+                " ",
+                whose!(),
+                " AND k.membership_id = ANY ($3)
                 ORDER BY k.membership_id FOR NO KEY UPDATE OF k"
             ))
             .bind(tx.organization())
@@ -151,16 +166,22 @@ impl Store {
                     id: MembershipId::from_uuid(id),
                     name: name_in(row, "name")?,
                 };
-                all.push((member, answer, is_alone));
+                let had: Option<Uuid> = row.try_get("had_id")?;
+                let had = had.map(MembershipId::from_uuid);
+                let had_by = had.zip(if_name_in(row, "had_by")?);
+                let had_by = had_by
+                    .filter(|_| answer == YesTo::HandOver)
+                    .map(|(id, name)| Named { id, name });
+                all.push((member, answer, is_alone, had_by));
             }
             if all.is_empty() || all.len() != whom.len() {
                 return Err(ProvisioningFailure::QuestionOld.into());
             }
             let is_same = all.windows(2).all(|two| match two {
-                [(_, one, _), (_, other, _)] => one == other,
+                [(_, one, ..), (_, other, ..)] => one == other,
                 _ => true,
             });
-            if all.len() > 1 && (!is_same || all.iter().any(|(_, _, is_alone)| *is_alone)) {
+            if all.len() > 1 && (!is_same || all.iter().any(|(_, _, is_alone, _)| *is_alone)) {
                 return Err(ProvisioningFailure::OneByOne.into());
             }
             sqlx::query(
@@ -171,17 +192,18 @@ impl Store {
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
-            .bind(each(&all, |(member, _, _)| member.id.as_uuid()))
+            .bind(each(&all, |(member, ..)| member.id.as_uuid()))
             .bind(now)
             .bind((now + AGREED_FOR).unix_timestamp())
             .execute(tx.connection())
             .await?;
             tx.begin_finds(tx.organization(), Some(app), None).await?;
-            for (member, answer, _) in all {
+            for (member, answer, _, had_by) in all {
                 let event = Event::AccountAnswered {
                     app: is.app.clone(),
                     member,
                     answer,
+                    had_by,
                 };
                 tx.record(by.actor(), &event).await?;
             }

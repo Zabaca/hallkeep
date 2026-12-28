@@ -128,11 +128,13 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             app,
             member: one,
             answer,
+            ..
         } => {
             let (app, whose) = (short(&app.title), member(one));
             match answer {
                 YesTo::Theirs => format!("Say which account is that of {whose} in {app}"),
                 YesTo::TakeOver => format!("Give {whose} an account in {app} that is there"),
+                YesTo::HandOver => format!("Give {whose} the account of somebody else in {app}"),
                 YesTo::TurnOff => format!("Close the account of {whose} in {app}"),
                 YesTo::Delete => format!("Delete the account of {whose} in {app}"),
             }
@@ -777,6 +779,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             app,
             member: one,
             answer,
+            had_by,
         } => {
             let (app, whose) = (of(app), person(one));
             let look = "Only what the app has shown says whose it is. Look at it there first.";
@@ -787,6 +790,14 @@ fn will(event: &Event, known: &[Known]) -> String {
                 YesTo::TakeOver => format!(
                     "Give {whose} an account in the app {app} that another system looks after, or that was somebody else's, with all that is in it. {look}"
                 ),
+                YesTo::HandOver => {
+                    let had = had_by
+                        .as_ref()
+                        .map_or_else(|| "somebody else".to_owned(), person);
+                    format!(
+                        "Give {whose} the account in the app {app} that is that of {had} here, with all that is in it. {had} loses it, and gets a new one if they can still open the app. {look}"
+                    )
+                }
                 YesTo::TurnOff => {
                     format!("Close the account of {whose} in the app {app}. {look}")
                 }

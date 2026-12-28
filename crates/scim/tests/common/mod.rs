@@ -732,6 +732,7 @@ pub fn somebody(person: &Person) -> Somebody {
         account: person.account.clone().map(String::from),
         known_as: person.known_as.clone(),
         other_id: person.other_id.clone(),
+        gets_from: None,
     }
 }
 

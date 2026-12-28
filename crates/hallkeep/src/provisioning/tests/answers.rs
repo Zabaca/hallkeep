@@ -274,3 +274,116 @@ async fn one_yes_is_for_what_is_alike() {
     assert_eq!(who.len(), 1);
     assert_eq!(who[0].member.name, "member");
 }
+
+/// The address of an office goes from one to the other, and with it the account in the app that has it.
+async fn office_goes_to_the_admin(world: &World, peer: &StandIn) -> String {
+    world.wants().await;
+    world.hours(peer).await;
+    let kept = "SELECT account_id FROM app_accounts k JOIN memberships m ON m.id = k.membership_id
+        WHERE m.name = 'member'";
+    let id = world.value(kept).await;
+    // Whatever the admin had there is gone.
+    for one in peer.all().await {
+        if one["emails"].to_string().contains("admin-a@") {
+            peer.removes(one["id"].as_str().unwrap());
+        }
+    }
+    world
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE person_emails SET address = 'robin@example.com' WHERE address = 'member-a@example.com';
+            UPDATE person_emails SET address = 'member-a@example.com' WHERE address = 'admin-a@example.com';
+            UPDATE memberships SET address = 'robin@example.com' WHERE name = 'member';
+            UPDATE memberships SET address = 'member-a@example.com' WHERE name = 'admin';
+            UPDATE app_accounts k SET account_id = NULL, known_as = '{}' FROM memberships m
+                WHERE m.id = k.membership_id AND m.name = 'admin'",
+        )
+        .await;
+    id
+}
+
+/// Refusal R40. An account that is known as Robin's has the address of somebody else here now. It is theirs only after a
+/// yes that names both. Robin has it no more after that, and gets another one while Robin still works here. That is so
+/// whichever answer of the app is lost, and nobody has two.
+#[tokio::test]
+async fn an_account_goes_to_somebody_else_by_a_yes_that_names_both() {
+    for quirks in [STRICT, KEEPS_NO_ID, LIKE_SLACK] {
+        for is_gone in [false, true] {
+            let mut at = 0;
+            loop {
+                let what = format!("{:?} {is_gone} {at}", quirks.external_ids);
+                let peer = StandIn::new(quirks);
+                let world = World::new(peer_ways(&quirks)).await;
+                let id = office_goes_to_the_admin(&world, &peer).await;
+                if is_gone {
+                    world.loses(Loses::Organization).await;
+                }
+                world
+                    .run(
+                        "UPDATE app_accounts k SET wanted = wanted + 1 FROM memberships m
+                        WHERE m.id = k.membership_id AND m.name = 'admin'",
+                    )
+                    .await;
+                world.looks().await;
+                world.does_kind(&peer, "find_accounts").await;
+                // Only the admin is looked at, before anything is done about Robin.
+                let robins = "DELETE FROM jobs j USING memberships m
+                    WHERE m.id = j.membership_id AND m.name <> 'admin'";
+                world.run(robins).await;
+                world.does_kind(&peer, "settle_account").await;
+                let before = one(&peer, &id).await;
+                let asked = world.asked_of("admin").await;
+                assert_eq!(asked.answer, Some(YesTo::HandOver), "{what} {asked:?}");
+                assert!(asked.is_alone);
+                assert_eq!(before["id"], id.as_str());
+
+                world.yes_to(&[&asked]).await.unwrap();
+                world.does_kind(&peer, "find_accounts").await;
+                world.run(robins).await;
+                let unheard = Unheard {
+                    peer: &peer,
+                    at,
+                    asked: AtomicUsize::new(0),
+                };
+                world.does_kind(&unheard, "settle_account").await;
+                world.wants().await;
+                world.hours(&peer).await;
+                let whose = "SELECT string_agg(m.name, ' ') FROM app_accounts k
+                    JOIN memberships m ON m.id = k.membership_id WHERE k.account_id = '{id}'";
+                let whose = world.value(&whose.replace("{id}", &id)).await;
+                assert_eq!(whose, "admin", "{what}");
+                assert!(is_open(&peer, &id).await, "{what}");
+                let of = |address: &'static str| {
+                    let peer = &peer;
+                    async move {
+                        let all = peer.all().await;
+                        let has = |one: &&Value| one["emails"].to_string().contains(address);
+                        all.iter().filter(has).count()
+                    }
+                };
+                assert_eq!(of("member-a@example.com").await, 1, "{what}");
+                // Where Robin's id stays in that account for good, a second one with it would be taken for the first.
+                let is_stuck = !is_gone && quirks.external_ids == ExternalIds::KeptAsMade;
+                let has_one = usize::from(!is_gone && !is_stuck);
+                assert_eq!(of("robin@example.com").await, has_one, "{what}");
+                let waits = world.waits().await;
+                assert_eq!(waits.len(), usize::from(is_stuck), "{what} {waits:?}");
+                if is_stuck {
+                    let waits = world.robins().await.unwrap();
+                    let admins = matches!(waits.step(), Some(Step::Unclear(Unclear::SomebodyElses {
+                        who, account
+                    })) if *who == world.fixture.a.admin.membership.into() && account.id.as_str() == id);
+                    assert!(admins, "{what} {waits:?}");
+                }
+                let log = "SELECT details ->> 'answer' || ' ' || (details -> 'had_by' ->> 'name')
+                    FROM audit_log WHERE kind = 'account_answered'";
+                assert_eq!(world.value(log).await, "hand_over member");
+                if unheard.asked.load(Ordering::Relaxed) <= at {
+                    assert!(at > 2, "{what}");
+                    break;
+                }
+                at += 1;
+            }
+        }
+    }
+}

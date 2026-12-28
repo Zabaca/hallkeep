@@ -1972,6 +1972,10 @@
             },
             "type": "array"
           },
+          "had_by": {
+            "$ref": "#/components/schemas/Who",
+            "description": "Whose the account was here until then, and who has none in the app now."
+          },
           "handed": {
             "type": "boolean"
           },

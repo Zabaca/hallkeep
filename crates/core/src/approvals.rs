@@ -494,12 +494,15 @@ impl Event {
             | Self::BroughtPasswordEnded { member }
             | Self::AppPersonIdKept { member, .. }
             | Self::SignedUp { member, .. }
-            | Self::AccountAnswered { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
+            Self::AccountAnswered { member, had_by, .. } => {
+                names.push(person(member));
+                names.extend(had_by.iter().map(person));
+            }
             Self::SamlPersonIdChanged { member, was, .. } => {
                 names.push(person(member));
                 let was = was.iter().filter(|was| was.id != member.id);
@@ -2033,6 +2036,7 @@ mod tests {
                 name: "Robin Vega".to_owned(),
             },
             answer: provisioning::YesTo::Theirs,
+            had_by: None,
         };
         let new = Did {
             events: vec![Event::AppAdded { app: app.clone() }, answered.clone()],

@@ -314,12 +314,20 @@ pub fn steps(
     };
     let mut with_address: HashMap<String, Vec<Who>> = HashMap::new();
     let mut owners: HashMap<usize, Vec<Who>> = HashMap::new();
+    // Whom somebody has given an account that another id stays in for good. It says nothing more of whoever's it is.
+    let mut given: HashMap<usize, Who> = HashMap::new();
     // Those whom nothing but an address leads to it.
     let mut others_there: HashMap<usize, Vec<Who>> = HashMap::new();
     let mut look = |who: Who, person: &Person| {
         let address = address(person);
         let found = accounts.of_person(person, ways);
         for one in &found {
+            let has_the_other = person.other_id.is_some()
+                && person.other_id == one.account.external_id
+                && ways.external_ids == ExternalIds::KeptAsMade;
+            if one.is_owner && has_the_other {
+                given.insert(one.at, who);
+            }
             let all = match one.whose {
                 _ if one.is_owner => &mut owners,
                 Whose::NoLongerFits => continue,
@@ -353,8 +361,12 @@ pub fn steps(
         all.into_iter().collect()
     };
     let steps = asked.into_iter().map(|(person, address, mut found)| {
-        // For somebody who should have none, one that is closed already asks for nothing.
-        found.retain(|one| person.should != Should::HaveNone || one.account.is_open);
+        // For somebody who should have none, one that is closed already asks for nothing, nor does one that somebody has
+        // said is another's.
+        let is_anothers = |at: &usize| given.get(at).is_some_and(|who| *who != person.id.into());
+        found.retain(|one| {
+            person.should != Should::HaveNone || one.account.is_open && !is_anothers(&one.at)
+        });
         let same = address.and_then(|own| with_address.get(&own));
         let mut same = others(same, person);
         let mut somebody_elses = None;
@@ -368,7 +380,13 @@ pub fn steps(
         };
         for one in found.iter().filter(is_of_interest) {
             let owners = others(owners.get(&one.at), person);
-            if one.is_owner {
+            if one.is_owner
+                && let Some(who) = given.get(&one.at)
+            {
+                if *who != person.id.into() {
+                    somebody_elses = somebody_elses.or(Some((*who, one.account)));
+                }
+            } else if one.is_owner {
                 same.extend(owners);
             } else if let Some(owner) = owners.first() {
                 somebody_elses = somebody_elses.or(Some((*owner, one.account)));
