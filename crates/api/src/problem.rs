@@ -15,6 +15,8 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
+use crate::route::Parameter;
+
 /// Declares [`Code`] with what each one answers.
 macro_rules! codes {
     ($($(#[$doc:meta])* $name:ident $text:literal $status:ident $title:literal,)*) => {
@@ -210,6 +212,8 @@ codes! {
     SamlAddressTaken "saml_address_taken" CONFLICT "The address belongs to another app",
     SamlPersonIdTaken "saml_person_id_taken" CONFLICT "Somebody else has this id at the app",
     SamlPersonIdWasTaken "saml_person_id_was_taken" CONFLICT "This id at the app belonged to somebody",
+    SamlPersonIdElsewhere "saml_person_id_elsewhere" CONFLICT "This id at the app belongs to somebody whom you cannot see",
+    SamlIdFixed "saml_id_fixed" CONFLICT "The app keeps its id",
     SamlPersonIdUnfit "saml_person_id_unfit" UNPROCESSABLE_ENTITY "This cannot be an id",
 
     // The end.
@@ -496,6 +500,23 @@ impl Problem {
         self
     }
 
+    /// Says how to ask for less, where a route with these parameters can be asked for less.
+    pub(crate) fn with_less(mut self, parameters: &[Parameter]) -> Self {
+        let takes = |name| parameters.iter().any(|one| one.name == name);
+        if self.code == Code::TooMuchToRead {
+            let less = match (takes("limit"), takes("from") && takes("until")) {
+                (true, true) => {
+                    "a smaller \"limit\", or a shorter time, with \"from\" and \"until\""
+                }
+                (true, false) => "a smaller \"limit\"",
+                (false, true) => "a shorter time, with \"from\" and \"until\"",
+                (false, false) => return self,
+            };
+            self.fix = format!("Ask for less at once: {less}.");
+        }
+        self
+    }
+
     pub fn into_shown(self, reference: Option<String>) -> ProblemShown {
         let field = match self.faults.as_slice() {
             [only] => Some(only.field.clone()),
@@ -730,8 +751,8 @@ impl From<Failure> for Problem {
             },
             Failure::TooMuchToRead => Self::new(
                 Code::TooMuchToRead,
-                "Hallkeep stopped looking after a second. Nothing is wrong with what was asked, but there is too much to look through.",
-                "Ask for less at once: a smaller \"limit\", or in the audit log a shorter time, with \"from\" and \"until\".",
+                "It took too long, so Hallkeep stopped looking. Nothing is wrong with what was asked, but there is too much to look through.",
+                "Try again in a moment. If it goes on, tell whoever runs Hallkeep, because nothing that you send makes this less.",
             ),
             Failure::OnceReused => Fault::new(
                 "Idempotency-Key",

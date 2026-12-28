@@ -38,3 +38,7 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - *Known and borne:* an app that was told, or given up, more than 30 days before 0022 is `ended`, since nothing is left of that work. 1,000,000 entries that Postgres never counted take 52 s to read after the start; 1,000,000 on an old count reach the limit of 15 s once and go on when Postgres has counted them.
 - *Later:* a newer text of a file that was refused is not kept, so the report does not say that it names somebody.
 - *Left for this ticket:* `account` says `by_hand` for every app, and gets more words with 33. Lines that somebody can tick, leaving on a date, and several people at once. Agents have no person of their own yet, so only keys are listed.
+
+## From the reading of PR 141 (2026-12-27)
+
+**The end of a membership asks the database about 100 times, one after the other; the report is less than half of it.** With a database 40 ms away an end takes 4.6 s, at 80 ms 7.8 s and the report still lacks invitations and files, and above 100 ms the first try can run into the API's 15 s, after which nothing is ended and the answer says to look. This ticket asks in fewer goes, for the whole end and not for the report alone, and the report stops early enough that the end fits into the limit. hk-r12-1's measurement: `hallkeep-wt/lists/r141-slow.rs`, `r141-run.sh`.
