@@ -411,7 +411,17 @@ async fn settings_say_which_file_sets_them_and_whom_a_change_touches() {
         (&worse, &json!(0))
     );
     let told: Vec<_> = said.as_object().unwrap().keys().collect();
-    assert_eq!(told, ["joined_lately", "now", "people", "then", "worse"]);
+    assert_eq!(
+        told,
+        [
+            "address_not_said",
+            "joined_lately",
+            "now",
+            "people",
+            "then",
+            "worse"
+        ]
+    );
     let text = said.to_string();
     for theirs in ["example.com", &a.member.membership.to_string(), "Member"] {
         assert!(!text.contains(theirs), "{text}");
@@ -1502,6 +1512,15 @@ async fn description_is_committed() {
 
 const APPS: &str = "/api/v1/organizations/org-a/apps";
 
+/// The version in the header of an answer.
+fn version(said: &Said) -> i64 {
+    said.header("etag").trim_matches('"').parse().unwrap()
+}
+
+fn etag(version: i64) -> String {
+    format!("\"{version}\"")
+}
+
 fn wiki2() -> Value {
     json!({ "name": "notes", "oidc": { "redirect_addresses": ["https://notes.example.com/back"] } })
 }
@@ -1511,8 +1530,10 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
     let api = Api::start().await;
     let admin = api.admin(&api.fixture.a).await;
     let said = api.post(APPS, wiki2(), &admin).await;
-    assert_eq!((said.status, said.header("etag")), (201, "\"1\""));
+    assert_eq!(said.status, 201);
+    let first = version(&said);
     let app = said.good();
+    assert_eq!(app["version"], first);
     let (settings, id) = (&app["settings"], app["id"].as_str().unwrap());
     assert_eq!(
         (&app["title"], &app["grants"]),
@@ -1540,7 +1561,7 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
     let new = api
         .post(&format!("{APPS}/{id}/secret"), json!({}), &admin)
         .await;
-    assert_eq!(new.header("etag"), "\"2\"");
+    assert_eq!(new.header("etag"), etag(first + 1));
     assert_ne!(new.good()["settings"]["client_secret"], secret);
 
     let public = json!({ "name": "phone", "oidc": {
@@ -1587,27 +1608,30 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
         api.send(request).await
     };
     let before = api.get(&wiki, &admin).await.good();
-    assert_eq!(before["version"], 1);
-    let after = patch(
-        json!({ "oidc": { "groups_in_id_token": true } }),
-        Some("\"1\""),
-    )
-    .await;
-    assert_eq!(after.header("etag"), "\"2\"");
+    let first = before["version"].as_i64().unwrap();
+    let groups = json!({ "oidc": { "groups_in_id_token": true } });
+    let after = patch(groups, Some(&etag(first))).await;
+    assert_eq!(after.header("etag"), etag(first + 1));
     let mut expected = before.clone();
-    expected["version"] = json!(2);
+    expected["version"] = json!(first + 1);
     expected["oidc"]["groups_in_id_token"] = json!(true);
     assert_eq!(after.good(), expected);
 
     let title = json!({ "title": "Notes" });
-    for old in ["\"1\"", "1", "W/\"1\"", "\"3\""] {
-        let said = patch(title.clone(), Some(old)).await;
+    for old in [
+        etag(first),
+        first.to_string(),
+        format!("W/{}", etag(first)),
+        etag(first + 2),
+        etag(1),
+    ] {
+        let said = patch(title.clone(), Some(&old)).await;
         assert_eq!((said.status, said.problem().as_str()), (412, "version_old"));
         assert!(
             said.json()["fix"]
                 .as_str()
                 .unwrap()
-                .contains("If-Match: \"2\"")
+                .contains(&format!("If-Match: {}", etag(first + 1)))
         );
     }
     for wrong in ["", "x", "\"1\", \"2\"", "99999999999999999999"] {
@@ -1616,9 +1640,9 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
     }
     // What changes nothing is no change.
     for nothing in [json!({}), json!({ "title": "Wiki" }), json!({ "oidc": {} })] {
-        assert_eq!(patch(nothing, None).await.good()["version"], 2);
+        assert_eq!(patch(nothing, None).await.good()["version"], first + 1);
     }
-    assert_eq!(patch(title, Some("*")).await.good()["version"], 3);
+    assert_eq!(patch(title, Some("*")).await.good()["version"], first + 2);
     let log = "/api/v1/organizations/org-a/audit-log?kind=app_changed";
     let log = api.get(log, &admin).await.good();
     assert_eq!(log["items"].as_array().unwrap().len(), 2);
@@ -1650,7 +1674,7 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
     let field = json!("oidc.redirect_addresses");
     assert_eq!((said.status, &said.json()["field"]), (422, &field));
     let request = api.request(&Method::DELETE, &wiki, &admin);
-    let said = api.send(request.header("if-match", "\"2\"")).await;
+    let said = api.send(request.header("if-match", etag(first + 1))).await;
     assert_eq!(said.problem(), "version_old");
     let gone = api
         .send(api.request(&Method::DELETE, &wiki, &admin))
@@ -2002,6 +2026,11 @@ async fn access_is_given_to_one_and_names_what_is_not_there() {
         given.as_object_mut().unwrap().remove("lacking_names"),
         Some(Value::Null)
     );
+    let looked = given
+        .as_object_mut()
+        .unwrap()
+        .remove("lacking_names_not_looked_up");
+    assert_eq!(looked, Some(json!(false)));
     assert_eq!(
         api.send(api.request(&Method::DELETE, &path, &admin))
             .await
@@ -2214,6 +2243,23 @@ async fn whoever_asked_for_access_is_answered_once() {
     let told = api.post(&path(&own[0], "decline"), said, &admin).await;
     assert_eq!(told.good(), own[0]);
     assert_eq!(list(String::new()).await.len(), 0);
+}
+
+/// Whoever adds what is there is told which it is.
+#[tokio::test]
+async fn a_group_that_is_there_already_is_named() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let groups = "/api/v1/organizations/org-a/groups";
+    let made = json!({ "name": "night-shift", "title": "Night shift" });
+    api.post(groups, made.clone(), &admin).await.good();
+    let again = api.post(groups, made, &admin).await;
+    assert_eq!(again.problem(), "name_taken");
+    assert_eq!(again.json()["field"], "name");
+    assert_eq!(
+        again.json()["detail"],
+        "There is a group called night-shift already."
+    );
 }
 
 /// Nobody is called something that a reader does not see, by whichever field it is sent.
@@ -3129,9 +3175,9 @@ async fn a_group_is_changed_and_has_an_outside_id_of_its_own() {
     let groups = format!("{HERE}/groups");
     let new = json!({ "name": "sales", "external_id": "s-1" });
     let sales = api.post(&groups, new, &agent).await;
-    assert_eq!(sales.header("etag"), "\"1\"");
     assert_eq!(sales.good()["external_id"], "s-1");
     let staff = format!("{groups}/staff");
+    let first = version(&api.get(&staff, &agent).await);
     for (body, code, field) in [
         (
             json!({ "external_id": "s-1" }),
@@ -3152,7 +3198,7 @@ async fn a_group_is_changed_and_has_an_outside_id_of_its_own() {
     let old = api.send(old.header("if-match", "\"7\"")).await;
     assert_eq!(old.problem(), "version_old");
     let done = api.patch(&staff, change, &agent).await;
-    assert_eq!(done.header("etag"), "\"2\"");
+    assert_eq!(done.header("etag"), etag(first + 1));
     assert_eq!(done.good()["external_id"], Value::Null);
     // The access that it has stays.
     let access = api
@@ -4308,7 +4354,7 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
         "sender": "login@example.com",
     });
     let made = api.patch(&mail, new, &agent).await;
-    assert_eq!(made.header("etag"), "\"1\"");
+    let first = version(&made);
     let mut said = vec![made.text.clone()];
     let made = made.good();
     let server = &made["server"];
@@ -4365,7 +4411,7 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
     // Another password for the same login, and another sender.
     let change = json!({ "password": format!("{secret}-2"), "sender": "other@example.com" });
     let changed = api.patch(&mail, change, &agent).await;
-    assert_eq!(changed.header("etag"), "\"2\"");
+    assert_eq!(changed.header("etag"), etag(first + 1));
     said.push(changed.text);
     said.push(api.get(&mail, &agent).await.text);
     said.push(
@@ -4481,4 +4527,28 @@ async fn whoever_lacks_a_first_or_a_last_name_is_named_where_it_matters() {
         (&off["needs_full_name"], &off["lacking_names"]),
         (&json!(false), &Value::Null)
     );
+
+    // Where the two cannot be looked up, the answers say that. No list alone would read as nobody.
+    api.patch(&app, json!({ "needs_full_name": true }), &agent)
+        .await
+        .good();
+    let looked = |said: &Value| {
+        let not = said["lacking_names_not_looked_up"].clone();
+        (said["lacking_names"].clone(), not)
+    };
+    assert_eq!(looked(&api.get(&app, &agent).await.good()).1, false);
+    let gone = "ALTER TABLE memberships RENAME COLUMN given_name TO gone";
+    api.fixture.database.run(gone).await;
+    let failed = (Value::Null, json!(true));
+    assert_eq!(looked(&api.get(&app, &agent).await.good()), failed);
+    let give = json!({ "app": "crm", "group": a.group.to_string() });
+    let given = api.post(&format!("{HERE}/access"), give, &agent).await;
+    assert_eq!(given.status, 201, "{}", given.text);
+    assert_eq!(looked(&given.json()), failed);
+    // An app that needs neither is not looked up, so nothing fails there.
+    let off = api
+        .patch(&app, json!({ "needs_full_name": false }), &agent)
+        .await
+        .good();
+    assert_eq!(looked(&off), (Value::Null, json!(false)));
 }

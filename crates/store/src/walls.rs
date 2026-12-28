@@ -27,7 +27,7 @@ agents            | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
-approvals         | siu  |      |      |      |
+approvals         | siu  |      |      |      | find_invitation s
 apps              | siud | s    |      |      | find_app s
 apps_that_worked  | siu  |      |      |      | find_token s
 asked_access      |      | siud | siud |      |
@@ -1878,6 +1878,28 @@ async fn a_purpose_finds_only_what_it_is_for() {
         let sql = format!("DELETE FROM {table}");
         assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(1));
     }
+
+    // A link leads to an approval while it waits, and to none that was handed out without one, as with
+    // anything but an invitation.
+    let without_a_link = "INSERT INTO approvals
+            (id, organization_id, agent_id, key_id, kind, change, seen, request, request_hash, expires_at)
+        SELECT gen_random_uuid(), organization_id, agent_id, key_id, kind, change, seen, request,
+            sha256(id::text::bytea), expires_at FROM approvals";
+    superuser.execute(without_a_link).await.unwrap();
+    let counted = async |has: &str| -> u64 {
+        let sql = format!("SELECT count(*) FROM approvals WHERE link_hash IS {has}");
+        fixture.database.value(&sql).await.parse().unwrap()
+    };
+    let (linked, without) = (counted("NOT NULL").await, counted("NULL").await);
+    assert!(linked > 0 && without > 0, "{linked} {without}");
+    let sql = || "SELECT FROM approvals".to_owned();
+    let finding = system(System::FindInvitation);
+    assert_eq!(attempt(store, finding, sql()).await, Ok(linked));
+    let answered = "UPDATE approvals SET answered_at = now(), approved = false, request = NULL, answered_by =
+            (SELECT id FROM memberships m WHERE m.organization_id = approvals.organization_id LIMIT 1)
+        WHERE link_hash IS NOT NULL";
+    superuser.execute(answered).await.unwrap();
+    assert_eq!(attempt(store, finding, sql()).await, Ok(0));
 
     // A link that was made at the machine itself, and no letter's, is nothing that sending letters finds.
     let sql = "UPDATE recovery_links SET sent_at = now() WHERE sent_to IS NOT NULL";

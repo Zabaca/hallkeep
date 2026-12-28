@@ -2,7 +2,7 @@
 
 **Outcome:** 41 to 46 can be built side by side. From here Hallkeep also signs in the customers of an app, who are strangers, many, and not to be trusted.
 
-**Owns:** everything, for as long as it takes. Nobody else builds meanwhile.
+**Owns:** what its three parts below name. Decided on 2026-12-28: it does not wait for stage 4, since what is left there touches neither who gets in nor the walls. It is built in three pull requests, each of which can go to `main` alone.
 
 ## The shape (2026-12-27, a proposal, by reading alone)
 
@@ -38,7 +38,7 @@ Nothing here is built or tried. **(Owner)** marks what is the owner's to choose;
 | **42** customers | On `app_organizations`: whether the customer was made for the app, the maker's own id for it, unique for each app. `domains` (organization, domain, record to set, proven when, looked at last). `last_chosen` (person, app, organization). On `organizations`: `ended_at` | The maker reads and writes only its own opening. `last_chosen` is the person's alone. No organization learns that another proved the same domain | Every route with an app's key at a customer, held against one table; at an organization not made for it; after the customer closed the app; changing rules, sign-in methods, owners or agents there; joining by a domain that is not proven any more |
 | **43** look | `looks` (organization, and an app or none): title, line, colour, addresses for help, terms and privacy. `pictures` (hash, PNG). `organizations.look`, which nothing uses, goes | Written by the owner of the app. Read by `find_app` with the app, and never as a list | A picture that is broken, huge or something else; SVG; a colour that cannot be read; an address that is not `https`; a page without the line that says whose sign-in this is |
 | **44** outside logins | `outside_logins` (organization, kind, settings, secret sealed for its row, its own return address, unique; whether its second step is trusted); `outside_people` (login, subject, person); `outside_begun` (browser, sealed, ten minutes); `outside_login_organizations` (which customers take it). On `session_proofs`: which login | Settings are the organization's. `outside_people` is the person's, found under a purpose of its own by login and subject | What 44 lists, and: a login of one organization that counts at another; opening one whose address was typed; linking without the person's own sign-in; adding a passkey with an outside login alone |
-| **45** SAML in | `outside_logins` with another kind, the certificates of the customer's server; `saml_seen` (assertion, until when) | As 44 | What 45 lists |
+| **45** SAML in | `outside_logins` with another kind, the certificates of the customer's server; `saml_seen` (assertion, until when); the answer that was checked and waits for its browser (random value, request, minutes) | As 44 | What 45 lists |
 | **46** library | none | none | A token for another app, another issuer or another organization than the one asked for |
 
 ### Choices, with a proposal
@@ -52,11 +52,11 @@ Nothing here is built or tried. **(Owner)** marks what is the owner's to choose;
 7. **`organization` in an app's request** becomes the `through` that `decide_access` takes today. Whoever does not belong there gets the usual refusal. What was chosen last stands first on the page that asks and is not taken silently: ADR 0007 has the person asked, also when only one would do.
 8. **Ending an organization:** its owner or the operator, never the maker. From that moment `ended_at` shuts it like an app that is off. An export is offered first, and a job removes what it had after 30 days. Some 55 columns in the migrations point at `organizations` and one of them removes by itself, so the job goes table by table, with a test that finds a new one.
 9. **(Owner) A limit on new organizations:** ten for each person, and by network as for tries. The operator can change both.
-10. **The browser and SAML (45):** the answer comes by a POST from the customer's site, and our cookies are `SameSite=Lax`, so the browser leaves them out. That sign-in needs one short-lived cookie of its own with `SameSite=None`, good for that address alone. The ADR of 45 has to carry that exception.
+10. **The browser and SAML (45):** the answer comes by a POST from the customer's site, and our cookies are `SameSite=Lax`, so the browser leaves them out. They stay `Lax`: the address takes the POST and checks it, keeps an answer that holds briefly under a random value, and sends the browser on with a 303 to a page of ours. There the cookie comes along, and the answer's request has to be the one that it names. [ADR 0010](../adr/0010-samael-reads-a-customers-signed-saml.md) has the steps and why.
 
 ### In what order
 
-- **At once, touching nothing of others,** as 32a and 44a were: **41a** the sum for the browser and the list of throwaway domains; **43a** cleaning pictures, and the shades of a colour in Rust against the same cases as `accentFor`; **45a** the decision on reading signed XML, by trying; **46a** the library over what 11 has: signing in and out, refreshing, checking a token.
+- **At once, touching nothing of others,** as 32a and 44a were: **41a** the list of throwaway domains (a sum for the browser was measured, and left out); **43a** cleaning pictures, and the shades of a colour in Rust against the same cases as `accentFor`; **45a** the decision on reading signed XML, by trying; **46a** the library over what 11 has: signing in and out, refreshing, checking a token.
 - **Then 40, by one builder:** the proof that names its login, in `core` and the store; the scope `new_customer`; the fourth door with its table of what it may do; `ended_at`; an empty module for each ticket. **Two reviewers,** since it changes the decision and the walls. Each ticket brings its own tables, so 40's migration stays small.
 - **Then side by side: 41, 42, 43 and 44.** They meet in one place, the function by which somebody joins at sign-up. 40 writes it, 41 and 44 call it, and 42 adds the new organization to it.
 - **Last: 45** after 44, and **46b**, the example with two customers, after 41 and 42.
@@ -68,7 +68,19 @@ A maker's own address for signing in. A second language (43 asks for it; it touc
 
 ### Not known
 
-How well a sum in the browser holds up a patient script, and what it costs an old phone: 41a measures both. Whether `samael` can be trusted to read: 45a. What the page of a sign-in costs with a picture and a second stylesheet. Whether 100,000 organizations are still quick: 40a had 5,000. Whether opening Google to customers holds against a maker who uses the same client ID and secret on a site of its own: the state, the nonce, PKCE and the return address should each stop that, and whoever attacks 44 has to try it.
+Whether `samael` can be trusted to read: 45a says yes, with two additions of ours (ADR 0010). What the page of a sign-in costs with a picture and a second stylesheet. Whether 100,000 organizations are still quick: 40a had 5,000. Whether opening Google to customers holds against a maker who uses the same client ID and secret on a site of its own: the state, the nonce, PKCE and the return address should each stop that, and whoever attacks 44 has to try it.
+
+## In parts (decided 2026-12-28)
+
+Two reviewers for each. Every ticket after it brings its own tables, so nothing is made here that nobody uses yet.
+
+| | What | Migration, refusal |
+|---|---|---|
+| **40-1 A proof names its login** | `session_proofs` says which outside login proved something, `core` and the store carry it, and `decide_access` counts it for that login's organization alone. The one exception, a login whose address is fixed in the program and that an organization has taken, is written as a type that nobody can fill yet. Every existing proof goes on | 0048, R51 |
+| **40-2 A customer of an app** | What says on `app_organizations` that a customer was made for the app; the scope `new_customer`, by which an organization, its roles, the opening of that one app and its first owner are made in one step; the function by which somebody joins at a sign-up, called by nobody yet; the fourth door, `decide_for_customer(key, app, organization)`, with one table of what it may do and a test that holds every route against it | 0049, R52 |
+| **40-3 The end of an organization** | `ended_at` shuts it like an app that is off, at every door; its owner or the operator ends it, never a maker; the job that removes what it had after 30 days, table by table, with a test that finds a new table | 0050, R53 |
+
+Not here any more, since others did it: the large database and its numbers (40a, 40c), throwaway domains (41a), pictures and shades (43a). "Build" below is older than this table; where they differ, the table is right.
 
 ## Build
 

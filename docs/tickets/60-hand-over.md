@@ -17,7 +17,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 
 | Decision | What it costs | Ticket |
 |---|---|---|
-| No sum that the browser works out before a sign-up: measured, ten thousand cost a script a few cents, and an old phone waits up to six seconds for each | Whoever is flooded with fake sign-ups plugs in a captcha of their choice, or lets each wait for a yes | 41a |
+| No sum that the browser works out before a sign-up: measured, ten thousand cost a script a few cents, and an old phone waits six seconds for each, 8.4 at the longest | Whoever is flooded with fake sign-ups plugs in a captcha of their choice, or lets each wait for a yes | 41a |
 | **His to choose, built as proposed until he says otherwise:** an app's customers sign in with a passkey or a code by mail, without a second step. Their own owner can ask for more | Lighter than for a company's own people | 40 |
 | **His to choose, likewise:** whoever signs up with Google or GitHub also types one code from a letter, once | One step that others do not ask for. Without it they have no way back when they lose their way into Google | 40, 44 |
 | **His to choose, likewise:** an app's own key may see who has access to the app at a customer, invite plain members, and give and take that access. No rules, no ways of signing in, no owners | A maker who wants more has to ask the customer | 40, 42 |
@@ -52,6 +52,8 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | An organization is not told whether the address that it shows for somebody is known to be theirs; only the person is, and whoever answers an agent's request about them | An admin who wonders why an app lets somebody in without an address has to ask them | 13, 17, 23 |
 | An app that asks by SAML for "a password over a protected connection" is satisfied by a passkey and by a code sent by email too | Many ordinary apps ask for just that and would let nobody else in. An app that asks for more, such as a second factor, gets it or is told no | 32d |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
+| Whoever can write their own address in authentik is not brought over until that is turned off there, and a yes to a move counts for each person by themselves: whoever changed since then stays behind and is named | One switch in authentik before the move, and a second look for the few who changed | 36d |
+| An agent that sets up an app by SAML at a server where another app already gets its answers waits for a person, whatever the path | One question more for whoever has several apps on one server. Before, 950 of 287,024 ways to write an address got past it | 32e |
 
 ## Done when
 

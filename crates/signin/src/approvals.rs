@@ -12,8 +12,8 @@ use axum::routing::get;
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
     Acting, Actor, Approval, ApprovalFilter, ApprovalId, ApprovalState, Approves, CanAnswer,
-    Failure, MembershipId, Mention, Named, NotAllowed, NotDone, OrganizationId, Page, Permission,
-    Role, Session, Told, decide_inside,
+    Failure, LONGEST_REASON, MembershipId, Mention, Named, NotAllowed, NotDone, OrganizationId,
+    Page, Permission, Role, RulesCompared, Session, Told, decide_inside, one_line,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -176,12 +176,16 @@ struct ApprovalPage {
     organization: String,
     approval: Approval,
     told: Told,
+    /// Of a change of the sign-in rules that waits.
+    compared: Option<RulesCompared>,
     can: CanAnswer,
     own: bool,
     /// It is about them, and still theirs to answer: nobody else can.
     about_them: bool,
     /// What became of the answer that was just given.
     trouble: Option<(String, String)>,
+    /// The reason that was typed with a no that was not taken, so that it is not typed again.
+    typed: String,
     now: OffsetDateTime,
 }
 
@@ -361,6 +365,7 @@ impl<S: Storage> App<S> {
         approver: &A,
         seen: Seen,
         trouble: Option<(String, String)>,
+        typed: String,
     ) -> Result<Response, Problem> {
         let now = OffsetDateTime::now_utc();
         let approval = self.storage.approval(&seen.by, seen.approval, now).await;
@@ -379,6 +384,7 @@ impl<S: Storage> App<S> {
             plan: Vec::new(),
             notes: vec![not.fix],
         });
+        let compared = approver.compared(&seen.by, &approval).await;
         let path = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
         show(&ApprovalPage {
             frame: Frame::of(here),
@@ -388,9 +394,11 @@ impl<S: Storage> App<S> {
             can: approval.can,
             approval,
             told,
+            compared,
             own,
             about_them,
             trouble,
+            typed,
             now,
         })
     }
@@ -421,7 +429,8 @@ async fn page<S: Storage, A: Approves>(
         let to = path_of(&names).ok_or(Problem::NotFound)?;
         return app.sign_in_first(&here, &to).await;
     };
-    app.show_approval(&here, &approver, seen, None).await
+    app.show_approval(&here, &approver, seen, None, String::new())
+        .await
 }
 
 #[derive(Deserialize)]
@@ -431,6 +440,9 @@ struct Answered {
     #[serde(default)]
     seen: String,
     answer: Answer,
+    /// Why they say no, which is never asked for.
+    #[serde(default)]
+    reason: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -439,6 +451,12 @@ enum Answer {
     Yes,
     No,
 }
+
+/// What is said of a reason that cannot be kept, and what to do. Nothing was answered then.
+const UNFIT_REASON: (&str, &str) = (
+    "Nothing was answered yet: your reason is longer than 500 characters, or has a mark that turns the direction of writing, or a character that not every device can show.",
+    "Change it, or empty it, and say no again.",
+);
 
 async fn answer<S: Storage, A: Approves>(
     State(app): State<App<S>>,
@@ -454,8 +472,19 @@ async fn answer<S: Storage, A: Approves>(
     let done = match sent.answer {
         Answer::Yes => approver.allow(&seen.by, seen.approval, sent.seen).await,
         Answer::No => {
+            let typed = sent.reason.trim();
+            let reason = one_line(typed, LONGEST_REASON);
+            if reason.is_err() && !typed.is_empty() {
+                let trouble = Some((UNFIT_REASON.0.to_owned(), UNFIT_REASON.1.to_owned()));
+                return app
+                    .show_approval(&here, &approver, seen, trouble, sent.reason)
+                    .await;
+            }
             let now = OffsetDateTime::now_utc();
-            let refused = app.storage.refuse(&seen.by, seen.approval, now).await;
+            let refused = app
+                .storage
+                .refuse(&seen.by, seen.approval, reason.ok().as_deref(), now)
+                .await;
             match refused.map_err(Into::into) {
                 Ok(_) => Ok(()),
                 Err(Failure::NotFound(_)) => return Err(Problem::NotFound),
@@ -473,7 +502,8 @@ async fn answer<S: Storage, A: Approves>(
         }
         Err(NotDone { detail, fix, .. }) => {
             let trouble = Some((detail, fix));
-            app.show_approval(&here, &approver, seen, trouble).await
+            app.show_approval(&here, &approver, seen, trouble, String::new())
+                .await
         }
     }
 }
