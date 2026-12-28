@@ -171,6 +171,10 @@ _Avoid_: Return address, flow, transaction
 One attempt at something by someone who has not shown who they are, such as a password, a code or a link. Tries are counted, and after too many the next one has to wait.
 _Avoid_: Login attempt, rate limit hit
 
+**Throwaway address**:
+An address at a service that gives one to whoever opens its page, for a few minutes. Hallkeep knows them by their domain, from a list that comes with it, which the operator turns on and can add to. An address that passes letters on to one that somebody keeps is none.
+_Avoid_: Disposable, temporary or fake email
+
 **Session**:
 A person's signed-in state with Hallkeep in one browser. An app keeps a session of its own, which can outlast it.
 _Avoid_: Token

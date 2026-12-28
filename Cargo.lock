@@ -1628,6 +1628,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hallkeep-sign-up"
+version = "0.0.0"
+dependencies = [
+ "hallkeep-core",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "hallkeep-signin"
 version = "0.0.0"
 dependencies = [
