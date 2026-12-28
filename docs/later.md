@@ -339,3 +339,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | An app cannot do without a link that its organization has: `clear` brings the organization's back | A value for "none" | PR 201 |
 | A bad address for help is answered with an example for terms | The example goes by the field | PR 201 |
 | No test notices when "choose" or the answer by SAML loses its colour and links | A test each | PR 201 |
+| The log says that an agent "asked to open the app to another organization" where it asked for open sign-up; the page of the yes says it right | Words of its own in `crates/api/src/log.rs`; they are made when the log is read, so entries that are there are mended too | PR 195 |
