@@ -557,6 +557,7 @@ dependencies = [
  "hallkeep-oidc",
  "hallkeep-outside",
  "hallkeep-saml",
+ "hallkeep-scim",
  "libfuzzer-sys",
 ]
 
@@ -604,6 +605,7 @@ version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
+ "hallkeep-core",
  "hallkeep-keys",
  "jsonwebtoken",
  "serde",
@@ -622,8 +624,24 @@ dependencies = [
  "base64",
  "hallkeep-core",
  "samael",
+ "serde",
  "thiserror",
  "time",
+ "zeroize",
+]
+
+[[package]]
+name = "hallkeep-scim"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "hallkeep-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "url",
+ "uuid",
  "zeroize",
 ]
 

@@ -52,8 +52,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 31 | Contract for stage 4, what is left of it | 27, 30 | todo |
 | 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
 | 32 | SAML sign-in, checked by outside judges (32b and 32c are in, then 32d-1 to 32h) | 32a | doing |
-| 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | doing |
-| 33 | Jobs, provisioning over SCIM, with a preview | 31, 33a | todo |
+| 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | merged fe6ca66 |
+| 33 | Jobs, provisioning over SCIM, with a preview | 31, 33a | doing |
 | 34 | Offboarding with its report | 33 | todo |
 | 35a | The data of the templates, ahead of 35, ten of them tried with the real app | 22 | merged b6a3bbf |
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | merged 58ca771 |
