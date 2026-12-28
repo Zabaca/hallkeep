@@ -108,9 +108,12 @@ impl<'a> Ids<'a> {
         let to_keep = to_keep
             .filter(|(who, _)| !looked.kept.contains(*who) && !refused.contains_key(*who))
             .map(|(who, one)| (who.clone(), one.clone()));
-        let to_keep: Vec<_> = to_keep.collect();
+        // Two can have each other's id by now, so those are all put right at once and before the others.
+        let (wrong, others): (Vec<_>, Vec<_>) =
+            to_keep.partition(|(who, _)| looked.put_right.contains(who));
         let mut new = 0;
-        for portion in to_keep.chunks(AT_ONCE) {
+        let wrong = (!wrong.is_empty()).then_some(&wrong[..]);
+        for portion in wrong.into_iter().chain(others.chunks(AT_ONCE)) {
             let mut portion: BTreeMap<String, IdAtApp> = portion.iter().cloned().collect();
             // Somebody can have opened it since the look. They are left out, and the others are kept.
             while !portion.is_empty() {

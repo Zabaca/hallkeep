@@ -132,6 +132,8 @@ pub struct IdAtApp {
 pub struct IdsLookedAt {
     /// Those whose id is kept already, by their ids there.
     pub kept: BTreeSet<String>,
+    /// Those of whom another one is kept that the app was never told. The new one takes its place.
+    pub put_right: BTreeSet<String>,
     pub refused: BTreeMap<String, MoveRefused>,
 }
 
@@ -174,6 +176,14 @@ pub enum MoveRefused {
     )]
     NameTaken,
     #[error(
+        "An app was told the sign-in name with which they came, and keeps their things under it. Give them that name again there, or do not switch an app that is told one."
+    )]
+    NameTold,
+    #[error(
+        "They can change the one that they have in authentik themselves, so it is not taken over. Turn that off there, and have an owner read the list again."
+    )]
+    NameWritten,
+    #[error(
         "They came before, as somebody else. Look up who that is, and bring them as that person."
     )]
     CameAsAnother,
@@ -184,10 +194,10 @@ pub enum MoveRefused {
     )]
     UsesSaml,
     #[error(
-        "They opened this app through Hallkeep already, and it knows them by another id. With this one they would be somebody else there."
+        "They opened this app through Hallkeep already, or have an account in it from here, and it knows them by another id. With this one they would be somebody else there."
     )]
     OpenedAlready,
-    #[error("The app knows them by another id already, and that never changes.")]
+    #[error("The app was told another id of them already, and keeps their things under it.")]
     HasAnother,
     #[error(
         "The app is open to another organization too, and who opened it from there cannot be seen here. Close it to the others first."
@@ -198,7 +208,7 @@ pub enum MoveRefused {
     #[error("An id for an app has 1 to 255 letters, digits and signs, and no space at either end.")]
     IdInvalid,
     #[error(
-        "They came when they signed in there as somebody else, and the app would be told that name. Change it back there, and have an owner read the list again."
+        "They came with another sign-in name than they have there by now, and the app would be told that one. Have an owner read the list again: their yes puts it right, unless an app was told it."
     )]
     OtherLogin,
 }
@@ -213,6 +223,8 @@ impl MoveRefused {
             Self::NotSaid => "address_not_said",
             Self::Left => "person_left",
             Self::NameTaken => "name_there_taken",
+            Self::NameTold => "name_there_told",
+            Self::NameWritten => "name_there_written",
             Self::CameAsAnother => "came_as_another",
             Self::Nobody => "nobody_came",
             Self::UsesSaml => "app_uses_saml",

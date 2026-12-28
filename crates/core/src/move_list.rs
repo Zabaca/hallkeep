@@ -43,13 +43,31 @@ pub struct PersonComes {
     pub address_here: Option<String>,
     /// What they sign in as there.
     pub login: String,
-    /// What they signed in as there when they came before, and it is another by now. It stays: an app that is told
-    /// what they signed in as is told this one.
-    pub login_here: Option<String>,
+    /// What they signed in as there when they came before, when it is another by now.
+    pub login_here: Option<LoginHere>,
     /// What apps can know them by, by the kind of id. Only the kinds that some app uses.
     pub ids: BTreeMap<String, String>,
     pub comes_in: ComesIn,
     pub here: HereAlready,
+}
+
+/// An app that is told what somebody signs in as is told the one here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginHere {
+    pub login: String,
+    /// None when an owner's yes puts the one there in its place.
+    pub stays: Option<WhyLoginStays>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyLoginStays {
+    /// These apps were told it here, by their titles, and keep under it what the person has in them.
+    Told(Vec<String>),
+    /// Somebody else has the one there, or one that reads the same, and keeps it.
+    Taken,
+    /// They can change the one there themselves.
+    TheyWriteIt,
 }
 
 /// Their password does not end by itself while no other owner counts as able to get in.
@@ -377,7 +395,7 @@ pub enum WhyNoId {
     Invalid,
     /// It is made of something that they can write there, or wrote at some time. So it may be somebody else's.
     Written,
-    /// The app is told what they sign in as, and they came before with another. It would be told that one.
+    /// The app is told what they sign in as, and they came before with another that stays. It would be told that one.
     CameWithAnotherLogin,
 }
 
@@ -487,7 +505,7 @@ impl MoveList {
 
     /// Which page an owner reads of this list. It is one more whenever the page names somebody or something that it
     /// did not before a yes: a yes to the one before brings nobody then.
-    pub const PAGE: u16 = 3;
+    pub const PAGE: u16 = 4;
 
     /// Those that are told what people sign in as there, or of which that is not settled yet.
     pub fn told_logins(&self) -> impl Iterator<Item = &AppComes> {
@@ -533,6 +551,8 @@ impl MoveList {
 pub struct AskedAbout {
     pub id_there: String,
     pub login: String,
+    /// They can change it themselves.
+    pub writes_login: bool,
     pub address: String,
 }
 
@@ -544,8 +564,8 @@ pub enum Meets {
         already: HereAlready,
         /// The address that this organization has of them.
         address: String,
-        /// What they signed in as there when they came before.
-        login: Option<String>,
+        /// What they signed in as there when they came before, when it is another by now.
+        login: Option<LoginHere>,
     },
     Stays(WhyStays),
 }

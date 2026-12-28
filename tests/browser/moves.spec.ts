@@ -32,7 +32,7 @@ function person(number: number) {
     address: `${login}@example.com`,
     address_here: null as string | null,
     login,
-    login_here: null as string | null,
+    login_here: null as { login: string; stays: unknown } | null,
     ids: { hashed_user_id: `hash-${number}` },
     comes_in: (number % 3 === 0
       ? { password_and_digits: { password, app: number } }
@@ -62,7 +62,7 @@ function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
     // `MoveList::PAGE`: a list of another page is not shown.
-    page: 3,
+    page: 4,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
@@ -102,7 +102,9 @@ function odd() {
   of(9).here = "waits";
   of(9).address_here = "ngozi@example.com";
   of(11).here = "came";
-  of(11).login_here = "boss";
+  of(11).login_here = { login: "boss", stays: { told: ["Nextcloud"] } };
+  of(5).here = "waits";
+  of(5).login_here = { login: "old.name", stays: null };
   of(7).login = "snyberg";
   of(3).comes_in = { letter: "beside" };
   of(4).comes_in = { letter: "no_password" };

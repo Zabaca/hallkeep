@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use hallkeep_core::{
     AppComes, CameBefore, ComesIn, FirstDay, HereAlready, IdsOf, MoveList, OwnerWaits, PersonComes,
-    Rules, WhyLetter, WhyNoId, WhyNoIds, WhyShut, WhyStays,
+    Rules, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -965,8 +965,13 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         })
     });
     let wrote = list.changed.logins.iter().filter_map(|id| {
-        // Of whoever has another one here it is said what stays.
-        let one = list.people.get(id).filter(|one| one.login_here.is_none())?;
+        // Of whoever keeps another one here it is said what stays.
+        let keeps = |one: &&PersonComes| {
+            one.login_here
+                .as_ref()
+                .is_some_and(|here| here.stays.is_some())
+        };
+        let one = list.people.get(id).filter(|one| !keeps(one))?;
         Some(Line::of(one).and(&format!("is {} at the old login", one.login)))
     });
     let wrote = (!can_be_told.is_empty()).then(|| sorted(wrote.collect()));
@@ -978,13 +983,14 @@ fn in_their_apps(list: &MoveList) -> Chapter {
     });
     let wrote = wrote.map(|item| {
         item.then(format!(
-            "An app can know people by it, and so may {}. It is copied with this yes and never changed again.",
+            "An app can know people by it, and so may {}. It is copied with this yes, and never changes again once an app was told it.",
             titles(&can_be_told)
         ))
         .then("Look whether it is another person's: with that they could find that person's things. If it is, do not say yes, and tell whoever runs the move.")
         .mark(Mark::BeforeYes)
     });
-    let others = logins_that_stay(list);
+    let others = logins_put_right(list).into_iter();
+    let others = others.chain(logins_that_stay(list));
     let not_in_it = item("not-in-it", not_in_it, |count| {
         format!(
             "For {} nothing is copied",
@@ -1007,8 +1013,47 @@ fn in_their_apps(list: &MoveList) -> Chapter {
     }
 }
 
-/// Those who came before with another sign-in name than they have there by now, when some app is told one, or can
-/// be. What stands here is what such an app would be told, whatever the list says of today.
+fn both_logins(here: &str, there: &str) -> String {
+    format!("is {here} here, and {there} at the old login by now")
+}
+
+/// Those who came before with another sign-in name than they have there by now, and get that one by this yes.
+fn logins_put_right(list: &MoveList) -> Option<Item> {
+    let names = list.people.iter().filter_map(|(id, one)| {
+        let here = one
+            .login_here
+            .as_ref()
+            .filter(|here| here.stays.is_none())?;
+        let mut more = vec![both_logins(&here.login, &one.login)];
+        if list.changed.logins.contains(id) {
+            more.push("may have written that themselves".to_owned());
+        }
+        Some(Line {
+            more,
+            ..Line::of(one)
+        })
+    });
+    let item = item("logins-right", sorted(names.collect()), |count| {
+        format!("{} another sign-in name here", who(count, "gets", "get"))
+    })?;
+    let item = item
+        .then("They were copied before with another one. With your yes the one from the old login takes its place here. No app was told the one here yet.")
+        .then("If the one here is the right one, do not say yes. Have it given back to them at the old login, and the list read again.");
+    let told: Vec<_> = list.told_logins().map(|app| app.title.as_str()).collect();
+    if told.is_empty() {
+        return Some(item);
+    }
+    Some(
+        item.then(format!(
+            "{} can know people by it: with another person's sign-in name they could find that person's things.",
+            titles(&told)
+        ))
+        .mark(Mark::BeforeYes),
+    )
+}
+
+/// Those who came before with another sign-in name than they have there by now, and keep it, when some app is told
+/// one, or can be. What stands here is what such an app would be told, whatever the list says of today.
 fn logins_that_stay(list: &MoveList) -> Option<Item> {
     let told: Vec<_> = list.told_logins().map(|app| app.title.as_str()).collect();
     if told.is_empty() {
@@ -1016,18 +1061,26 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
     }
     let names = list.people.values().filter_map(|one| {
         let here = one.login_here.as_ref()?;
-        let both = format!("is {here} here, and {} at the old login by now", one.login);
+        let why = match here.stays.as_ref()? {
+            WhyLoginStays::Told(apps) => {
+                let apps: Vec<_> = apps.iter().map(String::as_str).collect();
+                let was = if apps.len() == 1 { "was" } else { "were" };
+                format!("{} {was} told the one here already", titles(&apps))
+            }
+            WhyLoginStays::Taken => {
+                "somebody else has the one from the old login, or nearly the same".to_owned()
+            }
+            WhyLoginStays::TheyWriteIt => {
+                "can change the one at the old login themselves".to_owned()
+            }
+        };
         Some(Line {
-            more: vec![both],
+            more: vec![both_logins(&here.login, &one.login), why],
             ..Line::of(one)
         })
     });
     let behind = list.came_before.iter().filter_map(|one| {
-        let login = one.login.as_ref()?;
-        let both = format!(
-            "is {} here, and {login} at the old login by now",
-            one.login_here
-        );
+        let both = both_logins(&one.login_here, one.login.as_ref()?);
         Some(Line::of_before(
             one,
             vec![both, "stays behind this time".to_owned()],
@@ -1039,19 +1092,19 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
         |count| {
             who(
                 count,
-                "was copied with another sign-in name",
-                "were copied with another sign-in name",
+                "keeps another sign-in name here",
+                "keep another sign-in name here",
             )
         },
     )?;
     let apps = titles(&told);
     Some(
         item.then(format!(
-            "The one that was copied stays, and {apps} can know people by it."
+            "They were copied before with it. This yes does not change it, and {apps} can know people by it."
         ))
         .then("If the one here is their own, have it given back to them at the old login, and the list read again.")
         .then(format!(
-            "If the one here is not their own, nobody can change it yet. Until somebody can, do not switch {apps}: with another person's sign-in name they could find that person's things."
+            "If the one here is not their own, do not switch {apps}: with another person's sign-in name they could find that person's things. Once what stands beside them is settled at the old login, a new list can put it right, but not where an app was told it already."
         ))
         .mark(Mark::BeforeYes),
     )
@@ -1253,7 +1306,7 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
         if has(WhyNoId::CameWithAnotherLogin) {
             add(
                 format!("{title}: somebody came before with another username"),
-                vec!["The app is told the username, and Hallkeep goes on telling the one with which somebody came. If it is their own, give it to them again in authentik and have the list read again, or they start from nothing in it. If it is not, it cannot be changed here yet: do not switch the app.".to_owned()],
+                vec!["The app is told the username, and Hallkeep goes on telling the one with which somebody came, since an app was told it already, somebody else has the new one, or they can change theirs themselves. If it is their own, give it to them again in authentik and have the list read again, or they start from nothing in it. If it is not, do not switch the app. What the page says beside their names can be settled in authentik, and the next yes puts it right, but not where an app was told it.".to_owned()],
             );
         }
         if has(WhyNoId::Written) {

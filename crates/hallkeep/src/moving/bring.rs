@@ -12,6 +12,7 @@ use hallkeep_cli::{Exit, PeopleToBring, Problem, Source, no_file, write_the_rest
 use hallkeep_core::{
     Beside, Brought, CameBefore, Comes, ComesIn, ComesPassword, HereAlready, Meets, Mention,
     MoveId, MoveList, MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
+    WhyLoginStays,
 };
 use hallkeep_keys::{KeyRing, Place, RingWarning};
 use hallkeep_store::Store;
@@ -70,7 +71,7 @@ impl Named {
                 format!(
                     "They came with the sign-in name {kept}, and an app that is told one is told that."
                 ),
-                "If it is their own, give it to them again in authentik. If it is not, it cannot be changed here yet: do not switch such an app.",
+                "If it is their own, give it to them again in authentik. If it is not, do not switch such an app. The next page can put it right, once they do not stay behind any more.",
             ),
             None => (
                 "gone_there",
@@ -108,6 +109,8 @@ struct Done {
     new: usize,
     were_members: usize,
     came_before: usize,
+    /// Those who have the sign-in name here that they have there by now, since this run.
+    names_right: usize,
     left_out: Vec<Named>,
     need_a_letter: Vec<Named>,
     /// Those who have another sign-in name there by now than the one that was kept when they came.
@@ -224,6 +227,7 @@ pub async fn bring(
             "new": done.new,
             "were_members": done.were_members,
             "came_before": done.came_before,
+            "sign_in_names_put_right": done.names_right,
             "not_brought": named(&done.left_out),
             "need_a_letter": named(&done.need_a_letter),
             "other_sign_in_name": named(&done.other_login),
@@ -309,6 +313,8 @@ impl MoveIn<'_> {
     async fn all(&self, reading: &Reading) -> Result<Done, Problem> {
         let passwords = reading.passwords();
         let mut done = Done::default();
+        // Before anybody new comes, who can have a name that is let go of here.
+        let not_right = self.put_names_right(&mut done).await?;
         for (id_there, person) in &self.agreed.people {
             let held = match self.agreed.held(self.now, id_there) {
                 Ok(held) => held,
@@ -348,15 +354,14 @@ impl MoveIn<'_> {
                 }
             }
             let now = self.now.people.get(id_there);
-            if let Some(kept) = now.and_then(|one| one.login_here.as_ref())
+            if let Some(here) = now.and_then(|one| one.login_here.as_ref())
                 && self.now.told_logins().next().is_some()
+                && let Some(why) = self.keeps_login(id_there, &not_right)
             {
-                done.other_login.push(Named::of(
-                    person,
-                    "came_with_another_login",
-                    format!("They came with the sign-in name {kept}, and an app that is told one is told that."),
-                    "If it is their own, give it to them again in authentik. If it is not, it cannot be changed here yet: do not switch such an app.".to_owned(),
-                ));
+                let (why, fix) = Named::why_of(why);
+                let why = format!("They came with the sign-in name {}. {why}", here.login);
+                let code = "came_with_another_login";
+                done.other_login.push(Named::of(person, code, why, fix));
             }
             let is_here =
                 now.is_some_and(|one| matches!(one.here, HereAlready::Member | HereAlready::Came));
@@ -384,6 +389,51 @@ impl MoveIn<'_> {
             all.sort_by(Named::in_order);
         }
         Ok(done)
+    }
+
+    /// The sign-in names of those who came with another one, where the owner read that it is put right and all is
+    /// as they read it. The answer is who does not get theirs.
+    async fn put_names_right(
+        &self,
+        done: &mut Done,
+    ) -> Result<BTreeMap<String, MoveRefused>, Problem> {
+        let logins = self.agreed.people.iter().filter(|(id, _)| {
+            is_put_right(self.agreed, id)
+                && is_put_right(self.now, id)
+                && self.agreed.held(self.now, id).is_ok()
+        });
+        let logins = logins.map(|(id, one)| (id.clone(), one.login.clone()));
+        let logins: BTreeMap<_, _> = logins.collect();
+        if logins.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let now = OffsetDateTime::now_utc();
+        let put = self
+            .store
+            .put_names_right(self.to, self.by, &logins, now)
+            .await;
+        let refused = put
+            .map_err(stored)?
+            .map_err(|refused| refused_as(refused, Exit::Conflict))?;
+        done.names_right = logins.len() - refused.len();
+        Ok(refused)
+    }
+
+    /// Why somebody who came with another sign-in name keeps it. None when it was put right by this run.
+    fn keeps_login(
+        &self,
+        id_there: &str,
+        not_right: &BTreeMap<String, MoveRefused>,
+    ) -> Option<MoveRefused> {
+        let here = self.now.people.get(id_there)?.login_here.as_ref()?;
+        match &here.stays {
+            Some(WhyLoginStays::Told(_)) => Some(MoveRefused::NameTold),
+            Some(WhyLoginStays::Taken) => Some(MoveRefused::NameTaken),
+            Some(WhyLoginStays::TheyWriteIt) => Some(MoveRefused::NameWritten),
+            // The owner did not read that it is put right.
+            None if !is_put_right(self.agreed, id_there) => Some(MoveRefused::OtherLogin),
+            None => not_right.get(id_there).copied(),
+        }
     }
 
     /// The outer error ends all of it. The inner one is about this person.
@@ -451,6 +501,13 @@ impl MoveIn<'_> {
             sealed: sealed.as_bytes().to_vec(),
         })
     }
+}
+
+/// Whether by this list the sign-in name here gives way to the one there.
+fn is_put_right(list: &MoveList, id_there: &str) -> bool {
+    let one = list.people.get(id_there);
+    let here = one.and_then(|one| one.login_here.as_ref());
+    here.is_some_and(|here| here.stays.is_none())
 }
 
 struct Written {
@@ -559,6 +616,10 @@ fn words(done: &Done, agreed: &MoveList, to: &Mention<OrganizationId>) -> Vec<St
     }
     if done.came_before > 0 {
         first += &format!(" {} of them came with an earlier run.", done.came_before);
+    }
+    if done.names_right > 0 {
+        let have = many(done.names_right, "of them has", "of them have");
+        first += &format!(" {have} the sign-in name here now that authentik has.");
     }
     let mut said = vec![first];
     if !done.left_out.is_empty() {

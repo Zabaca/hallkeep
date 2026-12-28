@@ -795,7 +795,7 @@ impl Tx<AsPerson> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -834,6 +834,14 @@ mod tests {
             },
             answers,
         }
+    }
+
+    /// Somebody opens an app in a browser, as far as the code for it.
+    pub(crate) async fn opened(store: &Store, app: AppId, member: &Member) -> Result<CodeIssued> {
+        let code = new_code(Uuid::now_v7().as_bytes()[15], None);
+        store
+            .issue_code(granted(store, app, member).await, &code, now())
+            .await
     }
 
     async fn granted(store: &Store, app: AppId, member: &Member) -> Granted {
