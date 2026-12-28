@@ -1,2 +1,2 @@
-{#- Whose sign-in this is, in Hallkeep's own words. Nothing of an organization's comes after it. -#}
-<p class="soft small line">{% if let Some(by) = &line.by %}<bdi>{{ by.app }}</bdi> asked for this sign-in. It is <bdi>{{ by.owner }}</bdi>'s, at <bdi>{{ line.at }}</bdi>.{% else %}This is the sign-in at <bdi>{{ line.at }}</bdi>.{% endif %}</p>
+{#- Whose sign-in this is. Hallkeep's own words and address come first and whole, before anything that somebody else wrote, and what somebody else wrote is set apart by how it looks. -#}
+<p class="soft small line">This is the sign-in at <bdi>{{ line.at }}</bdi>.{% if let Some(by) = &line.by %} It is for <bdi>{{ by.app }}</bdi>, an app of <bdi>{{ by.owner }}</bdi>.{% endif %}</p>

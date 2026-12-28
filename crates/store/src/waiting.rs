@@ -1,12 +1,11 @@
 //! Requests and passkey steps that wait for someone who has not signed in, and who has to make room
 //! when there is none (ticket 10b).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use hallkeep_core::{
-    AppId, CameFrom, OrganizationId, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER,
-    RequestId, STEP_LASTS, StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK,
-    WAITING_OF_A_PERSON, Waiting,
+    AppId, CameFrom, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId, STEP_LASTS,
+    StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON, Waiting,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -66,7 +65,7 @@ impl Store {
 
     /// The title of the organization that each of these apps belongs to. An organization is seen from
     /// inside it alone, so each is gone into in turn.
-    async fn app_owners(self, apps: Vec<AppId>) -> Result<HashMap<AppId, String>> {
+    pub(crate) async fn app_owners(self, apps: Vec<AppId>) -> Result<HashMap<AppId, String>> {
         let ids: &Vec<Uuid> = &apps.iter().map(|app| app.as_uuid()).collect();
         self.system(System::FindApp, |mut tx| async move {
             let owned: Vec<(Uuid, Uuid)> =
@@ -74,25 +73,22 @@ impl Store {
                     .bind(ids)
                     .fetch_all(tx.connection())
                     .await?;
-            let mut of_one = BTreeMap::<Uuid, Vec<AppId>>::new();
-            for (organization, app) in owned {
-                of_one
-                    .entry(organization)
-                    .or_default()
-                    .push(AppId::from_uuid(app));
+            // An organization is seen from inside it alone, so each is asked in its own scope: all in one
+            // trip, or whoever asks would wait longer the more organizations there are.
+            let owners = owned.iter().map(|(organization, _)| *organization);
+            let title = |id: Uuid| {
+                format!("SELECT id, title::text AS title FROM organizations WHERE id = '{id}'")
+            };
+            let mut titles = HashMap::new();
+            for row in tx.of_each_organization(&owners.collect(), title).await? {
+                let Called(title) = row.try_get("title")?;
+                titles.insert(row.try_get::<Uuid, _>("id")?, title);
             }
-            let (mut tx, mut found) = (tx.anywhere(), HashMap::new());
-            for (organization, apps) in of_one {
-                let organization = OrganizationId::from_uuid(organization);
-                let mut inside = tx.in_organization(organization).await?;
-                let title: Called =
-                    sqlx::query_scalar("SELECT title::text FROM organizations WHERE id = $1")
-                        .bind(organization.as_uuid())
-                        .fetch_one(inside.connection())
-                        .await?;
-                found.extend(apps.into_iter().map(|app| (app, title.0.clone())));
-                tx = inside.anywhere();
-            }
+            let found = owned.into_iter().filter_map(|(organization, app)| {
+                let title = titles.get(&organization)?.clone();
+                Some((AppId::from_uuid(app), title))
+            });
+            let found = found.collect();
             Ok((tx, found))
         })
         .await

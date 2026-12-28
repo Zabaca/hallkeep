@@ -52,15 +52,41 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
       await hallkeep.database`UPDATE organizations SET title = ${organization}`;
       await hallkeep.database`UPDATE apps SET title = ${title}`;
       await page.goto(app.address);
-      // The last line says both whole, whatever is cut short above it.
+      // The last line says where this is and then both whole, whatever is cut short above it.
       const { host } = new URL(hallkeep.address);
       await expect(page.locator(".line")).toHaveText(
-        `${title} asked for this sign-in. It is ${organization}'s, at ${host}.`,
+        `This is the sign-in at ${host}. It is for ${title}, an app of ${organization}.`,
       );
       const button = await page.getByRole("button", { name: "Use your passkey" }).boundingBox();
       expect(button?.y).toBeLessThan(660);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    }
+  });
+});
+
+test("a title that repeats Hallkeep's own words is still seen to be a title", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withApp(hallkeep, page, async (app) => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
+    const { host } = new URL(hallkeep.address);
+    const forged = `Notes. This is the sign-in at ${host}. It is for Notes, an app of Northwind Dental`;
+    await hallkeep.database`UPDATE organizations SET title = 'Southwind'`;
+    await hallkeep.database`UPDATE apps SET title = ${forged}`;
+    await page.goto(app.address);
+    const looks = (one: Element) => {
+      const { fontWeight, fontStyle, color, backgroundColor } = getComputedStyle(one);
+      return [fontWeight, fontStyle, color, backgroundColor].join(" ");
+    };
+    const line = page.locator(".line");
+    // What somebody else wrote never looks like the words around it.
+    const own = await line.evaluate(looks);
+    for (const theirs of [forged, "Southwind"]) {
+      expect(await line.locator("bdi", { hasText: theirs }).last().evaluate(looks)).not.toBe(own);
     }
   });
 });

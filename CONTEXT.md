@@ -136,7 +136,7 @@ The use in which a developer's app sends its own customers to sign up and sign i
 _Avoid_: CIAM, customer identity
 
 **Sign-in**:
-One act of proving who you are, from the first screen to a session or a refusal. The pages on the way say last under their question which app asks, which organization it belongs to and this server's address as it was stored: Hallkeep's own words, which no organization writes, hides or puts anything after.
+One act of proving who you are, from the first screen to a session or a refusal. The pages on the way say last under their question this server's address as it was stored, and then which app it is and which organization that belongs to. Hallkeep's words and the address come first and whole, before anything that somebody else wrote, and what somebody else wrote is set apart by how it looks, so that no title can pass for those words.
 _Avoid_: Login (for the act), authentication flow
 
 **Sign-in method**:

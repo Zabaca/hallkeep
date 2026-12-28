@@ -223,6 +223,11 @@ code {
 .last .line {
   margin-top: var(--space-3);
 }
+/* What somebody else wrote never looks like the words around it, or a title could say them itself. */
+.line bdi {
+  color: var(--ink);
+  font-weight: 600;
+}
 .last p:empty + .line {
   margin-top: 0;
 }
