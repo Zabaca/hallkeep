@@ -20,6 +20,13 @@
 {% endfor %}</details>
 {% else %}{% for one in &told.notes %}<p class="soft">{{ one }}</p>
 {% endfor %}{% endif %}
+{% if let Some(compared) = &compared %}<table class="compared"><caption class="unseen">The rules as they are now, and as they would be</caption>
+<thead><tr><th scope="col">Now</th><th scope="col">Then</th></tr></thead>
+{% for (what, now, then) in &compared.rows %}<tbody><tr><th colspan="2" scope="colgroup">{{ what }}</th></tr><tr><td>{{ now }}</td><td>{{ then }}</td></tr></tbody>
+{% endfor %}</table>
+{% for one in &compared.says %}<p>{{ one }}</p>
+{% endfor %}<p><a href="{{ console }}/settings?open=setting.signin">Sign-in rules in Settings</a></p>
+{% endif %}
 {% endblock %}
 {% block note %}An agent is a program. This one works at {{ organization }} with a key{% if let Some(word) = &approval.on_word_of %} that {{ word.name }} answers for{% endif %}, and asked {{ self.asked() }}.{% endblock %}
 {% block answer %}
@@ -60,7 +67,7 @@
 <p class="big">{{ self.whoever() }} has to answer this. You can only read it.</p>
 <div class="stack"><a class="b" href="{{ console }}">Back to the console</a></div>
 {% when CanAnswer::Nothing %}
-<p class="big">{% match approval.state %}{% when ApprovalState::Approved %}{{ self.answered_by() }} said yes {{ self.answered() }}. It is done.{% when ApprovalState::Refused %}{{ self.answered_by() }} said no {{ self.answered() }}. Nothing was changed.{% when ApprovalState::Expired %}Nobody answered in time. Nothing was changed.{% when ApprovalState::Outdated %}{% if approval.done_already %}This is done already: {{ self.done_by() }} did it while this waited. There was nothing left to do, and nobody has to ask again.{% else %}This can no longer be done as it was asked for. Nothing was done. If it is still wanted, the agent has to ask again.{% endif %}{% when ApprovalState::AgentGone %}{% if let Some(who) = &approval.stopped_by %}"{{ who.name }}" ended the agent that asked for this. It was about "{{ who.name }}" themselves. Nothing was done. If it is still wanted, somebody else has to do it by hand.{% else %}The agent or its key has ended since. Nothing was changed.{% endif %}{% when ApprovalState::Waits %}It is being answered. Load this page again.{% endmatch %}</p>
+<p class="big">{% match approval.state %}{% when ApprovalState::Approved %}{{ self.answered_by() }} said yes {{ self.answered() }}. It is done.{% when ApprovalState::Refused %}{{ self.answered_by() }} said no {{ self.answered() }}. Nothing was changed.{% if let Some(why) = &approval.no_reason %} In their words: <q>{{ why }}</q>{% endif %}{% when ApprovalState::Expired %}Nobody answered in time. Nothing was changed.{% when ApprovalState::Outdated %}{% if approval.done_already %}This is done already: {{ self.done_by() }} did it while this waited. There was nothing left to do, and nobody has to ask again.{% else %}This can no longer be done as it was asked for. Nothing was done. If it is still wanted, the agent has to ask again.{% endif %}{% when ApprovalState::AgentGone %}{% if let Some(who) = &approval.stopped_by %}"{{ who.name }}" ended the agent that asked for this. It was about "{{ who.name }}" themselves. Nothing was done. If it is still wanted, somebody else has to do it by hand.{% else %}The agent or its key has ended since. Nothing was changed.{% endif %}{% when ApprovalState::Waits %}It is being answered. Load this page again.{% endmatch %}</p>
 <div class="stack">{% if let Some(who) = &approval.stopped_by %}<a class="b yes" href="{{ self.by_hand(who) }}">Do it by hand</a>{% endif %}<a class="b" href="{{ frame.issuer }}/approvals">See what else waits</a>
 <a class="b" href="{{ console }}">Back to the console</a></div>
 {% endmatch %}

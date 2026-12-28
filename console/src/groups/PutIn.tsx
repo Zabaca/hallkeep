@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
 import { readAgain, useInLists, useRead } from "../api/read.ts";
 import { Line, Lines } from "../app/Lines.tsx";
+import { useRefused } from "../app/Refused.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Name } from "../kit/Name.tsx";
@@ -18,12 +19,14 @@ type Of = Answer<"get", "/groups/{group}">;
 export const PutIn = ({ group }: { group: Of }) => {
   const [typed, setTyped] = useState("");
   const [asked, setAsked] = useState("");
+  const field = useRef<HTMLDivElement>(null);
+  const refused = useRefused(field);
   useEffect(() => {
     const timer = setTimeout(() => setAsked(typed.trim()), PAUSE);
     return () => clearTimeout(timer);
   }, [typed]);
   return (
-    <div className="stack-tight">
+    <div className="stack-tight" ref={field}>
       <Field
         name="person"
         label={text.find}
@@ -31,12 +34,23 @@ export const PutIn = ({ group }: { group: Of }) => {
         value={typed}
         onChange={setTyped}
       />
-      {asked !== "" && typed.trim() !== "" && <Candidates group={group} search={asked} />}
+      {refused.shown}
+      {asked !== "" && typed.trim() !== "" && (
+        <Candidates group={group} search={asked} attempt={refused.attempt} />
+      )}
     </div>
   );
 };
 
-const Candidates = ({ group, search }: { group: Of; search: string }) => {
+const Candidates = ({
+  group,
+  search,
+  attempt,
+}: {
+  group: Of;
+  search: string;
+  attempt: ReturnType<typeof useRefused>["attempt"];
+}) => {
   const api = useApi();
   const inLists = useInLists();
   const { load } = useRead("/people", {}, { search, limit: MOST });
@@ -61,7 +75,13 @@ const Candidates = ({ group, search }: { group: Of; search: string }) => {
                             busyLabel: text.putting,
                             action: async () => {
                               const body = { person: person.id };
-                              await api.post("/groups/{group}/members", { group: group.id }, body);
+                              const done = await attempt(
+                                person.id,
+                                (why) => text.notPut(person.name, why),
+                                () =>
+                                  api.post("/groups/{group}/members", { group: group.id }, body),
+                              );
+                              if (!done) return;
                               const { id, name, title } = group;
                               inLists("/groups/{group}/members", (all) => [...all, person], {
                                 group: id,

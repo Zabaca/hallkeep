@@ -11,6 +11,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **0. Ground** | | |
 | 00 | State files, agents, research, decisions 0006 to 0008 | | merged |
 | 01 | Workspace, `scripts/check`, CI with Postgres, pinned actions | 00 | merged |
+| 01b | [Checks in tiers](tickets/01b-checks-in-tiers.md): what is touched before a merge, everything on `main` | 01 | doing |
 | | **1. One thread, end to end** (one builder at a time) | | |
 | 02 | Schema, organization walls, two-organization fixture | 01 | merged |
 | 03a | The keys crate | 01 | merged |
@@ -43,7 +44,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 24b | Agents, approvals, plans | 24a, 17 | merged 131bc3c |
 | 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | merged |
 | 25b | Asking for access | 13, 14, 22 | merged |
-| 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
+| 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | merged |
 | 26b | What the second fresh look found | 26 | merged |
 | 26c | [What the third fresh look found](tickets/26c-third-fresh-look.md) | 26, 17b | doing |
 | 27 | Private trial with a real Grafana (its files are written and reviewed, outside this repository, and the owner has said yes) | 24b, 26, 15b | doing |
@@ -67,8 +68,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 40c | The rest of what is slow in a large organization, or fails there | 40a | doing |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | merged 06019c3 |
 | 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), in three parts | 40b | doing |
-| 41a | Throwaway domains, ahead of 40 (a sum for the browser was measured and left out) | 11 | doing |
-| 43a | Pictures made harmless, and the shades of a colour, ahead of 40 | 25 | doing |
+| 41a | Throwaway domains, ahead of 40 (a sum for the browser was measured and left out) | 11 | merged a215cc0 |
+| 43a | Pictures made harmless, and the shades of a colour, ahead of 40 | 25 | merged 263fc44 |
 | 45a | The decision on reading a customer's signed XML, by trying, ahead of 40 | 32a | merged 86ffc9e |
 | 46a | The TypeScript library over what 11 has, ahead of 40 | 11 | merged 101a6c7 |
 | 41 | Open sign-up, protection from fake sign-ups | 40 | todo |

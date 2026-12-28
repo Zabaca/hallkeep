@@ -92,7 +92,6 @@ struct Seen {
     connections: AtomicUsize,
     open: AtomicUsize,
     most_open: AtomicUsize,
-    turned_away: AtomicUsize,
     logins: AtomicUsize,
     resumed: AtomicUsize,
 }
@@ -106,7 +105,6 @@ impl Open {
         let open = seen.open.fetch_add(1, Ordering::SeqCst) + 1;
         let one = Self(seen.clone());
         if open > at_once {
-            seen.turned_away.fetch_add(1, Ordering::SeqCst);
             return None;
         }
         seen.most_open.fetch_max(open, Ordering::SeqCst);
@@ -222,8 +220,10 @@ impl TestServer {
         self.seen.most_open.load(Ordering::SeqCst)
     }
 
-    pub fn turned_away(&self) -> usize {
-        self.seen.turned_away.load(Ordering::SeqCst)
+    /// Counts them anew, from those that are open now.
+    pub fn forget_most_open(&self) {
+        let open = self.seen.open.load(Ordering::SeqCst);
+        self.seen.most_open.store(open, Ordering::SeqCst);
     }
 
     /// How many times TLS was begun with what was kept of an earlier connection.

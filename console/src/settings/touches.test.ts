@@ -6,6 +6,7 @@ const counts = { ready: 40, second_step: 0, another_way: 1, no_way: 3 };
 const of = (lower: Partial<Touches["worse"]>): Touches => ({
   people: 44,
   joined_lately: 0,
+  address_not_said: 0,
   now: counts,
   // biome-ignore lint/suspicious/noThenProperty: the API's word, beside "now"
   then: counts,

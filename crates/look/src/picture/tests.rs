@@ -1,0 +1,536 @@
+use super::*;
+use proptest::prelude::*;
+use std::time::Duration;
+
+// 16 by 12 dots, a white block on green, made with ImageMagick, `cjpeg`, `cwebp` and `webpmux`.
+const PLAIN_JPEG: &[u8] = include_bytes!("../../cases/pictures/plain.jpg");
+const PROGRESSIVE_JPEG: &[u8] = include_bytes!("../../cases/pictures/progressive.jpg");
+const GREY_JPEG: &[u8] = include_bytes!("../../cases/pictures/grey.jpg");
+const CMYK_JPEG: &[u8] = include_bytes!("../../cases/pictures/cmyk.jpg");
+const INTERLACED_PNG: &[u8] = include_bytes!("../../cases/pictures/interlaced.png");
+const LOSSY_WEBP: &[u8] = include_bytes!("../../cases/pictures/lossy.webp");
+const SEE_THROUGH_WEBP: &[u8] = include_bytes!("../../cases/pictures/lossy-alpha.webp");
+const MOVING_WEBP: &[u8] = include_bytes!("../../cases/pictures/moving.webp");
+
+const GREEN: [u8; 3] = [0x1a, 0x7f, 0x64];
+
+fn png_of(
+    width: u32,
+    height: u32,
+    set: impl FnOnce(&mut png::Encoder<'_, &mut Vec<u8>>),
+    dots: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    set(&mut encoder);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(dots).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+fn plain_png(width: u32, height: u32) -> Vec<u8> {
+    let dots = vec![0x80; width as usize * height as usize * 4];
+    png_of(width, height, |_| {}, &dots)
+}
+
+/// Dots that no compression makes smaller.
+fn noise(many: usize) -> Vec<u8> {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    std::iter::repeat_with(|| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state.to_le_bytes()
+    })
+    .flatten()
+    .take(many)
+    .collect()
+}
+
+fn lossless_webp(width: u32, height: u32, dots: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    image_webp::WebPEncoder::new(&mut out)
+        .encode(dots, width, height, image_webp::ColorType::Rgba8)
+        .unwrap();
+    out
+}
+
+/// The names of the pieces of a PNG.
+fn pieces(png: &[u8]) -> Vec<String> {
+    let mut rest = png.get(8..).unwrap();
+    let mut names = Vec::new();
+    while rest.len() >= 12 {
+        let length = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+        names.push(String::from_utf8_lossy(&rest[4..8]).into_owned());
+        rest = &rest[length + 12..];
+    }
+    assert!(rest.is_empty(), "something follows the end");
+    names
+}
+
+/// The dots of a picture that was drawn anew.
+fn dots(picture: &Picture) -> (png::ColorType, Vec<u8>) {
+    let mut reader = png::Decoder::new(Cursor::new(picture.png()))
+        .read_info()
+        .unwrap();
+    let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut bytes).unwrap();
+    (frame.color_type, bytes)
+}
+
+fn near(one: &[u8], other: &[u8]) -> bool {
+    one.iter().zip(other).all(|(a, b)| a.abs_diff(*b) <= 6)
+}
+
+#[test]
+fn each_kind_is_read_and_drawn_anew_as_png() {
+    for (sent, channels) in [
+        (PLAIN_JPEG, png::ColorType::Rgb),
+        (PROGRESSIVE_JPEG, png::ColorType::Rgb),
+        (GREY_JPEG, png::ColorType::Grayscale),
+        (CMYK_JPEG, png::ColorType::Rgb),
+        (INTERLACED_PNG, png::ColorType::Rgb),
+        (LOSSY_WEBP, png::ColorType::Rgb),
+        (SEE_THROUGH_WEBP, png::ColorType::Rgba),
+    ] {
+        let picture = clean(sent).unwrap();
+        assert_eq!((picture.width(), picture.height()), (16, 12));
+        assert_eq!(pieces(picture.png()), ["IHDR", "IDAT", "IEND"]);
+        let (is, bytes) = dots(&picture);
+        assert_eq!(is, channels);
+        if is != png::ColorType::Grayscale {
+            assert!(near(&bytes[..3], &GREEN), "{channels:?}: {:?}", &bytes[..3]);
+        }
+    }
+}
+
+#[test]
+fn what_can_be_seen_through_stays_so_and_no_dot_that_is_seen_is_changed() {
+    let mut sent: Vec<u8> = noise(7 * 5 * 4);
+    for dot in sent.chunks_exact_mut(4) {
+        dot[3] = dot[3].max(1);
+    }
+    for read in [png_of(7, 5, |_| {}, &sent), lossless_webp(7, 5, &sent)] {
+        let picture = clean(&read).unwrap();
+        assert_eq!(dots(&picture), (png::ColorType::Rgba, sent.clone()));
+    }
+}
+
+/// A PNG of one row in any form, with a palette or a see-through colour if given.
+fn row(
+    channels: png::ColorType,
+    width: u32,
+    set: impl FnOnce(&mut png::Encoder<'_, &mut Vec<u8>>),
+    bytes: &[u8],
+) -> Vec<u8> {
+    png_of(
+        width,
+        1,
+        |encoder| {
+            encoder.set_color(channels);
+            set(encoder);
+        },
+        bytes,
+    )
+}
+
+/// An editor that rubs something out often only makes it see-through, and the colours stay in the file.
+#[test]
+fn what_was_rubbed_out_is_not_in_the_picture_that_is_kept() {
+    use png::ColorType::{Grayscale, GrayscaleAlpha, Indexed, Rgb, Rgba};
+    // Two dots each: the first was rubbed out, the second is faint and still seen.
+    let rubbed = [11, 22, 33, 0, 44, 55, 66, 1];
+    let forgotten = vec![0, 0, 0, 0, 44, 55, 66, 1];
+    for sent in [row(Rgba, 2, |_| {}, &rubbed), lossless_webp(2, 1, &rubbed)] {
+        assert_eq!(dots(&clean(&sent).unwrap()), (Rgba, forgotten.clone()));
+    }
+    let grey = row(GrayscaleAlpha, 2, |_| {}, &[11, 0, 44, 1]);
+    assert_eq!(
+        dots(&clean(&grey).unwrap()),
+        (GrayscaleAlpha, vec![0, 0, 44, 1])
+    );
+    // A palette in which one colour is see-through, and a file that names one colour as such.
+    let palette = row(
+        Indexed,
+        2,
+        |encoder| {
+            encoder.set_palette(vec![11, 22, 33, 44, 55, 66]);
+            encoder.set_trns(vec![0, 1]);
+        },
+        &[0, 1],
+    );
+    assert_eq!(dots(&clean(&palette).unwrap()), (Rgba, forgotten.clone()));
+    let named = row(
+        Rgb,
+        2,
+        |encoder| encoder.set_trns(vec![0, 11, 0, 22, 0, 33]),
+        &[11, 22, 33, 44, 55, 66],
+    );
+    assert_eq!(
+        dots(&clean(&named).unwrap()),
+        (Rgba, vec![0, 0, 0, 0, 44, 55, 66, 255])
+    );
+    let named = row(
+        Grayscale,
+        2,
+        |encoder| encoder.set_trns(vec![0, 11]),
+        &[11, 44],
+    );
+    assert_eq!(
+        dots(&clean(&named).unwrap()),
+        (GrayscaleAlpha, vec![0, 0, 44, 255])
+    );
+}
+
+#[test]
+fn a_palette_and_deep_dots_are_brought_to_one_byte_for_each_channel() {
+    let mut palette = Vec::new();
+    let mut encoder = png::Encoder::new(&mut palette, 2, 1);
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_depth(png::BitDepth::One);
+    encoder.set_palette(vec![1, 2, 3, 4, 5, 6]);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[0b0100_0000]).unwrap();
+    writer.finish().unwrap();
+    assert_eq!(
+        dots(&clean(&palette).unwrap()),
+        (png::ColorType::Rgb, vec![1, 2, 3, 4, 5, 6])
+    );
+
+    let mut deep = Vec::new();
+    let mut encoder = png::Encoder::new(&mut deep, 1, 1);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Sixteen);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[0xab, 0xcd]).unwrap();
+    writer.finish().unwrap();
+    assert_eq!(
+        dots(&clean(&deep).unwrap()),
+        (png::ColorType::Grayscale, vec![0xab])
+    );
+}
+
+/// Text, the place a photo was taken, a colour profile and whatever follows the end stay behind.
+#[test]
+fn nothing_but_the_dots_is_kept() {
+    let hidden = "<script>alert(1)</script>";
+    let mut png = png_of(
+        1,
+        1,
+        |encoder| {
+            encoder
+                .add_text_chunk("Comment".to_owned(), hidden.to_owned())
+                .unwrap();
+            encoder
+                .add_ztxt_chunk("Also".to_owned(), hidden.to_owned())
+                .unwrap();
+        },
+        &[9, 9, 9, 9],
+    );
+    png.extend_from_slice(hidden.as_bytes());
+
+    // A comment and a piece of EXIF, both right after the start of the JPEG.
+    let mut jpeg = PLAIN_JPEG[..2].to_vec();
+    for (marker, body) in [
+        (0xfe, hidden.to_owned()),
+        (0xe1, format!("Exif\0\0{hidden}")),
+    ] {
+        jpeg.extend_from_slice(&[0xff, marker]);
+        jpeg.extend_from_slice(&u16::try_from(body.len() + 2).unwrap().to_be_bytes());
+        jpeg.extend_from_slice(body.as_bytes());
+    }
+    jpeg.extend_from_slice(&PLAIN_JPEG[2..]);
+    jpeg.extend_from_slice(hidden.as_bytes());
+
+    let mut webp = LOSSY_WEBP.to_vec();
+    webp.extend_from_slice(hidden.as_bytes());
+
+    for sent in [png, jpeg, webp] {
+        let picture = clean(&sent).unwrap();
+        assert_eq!(pieces(picture.png()), ["IHDR", "IDAT", "IEND"]);
+        let kept = picture.png().windows(6).any(|at| at == b"script");
+        assert!(!kept);
+    }
+}
+
+#[test]
+fn what_is_not_one_of_the_three_kinds_is_refused_svg_too() {
+    for sent in [
+        &b""[..],
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>",
+        b"<?xml version=\"1.0\"?><svg/>",
+        b"  <!doctype html>",
+        b"GIF89a\x01\x00\x01\x00",
+        b"BM\x3a\x00\x00\x00",
+        b"RIFF\x04\x00\x00\x00WAVE",
+        // The start of a PNG, without the whole of its sign.
+        b"\x89PNG\r\n",
+    ] {
+        assert_eq!(clean(sent), Err(Refused::OtherKind), "{sent:?}");
+    }
+}
+
+#[test]
+fn a_picture_that_moves_is_refused() {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 1, 1);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_animated(2, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[0]).unwrap();
+    writer.write_image_data(&[9]).unwrap();
+    writer.finish().unwrap();
+    assert_eq!(clean(&png), Err(Refused::Animated));
+    assert_eq!(clean(MOVING_WEBP), Err(Refused::Animated));
+}
+
+/// A PNG that states these sides and holds nothing: the sides alone have to turn it away.
+fn says_png(width: u32, height: u32) -> Vec<u8> {
+    let mut png = plain_png(1, 1);
+    png[16..20].copy_from_slice(&width.to_be_bytes());
+    png[20..24].copy_from_slice(&height.to_be_bytes());
+    let check = crc(&png[12..29]);
+    png[29..33].copy_from_slice(&check.to_be_bytes());
+    png
+}
+
+fn crc(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0_u32, |mut crc, &byte| {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+        crc
+    })
+}
+
+fn chunk(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = name.to_vec();
+    out.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(body);
+    out.resize(out.len() + body.len() % 2, 0);
+    out
+}
+
+fn riff(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let body = chunks.concat();
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&u32::try_from(body.len() + 4).unwrap().to_le_bytes());
+    out.extend_from_slice(b"WEBP");
+    out.extend_from_slice(&body);
+    out
+}
+
+/// The beginning of a lossy frame that states these sides.
+fn vp8(width: u16, height: u16) -> Vec<u8> {
+    let mut body = vec![0, 0, 0, 0x9d, 0x01, 0x2a];
+    body.extend_from_slice(&width.to_le_bytes());
+    body.extend_from_slice(&height.to_le_bytes());
+    body.resize(64, 0);
+    chunk(b"VP8 ", &body)
+}
+
+fn vp8l(width: u32, height: u32) -> Vec<u8> {
+    let mut body = vec![0x2f];
+    body.extend_from_slice(&((width - 1) | (height - 1) << 14).to_le_bytes());
+    body.resize(64, 0);
+    chunk(b"VP8L", &body)
+}
+
+/// The piece of an extended file that states the size of the picture.
+fn vp8x(width: u32, height: u32) -> Vec<u8> {
+    let mut body = vec![0; 4];
+    body.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
+    body.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+    chunk(b"VP8X", &body)
+}
+
+#[test]
+fn a_picture_that_is_too_wide_or_high_is_refused_by_what_it_states() {
+    for (width, height) in [(1025, 1), (1, 1025), (100_000, 100_000), (1 << 30, 1)] {
+        assert_eq!(clean(&says_png(width, height)), Err(Refused::TooWide));
+    }
+    let mut jpeg = PLAIN_JPEG.to_vec();
+    let frame = jpeg.windows(2).position(|at| at == [0xff, 0xc0]).unwrap();
+    jpeg[frame + 5..frame + 7].copy_from_slice(&40_000_u16.to_be_bytes());
+    assert_eq!(clean(&jpeg), Err(Refused::TooWide));
+
+    assert_eq!(clean(&riff(&[vp8(16_383, 16_383)])), Err(Refused::TooWide));
+    assert_eq!(clean(&riff(&[vp8l(1025, 1)])), Err(Refused::TooWide));
+    // Small by what the file says of itself, and huge by what its frame says.
+    for frame in [vp8(16_383, 16_383), vp8l(16_384, 16_384)] {
+        let both = riff(&[vp8x(10, 10), chunk(b"abc ", b"x"), frame]);
+        assert_eq!(clean(&both), Err(Refused::TooWide));
+    }
+    // And the other way about.
+    assert_eq!(
+        clean(&riff(&[vp8x(2000, 10), vp8(10, 10)])),
+        Err(Refused::TooWide)
+    );
+
+    let most = clean(&plain_png(MOST_SIDE, MOST_SIDE)).unwrap();
+    assert_eq!((most.width(), most.height()), (MOST_SIDE, MOST_SIDE));
+}
+
+#[test]
+fn a_picture_of_too_many_bytes_is_refused_before_it_is_read() {
+    let mut sent = plain_png(1, 1);
+    sent.resize(MOST_BYTES, 0);
+    assert!(clean(&sent).is_ok());
+    sent.push(0);
+    assert_eq!(clean(&sent), Err(Refused::TooManyBytes));
+
+    // WebP is taken up to less.
+    let mut sent = LOSSY_WEBP.to_vec();
+    sent.resize(MOST_WEBP_BYTES, 0);
+    assert!(clean(&sent).is_ok());
+    sent.push(0);
+    assert_eq!(clean(&sent), Err(Refused::TooManyWebpBytes));
+}
+
+/// A JPEG or a palette can be a third of the bytes that its dots take, or less.
+#[test]
+fn a_picture_that_is_too_large_to_keep_once_drawn_anew_is_refused() {
+    let dots = |height: u32| Dots {
+        width: 1024,
+        height,
+        channels: png::ColorType::Rgb,
+        bytes: noise(1024 * height as usize * 3),
+    };
+    assert!(write(dots(300)).is_ok());
+    assert_eq!(write(dots(400)), Err(Refused::TooDetailed));
+}
+
+#[test]
+fn a_broken_picture_is_refused() {
+    let dots = noise(20 * 20 * 4);
+    let whole = [
+        png_of(20, 20, |_| {}, &dots),
+        lossless_webp(20, 20, &dots),
+        PLAIN_JPEG.to_vec(),
+        PROGRESSIVE_JPEG.to_vec(),
+        LOSSY_WEBP.to_vec(),
+        SEE_THROUGH_WEBP.to_vec(),
+    ];
+    for sent in &whole {
+        // Cut off in the middle of its dots, and near its end.
+        for length in [sent.len() / 2, sent.len() * 9 / 10] {
+            assert_eq!(
+                clean(&sent[..length]),
+                Err(Refused::Broken),
+                "{length} of {:?}",
+                &sent[..12]
+            );
+        }
+    }
+    let mut garbled = whole[0].clone();
+    let middle = garbled.len() / 2;
+    garbled[middle] ^= 0xff;
+    assert_eq!(clean(&garbled), Err(Refused::Broken));
+
+    assert_eq!(clean(&says_png(0, 1)), Err(Refused::Broken));
+    assert_eq!(clean(&riff(&[vp8(0, 5)])), Err(Refused::Broken));
+    assert_eq!(clean(&riff(&[])), Err(Refused::Broken));
+    assert_eq!(clean(b"\xff\xd8\xff"), Err(Refused::Broken));
+    assert_eq!(clean(b"\x89PNG\r\n\x1a\n"), Err(Refused::Broken));
+}
+
+/// All of its dots are there, and what closes the file is not, or not all of it.
+#[test]
+fn a_png_that_ends_before_its_end_is_refused() {
+    let whole = plain_png(3, 3);
+    assert!(clean(&whole).is_ok());
+    // The last piece is 12 bytes: none of it, half of it, all but one.
+    for short in [12, 6, 1] {
+        let cut = &whole[..whole.len() - short];
+        assert_eq!(clean(cut), Err(Refused::Broken), "short by {short}");
+    }
+}
+
+/// So that what the worst file costs is paid once, however many are sent.
+#[test]
+fn a_picture_waits_for_the_one_before_it() {
+    let (done, is_done) = std::sync::mpsc::channel();
+    let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let second = std::thread::spawn(move || done.send(clean(&plain_png(1, 1))));
+    // Alone it takes well under a millisecond.
+    assert!(is_done.recv_timeout(Duration::from_millis(500)).is_err());
+    drop(turn);
+    assert!(
+        is_done
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap()
+            .is_ok()
+    );
+    second.join().unwrap().unwrap();
+}
+
+/// Every refusal says what it is in words and has a code of its own.
+#[test]
+fn every_refusal_says_what_to_do() {
+    let all = [
+        Refused::TooManyBytes,
+        Refused::TooManyWebpBytes,
+        Refused::OtherKind,
+        Refused::Animated,
+        Refused::TooWide,
+        Refused::Broken,
+        Refused::TooDetailed,
+    ];
+    let codes: std::collections::BTreeSet<_> = all.iter().map(|one| one.code()).collect();
+    assert_eq!(codes.len(), all.len());
+    // The sentences name the limits.
+    assert!(
+        Refused::TooManyBytes
+            .to_string()
+            .contains(&format!("{} KB", MOST_BYTES / 1024))
+    );
+    assert!(
+        Refused::TooManyWebpBytes
+            .to_string()
+            .contains(&format!("{} KB", MOST_WEBP_BYTES / 1024))
+    );
+    assert!(
+        Refused::TooWide
+            .to_string()
+            .contains(&format!("{MOST_SIDE} pixels"))
+    );
+}
+
+fn damaged() -> impl Strategy<Value = Vec<u8>> {
+    let seeds = prop::sample::select(vec![
+        PLAIN_JPEG.to_vec(),
+        PROGRESSIVE_JPEG.to_vec(),
+        CMYK_JPEG.to_vec(),
+        INTERLACED_PNG.to_vec(),
+        LOSSY_WEBP.to_vec(),
+        SEE_THROUGH_WEBP.to_vec(),
+        MOVING_WEBP.to_vec(),
+        lossless_webp(9, 9, &noise(9 * 9 * 4)),
+        plain_png(9, 9),
+    ]);
+    let changes = prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..12);
+    (seeds, changes).prop_map(|(mut sent, changes)| {
+        for (at, byte) in changes {
+            let at = at.index(sent.len());
+            sent[at] = byte;
+        }
+        sent
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(3000))]
+
+    /// No file makes it panic, and what it takes is within the limits.
+    #[test]
+    fn a_damaged_picture_is_refused_or_drawn_anew(sent in damaged()) {
+        if let Ok(picture) = clean(&sent) {
+            prop_assert!(picture.width() <= MOST_SIDE && picture.height() <= MOST_SIDE);
+            prop_assert!(picture.png().len() <= MOST_KEPT);
+        }
+    }
+}
