@@ -223,20 +223,32 @@ pub struct OwnChanges {
     pub last: BTreeMap<TheirPerson, OffsetDateTime>,
     /// Those who were made by a page there, and wrote on it who they are.
     pub signed_up: BTreeMap<TheirPerson, OffsetDateTime>,
-    /// Whoever wrote something of their own that an app can know them by, also when it is long ago and nobody can
+    /// Whoever saved something of their own that an app can know them by, also when it is long ago and nobody can
     /// write it any more.
     pub wrote: BTreeMap<TheirPerson, Wrote>,
     /// Nothing is known of what was before. None when its log is empty, and then nothing is known at all.
     pub since: Option<OffsetDateTime>,
 }
 
-/// What was on the page that they saved. authentik does not say what of it was new.
+/// Whether somebody changed something of their own, as far as the log tells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ByLog {
+    /// It was so before they saved it, or they never did.
+    #[default]
+    Same,
+    /// They saved it, and nothing tells what it was before.
+    NobodyKnows,
+    Changed,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Wrote {
     /// What they sign in as there.
-    pub login: bool,
+    pub login: ByLog,
     /// The attribute `upn`.
-    pub upn: bool,
+    pub upn: ByLog,
+    /// The most of all that somebody's code can read, these two among it.
+    pub any: ByLog,
 }
 
 /// What authentik itself answered, for every person who comes and every app: who can open it. It asks

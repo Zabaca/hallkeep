@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use filled::{APPS, Authentik, Person, company};
 use hallkeep_authentik::{
-    Condition, Connection, Database, Differs, Digits, Form, Moving, NotOpened, NotRead, Said,
-    SecondStep, Secret, TheirApp, TheirPerson, Why, Wrote,
+    ByLog, Condition, Connection, Database, Differs, Digits, Form, Moving, NotOpened, NotRead,
+    Said, SecondStep, Secret, TheirApp, TheirPerson, Why, Wrote,
 };
 use hallkeep_keys::{Checked, Password, Totp};
 use serde_json::json;
@@ -362,14 +362,23 @@ async fn who_changed_their_own_details(
         changed.last.is_empty() && changed.signed_up.is_empty(),
         "{changed:?}"
     );
+    // Somebody who chooses a language saves their name with it, and has changed nothing that counts.
+    let as_before = &moving.people[&ids[18].1].name;
+    authentik.renames_themselves("person018", as_before, "");
+    let changed = reader.changed_own(&moving).await.unwrap();
+    assert_eq!(changed.wrote[&ids[18].1], Wrote::default());
+    assert!(changed.last.is_empty(), "{changed:?}");
     let before = OffsetDateTime::now_utc() - Duration::MINUTE;
     authentik.renames_themselves("person016", "Written by themselves", "");
     let changed = reader.changed_own(&moving).await.unwrap();
     assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
     assert!(changed.last[&ids[16].1] > before, "{changed:?}");
-    // They changed only their name. What they sign in as is on the same page, and the log cannot tell the two apart.
-    let (login, upn) = (true, false);
-    assert_eq!(changed.wrote[&ids[16].1], Wrote { login, upn });
+    // Their page has all of it. They signed in as the same before, and an admin made them with another name.
+    let wrote = changed.wrote[&ids[16].1];
+    assert_eq!(
+        (wrote.login, wrote.upn, wrote.any),
+        (ByLog::Same, ByLog::Same, ByLog::Changed)
+    );
     assert!(!moving.writes_attributes);
     assert_eq!(moving.log_kept, "days=365");
 
@@ -389,8 +398,7 @@ async fn who_signed_themselves_up(authentik: &Authentik, reader: &hallkeep_authe
     assert!(moving.writes_attributes && moving.writes_upn);
     assert!(moving.people[&signed_up].known_as.upn.is_some());
     let changed = reader.changed_own(&moving).await.unwrap();
-    let (login, upn) = (true, true);
-    assert_eq!(changed.wrote[&signed_up], Wrote { login, upn });
+    assert_ne!(changed.wrote[&signed_up].upn, ByLog::Same);
     assert!(changed.signed_up.keys().eq([&signed_up]), "{changed:?}");
     assert!(!changed.last.contains_key(&signed_up), "{changed:?}");
     // Its log begins with itself: everybody here was made after that, but for the one that it has from the start.

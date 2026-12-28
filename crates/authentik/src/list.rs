@@ -13,9 +13,9 @@ use hallkeep_keys::can_check;
 use time::OffsetDateTime;
 
 use crate::{
-    About, Access, App, Authentik, Condition, Connection, Database, Digits, Form, KnownBy, Moving,
-    NotOpened, NotRead, OwnChanges, Person, Proofs, Said, SecondStep, SignsIn, TheirApp,
-    TheirPerson, Told, ToldTo, Why, seen,
+    About, Access, App, Authentik, ByLog, Condition, Connection, Database, Digits, Form, KnownBy,
+    Moving, NotOpened, NotRead, OwnChanges, Person, Proofs, Said, SecondStep, SignsIn, TheirApp,
+    TheirPerson, Told, ToldTo, Why, Wrote, seen,
 };
 
 /// So many who cannot open an app are named beside it.
@@ -227,38 +227,39 @@ impl Reading {
             && since.is_none_or(|since| person.made_at < since)
     }
 
+    fn wrote(&self, id: TheirPerson) -> Wrote {
+        self.changed.wrote.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Or may have.
     fn wrote_login(&self, id: TheirPerson) -> bool {
-        self.changed.signed_up.contains_key(&id)
-            || self.changed.wrote.get(&id).is_some_and(|wrote| wrote.login)
+        self.changed.signed_up.contains_key(&id) || self.wrote(id).login != ByLog::Same
     }
 
     /// Whether the id that an app has of them can be one that they chose. It counts who can write what it is made
     /// of, and also who did: to turn that off takes nothing back that was written before.
     fn chose(&self, app: &App, told: Option<&Told>, id: TheirPerson, person: &Person) -> Chose {
         let signed_up = self.changed.signed_up.contains_key(&id);
-        let wrote = self.changed.wrote.get(&id);
+        let wrote = self.wrote(id);
         let by_code = told.is_some_and(|told| !told.otherwise.is_empty());
-        let chose = if by_code {
+        let (can, by_log) = if by_code {
             // The code can read all of it. Whoever can write their address now does not come.
-            signed_up
-                || wrote.is_some()
-                || person.changes_login
-                || person.changes_name
-                || self.moving.writes_attributes
+            let can = person.changes_login || person.changes_name || self.moving.writes_attributes;
+            (can, wrote.any)
         } else {
             match app.known_by {
                 // Whoever has none is known by an id that nobody writes.
                 Some(KnownBy::Upn) if person.known_as.upn.is_some() => {
-                    signed_up || wrote.is_some_and(|wrote| wrote.upn) || self.moving.writes_upn
+                    (self.moving.writes_upn, wrote.upn)
                 }
                 // Whether somebody can write it now is asked for the whole app: `ids`.
-                Some(KnownBy::Login) => self.wrote_login(id),
+                Some(KnownBy::Login) => (false, wrote.login),
                 _ => return Chose::No,
             }
         };
-        if chose {
+        if can || signed_up || by_log == ByLog::Changed {
             Chose::Yes
-        } else if self.was_before(id, person) {
+        } else if by_log == ByLog::NobodyKnows || self.was_before(id, person) {
             Chose::NobodyKnows
         } else {
             Chose::No

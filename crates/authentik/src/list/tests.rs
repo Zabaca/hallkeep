@@ -416,27 +416,40 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
         }
         let list = listed(&reading);
         let app = &list.apps[0];
-        assert!(app.nobody_knows.is_empty(), "{app:?}");
-        let without: Vec<_> = app.without.keys().cloned().collect();
-        (
-            without,
-            list.changed.logins.iter().cloned().collect::<Vec<_>>(),
-        )
+        let one = there(1);
+        let kept = match (app.without.get(&one), app.nobody_knows.contains(&one)) {
+            (Some(WhyNoId::Written), false) => "no id",
+            (None, true) => "named",
+            (None, false) => "kept",
+            other => panic!("{other:?}"),
+        };
+        (kept, list.changed.logins.contains(&one))
     };
-    let (login, upn) = (true, true);
-    let name = Wrote::default();
-    let login = Wrote { login, ..name };
-    let upn = Wrote { upn, ..name };
-    let one = || vec![there(1)];
-    // Code can read all of it.
-    assert_eq!(wrote(KnownBy::Hashed, true, name), (one(), vec![]));
-    assert_eq!(wrote(KnownBy::Hashed, true, upn), (one(), vec![]));
-    assert_eq!(wrote(KnownBy::Login, false, login), (one(), one()));
-    assert_eq!(wrote(KnownBy::Upn, false, upn), (one(), vec![]));
-    // An id that is made of something else stays, and what they sign in as is named for the apps that are told it.
-    assert_eq!(wrote(KnownBy::Login, false, name), (vec![], vec![]));
-    assert_eq!(wrote(KnownBy::Upn, false, login), (vec![], one()));
-    assert_eq!(wrote(KnownBy::Hashed, false, login), (vec![], one()));
+    for (by_log, is) in [
+        (ByLog::Changed, "no id"),
+        // It was saved, and what it was before is not known. An owner has to say.
+        (ByLog::NobodyKnows, "named"),
+        (ByLog::Same, "kept"),
+    ] {
+        let any = Wrote {
+            any: by_log,
+            ..Wrote::default()
+        };
+        let login = Wrote {
+            login: by_log,
+            ..any
+        };
+        let upn = Wrote { upn: by_log, ..any };
+        let told = by_log != ByLog::Same;
+        // Code can read all of it.
+        assert_eq!(wrote(KnownBy::Hashed, true, any), (is, false));
+        assert_eq!(wrote(KnownBy::Login, false, login), (is, told));
+        assert_eq!(wrote(KnownBy::Upn, false, upn), (is, false));
+        // An id that is made of something else stays, and what they sign in as is named for the apps that are told it.
+        assert_eq!(wrote(KnownBy::Login, false, any), ("kept", false));
+        assert_eq!(wrote(KnownBy::Upn, false, login), ("kept", told));
+        assert_eq!(wrote(KnownBy::Hashed, false, login), ("kept", told));
+    }
 }
 
 /// Refusal: nobody's id is kept without a word when nobody can know whether they wrote it.
@@ -474,7 +487,7 @@ fn an_id_from_before_the_log_begins_is_kept_and_named() {
     // Somebody of whom it is known is in no doubt.
     let known = named(KnownBy::Login, &|reading| {
         let login = Wrote {
-            login: true,
+            login: ByLog::Changed,
             ..Wrote::default()
         };
         reading.changed.wrote.insert(TheirPerson(1), login);

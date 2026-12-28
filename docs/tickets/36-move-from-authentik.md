@@ -399,13 +399,21 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 
   | The app knows people by | No id for whoever |
   |---|---|
-  | an id that somebody's code makes | can write or wrote what they sign in as, their name or an attribute; wrote their address; signed themselves up |
-  | the attribute `upn` | has one, and can write or wrote it, or signed themselves up. Whoever has none is known by an id that nobody writes |
-  | what they sign in as | wrote it, or signed themselves up. While somebody can write it, the app keeps no ids at all |
+  | an id that somebody's code makes | can write or changed what they sign in as, their name or an attribute; changed their address; signed themselves up |
+  | the attribute `upn` | has one, and can write or changed it, or signed themselves up. Whoever has none is known by an id that nobody writes |
+  | what they sign in as | changed it, or signed themselves up. While somebody can write it, the app keeps no ids at all |
 
   Whether a page there writes attributes is read from its fields (`stages/prompt/prompts`), but for the language of its pages. A new id is better than somebody else's.
 - *Whoever was made before the log begins keeps their id at such an app, and is named there with it,* for an owner to say whether it is theirs. Nobody can know it, and a log is a year long: to take the ids from all of them would take a whole company's things. An empty log means that nothing is known of anybody.
-- *What the log cannot tell apart counts as written.* authentik writes down all that was on the page, so whoever saved it for their name or their language also "wrote" what they sign in as. In an app of the table above they start from nothing, by name on the page. The log has the words that were written, but not those from before.
+- *Whoever only chose a language has changed nothing* (the lead, 2026-12-28, built in 36d-2a). authentik writes down all that was on the page, so what they sign in as is in the entry too. Three cases, by the values:
+
+  | What the log has | Their id |
+  |---|---|
+  | Two times that they saved differ, or what they saved differs from what was before | None |
+  | They saved it, and nothing tells what was before | Kept, and named for the owner to say, as with whoever was made before the log |
+  | It was the same before | Kept, and nothing is said |
+
+  What was before: every `login` has what they signed in as and their address, and whoever saves something has signed in. What they are called is in an entry by somebody else about them (`model_created`, `model_updated`). Of an attribute nothing tells it. *Seen in both releases:* `user_write` is left out when nothing changed; the difference itself (`diff`) comes only with a licence, and not for a page of one's own.
 - *An app that knows people by an id nobody writes and is also told what they sign in as keeps its ids.* By its own setup authentik tells that to nearly every app, so otherwise a company that signed itself up would lose everything everywhere. Whoever wrote theirs is marked in the list of what the apps are told, to be looked at before the yes.
 - *Whoever cannot open an app there loses nothing in it, and is not said to.* Their id is left out all the same, in case somebody gives them the app later.
 - *An app keeps no ids when it knows people by what they sign in as, or is told it, and somebody who comes can write theirs.* The same where authentik does not say whether it is told ("Include claims in id_token" is off), since what is kept is kept for good. Of an app behind a proxy or with SAML nothing is kept, and the page says so.
@@ -418,7 +426,7 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 - *A list of more than 200 names is closed and one of more than 500 has pages of its own.*
 - Of whoever is disabled there the page has what they sign in as, and not their name.
 
-**Tried against both releases:** authentik writes `user_write` when somebody changes their own details on its page. An admin's change of somebody's name, a password that an admin sets and a company of 200 that is filled in over the API do not look like it. Whoever signs up on a page there is in it with `created`, by their own number. A field for an attribute is in it as `attributes.upn`, flat and beside the others. An admin who acts as somebody is the one that the entry names, with the other in `on_behalf_of`.
+**Tried against both releases:** authentik writes `user_write` when somebody changes their own details on its page. An admin's change of somebody's name, a password that an admin sets and a company of 200 that is filled in over the API do not look like it. Whoever signs up on a page there is in it with `created`, by their own number. An attribute is in it in one `attributes` with the others, whichever way its field is written: `{"upn": "...", "settings": {"locale": "de"}}`. An admin who acts as somebody is the one that the entry names, with the other in `on_behalf_of`.
 
 **What 36d-2 has to do besides**
 
