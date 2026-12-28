@@ -3,15 +3,15 @@
 use std::collections::{BTreeSet, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AppId, ByName, Event, GroupId, Invitation, InvitationId, LINK_LASTS, Lacking,
-    MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown, MembershipId, Mention,
-    Named, NewLink, OrganizationId, Page, Permission, PersonId, RecoveryUnderWay, Role, Sorted,
-    Thing, Through, Whoami, Words, plain_part,
+    Acting, Actor, AppId, ByName, Event, FIRST_LINK_LASTS, GroupId, Invitation, InvitationId,
+    LINK_LASTS, Lacking, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown,
+    MembershipId, Mention, Named, NewLink, OrganizationId, Page, Permission, PersonId,
+    RecoveryUnderWay, Role, Sorted, Thing, Through, Whoami, Words, plain_part,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
@@ -582,17 +582,33 @@ impl Tx<InOrganization> {
         if !is_here || !by.may(Permission::StartRecovery) {
             return Ok(MemberKnown::default());
         }
-        let recovery = self.recovery_under_way(id, now - LINK_LASTS).await?;
+        let recovery = self.recovery_under_way(id, now, LINK_LASTS).await?;
         Ok(MemberKnown { recovery })
     }
 
-    /// The last that was started here after this, unless it was stopped. It is told from the log, which says
-    /// nothing of what came of it.
+    /// The last that was started here within this time, unless it was stopped, and with the first letter to
+    /// somebody whom a move brought in as much more. It is told from the log, which says nothing of what came of
+    /// it.
     pub(crate) async fn recovery_under_way(
         &mut self,
         id: MembershipId,
-        after: OffsetDateTime,
+        now: OffsetDateTime,
+        within: Duration,
     ) -> Result<Option<RecoveryUnderWay>> {
+        let is_first: Option<bool> = sqlx::query_scalar(
+            "SELECT may_come_by_letter(person_id) FROM memberships
+            WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let lasts = if is_first == Some(true) {
+            FIRST_LINK_LASTS
+        } else {
+            LINK_LASTS
+        };
+        let after = now - within - (lasts - LINK_LASTS);
         let row = sqlx::query(
             "SELECT l.at, l.kind, CASE l.actor WHEN 'person' THEN l.actor_id END AS made_by_membership,
                 CASE l.actor WHEN 'agent' THEN l.actor_id END AS made_by_agent,
@@ -617,7 +633,7 @@ impl Tx<InOrganization> {
         Ok(Some(RecoveryUnderWay {
             started_at,
             by: made_by(&row)?,
-            until: started_at + LINK_LASTS,
+            until: started_at + lasts,
         }))
     }
 

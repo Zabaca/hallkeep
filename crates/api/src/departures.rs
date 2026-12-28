@@ -206,13 +206,25 @@ impl From<SignInsLeft> for SignInsShown {
     }
 }
 
-/// More of these will come. Take one that you do not know for a reason to look in the app.
+/// What became of their account inside the app. More of these will come. Take one that you do not know for a
+/// reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" for each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(example = "by_hand")]
+#[allow(dead_code, reason = "33f says the others")]
 pub enum AccountLeft {
     /// If they have one, somebody has to remove it there. Hallkeep cannot see it.
     ByHand,
+    /// Hallkeep closed it, and then read in the app that it is closed.
+    Closed,
+    /// Hallkeep has yet to do it, or tries again.
+    BeingClosed,
+    /// Somebody has to say yes first: it can be somebody else's.
+    WaitsForPerson,
+    /// Look in the app. It may still be open.
+    NotSure,
+    /// Hallkeep looks after the accounts in this app, and knows of none of theirs.
+    NoneKnown,
 }
 
 /// A configuration file that names them.

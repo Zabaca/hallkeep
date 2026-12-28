@@ -1,0 +1,169 @@
+//! Coming from another login server: who somebody was there, and an owner's one yes to all that comes (tickets
+//! 31 and 36).
+
+use std::fmt;
+
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::{MembershipId, MoveId, Named, PersonId};
+
+/// How long what would be brought is kept. In that time an owner says yes to it and it is brought.
+pub const MOVE_LASTS: Duration = Duration::days(1);
+/// How long a password that was brought opens something here before it was used once, unless whoever brings it
+/// says another time.
+pub const UNUSED_PASSWORD_LASTS: Duration = Duration::days(90);
+
+/// What would be brought, before anybody said yes to it.
+#[derive(Clone, Debug)]
+pub struct NewMove {
+    pub id: MoveId,
+    /// SHA-256 over what is to come: the people, what each app calls them, and of each password its form and the
+    /// moment it was set. The yes is to this and to nothing else. Never over a hash or a key, since it is kept,
+    /// and whoever reads it could try passwords against it.
+    pub print: [u8; 32],
+    /// What the page shows, as one JSON object. Never a hash or a key: it is kept as it is.
+    pub shown: String,
+}
+
+/// A move as an owner reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Move {
+    pub id: MoveId,
+    pub print: [u8; 32],
+    pub shown: String,
+    pub made_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    pub agreed: Option<(Named<MembershipId>, OffsetDateTime)>,
+}
+
+/// Somebody who comes.
+#[derive(Debug)]
+pub struct Comes {
+    /// A new id, or the one they came with before. What is sealed for them is sealed for this one.
+    pub person: PersonId,
+    pub id_there: String,
+    /// What they signed in as there.
+    pub name_there: String,
+    pub name: String,
+    /// It signs them in from then on, by the word of the owner. No app is told it before they say themselves that
+    /// it is theirs.
+    pub address: String,
+    pub password: Option<ComesPassword>,
+}
+
+/// The password that somebody had there. It is wiped when it goes, and there is no second one.
+pub struct ComesPassword {
+    pub hash: Zeroizing<String>,
+    /// When they chose it.
+    pub since: OffsetDateTime,
+    /// When upkeep ends it, unless it was used by then.
+    pub unused_until: OffsetDateTime,
+    pub beside: Beside,
+}
+
+/// What was asked for there beside the password.
+pub enum Beside {
+    Nothing,
+    /// The digits of an app, under a key that is sealed for this step of this person.
+    Digits {
+        id: Uuid,
+        sealed: Vec<u8>,
+    },
+    /// Something that cannot come. Then the password does not either: alone it would open here what it did not
+    /// open there.
+    Other,
+}
+
+impl fmt::Debug for ComesPassword {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ComesPassword")
+    }
+}
+
+/// What came of bringing somebody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Brought {
+    New(MembershipId),
+    /// They were a member already, by the same address. Nothing of theirs was brought but who they were there.
+    WasHere(MembershipId),
+    /// An earlier run brought them. When they never signed in here, their password is now the one that they have
+    /// there today, or none.
+    Again(MembershipId),
+}
+
+/// Why nothing was brought. Each is for whoever runs the move at the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MoveRefused {
+    #[error(
+        "No owner has said yes to this move, or it was looked at over a day ago. Look again, and ask for a new yes."
+    )]
+    NotAgreed,
+    #[error(
+        "Something is not as it was when the owner said yes. Look again, and ask for a yes to how it is now."
+    )]
+    Changed,
+    #[error(
+        "Somebody has shown that this address is theirs, and it is that of no member here. Invite them instead."
+    )]
+    BelongsElsewhere,
+    #[error(
+        "It is the address of a member who has not said here that it is theirs. Ask them to sign in and say so, and bring them then."
+    )]
+    NotSaid,
+    #[error(
+        "It is the address of a member who left. If they are to come back, or if somebody else has it now, invite them."
+    )]
+    Left,
+    #[error(
+        "Somebody else who came signed in with this name there, or with one that reads the same. Give one of them another name there."
+    )]
+    NameTaken,
+    #[error(
+        "They came before, as somebody else. Look up who that is, and bring them as that person."
+    )]
+    CameAsAnother,
+    #[error("Nobody came with this id. Bring the people first.")]
+    Nobody,
+    #[error(
+        "The app uses SAML, where each person has an id of their own kind. Set it there instead."
+    )]
+    UsesSaml,
+    #[error(
+        "They opened this app through Hallkeep already, and it knows them by another id. With this one they would be somebody else there."
+    )]
+    OpenedAlready,
+    #[error("The app knows them by another id already, and that never changes.")]
+    HasAnother,
+    #[error(
+        "The app is open to another organization too, and who opened it from there cannot be seen here. Close it to the others first."
+    )]
+    ServesOthers,
+    #[error("The app knows somebody else by this id, or by one that differs only in capitals.")]
+    IdTaken,
+    #[error("An id for an app has 1 to 255 letters, digits and signs, and no space at either end.")]
+    IdInvalid,
+}
+
+impl MoveRefused {
+    /// A name for programs, which never changes.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NotAgreed => "move_not_agreed",
+            Self::Changed => "move_changed",
+            Self::BelongsElsewhere => "address_belongs_elsewhere",
+            Self::NotSaid => "address_not_said",
+            Self::Left => "person_left",
+            Self::NameTaken => "name_there_taken",
+            Self::CameAsAnother => "came_as_another",
+            Self::Nobody => "nobody_came",
+            Self::UsesSaml => "app_uses_saml",
+            Self::OpenedAlready => "app_opened_already",
+            Self::HasAnother => "app_person_id_kept",
+            Self::ServesOthers => "app_serves_others",
+            Self::IdTaken => "app_person_id_taken",
+            Self::IdInvalid => "app_person_id_invalid",
+        }
+    }
+}

@@ -21,7 +21,7 @@ use crate::{App, Pages, Storage};
 /// What an access token of ours says, beside whom it is for.
 #[derive(Deserialize)]
 pub struct Access {
-    pub sub: Uuid,
+    pub sub: String,
     pub sid: Uuid,
     pub scope: String,
     pub iat: i64,
@@ -141,7 +141,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let storage = &self.asked_by(&app).storage;
         let found = storage.app_session(access.sid, app.owner).await;
         let found = found.map_err(Failed::stored::<S>)?;
-        let found = found.filter(|found| found.profile.subject == Some(access.sub));
+        let found = found.filter(|found| found.profile.subject.as_ref() == Some(&access.sub));
         Ok(found.map(|found| Held {
             app,
             access,
@@ -183,7 +183,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             }
         };
         let mut told = tell(&access.userinfo_claims, granted.tells(), &profile);
-        told.insert("sub".to_owned(), access.sub.to_string().into());
+        told.insert("sub".to_owned(), access.sub.into());
         Ok(Json(told).into_response())
     }
 }
