@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
     AppId, At, Effort, Holder, MembershipId, Method, NoAddress, Role, RulesChange, SamlCertificate,
-    Spot, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup,
-    WantedOpenedApp, WantedOrganization, WantedPerson, WantedRole, WantedRules, Who, mail_address,
+    SamlConnection, SamlNaming, SamlNamingChange, Spot, Wanted, WantedAccess, WantedApp,
+    WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
+    WantedPerson, WantedRole, WantedRules, WantedSaml, Who, mail_address,
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -15,7 +16,7 @@ use toml_parser::lexer::TokenKind;
 
 use crate::names::nearest;
 use crate::shape::{self, Takes, WAYS};
-use crate::templates::{self, Filled, NotMade};
+use crate::templates::{self, Filled, FilledSaml, NotMade};
 use crate::values::{self, FEWER_ADDRESSES, FEWER_NETWORKS, MOST_ADDRESSES, MOST_NETWORKS, twice};
 use crate::{LONGEST, LONGEST_NAME};
 
@@ -307,6 +308,62 @@ fn one_line(message: &str) -> String {
 }
 
 type Value<'a> = &'a Spanned<DeValue<'a>>;
+
+/// What a template made of the blanks, by the way in which it connects the app.
+enum OfTemplate {
+    Oidc(Filled<'static>),
+    Saml(FilledSaml<'static>),
+}
+
+/// What a template says of an app that uses SAML, as a file would say it. It is held to the rules of
+/// one that is written, by the server, where those rules are.
+fn of_saml_template(spot: Spot, of: &FilledSaml<'_>) -> Box<WantedApp> {
+    let SamlConnection {
+        id,
+        addresses,
+        naming,
+        attributes,
+        // As of a file that says nothing of them.
+        certificates: _,
+        checks_requests: _,
+        signed: _,
+        answers_anyway: _,
+    } = of.connection.clone();
+    let SamlNaming {
+        format,
+        from,
+        within,
+        meant_for,
+    } = naming;
+    let naming = SamlNamingChange {
+        format: Some(format),
+        from: Some(from),
+        within: within.map(Some),
+        meant_for: meant_for.map(Some),
+    };
+    let saml = WantedSaml {
+        spot,
+        id: Some(At { spot, is: id }),
+        addresses: Some(At {
+            spot,
+            is: addresses,
+        }),
+        naming: Some(At { spot, is: naming }),
+        attributes: Some(At {
+            spot,
+            is: attributes,
+        }),
+        ..WantedSaml::default()
+    };
+    Box::new(WantedApp {
+        spot,
+        title: Some(of.template.title.clone()),
+        launch_address: of.launch_address.clone(),
+        needs_full_name: of.needs_full_name.then_some(true),
+        saml: Some(Box::new(saml)),
+        ..WantedApp::default()
+    })
+}
 
 /// A value that a template says, at the place where the template is named.
 trait Says {
@@ -1048,11 +1105,18 @@ impl<'t> Reader<'t> {
 
     fn app(&mut self, name: &str, mut part: Part<'_>) -> Option<WantedApp> {
         let good = self.own_name(name, &part);
-        let saml = self.saml(name, &mut part);
+        let of = self.template(&mut part);
+        let by_template = matches!(
+            &of,
+            Some(At {
+                is: OfTemplate::Saml(_),
+                ..
+            })
+        );
+        let saml = self.saml(name, &mut part, by_template);
         let front_check = self.table(&mut part, "front_check", "apps.*.front_check");
         let front_check = front_check.map(|part| self.front_check(name, part));
         let public = self.flag(&mut part, "public");
-        let of = self.template(&mut part);
         let is_public = public.as_ref().is_some_and(|public| public.is);
         let most = (MOST_ADDRESSES, FEWER_ADDRESSES);
         let rule = |sent: &str| values::address(sent, is_public);
@@ -1097,7 +1161,13 @@ impl<'t> Reader<'t> {
         }
         // What the template says is kept apart: it counts only when the app is made.
         let public_when_made = public.as_ref().map(|public| public.is);
-        let of_template = of.map(|of| self.of_template(&of, public_when_made, &part.at));
+        let of_template = of.map(|of| match of.is {
+            OfTemplate::Oidc(is) => {
+                let of = At { spot: of.spot, is };
+                self.of_template(&of, public_when_made, &part.at)
+            }
+            OfTemplate::Saml(is) => of_saml_template(of.spot, &is),
+        });
         let wanted = WantedApp {
             spot: part.spot,
             name: name.to_owned(),
@@ -1169,7 +1239,7 @@ impl<'t> Reader<'t> {
     }
 
     /// The app that the template named here makes of what "blanks" says.
-    fn template(&mut self, part: &mut Part<'_>) -> Option<At<Filled<'static>>> {
+    fn template(&mut self, part: &mut Part<'_>) -> Option<At<OfTemplate>> {
         let named_here = part.left.contains_key("template");
         let named = self.may(part, "template", |reader, at, spot, value| {
             let text = reader.text(at, spot, value)?;
@@ -1226,18 +1296,25 @@ impl<'t> Reader<'t> {
             || (BTreeMap::new(), HashMap::new()),
             |(blanks, spots)| (blanks.is, spots),
         );
-        if named.is.is_by_saml() {
-            let detail = format!(
-                "{} signs people in by SAML, and a file of settings cannot add it from a template yet.",
-                named.is.title
+        let is_by_saml = named.is.is_by_saml();
+        if !is_by_saml && part.left.contains_key("saml") {
+            return self.wrong(
+                named.spot,
+                &within(&part.at, "template"),
+                "The app uses SAML, and this is for one that uses OpenID Connect.",
+                format!(
+                    "Leave it out, or take [{}.saml] out if the app does not use SAML.",
+                    part.at
+                ),
             );
-            let fix = format!(
-                "Add it with \"hallkeep app add --template {}\", and leave it out of this file.",
-                named.is.name
-            );
-            return self.wrong(named.spot, &within(&part.at, "template"), detail, fix);
         }
-        match named.is.app(&blanks) {
+        let made = match is_by_saml {
+            // Whether the connection is one that is taken only the server can say, which asks it of this
+            // as of one that is written in the file.
+            true => named.is.saml_app(&blanks, |_| Ok(())).map(OfTemplate::Saml),
+            false => named.is.app(&blanks).map(OfTemplate::Oidc),
+        };
+        match made {
             Ok(is) => Some(At {
                 spot: named.spot,
                 is,

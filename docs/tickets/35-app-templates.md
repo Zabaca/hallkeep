@@ -203,6 +203,13 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 - **After the first part's reading:** Slack's blank takes `NAME.enterprise` too, by which an Enterprise organization's addresses are made. `saml_app` asks the check of any app with SAML itself, and what it refuses is told at the blank; a comma or a semicolon between two addresses is refused. Zoom, Slack, Atlassian and Notion say more of what comes before, what comes last and who gets back in.
 - **Not yet:** the console lists them and says the command (part 3), and a file of settings that names one is refused with the command to use instead (part 4).
 
+### Result, part 4 (2026-12-28): files
+
+- A file of settings adds an app with SAML by `template` and `blanks`, through the function that the command and the API go by. What a table `saml` says beside them counts before the template, setting by setting. **The template counts when the app is made and never after,** as for one with OpenID Connect.
+- What is filled in is held by the server to the checks of a connection that is written out, and told at `blanks`.
+- A setting of OpenID Connect beside such a template is refused where it stands, and so is a table `saml` beside a template that connects by OpenID Connect.
+- **Not in a plan:** what the template says has to be so in the app first (`first`), and that "My apps" may not open one that has no page to begin at. The command and `hallkeep app templates NAME` say them.
+
 ## Build
 
 - **One data file for an app,** with a JSON Schema: name, how it connects, address patterns with what has to be filled in, its attribute names, what our values are called on its settings page and where that page is, the plan it needs, provisioning and its habits (33), links to its own docs, when it was last checked, against which version and by which kind of check.

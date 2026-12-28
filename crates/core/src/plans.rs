@@ -200,6 +200,10 @@ impl WantedApp {
             .tell_sign_out_address
             .or_else(|| of.tell_sign_out_address.clone());
         made.needs_full_name = made.needs_full_name.or(of.needs_full_name);
+        made.saml = match (made.saml, &of.saml) {
+            (Some(said), Some(of)) => Some(Box::new(said.over(of))),
+            (said, of) => said.or_else(|| of.clone()),
+        };
         Cow::Owned(made)
     }
 }
@@ -221,6 +225,50 @@ pub struct WantedSaml {
 }
 
 impl WantedSaml {
+    /// What is said here, and for whatever is not, what `of` a template says.
+    fn over(self, of: &Self) -> Self {
+        fn either<T: Clone>(said: Option<T>, of: &Option<T>) -> Option<T> {
+            said.or_else(|| of.clone())
+        }
+        let Self {
+            spot,
+            id,
+            addresses,
+            certificates,
+            checks_requests,
+            naming,
+            attributes,
+            signed,
+            answers_anyway,
+            another_account,
+        } = self;
+        let naming = match (naming, &of.naming) {
+            (Some(said), Some(of)) => Some(At {
+                spot: said.spot,
+                is: SamlNamingChange {
+                    format: said.is.format.or(of.is.format),
+                    from: said.is.from.or(of.is.from),
+                    within: either(said.is.within, &of.is.within),
+                    meant_for: either(said.is.meant_for, &of.is.meant_for),
+                },
+            }),
+            (said, of) => either(said, of),
+        };
+        Self {
+            spot,
+            id: either(id, &of.id),
+            addresses: either(addresses, &of.addresses),
+            certificates: either(certificates, &of.certificates),
+            checks_requests: either(checks_requests, &of.checks_requests),
+            naming,
+            attributes: either(attributes, &of.attributes),
+            signed: signed.or(of.signed),
+            answers_anyway: answers_anyway.or(of.answers_anyway),
+            // A word about this moment, which no template can say.
+            another_account,
+        }
+    }
+
     /// What of it differs from how the app is connected.
     pub fn change(&self, was: &SamlConnection) -> SamlChange {
         fn differs<T: Clone + PartialEq>(said: Option<&T>, was: &T) -> Option<T> {

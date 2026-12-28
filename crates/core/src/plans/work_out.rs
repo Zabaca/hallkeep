@@ -1121,9 +1121,10 @@ impl Work<'_> {
         let at = place_of_app(&wanted.name);
         let id = match found {
             Found::New(id) => {
-                match &wanted.saml {
-                    Some(saml) => self.new_saml_app(wanted, saml, id, &at),
-                    None => self.new_app(&wanted.when_made(), id, &at),
+                let made = wanted.when_made();
+                match &made.saml {
+                    Some(saml) => self.new_saml_app(&made, saml, id, &at),
+                    None => self.new_app(&made, id, &at),
                 }
                 id
             }

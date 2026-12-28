@@ -347,7 +347,9 @@ impl Blank {
                 Ok(sent.to_owned())
             } else {
                 let title = &self.title;
-                Err(self.wrong(format!("This does not look like {title}.")))
+                Err(self.wrong(format!(
+                    "This does not look like what \"{title}\" asks for."
+                )))
             };
         }
         // Copied from the app, it is taken letter for letter: it is compared so.
@@ -404,7 +406,7 @@ impl Template {
             None => {
                 Err(self.saml().and_then(Saml::cannot).map_or_else(
                     || format!(
-                        "{} signs people in by SAML: it is added with \"hallkeep app add --template {}\".",
+                        "{} signs people in by SAML: it is added with \"hallkeep app add --template {}\", or named as \"template\" in a file of settings.",
                         self.title, self.name
                     ),
                     str::to_owned,

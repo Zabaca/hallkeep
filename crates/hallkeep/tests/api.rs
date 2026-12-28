@@ -2072,6 +2072,64 @@ async fn a_blank_sends_no_sign_in_to_another_host() {
     assert_eq!(api.get(APPS, &admin).await.good(), before);
 }
 
+/// By a file of settings it is the very app that the template makes when it is asked for, and the
+/// template counts when the app is made and never after.
+#[tokio::test]
+async fn an_app_with_saml_is_the_same_by_a_file() {
+    let api = Api::start().await;
+    let (a, b) = (
+        api.admin(&api.fixture.a).await,
+        api.admin(&api.fixture.b).await,
+    );
+    let by_api = api.post(APPS, slack("northwind-dental"), &a).await.good();
+    let there = "/api/v1/organizations/org-b";
+    let applied = async |text: &str| {
+        let file = json!({ "file": "apps.toml", "text": text });
+        let plan = api.post(&format!("{there}/plans"), file, &b).await.good();
+        let apply = format!("{there}/plans/{}/apply", plan["id"].as_str().unwrap());
+        api.post(&apply, json!({}), &b).await.good();
+        plan
+    };
+    let text =
+        "[apps.slack]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+    applied(text).await;
+    let at = format!("{there}/apps/slack");
+    let by_file = api.get(&at, &b).await.good();
+    for field in [
+        "title",
+        "launch_address",
+        "needs_full_name",
+        "enabled",
+        "saml",
+    ] {
+        assert_eq!(by_file[field], by_api[field], "{field}");
+    }
+
+    // What is changed by hand stays, and other blanks change nothing.
+    let change = json!({ "saml": { "signed": "assertion" } });
+    let changed = api.patch(&at, change, &b).await.good();
+    assert_eq!(changed["saml"]["signed"], "assertion");
+    let again = applied(&text.replace("northwind-dental", "other")).await;
+    assert_eq!(again["empty"], true, "{again}");
+    let is = api.get(&at, &b).await.good();
+    assert_eq!(is["saml"], changed["saml"]);
+    assert_eq!(is["launch_address"], by_api["launch_address"]);
+}
+
+/// Refusal: what is filled into a template in a file is held to the checks of an app that is written
+/// out, and told at the blanks.
+#[tokio::test]
+async fn a_file_takes_nothing_into_a_saml_template_that_is_not_taken_written() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let text = "[apps.aws]\ntemplate = \"aws-iam-identity-center\"\nblanks = { entity_id = \"https://aws.example.com\", acs_addresses = \"https://aws.example.com/acs https://aws.example.com/acs\" }\n";
+    let file = json!({ "file": "apps.toml", "text": text });
+    let said = api.post(&format!("{HERE}/plans"), file, &admin).await;
+    assert_eq!(said.problem(), "file_wrong", "{}", said.text);
+    let fault = said.json()["faults"][0].to_string();
+    assert!(fault.contains("apps.aws.blanks"), "{fault}");
+}
+
 /// A template is a way to say what an app is, and no way round what is checked of one.
 #[tokio::test]
 async fn a_template_takes_nothing_past_the_checks_of_an_app() {
