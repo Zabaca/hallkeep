@@ -498,6 +498,7 @@ pub async fn finish<S: Storage>(
     State(app): State<App<S>>,
     Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
+    let full = fresh_to_change(&app, &here).await?;
     let Step::SignUp {
         state,
         request,
@@ -518,7 +519,6 @@ pub async fn finish<S: Storage>(
     let takes = app.signs_up_to(&here, &asked).await?;
     let passkeys = &here.site.passkeys;
     let passkey = passkeys.read_new(&answer.credential, &state, "First passkey".to_owned())?;
-    let full = fresh_to_change(&app, &here).await?;
     // The browser can have changed hands between the two steps.
     if PersonId::from_uuid(person) != full.person() {
         return Err(Problem::from(&SOMEONE_ELSE));

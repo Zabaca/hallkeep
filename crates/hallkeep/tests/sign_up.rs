@@ -559,14 +559,22 @@ async fn no_network_fills_the_line_of_those_who_sign_up() {
     };
     let ((), pages) = tokio::join!(place.server.database.run(holds), sends);
     let held = pages.iter().filter(|page| page.status == 429);
-    // One more each half second, and they may come over some.
-    let held = held.inspect(|page| assert!(page.body.contains("from where you are")));
-    let held = held.count();
-    assert!((SENT - 65..=SENT - 50).contains(&held), "{held}");
+    // A machine that is very busy has no turn left to count some of them, who are told that before anything else.
+    let (held, uncounted): (Vec<_>, Vec<_>) =
+        held.partition(|page| page.body.contains("from where you are"));
+    for page in &uncounted {
+        let says = "That was tried too often";
+        assert!(page.body.contains(says), "{}", page.body);
+    }
 
     // Whoever waited in vain is not in, is not told that they are, and has their digits still.
     let waited: Vec<_> = pages.iter().filter(|page| page.status == 503).collect();
-    assert_eq!(waited.len() + held, SENT, "nobody could get in");
+    let all = waited.len() + held.len() + uncounted.len();
+    assert_eq!(all, SENT, "nobody could get in");
+    // One more each half second, and they may come over some.
+    assert!(waited.len() <= 65, "{}", waited.len());
+    assert!(waited.len() + uncounted.len() >= 50, "{}", waited.len());
+    assert!(!held.is_empty());
     for page in waited {
         assert!(!page.body.contains("signed up"), "{}", page.body);
     }

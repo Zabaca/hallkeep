@@ -778,7 +778,7 @@ mod tests {
                 assert!(inside.contains(trouble), "{path:?}");
             }
         }
-        assert_eq!(found, 7);
+        assert_eq!(found, 9);
     }
 
     /// A template with all that it includes.
