@@ -207,6 +207,7 @@ codes! {
     SamlKeyExists "saml_key_exists" CONFLICT "There is a second key for SAML already",
     SamlKeySigns "saml_key_signs" CONFLICT "The key for SAML is in use",
     SamlKeyOver "saml_key_over" CONFLICT "The certificate has ended",
+    SamlKeyClosed "saml_key_closed" CONFLICT "The key for SAML does not open",
 
     // 32c
     AppNotSaml "app_not_saml" CONFLICT "The app does not use SAML",

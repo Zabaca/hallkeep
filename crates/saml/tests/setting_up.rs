@@ -27,6 +27,15 @@ fn a_new_key_signs_with_its_own_certificate_for_years() {
     let pem = kept.pem().unwrap();
     assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n"));
     assert!(pem.trim_end().ends_with("-----END CERTIFICATE-----"));
+    // As it is copied from there, and as it stands in metadata.
+    let letters: String = pem.lines().filter(|line| !line.starts_with('-')).collect();
+    for text in [&pem, &format!("\n {pem}\n"), &letters] {
+        assert_eq!(Certificate::from_text(text), Ok(kept.clone()));
+    }
+    let private = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----";
+    for text in ["", "AAAA", "-----BEGIN CERTIFICATE-----", private] {
+        assert_eq!(Certificate::from_text(text), Err(Refusal::UnfitCertificate));
+    }
     let another = NewKey::make("ours", NOW).unwrap();
     assert_ne!(another.private_key.expose(), key.private_key.expose());
 }
