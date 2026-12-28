@@ -5,6 +5,7 @@ import { type Read, useRead } from "../api/read.ts";
 import { Thing } from "../app/Page.tsx";
 import { Advanced } from "../kit/Advanced.tsx";
 import { Checks } from "../kit/Form.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useWasKept } from "../save/use-kept.ts";
@@ -54,7 +55,7 @@ const Waits = ({ settings, read }: { settings: Organization; read: Read<Organiza
   const state = useRef<HTMLParagraphElement>(null);
   const was = useRef(on);
   useEffect(() => {
-    if (was.current !== on) state.current?.focus();
+    if (was.current !== on) moveFocus(state.current);
     was.current = on;
   }, [on]);
 

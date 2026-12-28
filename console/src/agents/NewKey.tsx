@@ -7,6 +7,7 @@ import { Thing } from "../app/Page.tsx";
 import { Choice } from "../apps/Choice.tsx";
 import { theDate } from "../apps/when.ts";
 import { useOpen } from "../frame/use-open.ts";
+import { moveFocus } from "../lib/focus.ts";
 import { say } from "../lib/say.ts";
 import { inReach } from "../people/roles.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
@@ -89,7 +90,7 @@ const Form = ({ agent }: { agent: Agent }) => {
   const below = useRef<HTMLDivElement>(null);
   const change = () => {
     setAsked(true);
-    requestAnimationFrame(() => below.current?.querySelector("input")?.focus());
+    requestAnimationFrame(() => moveFocus(below.current?.querySelector("input")));
   };
   // Open once it was asked for, or when something in it was chosen and not saved.
   const touched = apps.value.join() !== start.apps.join();

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Answer, Got } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useRead } from "../api/read.ts";
@@ -128,6 +128,9 @@ const Roles = ({ person }: { person: Person }) => {
   const may = ROLES.slice(1, mine + 1).filter((role) => !has.includes(role));
   const [chosen, setChosen] = useKept(`person.${person.id}.role`);
   const giving = may.find((role) => role === chosen) ?? may[0];
+  /** What is chosen now, also once an answer has come. */
+  const choice = useRef(giving);
+  choice.current = giving;
   const [lowered, setLowered] = useState<string[]>([]);
 
   const take = async (role: Role) => {
@@ -174,7 +177,8 @@ const Roles = ({ person }: { person: Person }) => {
             action={async () => {
               const params = { person: person.id };
               await api.post("/people/{person}/roles", params, { role: giving });
-              setChosen("");
+              // Another one that they chose meanwhile stays.
+              if (choice.current === giving) setChosen("");
               readAgain();
             }}
           />
