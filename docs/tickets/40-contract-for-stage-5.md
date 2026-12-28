@@ -134,16 +134,16 @@ A customer is made for an app in one step, somebody can sign up to one, and a ke
 - **A key has to name the app.** One that is good for everything is refused, whatever its role.
 - **One answer** for an organization that is not there, was not made for the app, or has closed it. That the app is off is told only of a customer.
 - **The rules of a new customer** are choice 3: a passkey or a code by mail, no second step (`Rules::of_new_customer`). Its short name is `customer-` and the last twelve digits of its id.
-- **Signing up brings nobody back** whom an admin ended, or who left. Only an invitation does, and one that was made after that: what was open at their address ends with the membership. They are known by the address that the organization wrote down, since whoever belongs nowhere any more is somebody new with the next sign-up, and by every address that was theirs until then.
-- **An agent that makes a customer waits for a person's word,** whatever its key may do. The person sees the app, the customer and the address of its owner, and says yes to these alone. A key that names the app is refused the link of the first owner: with it, it could be that owner.
+- **Signing up brings nobody back** whom an admin ended, or who left. Only an invitation does, and one that was made after that: what was open at their address ends with the membership. They are known by the address that the organization wrote down, since whoever belongs nowhere any more is somebody new with the next sign-up, and by the others that they had shown, while they belong nowhere and nobody has signed up with those since. So whoever has a second one can sign up with it for a customer of their own, and then with it here, as any stranger can.
+- **An agent that makes a customer waits for a person's word,** whatever its key may do, while its organization has its agents wait. Letting people sign up waits always (41). The person sees the app, the customer and the address of its owner, and says yes to these alone. A key that names the app is refused the link of the first owner: with it, it could be that owner.
 - **Letters:** each customer counts its own and begins at none, so customers that were made by hand or by a key count for the app's organization, as many a day as it may send letters. Those that signed up do not.
 - **The log:** `organization_made` names the app and stands in both logs. `signed_up` stands in the customer's alone, so the app's organization does not read there who came.
 
 **What 41 has to know**
 
-- `sign_up` believes that a code came back from the address of somebody new. Show that first, by the installation's own mail server. The address of somebody who is signed in has to count as theirs already (`NotTheirAddress`).
+- `sign_up` takes the digits that came back from the address of somebody new itself, since 41, and believes nobody that they did. The address of somebody who is signed in has to count as theirs already (`NotTheirAddress`).
 - `IsKnown` is for whoever has shown the address, and for nobody else. `HasLeft` and `MemberAlready` likewise are for the person alone.
-- Nothing here limits how many somebody makes: ten for each person, and how often a network may try, are 41's. So is what to say while an app takes no sign-ups: `sign_up` asks only whether the app is on.
+- Nothing here limits how many somebody makes: ten for each person, and how often a network may try, are 41's. So is what to say while an app takes no sign-ups, which `sign_up` answers with `NotOpen`.
 - Everything runs with a stranger's time until they are known: 2 s for each statement.
 
 **What 42 has to know**

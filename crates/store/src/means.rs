@@ -8,11 +8,11 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Acting, AppId, Attempt, CODE_LASTS, CameFrom, Changed, CodeFor, CodeToSend, CodesGone, Event,
     FIRST_LINK_LASTS, FIRST_STEP_LASTS, FirstStep, FullySignedIn, Has, JobId, KeptPasskey,
-    KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion,
-    MembershipId, Method, NewJob, NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey,
-    OwnMeans, OwnPlace, Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId,
-    SecondStep, SessionId, ShownBy, SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode,
-    WaysIn, highest, recovery_needs,
+    KeptPassword, KeptTotp, LINK_LASTS, LetterToSignUp, MOST_LINKS, MailedCode, Means, MeansChange,
+    MeansVersion, MembershipId, Method, NewJob, NewMeans, NotAllowed, Opens, OrganizationId,
+    OwnAddress, OwnKey, OwnMeans, OwnPlace, Permission, PersonId, RecoverWith, Recovering,
+    RecoveryRow, RequestId, SecondStep, SessionId, ShownBy, SignedInBy, StartedBy, Thing,
+    ToRecover, TriedCode, UsedCode, WaysIn, highest, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::called::{Called, name_in};
 use crate::error::{Error, Result, Taken};
+use crate::invitations::Holder;
 use crate::manage::missing;
 use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, System, Tx};
@@ -285,8 +286,8 @@ impl Means for Store {
         self.system(System::SignIn, |mut tx| async move {
             sqlx::query(
                 "INSERT INTO email_codes (id, browser_hash, person_id, address, purpose, sealed,
-                    created_at, expires_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                    created_at, expires_at, app_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )
             .bind(code.id)
             .bind(code.browser.as_slice())
@@ -296,6 +297,7 @@ impl Means for Store {
             .bind(&code.sealed)
             .bind(now)
             .bind(now + CODE_LASTS)
+            .bind(code.app.map(AppId::as_uuid))
             .execute(tx.connection())
             .await?;
             tx.queue_from(job, asked_from).await?;
@@ -312,11 +314,12 @@ impl Means for Store {
         now: OffsetDateTime,
     ) -> Result<Option<TriedCode>> {
         self.system(System::SignIn, |mut tx| async move {
-            let row: Option<(String, Option<Uuid>, Vec<u8>)> = sqlx::query_as(
+            type Row = (String, Option<Uuid>, Option<Uuid>, Vec<u8>);
+            let row: Option<Row> = sqlx::query_as(
                 "UPDATE email_codes SET tries = tries + 1
                 WHERE id = $1 AND browser_hash = $2 AND purpose = $3 AND tries < 5
                     AND used_at IS NULL AND expires_at > $4
-                RETURNING address::text, person_id, sealed",
+                RETURNING address::text, person_id, app_id, sealed",
             )
             .bind(id)
             .bind(browser.as_slice())
@@ -324,9 +327,10 @@ impl Means for Store {
             .bind(now)
             .fetch_optional(tx.connection())
             .await?;
-            let tried = row.map(|(address, person, sealed)| TriedCode {
+            let tried = row.map(|(address, person, app, sealed)| TriedCode {
                 address,
                 person: person.map(PersonId::from_uuid),
+                app: app.map(AppId::from_uuid),
                 sealed,
             });
             Ok((tx, tried))
@@ -691,7 +695,7 @@ impl Store {
     pub async fn code_to_send(&self, id: Uuid, now: OffsetDateTime) -> Result<Option<CodeToSend>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT address::text, purpose, sealed, expires_at FROM email_codes
+                "SELECT address::text, purpose, sealed, expires_at, app_id FROM email_codes
                 WHERE id = $1 AND used_at IS NULL AND expires_at > $2",
             )
             .bind(id)
@@ -702,13 +706,16 @@ impl Store {
                 return Ok((tx, None));
             };
             let to: String = row.try_get("address")?;
-            let verifies = row.try_get::<String, _>("purpose")? == CodeFor::Verify.as_str();
+            let purpose: String = row.try_get("purpose")?;
+            let verifies = purpose == CodeFor::Verify.as_str();
+            let app: Option<Uuid> = row.try_get("app_id")?;
             let mut code = CodeToSend {
                 sealed: row.try_get("sealed")?,
                 expires_at: row.try_get("expires_at")?,
                 purpose: CodeFor::Verify,
                 is_taken: true,
                 has_somebody: true,
+                signs_up: None,
                 to,
             };
             if verifies {
@@ -731,7 +738,21 @@ impl Store {
             let has = tx.has().await?;
             code.is_taken |= has.password_since.is_some() && !has.second_step;
             code.has_somebody = enabled == Some(true);
-            Ok((tx.enter(System::SignIn).await?, Some(code)))
+            let Some(app) = app else {
+                return Ok((tx.enter(System::SignIn).await?, Some(code)));
+            };
+            // Whoever signs up gets a letter in any case, or the mail server could tell who is known.
+            let tx = tx.enter(System::FindPerson).await?;
+            let (tx, holder) = tx.holder(&code.to).await?;
+            code.purpose = CodeFor::SignUp;
+            let is_known = holder == Holder::Stays;
+            code.is_taken = !is_known || (code.has_somebody && code.is_taken);
+            code.has_somebody = true;
+            let mut tx = tx.enter(System::FindApp).await?;
+            let title = sqlx::query_scalar("SELECT title::text FROM apps WHERE id = $1");
+            let Called(to) = title.bind(app).fetch_one(tx.connection()).await?;
+            code.signs_up = Some(LetterToSignUp { to, is_known });
+            Ok((tx, Some(code)))
         })
         .await
     }
@@ -890,7 +911,7 @@ impl Tx<System> {
     }
 
     /// The same with their number, for whoever shows that they read what is sent there.
-    async fn whose_address(
+    pub(crate) async fn whose_address(
         mut self,
         address: &str,
     ) -> Result<(Tx<AsPerson>, Option<(PersonId, MeansVersion)>)> {

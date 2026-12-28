@@ -1499,7 +1499,12 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
-        let said = api.ask(&route.method, &right, &admin).await;
+        // An agent waits for a person there, also where it waits for nothing else.
+        let by = match route.id {
+            "let_people_sign_up" => &api.console(a.admin.person).await,
+            _ => &admin,
+        };
+        let said = api.ask(&route.method, &right, by).await;
         assert_eq!(
             said.status,
             if route.creates { 201 } else { 200 },

@@ -454,7 +454,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 38] = [
+const SIDES: [(&str, Side); 40] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -468,6 +468,8 @@ const SIDES: [(&str, Side); 38] = [
     ("asked_access", Side::Stay),
     ("auth_codes", Side::Stay),
     ("departure_apps", Side::Stay),
+    // Digits for signing up to it, which are over in an hour.
+    ("email_codes", Side::Again),
     ("front_checks", Side::Again),
     ("front_sessions", Side::Stay),
     ("jobs", Side::Stay),
@@ -497,6 +499,8 @@ const SIDES: [(&str, Side); 38] = [
     ("saml_other_accounts", Side::Stay),
     ("saml_person_ids", Side::ForGood),
     ("saml_requests", Side::Again),
+    // The organization that people went into stays, with all of them.
+    ("sign_ups", Side::Again),
 ];
 
 /// Refusal R26. A new table that says something of an app is red here until it is said on which side it is.
