@@ -185,14 +185,20 @@ impl Tx<InOrganization> {
         entry.write(self.connection()).await
     }
 
+    /// What [`select_entries`] needs before it. Until Postgres has counted a log it takes it for short, and
+    /// would sort all of it or go through it for each entry.
+    async fn follow_the_log(&mut self) -> Result<()> {
+        self.follow_indexes().await?;
+        self.only_by_index().await
+    }
+
     /// The newest first. Whose page something happened in is not told.
     pub(crate) async fn entries(
         &mut self,
         filter: &EntryFilter,
         page: Page<EntryId>,
     ) -> Result<Listed<Shown>> {
-        // Before Postgres has counted a log it takes it for short.
-        self.follow_indexes().await?;
+        self.follow_the_log().await?;
         let mut query = select_entries("", self.organization(), filter, page);
         let rows = query.build().fetch_all(self.connection()).await?;
         listed(rows, page.limit, shown)
@@ -416,6 +422,11 @@ impl<S> Tx<S> {
     /// Removes some of the old entries of the scope that it is in. None when there are no others.
     async fn purge(&mut self) -> Result<u64> {
         self.only_by_index().await?;
+        // When Postgres counted the log while it was empty, it went through all entries for each. So it may
+        // only collect what it wants from an index, and then it goes through them once at most.
+        sqlx::query("SELECT set_config('enable_indexscan', 'off', true)")
+            .execute(self.connection())
+            .await?;
         let gone: i64 = sqlx::query_scalar("SELECT purge_audit_log()")
             .fetch_one(self.connection())
             .await?;
@@ -437,67 +448,101 @@ const SELECT_ENTRY: &str =
                 AND a.kind = 'approval_answered' LIMIT 1) AS allowed_by
     FROM ";
 
+/// One of the things that a question asks of an entry. For each there is an index with the entries in the
+/// order of the log.
+enum Asked {
+    Names(Uuid),
+    By(Uuid),
+    Kind(String),
+    Reference(String),
+}
+
+impl Asked {
+    fn all(filter: &EntryFilter) -> Vec<Self> {
+        let names = [filter.about, filter.also_about];
+        let names = names.into_iter().flatten().map(Self::Names);
+        names
+            .chain(filter.actor.map(Self::By))
+            .chain(filter.kind.clone().map(Self::Kind))
+            .chain(filter.reference.clone().map(Self::Reference))
+            .collect()
+    }
+
+    /// The table of its index, what the entry's id is called there, and the column.
+    fn place(&self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Names(_) => ("audit_log_about", "entry_id", "about"),
+            Self::By(_) => ("audit_log", "id", "actor_id"),
+            Self::Kind(_) => ("audit_log", "id", "kind"),
+            Self::Reference(_) => ("audit_log", "id", "reference"),
+        }
+    }
+
+    /// Before Postgres has counted the log, it is all the same to it whether it goes along the index for this
+    /// or through all entries in their order, looking at each. So [`Asked::order`] asks for an order that only
+    /// the index for it has. With `=` in place of `ANY`, Postgres would know that the order by it is no order.
+    fn push(&self, query: &mut QueryBuilder<Postgres>) {
+        let (_, _, column) = self.place();
+        query.push(format!(" AND {column} = ANY ("));
+        match self {
+            Self::Names(id) | Self::By(id) => query.push_bind(vec![*id]),
+            Self::Kind(text) | Self::Reference(text) => query.push_bind(vec![text.clone()]),
+        };
+        query.push(")");
+        if matches!(self, Self::Reference(_)) {
+            // Its index has no others, and Postgres takes it only when it is told that none is wanted.
+            query.push(" AND reference IS NOT NULL");
+        }
+    }
+
+    fn order(&self) -> String {
+        let (_, id, column) = self.place();
+        format!(" ORDER BY {column}, at DESC, {id} DESC LIMIT ")
+    }
+}
+
 /// Only what is asked for is in the query, so that Postgres reads along the index for it, which has the
-/// entries in this order. `before` goes in front, to have the query explained.
+/// entries in this order: see [`Tx::follow_the_log`]. What fits is found there first, and then each entry,
+/// never the other way around. `before` goes in front, to have the query explained.
 fn select_entries(
     before: &str,
     organization: Uuid,
     filter: &EntryFilter,
     page: Page<EntryId>,
 ) -> QueryBuilder<Postgres> {
+    let asked = Asked::all(filter);
+    let first = asked.first();
+    let all = asked.len().max(1);
+    let (table, id, _) = first.map_or(("audit_log", "id", ""), Asked::place);
+    let order = first.map_or(" ORDER BY at DESC, id DESC LIMIT ".to_owned(), Asked::order);
     let mut query = QueryBuilder::new(before);
-    let both = filter.about.zip(filter.also_about);
-    if let Some(both) = both {
-        with_both(&mut query, organization, both, filter, &page);
+    // `next` is what is looked for from here, and `fits` how many of them in a row came to this entry.
+    query.push(format!(
+        "WITH RECURSIVE found AS (
+            (SELECT organization_id, at, {id} AS entry_id, 1 AS next, 1 AS fits, 0::bigint AS so_far
+            FROM {table} WHERE organization_id = "
+    ));
+    query.push_bind(organization);
+    if let Some(first) = first {
+        first.push(&mut query);
     }
-    query.push(SELECT_ENTRY);
-    // What names something is found first, and then each entry, never the other way around.
-    let (at, id) = if both.is_some() {
-        query.push(
-            "found o CROSS JOIN LATERAL (
-                SELECT * FROM audit_log WHERE organization_id = o.organization_id AND id = o.entry_id
-                OFFSET 0) l
-            WHERE o.is_one",
-        );
-        ("o.at", "o.entry_id")
-    } else if let Some(about) = filter.about {
-        query.push(
-            "audit_log_about o CROSS JOIN LATERAL (
-                SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
-            WHERE o.about = ",
-        );
-        query.push_bind(about).push(" AND o.organization_id = ");
-        query
-            .push_bind(organization)
-            .push(" AND l.organization_id = o.organization_id");
-        ("o.at", "o.entry_id")
+    push_when(&mut query, ("at", id), organization, filter, &page);
+    query.push(order);
+    if all > 1 {
+        query.push("1)");
+        go_around(&mut query, &asked, filter, &page);
     } else {
-        query.push("audit_log l WHERE l.organization_id = ");
-        query.push_bind(organization);
-        ("l.at", "l.id")
-    };
-    if both.is_none() {
-        push_what(&mut query, filter);
-        push_when(&mut query, (at, id), organization, filter, &page);
+        query.push_bind(rows_of(&page)).push(")");
     }
-    query.push(format!(" ORDER BY {at} DESC, {id} DESC LIMIT "));
+    query.push(") ").push(SELECT_ENTRY);
+    query.push(format!(
+        "found o CROSS JOIN LATERAL (
+            SELECT * FROM audit_log WHERE organization_id = o.organization_id AND id = o.entry_id
+            OFFSET 0) l
+        WHERE o.fits = {all} ORDER BY o.at DESC, o.entry_id DESC LIMIT "
+    ));
     query.push_bind(rows_of(&page));
     query
-}
-
-/// Only what is of this kind, by them and with this reference.
-fn push_what(query: &mut QueryBuilder<Postgres>, filter: &EntryFilter) {
-    if let Some(kind) = &filter.kind {
-        query.push(" AND l.kind = ").push_bind(kind.clone());
-    }
-    if let Some(actor) = filter.actor {
-        query.push(" AND l.actor_id = ").push_bind(actor);
-    }
-    if let Some(reference) = &filter.reference {
-        query
-            .push(" AND l.reference = ")
-            .push_bind(reference.clone());
-    }
 }
 
 /// Only what is of the time that is asked for, and comes after the page before.
@@ -527,62 +572,45 @@ fn push_when(
     }
 }
 
-/// `found` has what names both, for a page. A person is named in some entries and an app in very many, or
-/// the other way around, and nobody knows beforehand which. So it goes back in time from one that names
-/// the first to the next one that names the second, from there to the next that names the first, and so on:
-/// it reads no more than two for each that names the rarer. Where it comes to the same one twice, that names
-/// both.
-fn with_both(
+/// Goes on in `found` until it has what fits all that is asked, for a page. An app is named in very many
+/// entries and somebody did few, or the other way around, and nobody knows beforehand which. So it goes back
+/// in time from one that fits the first to the next one that fits the second, from there to the next that fits
+/// the third, and around again: it reads no more than one of each for each that fits the rarest. Where it comes
+/// to the same entry as often as there are things asked, that fits all.
+fn go_around(
     query: &mut QueryBuilder<Postgres>,
-    organization: Uuid,
-    (one, other): (Uuid, Uuid),
+    asked: &[Asked],
     filter: &EntryFilter,
     page: &Page<EntryId>,
 ) {
-    query.push(
-        "WITH RECURSIVE found AS (
-            (SELECT o.organization_id, o.at, o.entry_id, ",
-    );
-    query.push_bind(one).push("::uuid AS this, ");
-    query.push_bind(other).push(
-        "::uuid AS other, false AS is_both, false AS is_one, 0::bigint AS so_far
-            FROM audit_log_about o WHERE o.about = ",
-    );
-    query.push_bind(one).push(" AND o.organization_id = ");
-    query.push_bind(organization);
-    push_when(query, ("o.at", "o.entry_id"), organization, filter, page);
-    query.push(
-        " ORDER BY o.at DESC, o.entry_id DESC LIMIT 1)
-            UNION ALL
-            SELECT f.organization_id, o.at, o.entry_id, f.other, f.this, b.is_both, b.is_one,
-                f.so_far + b.is_one::int
-            FROM found f CROSS JOIN LATERAL (
-                SELECT at, entry_id FROM audit_log_about
-                WHERE organization_id = f.organization_id AND about = f.other
-                    AND (at, entry_id) <= (f.at, f.entry_id)
-                    AND NOT (f.is_both AND entry_id = f.entry_id)",
-    );
-    if let Some(from) = filter.from {
-        query.push(" AND at >= ").push_bind(from);
+    let all = asked.len();
+    query.push(format!(
+        " UNION ALL
+            SELECT f.organization_id, o.at, o.entry_id, (f.next + 1) % {all}, s.fits,
+                f.so_far + (s.fits = {all})::int
+            FROM found f CROSS JOIN LATERAL ("
+    ));
+    for (turn, one) in asked.iter().enumerate() {
+        let (table, id, _) = one.place();
+        let or = if turn > 0 { " UNION ALL " } else { "" };
+        query.push(format!(
+            "{or}(SELECT at, {id} AS entry_id FROM {table}
+                WHERE f.next = {turn} AND organization_id = f.organization_id
+                    AND (at, {id}) <= (f.at, f.entry_id)
+                    AND NOT (f.fits = {all} AND {id} = f.entry_id)"
+        ));
+        one.push(query);
+        if let Some(from) = filter.from {
+            query.push(" AND at >= ").push_bind(from);
+        }
+        query.push(one.order()).push("1)");
     }
-    query.push(
-        " ORDER BY at DESC, entry_id DESC LIMIT 1) o
-            CROSS JOIN LATERAL (
-                SELECT s.is_both, s.is_both",
-    );
-    if filter.kind.is_some() || filter.actor.is_some() || filter.reference.is_some() {
-        query.push(
-            " AND EXISTS (SELECT FROM audit_log l
-                    WHERE l.organization_id = f.organization_id AND l.id = o.entry_id",
-        );
-        push_what(query, filter);
-        query.push(")");
-    }
-    query.push(
-        " AS is_one FROM (SELECT o.entry_id = f.entry_id AS is_both) s) b
-            WHERE f.so_far < ",
-    );
-    query.push_bind(rows_of(page)).push(") ");
+    query.push(format!(
+        ") o CROSS JOIN LATERAL (SELECT CASE WHEN f.fits < {all} AND o.entry_id = f.entry_id
+                THEN f.fits + 1 ELSE 1 END AS fits) s
+            WHERE f.so_far < "
+    ));
+    query.push_bind(rows_of(page));
 }
 
 fn shown(row: &PgRow) -> Result<Shown> {
@@ -743,7 +771,7 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, begun};
 
     /// A page is read along an index, also when Postgres never counted the log, or did when it was short.
     #[tokio::test]
@@ -792,6 +820,217 @@ mod tests {
         }
     }
 
+    /// Whatever is asked together is answered as if each entry were looked at, page after page.
+    #[tokio::test]
+    async fn what_is_asked_together_is_what_fits_all_of_it() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let by = Acting::operator(a.organization);
+        let mut superuser = fixture.database.superuser().await;
+        let [app, group, one, other] = [(); 4].map(|()| Uuid::now_v7());
+        let seed = fixture.database.value("SELECT random()").await;
+        // Some at the same moment, and the same in the other organization.
+        let fill = format!(
+            "SELECT setseed({seed});
+            INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, reference, details)
+            SELECT gen_random_uuid(), o, 'epoch'::timestamptz + (n / 3) * interval '1 minute',
+                CASE WHEN random() < 0.1 THEN 'key_made' ELSE 'app_changed' END, 'agent',
+                CASE WHEN random() < 0.2 THEN '{one}' ELSE '{other}' END::uuid,
+                CASE WHEN random() < 0.3 THEN '7KQ2-M4XD' END,
+                jsonb_strip_nulls(jsonb_build_object('app', CASE WHEN random() < 0.8 THEN '{app}' END,
+                    'group', CASE WHEN random() < 0.3 THEN '{group}' END))
+            FROM generate_series(1, 600) n, unnest(ARRAY['{}', '{}']::uuid[]) o",
+            a.organization, fixture.b.organization
+        );
+        superuser.execute(AssertSqlSafe(fill)).await.unwrap();
+        let at = |minute| Some(OffsetDateTime::UNIX_EPOCH + time::Duration::minutes(minute));
+        let mut answered = 0;
+        for asks in 0_u32..64 {
+            let asks = |nth: u32| asks & (1 << nth) != 0;
+            let filter = EntryFilter {
+                about: asks(0).then_some(app),
+                also_about: (asks(0) && asks(1)).then_some(group),
+                actor: asks(2).then_some(one),
+                kind: asks(3).then(|| "key_made".to_owned()),
+                reference: asks(4).then(|| "7KQ2-M4XD".to_owned()),
+                from: at(20).filter(|_| asks(5)),
+                until: at(150),
+            };
+            let truth: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM hallkeep.audit_log WHERE organization_id = $1
+                    AND ($2 IS NULL OR details->>'app' = $2::text)
+                    AND ($3 IS NULL OR details->>'group' = $3::text)
+                    AND ($4 IS NULL OR actor_id = $4) AND ($5 IS NULL OR kind = $5)
+                    AND ($6 IS NULL OR reference = $6) AND ($7 IS NULL OR at >= $7) AND at < $8
+                ORDER BY at DESC, id DESC",
+            )
+            .bind(a.organization.as_uuid())
+            .bind(filter.about)
+            .bind(filter.also_about)
+            .bind(filter.actor)
+            .bind(filter.kind.clone())
+            .bind(filter.reference.clone())
+            .bind(filter.from)
+            .bind(filter.until)
+            .fetch_all(&mut superuser)
+            .await
+            .unwrap();
+            let (mut said, mut after) = (Vec::new(), None);
+            while said.len() <= truth.len() {
+                let page = Page { after, limit: 7 };
+                let found = fixture.store.entries(&by, &filter, page).await.unwrap();
+                said.extend(found.items.iter().map(|entry| entry.id.as_uuid()));
+                after = found.items.last().map(|entry| entry.id);
+                if !found.more {
+                    break;
+                }
+            }
+            assert_eq!(said, truth, "seed {seed}, {filter:?}");
+            answered += usize::from(!truth.is_empty());
+        }
+        assert!(answered > 40, "seed {seed}: {answered}");
+    }
+
+    /// What somebody who is seldom in a busy app did there is found without reading all that is said of it.
+    #[tokio::test]
+    async fn the_seldom_is_found_among_the_busy() {
+        let [busy, often, seldom] = [(); 3].map(|()| Uuid::now_v7());
+        for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+            let mut fixture = Fixture::create().await;
+            let by = Acting::operator(fixture.a.organization);
+            // Three things of theirs, long before all the rest.
+            let fill = format!(
+                "INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, details)
+                SELECT gen_random_uuid(), '{}', 'epoch'::timestamptz + n * interval '1 minute',
+                    CASE WHEN n < 4 THEN 'key_made' ELSE 'app_opened' END, 'agent',
+                    CASE WHEN n < 4 THEN '{seldom}' ELSE '{often}' END::uuid,
+                    jsonb_build_object('app', '{busy}')
+                FROM generate_series(1, 10000) n",
+                fixture.a.organization
+            );
+            fixture.database.run(fill).await;
+            fixture.count_as(rows, pages, of_indexes).await;
+            let of_busy = EntryFilter {
+                about: Some(busy),
+                ..EntryFilter::default()
+            };
+            let by_them = EntryFilter {
+                actor: Some(seldom),
+                ..of_busy.clone()
+            };
+            let of_that_kind = EntryFilter {
+                kind: Some("key_made".to_owned()),
+                ..of_busy.clone()
+            };
+            let of_no_such = EntryFilter {
+                kind: Some("app_removed".to_owned()),
+                ..of_busy
+            };
+            for (filter, count) in [(by_them, 3), (of_that_kind, 3), (of_no_such, 0)] {
+                let page = Page {
+                    after: None,
+                    limit: 50,
+                };
+                let before = fixture.all_read_of("audit_log%").await;
+                let found = fixture.store.entries(&by, &filter, page).await.unwrap();
+                let read = fixture.all_read_of("audit_log%").await - before;
+                let case = format!("{filter:?}, {rows} rows on {pages} pages: {read}");
+                assert_eq!(found.items.len(), count, "{case}");
+                assert!(read < 100, "{case}");
+            }
+        }
+    }
+
+    /// Those with nothing old take no transaction each. Whatever Postgres counted, what is young is gone through
+    /// once at most for what is nobody's, and not for each organization.
+    #[tokio::test]
+    async fn only_who_has_something_old_is_gone_through() {
+        for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+            let mut fixture = Fixture::create().await;
+            let fill = format!(
+                "INSERT INTO organizations (id, name, title)
+                    SELECT gen_random_uuid(), 'number-' || n, 'Number' FROM generate_series(1, 250) n;
+                INSERT INTO audit_log (id, organization_id, at, kind, actor)
+                    SELECT gen_random_uuid(), '{}', now() - n * interval '1 minute', 'young', 'system'
+                    FROM generate_series(1, 10000) n;
+                INSERT INTO audit_log (id, organization_id, at, kind, actor)
+                    SELECT gen_random_uuid(), '{}', now() - interval '5000 days', 'old', 'system'
+                    FROM generate_series(1, 3) n",
+                fixture.a.organization, fixture.b.organization
+            );
+            fixture.database.run(fill).await;
+            fixture.count_as(rows, pages, of_indexes).await;
+            // One for the list, three for what each has, one for what is nobody's. With something old in one
+            // it takes two more for its log and one for the rest of it.
+            for (removed, transactions, most) in [(3, 8, 50_000), (0, 5, 15_000)] {
+                let read = fixture.all_read_of("audit_log").await;
+                let before = begun(&fixture.store);
+                assert_eq!(fixture.store.remove_old_entries().await, Ok(removed));
+                let took = begun(&fixture.store) - before;
+                let read = fixture.all_read_of("audit_log").await - read;
+                let case = format!("{rows} rows on {pages} pages");
+                assert_eq!(took, transactions, "{case}");
+                assert!(read < most, "{case}: {read}");
+            }
+        }
+    }
+
+    /// Each of what goes with time is looked for by itself.
+    #[tokio::test]
+    async fn whatever_is_old_is_found_where_nothing_else_is() {
+        let fixture = Fixture::create().await;
+        let (a, b) = (&fixture.a, &fixture.b);
+        let of = |side: &crate::testing::Side| {
+            format!("'{}', '{}'", side.organization, side.member.membership)
+        };
+        for (table, columns, values) in [
+            ("departures", "at, id, report", "gen_random_uuid(), '{}'"),
+            ("last_told", "told_at, app_id", "gen_random_uuid()"),
+            ("last_told", "not_told_at, app_id", "gen_random_uuid()"),
+            (
+                "last_opened",
+                "at, app_id, name, title",
+                "gen_random_uuid(), 'a', 'A'",
+            ),
+        ] {
+            let insert = |side, days| {
+                format!(
+                    "INSERT INTO {table} (organization_id, membership_id, {columns})
+                    VALUES ({}, now() - interval '{days} days', {values});",
+                    of(side)
+                )
+            };
+            // The other organization has a young one.
+            let fill = format!(
+                "SET session_replication_role = replica; DELETE FROM {table}; {} {}",
+                insert(a, 5000),
+                insert(b, 1)
+            );
+            fixture.database.run(fill).await;
+            fixture.store.remove_old_entries().await.unwrap();
+            let left = format!("SELECT string_agg(organization_id::text, ' ') FROM {table}");
+            let left = fixture.database.value(left).await;
+            assert_eq!(left, b.organization.to_string(), "{table} by {columns}");
+        }
+    }
+
+    /// When Postgres cannot say who has something old, that is told, and what is old goes all the same.
+    #[tokio::test]
+    async fn what_is_old_goes_also_when_nobody_can_say_where_it_is() {
+        let fixture = Fixture::create().await;
+        let fill = "INSERT INTO audit_log (id, organization_id, at, kind, actor)
+                SELECT gen_random_uuid(), id, now() - interval '5000 days', 'old', 'system' FROM organizations;
+            CREATE FUNCTION fails() RETURNS boolean LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'broken' USING ERRCODE = '57014'; END $$;
+            CREATE POLICY broken ON audit_log AS RESTRICTIVE FOR SELECT
+                USING (CASE WHEN scope_purpose() = 'upkeep' THEN fails() ELSE true END)";
+        fixture.database.run(fill).await;
+        let done = fixture.store.remove_old_entries().await;
+        assert_eq!(done, Err(Error::TooLong));
+        let old = "SELECT count(*) FROM audit_log WHERE kind = 'old'";
+        assert_eq!(fixture.database.value(old).await, "0");
+    }
+
     /// Whatever the log is asked for, Postgres reads as many entries as it answers with, wherever they
     /// are in it.
     #[tokio::test]
@@ -829,14 +1068,14 @@ mod tests {
                 .begin(InOrganization::from(a.organization))
                 .await
                 .unwrap();
+            tx.follow_the_log().await.unwrap();
             let mut explained =
                 select_entries("EXPLAIN (ANALYZE) ", a.organization.as_uuid(), filter, page);
             let plan = explained.build_query_scalar::<String>();
             let plan = plan.fetch_all(tx.connection()).await.unwrap().join("\n");
-            assert!(
-                !plan.contains("Seq Scan") && !plan.contains("Sort"),
-                "{plan}"
-            );
+            // What was found for the page may be put in order in the end, and nothing else.
+            let sorts = plan.matches("Sort Key").count();
+            assert!(!plan.contains("Seq Scan") && sorts <= 1, "{plan}");
             let passed_by = plan.lines().filter(|line| line.contains("Rows Removed"));
             let passed_by =
                 passed_by.filter_map(|line| line.rsplit(' ').next()?.parse::<u32>().ok());
@@ -1062,6 +1301,7 @@ mod tests {
                 let page = Page { after, limit };
                 let scope = InOrganization::from(a.organization);
                 let mut tx = fixture.store.begin(scope).await.unwrap();
+                tx.follow_the_log().await.unwrap();
                 let whose = a.organization.as_uuid();
                 let mut explained = select_entries("EXPLAIN (ANALYZE) ", whose, filter, page);
                 let plan = explained.build_query_scalar::<String>();
