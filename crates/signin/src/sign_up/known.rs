@@ -166,7 +166,8 @@ impl<S: Storage> App<S> {
             return Ok(Err(Redirect::to(&to).into_response()));
         };
         let (person, app) = (session.person, takes.app.id);
-        let decided = decide_access(&self.storage, person, app, None, session.id, now()).await;
+        let through = asked.named();
+        let decided = decide_access(&self.storage, person, app, through, session.id, now()).await;
         let is_open = match decided.map_err(Problem::stored::<S>)? {
             Decision::Granted(_) | Decision::Choose(_) => true,
             // It is theirs, and on the way there they are asked for what is missing.

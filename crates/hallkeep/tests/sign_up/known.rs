@@ -618,6 +618,93 @@ async fn an_apps_own_button_leads_straight_to_signing_up() {
     assert!(page.body.contains(NOT_OPEN), "{}", page.body);
 }
 
+/// Refusal: an app that wants somebody to sign up into an organization that takes nobody in hears of nobody, and
+/// they read so before they type anything: the same page whether there is such an organization or not, and
+/// whoever they are.
+#[tokio::test]
+async fn an_app_that_names_an_organization_has_people_sign_up_into_that_one_or_none() {
+    let mut place = Place::with_robin().await;
+    let id = |title: &str| format!("SELECT id FROM organizations WHERE title = '{title}'");
+    let customers = place.value(&id("Customers of Notes")).await;
+    let ours = place.value(&id("Northwind Dental")).await;
+    let theirs = place.value(&id("Lakeside Bakery")).await;
+    let nowhere = Uuid::new_v4().to_string();
+    // Robin has the app already, by the bakery.
+    place
+        .run(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), organization_id, md5('notes')::uuid, id FROM memberships
+                WHERE organization_id = md5('bakery')::uuid",
+        )
+        .await;
+    let people = place.value(PEOPLE).await;
+    let mut pages = Vec::new();
+    for named in [&ours, &theirs, &nowhere] {
+        for mut browser in [place.server.browser(), place.owner.clone()] {
+            let to = place
+                .asks_to_sign_up(&mut browser, &format!("create&organization={named}"))
+                .await
+                .onward();
+            let page = browser.get(&to).await;
+            assert_eq!(page.status, 404, "{}", page.body);
+            let words = page.body.split("<h1").nth(1).unwrap();
+            assert!(
+                words.contains("Nobody gets in there by signing up"),
+                "{words}"
+            );
+            pages.push(
+                words
+                    .replace(named.as_str(), "")
+                    .split("If you ask")
+                    .next()
+                    .unwrap()
+                    .to_owned(),
+            );
+            // Past the page.
+            let sign_in = browser.get(&to.replace("/sign-up?", "/sign-in?")).await;
+            let form = sign_in.form_token();
+            let late = [("address", "sam@example.com")];
+            let late = browser.send_in(&to, &form, &late).await;
+            let says = "Nobody gets in there by signing up";
+            assert!(late.body.contains(says), "{} {}", late.status, late.body);
+        }
+    }
+    pages.dedup();
+    assert_eq!(pages.len(), 1, "{pages:?}");
+    assert!(
+        place
+            .mail
+            .letters()
+            .iter()
+            .all(|one| one.to != "sam@example.com")
+    );
+    assert_eq!(place.value(PEOPLE).await, people);
+
+    let create = format!("create&organization={customers}");
+    let mut new = place.server.browser();
+    let to = place.asks_to_sign_up(&mut new, &create).await.onward();
+    let digits_at = new.fill_in(&to, &[("address", KIM)]).await.onward();
+    let digits = place.digits(KIM, 0).await;
+    let name = new.fill_in(&digits_at, &[("code", &digits)]).await.onward();
+    let on = new.fill_in(&name, &[("name", "Kim")]).await.onward();
+    assert!(Place::is_opened(&mut new, &on).await, "{on}");
+    // That it is open to them elsewhere is no way into the one that the app named.
+    let mut robin = place.owner.clone();
+    let to = place.asks_to_sign_up(&mut robin, &create).await.onward();
+    let page = robin.get(&to).await;
+    assert!(page.body.contains("as Robin Vega?"), "{}", page.body);
+    let on = press(&mut robin, &page, |_| true).await.onward();
+    assert!(Place::is_opened(&mut robin, &on).await, "{on}");
+    let to = place.asks_to_sign_up(&mut robin, &create).await.onward();
+    let page = robin.get(&to).await;
+    assert!(
+        page.body.contains("You have Notes already"),
+        "{}",
+        page.body
+    );
+    place.owner = robin;
+}
+
 #[tokio::test]
 async fn somebody_new_makes_a_passkey_at_the_last_step() {
     let place = Place::open().await;

@@ -107,6 +107,11 @@ impl Asked {
         self.only.as_ref().and_then(|_| self.through())
     }
 
+    /// Whether the app opens to whoever comes through this one: it named no other.
+    pub fn lets_in_through(&self, organization: OrganizationId) -> bool {
+        self.named().is_none_or(|named| named == organization)
+    }
+
     fn request(&self) -> Option<RequestId> {
         self.request.as_deref().and_then(|id| id.parse().ok())
     }
@@ -277,7 +282,7 @@ impl<S: Storage> App<S> {
     ) -> Result<Option<TakesPeople>, Problem> {
         let takes = self.storage.takes_people(app).await;
         let takes = takes.map_err(Problem::stored::<S>)?;
-        Ok(takes.filter(|takes| asked.named().is_none_or(|named| named == takes.into)))
+        Ok(takes.filter(|takes| asked.lets_in_through(takes.into)))
     }
 
     /// What the last line of a page on the way to `app` names.

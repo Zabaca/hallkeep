@@ -43,6 +43,14 @@ const NOT_OPEN: Told = Told {
     detail: "This app takes nobody new whom no one invited. Ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
 };
 
+/// The same whether there is such an organization or not, and whoever they are.
+const NOT_THERE: Told = Told {
+    status: StatusCode::NOT_FOUND,
+    code: "sign_up_not_there",
+    title: "Nobody gets in there by signing up",
+    detail: "The app asked for one organization, and people get into that one by an invitation alone. Ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
+};
+
 const OVER: Told = Told {
     status: StatusCode::GONE,
     code: "sign_up_over",
@@ -121,10 +129,14 @@ fn invited_as(role: Role) -> Option<&'static str> {
     }
 }
 
-/// What they are on the way to, and nothing else that can stand in an address.
+/// What they are on the way to, with the organization that the app named, and nothing else that can stand in an
+/// address.
 fn only_the_way(asked: &Asked) -> Asked {
+    let named = asked.named().is_some();
     Asked {
         request: asked.request.clone(),
+        through: asked.through.clone().filter(|_| named),
+        only: asked.only.clone().filter(|_| named),
         ..Asked::default()
     }
 }
@@ -148,7 +160,12 @@ impl<S: Storage> App<S> {
         let app = request.app.ok_or(Problem::from(&NOT_OPEN))?;
         let takes = self.storage.takes_people(app.id).await;
         let takes = takes.map_err(Problem::stored::<S>)?;
-        takes.ok_or(Problem::from(&NOT_OPEN))
+        let takes = takes.ok_or(Problem::from(&NOT_OPEN))?;
+        // Before anybody signs up: the app's own request would turn them away after it.
+        match asked.lets_in_through(takes.into) {
+            true => Ok(takes),
+            false => Err(Problem::from(&NOT_THERE)),
+        }
     }
 
     /// Counted before the address is looked at, and for every address alike. As all three or none: whoever is told
@@ -505,6 +522,16 @@ mod tests {
         let only = only_the_way(&asked);
         assert_eq!(
             only.at("/sign-up"),
+            "/sign-up?request=0190a5c0-0000-7000-8000-000000000000\
+            &through=0190a5c0-0000-7000-8000-000000000001&only=1"
+        );
+        // One that they chose is not one that the app named.
+        let chosen = only_the_way(&Asked {
+            only: None,
+            ..asked
+        });
+        assert_eq!(
+            chosen.at("/sign-up"),
             "/sign-up?request=0190a5c0-0000-7000-8000-000000000000"
         );
         assert!(only.signed_out.is_none());

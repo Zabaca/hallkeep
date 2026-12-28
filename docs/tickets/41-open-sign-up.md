@@ -217,7 +217,7 @@ Somebody who is signed in signs up as who they are, with one button and no lette
 
 The rule on whoever belongs where the app is from has five more: both looks before the page, the change itself, an ended membership, and the button on the page without access.
 
-**Left for later:** `organization` beside `prompt=create`, once 42b is on `main`.
+**`organization` beside `prompt=create`** is as written above. Any organization but the one that people come into gets one page before anything is typed, "Nobody gets in there by signing up", in the same words whether there is such a one or not and whoever is signed in. Whoever has the app through another organization can still sign up into the one that the app named.
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
