@@ -5,7 +5,9 @@ import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { words } from "./Connect.words.ts";
 import { GiveBack } from "./GiveBack.tsx";
+import { PutInto, PutNotes } from "./PutInto.tsx";
 import { ClientSecret, type Users } from "./Secret.tsx";
+import { toldOf } from "./told.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 
@@ -27,6 +29,21 @@ export const Connect = ({
   const exact = (label: string, value: string) => ({ label, value, exact: true });
   const [back] = app.oidc.redirect_addresses;
   const command = `hallkeep app add ${app.name} --public --redirect '${back ?? "ADDRESS"}'`;
+  // What the app's template said, when it was added by one on this visit.
+  const told = toldOf(app.id);
+  if (told !== undefined) {
+    const put = (secret: string | undefined) => <PutInto told={told} secret={secret} />;
+    return (
+      <>
+        {app.oidc.public ? (
+          put(undefined)
+        ) : (
+          <ClientSecret read={read} app={app} users={users} inside={put} />
+        )}
+        <PutNotes told={told} />
+      </>
+    );
+  }
   return (
     <>
       {step !== undefined && <p>{words.where(app.title)}</p>}

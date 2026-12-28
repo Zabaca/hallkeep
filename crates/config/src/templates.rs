@@ -363,6 +363,12 @@ impl Template {
         !called.is_empty() && names.into_iter().any(|name| letters(name) == called)
     }
 
+    /// What Hallkeep is told of an app of it, with the blanks still in their places. None when it
+    /// cannot be connected.
+    pub fn fills(&self) -> Option<&Add> {
+        self.connect().ok().map(|oidc| &oidc.add)
+    }
+
     /// The blanks that connecting it by OpenID Connect takes. Others are for other ways.
     pub fn asks(&self) -> Vec<&Blank> {
         let Some(oidc) = self.oidc() else {

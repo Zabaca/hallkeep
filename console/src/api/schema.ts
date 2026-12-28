@@ -1899,6 +1899,7 @@ export interface components {
              * @example null
              */
             cannot: string | null;
+            fills: components["schemas"]["TemplateFills"] | null;
             /**
              * @description Give this as "template" when the app is added.
              * @example grafana
@@ -4455,6 +4456,26 @@ export interface components {
             name: string;
             /** @example Grafana's address */
             title: string;
+        };
+        /** @description What a template stands for when an app is added from it. */
+        TemplateFills: {
+            /** @example true */
+            groups_in_id_token: boolean;
+            /** @example true */
+            offline_access: boolean;
+            /** @example true */
+            pkce_required: boolean;
+            /** @example false */
+            profile_in_id_token: boolean;
+            /** @example false */
+            public: boolean;
+            /**
+             * @description With the name of a blank in braces where what was given goes.
+             * @example [
+             *       "{app_url}/login/generic_oauth"
+             *     ]
+             */
+            redirect_addresses: string[];
         };
         /** @description Whether the app has to be paid for before single sign-on works in it. */
         TemplatePlan: {
@@ -13628,6 +13649,16 @@ export interface operations {
                      *             }
                      *           ],
                      *           "cannot": null,
+                     *           "fills": {
+                     *             "groups_in_id_token": true,
+                     *             "offline_access": true,
+                     *             "pkce_required": true,
+                     *             "profile_in_id_token": false,
+                     *             "public": false,
+                     *             "redirect_addresses": [
+                     *               "{app_url}/login/generic_oauth"
+                     *             ]
+                     *           },
                      *           "name": "grafana",
                      *           "plan": {
                      *             "needs": null,

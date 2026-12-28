@@ -75,6 +75,16 @@ What needs nothing of 32e: an app is added from its file by the command (`hallke
 
 **Mended on the way, in the trials alone:** since 94e3dbe9 a key is handed no link of an invitation, so every trial stopped at its second person; and Grafana's and Home Assistant's trials could lose a question to the app's own redirect.
 
+### Result, the console (2026-12-27)
+
+"Add an app" begins with a field for the app's name over the apps that Hallkeep has a template of. "Any app with OpenID Connect" stands first and stays whatever is typed; it leads to the form that was there, which takes the typed name with it. Those that cannot be added yet stand at the end with why, and are not buttons. A template asks for its blanks and who can use the app, says in a sentence what it fills in, and has the name, the ways back and four switches under Advanced. The app's page then lists what to put where, in the app's order, each value with its copy button, the client secret in its place. A walk adds Grafana, Immich and Gitea this way by mouse and by keyboard, with axe at 360 and 1440 px, light and dark.
+
+**Decided while building:**
+- The list of templates tells what each fills in (`fills`), so it can be said before the app is made.
+- What a template said to put where is kept in the browser's tab for that visit, with the secret cut out of it: nothing ties an app to its template, and on a later visit its page shows the settings of any app.
+- The page of an app made this way does not ask for an address that the app shows: the template has given the ways back.
+- `needs_full_name` is set by `Template::app` for every way, so the console does nothing about it.
+
 ## Build
 
 - **One data file for an app,** with a JSON Schema: name, how it connects, address patterns with what has to be filled in, its attribute names, what our values are called on its settings page and where that page is, the plan it needs, provisioning and its habits (33), links to its own docs, when it was last checked, against which version and by which kind of check.

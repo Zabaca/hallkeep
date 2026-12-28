@@ -62,6 +62,28 @@ pub struct Template {
     cannot: Option<String>,
     /// What has to be given, when it can be connected.
     blanks: Vec<TemplateBlank>,
+    /// What the template says of the app, so that it can be told before it is made. Null when the
+    /// app cannot be connected.
+    #[schema(required = true)]
+    fills: Option<TemplateFills>,
+}
+
+/// What a template stands for when an app is added from it.
+#[derive(Serialize, ToSchema)]
+pub struct TemplateFills {
+    /// With the name of a blank in braces where what was given goes.
+    #[schema(example = json!(["{app_url}/login/generic_oauth"]))]
+    redirect_addresses: &'static [String],
+    #[schema(example = false)]
+    public: bool,
+    #[schema(example = true)]
+    pkce_required: bool,
+    #[schema(example = true)]
+    groups_in_id_token: bool,
+    #[schema(example = false)]
+    profile_in_id_token: bool,
+    #[schema(example = true)]
+    offline_access: bool,
 }
 
 /// Whether the app has to be paid for before single sign-on works in it.
@@ -104,6 +126,14 @@ fn shown(template: &'static templates::Template) -> Template {
             needs: template.plan.needs.as_deref(),
         },
         cannot,
+        fills: template.fills().map(|add| TemplateFills {
+            redirect_addresses: &add.redirect_addresses,
+            public: add.public,
+            pkce_required: add.pkce_required,
+            groups_in_id_token: add.groups_in_id_token.unwrap_or(false),
+            profile_in_id_token: add.profile_in_id_token.unwrap_or(false),
+            offline_access: add.offline_access.unwrap_or(false),
+        }),
         blanks: blanks
             .into_iter()
             .map(|blank| TemplateBlank {

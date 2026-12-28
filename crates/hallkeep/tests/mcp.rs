@@ -456,6 +456,13 @@ async fn a_template_makes_the_same_app_however_it_is_asked() {
     ] {
         assert!(words.contains(part), "{part}: {words}");
     }
+    let bare = ["app", "add", "bare", "--template", "grafana", "--blank"];
+    let (ok, words, wrong) = command(&[&bare[..], &[blank, "--public"]].concat());
+    assert!(ok, "{wrong}");
+    assert!(
+        words.contains("(none: this app has no secret)") && !words.contains("not shown again"),
+        "{words}"
+    );
     let (ok, listed, wrong) = command(&["app", "templates"]);
     assert!(ok, "{wrong}");
     assert!(
