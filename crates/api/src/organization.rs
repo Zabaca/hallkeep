@@ -3,11 +3,11 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AUDIT_KEPT_DAYS, AgentId, AppId, AppRole, AppRoleChange, GetIn, Given, GroupId, KeyLowered,
-    MOST_APP_ROLES, Made, Member, MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE,
-    OFFERS_WAITING, Offer, OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure,
-    OrganizationId, Page, Permission, Pointed, Reason, Ref, Role, RoleId, RulesChange, RulesFault,
-    RulesNow, Served, Settings, SettingsChange, Thing, Touches,
+    AN_OWNER_CAN_SAY_SO, AUDIT_KEPT_DAYS, AgentId, AppId, AppRole, AppRoleChange, GetIn, Given,
+    GroupId, KeyLowered, MOST_APP_ROLES, Made, Member, MembershipId, Method as Way, Missing,
+    NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, OpenedApp, Opening, OpeningFilter,
+    OrganizationFailure, OrganizationId, Page, Permission, Pointed, Reason, Ref, Role, RoleId,
+    RulesChange, RulesFault, RulesNow, Served, Settings, SettingsChange, Thing, Touches,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -105,7 +105,7 @@ fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SignInRules>(),
             change_rules,
         )
-        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization.")
+        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization.")
         .takes::<RulesToChange>()
         .versioned()
         .tells_version(),
@@ -1440,8 +1440,10 @@ impl From<OrganizationFailure> for Problem {
             }
             OrganizationFailure::RulesShutOutOwners => Self::new(
                 Code::RulesShutOutOwners,
-                "No owner who counts here has set up what these rules want. One who joined or came back within the last seven days does not count yet, unless they send this themselves, signed in, or are the first owner of an organization that is as new. Nothing was changed.",
-                "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. Then send this again.",
+                "No owner who counts here has what these rules want. One who joined or came back within the last seven days does not count yet, unless they send this themselves, signed in, or are the first owner of an organization that is as new. Nothing was changed.",
+                format!(
+                    "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. {AN_OWNER_CAN_SAY_SO} Then send this again."
+                ),
             ),
             OrganizationFailure::LogShortenedByOwner => Self::new(
                 Code::LogShortenedByOwner,
