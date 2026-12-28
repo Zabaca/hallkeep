@@ -556,8 +556,9 @@ impl Store {
     /// Waits for what has become of it. What was under way when it came can take as long as a lost
     /// database is waited for, and then it may take that long itself, but nobody waits for ever.
     async fn is_told<T>(&self, told: oneshot::Receiver<Result<T>>) -> Result<T> {
+        let since = Instant::now();
         let told = timeout(self.patience.saturating_mul(2), told).await;
-        told.map_err(|_| Error::Unavailable)?
+        told.map_err(|_| self.gives_up(since))?
             .map_err(|_| Error::Busy)?
     }
 

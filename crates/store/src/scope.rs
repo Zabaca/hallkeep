@@ -1077,6 +1077,7 @@ impl Store {
             limits.sql(deadline),
             settings.sql()
         );
+        let since = Instant::now();
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
         let inner = match begun {
             Ok(Ok(inner)) => inner,
@@ -1085,11 +1086,12 @@ impl Store {
                 return Err(if open >= self.pool.options().get_max_connections() {
                     Error::Busy
                 } else {
-                    Error::Unavailable
+                    self.gives_up(since)
                 });
             }
             Ok(Err(error)) => return Err(error.into()),
         };
+        self.has_heard();
         Ok(Tx {
             inner,
             scope,

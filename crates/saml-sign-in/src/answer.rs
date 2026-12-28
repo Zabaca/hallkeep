@@ -53,7 +53,16 @@ impl Decided {
         }
     }
 
-    /// Whether the app would take it all. The person is anybody here, whose name is as long as any can be.
+    /// Whether there is so much to tell that it has to be tried whether the app would take it.
+    pub fn may_be_too_much(&self, saved: &SamlApp) -> bool {
+        let mut attributes = saved.connection.attributes.iter();
+        let groups = self.tells.groups.as_ref().map_or(0, |all| all.len());
+        let many = groups.max(self.tells.roles.len()) > SURELY_FIT;
+        let is_told = |from| matches!(from, SamlSource::Groups | SamlSource::Roles);
+        many && attributes.any(|one| is_told(one.from))
+    }
+
+    /// Whether the app would take it all. It is signed for that. The person is anybody here, whose name is as long as any can be.
     pub fn is_too_much(
         &self,
         saved: &SamlApp,
@@ -61,13 +70,6 @@ impl Decided {
         signer: &Signer,
         now: OffsetDateTime,
     ) -> Result<bool, Refusal> {
-        let mut attributes = saved.connection.attributes.iter();
-        let groups = self.tells.groups.as_ref().map_or(0, |all| all.len());
-        let many = groups.max(self.tells.roles.len()) > SURELY_FIT;
-        let is_told = |from| matches!(from, SamlSource::Groups | SamlSource::Roles);
-        if !(many && attributes.any(|one| is_told(one.from))) {
-            return Ok(false);
-        }
         let longest = "a".repeat(hallkeep_saml::LONGEST_NAME);
         let anybody = Profile {
             subject: Some(longest.clone()),

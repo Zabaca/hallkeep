@@ -11,6 +11,7 @@ use time::Duration;
 use crate::NoApp;
 use crate::answer::kind_of;
 use crate::kept::KeptRequest;
+use crate::signing::{Many, NotSigned};
 use crate::ways::is_possible;
 
 /// What is on the page. None of it is what an app sent.
@@ -47,6 +48,8 @@ pub enum PageProblem {
         wait: Duration,
     },
     NotSetUp,
+    /// So many are signing in at this moment that their answer had no turn.
+    ManySignIn,
     /// The database is away, or something of ours did not work.
     Failed {
         outage: Option<Outage>,
@@ -58,6 +61,21 @@ impl From<Failed> for PageProblem {
     fn from(failed: Failed) -> Self {
         let Failed { outage, reference } = failed;
         Self::Failed { outage, reference }
+    }
+}
+
+impl From<Many> for PageProblem {
+    fn from(Many: Many) -> Self {
+        Self::ManySignIn
+    }
+}
+
+impl From<NotSigned> for PageProblem {
+    fn from(why: NotSigned) -> Self {
+        match why {
+            NotSigned::Many => Self::ManySignIn,
+            NotSigned::Broken(error) => Failed::new(error).into(),
+        }
     }
 }
 

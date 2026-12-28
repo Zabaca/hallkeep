@@ -13,8 +13,8 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     AppId, AskedAt, CameAs, CameFrom, Decision, Event, Granted, Mention, Missing, NotKept,
-    OrganizationId, PendingRequest, Reason, Refused, SamlApp, SamlKeys, SamlOpened, SamlOpening,
-    Session, decide_access, saml_signs_in_at,
+    OrganizationId, PendingRequest, PersonId, Reason, Refused, SamlApp, SamlKeys, SamlOpened,
+    SamlOpening, Session, decide_access, saml_signs_in_at,
 };
 use hallkeep_keys::{Cookies, TokenKind, new_answer_id, new_reference};
 use hallkeep_saml::{AnswerAt, Asked, Ids, NoAnswer, Posted, Refusal, Sent, Signer, WhyNot};
@@ -353,13 +353,14 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let request = &turn.request;
         let visits = self.visits();
         let Some(session) = visits.session(headers, &turn.issuer, turn.now).await? else {
-            return self.sign_in(headers, turn).await;
+            return self.sign_in(headers, turn, None).await;
         };
+        let someone = Some(session.person);
         let is_back = turn.returned.is_some();
         let signed_in_at = session.proofs.iter().map(|proof| proof.at).max();
         // Before they are asked to choose anything, which they would be asked again after signing in.
         if !signed_in_at.is_some_and(|at| request.takes(at, is_back)) {
-            return self.sign_in(headers, turn).await;
+            return self.sign_in(headers, turn, someone).await;
         }
         // Someone who has just signed in for this is not asked over and over.
         let just_now = is_back && signed_in_at >= Some(request.at);
@@ -370,7 +371,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         match decided.await.map_err(Failed::stored::<S>)? {
             // Some of what they proved can be older than the last of it.
             Decision::Granted(granted) if !request.takes(granted.auth_time(), is_back) => {
-                self.sign_in(headers, turn).await
+                self.sign_in(headers, turn, someone).await
             }
             Decision::Granted(granted) => {
                 let by = CameAs {
@@ -386,7 +387,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                 if !anyway && !Decided::of(&granted, connection).is_as_asked(request) {
                     let can_be = request.wants.way.as_ref().is_some_and(is_possible);
                     if !just_now && !request.quietly && can_be {
-                        return self.sign_in(headers, turn).await;
+                        return self.sign_in(headers, turn, someone).await;
                     }
                     return self.is_not_as_asked(turn, WhyNot::AnotherWay, by).await;
                 }
@@ -395,7 +396,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             }
             Decision::Refused(refused) => self.refuse(headers, turn, &session, &refused).await,
             Decision::Choose(_) if request.quietly => {
-                self.no_answer(turn, WhyNot::NotSignedIn).await
+                self.no_answer(turn, WhyNot::NotSignedIn, someone).await
             }
             Decision::Choose(choices) => {
                 let Some(returned) = turn.returned else {
@@ -411,22 +412,42 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         }
     }
 
+    fn by<'a>(&self, headers: &'a HeaderMap, turn: &'a Turn) -> By<'a> {
+        By {
+            headers,
+            issuer: &turn.issuer,
+            from: self.from,
+            person: None,
+            at: Some((turn.app.owner, turn.app.app.id)),
+        }
+    }
+
     async fn is_not_as_asked(
         &self,
         turn: &Turn,
         why: WhyNot,
         by: CameAs,
     ) -> Result<Response, PageProblem> {
-        let app = &turn.app;
+        let (app, person) = (&turn.app, by.person);
         let wrong = Wrong::not_as_asked(why, &turn.request, &app.connection);
         self.note(app.owner, Some(&app.app), wrong, Some(by))
             .await?;
-        self.no_answer(turn, why).await
+        self.no_answer(turn, why, Some(person)).await
     }
 
-    async fn sign_in(&self, headers: &HeaderMap, turn: &Turn) -> Result<Response, PageProblem> {
+    /// `person` is who is signed in, if anybody is.
+    async fn sign_in(
+        &self,
+        headers: &HeaderMap,
+        turn: &Turn,
+        person: Option<PersonId>,
+    ) -> Result<Response, PageProblem> {
         if turn.request.quietly {
-            return self.no_answer(turn, WhyNot::NotSignedIn).await;
+            if person.is_none() {
+                // Anybody can ask this, and it is work.
+                self.visits().may_begin(&self.by(headers, turn)).await?;
+            }
+            return self.no_answer(turn, WhyNot::NotSignedIn, person).await;
         }
         self.send_on(headers, turn, "/sign-in").await
     }
@@ -441,7 +462,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         refused: &Refused,
     ) -> Result<Response, PageProblem> {
         if refused.reason == Reason::ProofMissing(Missing::SignIn) {
-            return self.sign_in(headers, turn).await;
+            return self.sign_in(headers, turn, Some(session.person)).await;
         }
         if !turn.request.quietly {
             return self.send_on(headers, turn, "/no-access").await;
@@ -457,7 +478,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             Reason::ProofMissing(_) => WhyNot::NotSignedIn,
             _ => WhyNot::Denied,
         };
-        self.no_answer(turn, why).await
+        self.no_answer(turn, why, Some(person)).await
     }
 
     /// Writes down that they open it, and answers. Whatever can fail before that is done before.
@@ -472,17 +493,24 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let owner = self.owner(turn).await?;
         let signer = self.signer(turn)?;
         let connection = &turn.app.connection;
-        let decided = Decided::of(&granted, connection);
+        let decided = Arc::new(Decided::of(&granted, connection));
+        let person = granted.person();
         let reference = new_reference().map_err(Failed::new)?;
-        let too_much = decided.is_too_much(&turn.app, request, &signer, turn.now);
-        if too_much.map_err(Failed::new)? {
+        let is_too_much = decided.may_be_too_much(&turn.app) && {
+            let (decided, signer) = (decided.clone(), signer.clone());
+            let (app, request, now) = (turn.app.clone(), request.clone(), turn.now);
+            let tried = move || decided.is_too_much(&app, &request, &signer, now);
+            let tried = self.signing.place(person)?.sign(tried).await?;
+            tried.map_err(Failed::new)?
+        };
+        if is_too_much {
             let noted = self
                 .storage
                 .saml_answer_too_long(&granted, &reference)
                 .await;
             let reference = self.visits().noted(noted, reference);
             if request.quietly {
-                return self.no_answer(turn, WhyNot::Failed).await;
+                return self.no_answer(turn, WhyNot::Failed, Some(person)).await;
             }
             return Err(PageProblem::TooMuchToSay { reference });
         }
@@ -515,10 +543,12 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             not_kept: &not_kept,
         };
         let through = granted.place().organization;
+        // Before it is saved, so that nobody is told afterwards that there are too many.
+        let place = self.signing.place(person)?;
         let opened = self.storage.open_by_saml(granted, opening, turn.now).await;
         let sign_in = match opened.map_err(Failed::stored::<S>)? {
             SamlOpened::Opened(sign_in) => sign_in,
-            SamlOpened::SessionOver => return self.sign_in(headers, turn).await,
+            SamlOpened::SessionOver => return self.sign_in(headers, turn, None).await,
             SamlOpened::RequestOver | SamlOpened::SentAgain => {
                 return Err(PageProblem::RequestOver);
             }
@@ -534,7 +564,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             | SamlOpened::AddressGone
                 if request.quietly =>
             {
-                return self.no_answer_if_there(turn).await;
+                return self.no_answer_if_there(turn, person).await;
             }
             // It was changed in this moment, and is looked at again.
             SamlOpened::AddressGone => return Err(PageProblem::RequestOver),
@@ -545,9 +575,12 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             // The page decides again, and finds what was taken away.
             SamlOpened::Changed => return self.send_on(headers, turn, "/no-access").await,
         };
-        let who = (sign_in.name.as_str(), &sign_in.profile);
-        let posted = decided.answer(&sign_in.app, request, who, ids, &signer, turn.now);
-        let posted = posted.map_err(Failed::new)?;
+        let (request, now) = (request.clone(), turn.now);
+        let sign = move || {
+            let who = (sign_in.name.as_str(), &sign_in.profile);
+            decided.answer(&sign_in.app, &request, who, ids, &signer, now)
+        };
+        let posted = place.sign(sign).await?.map_err(Failed::new)?;
         let mut response = self.post(turn, owner, &posted);
         if let Some(returned) = turn.returned {
             let request = returned.request.as_uuid();
@@ -558,7 +591,11 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
     }
 
     /// Something was taken away since the request was held against the app, and the address can be what was.
-    async fn no_answer_if_there(&self, turn: &Turn) -> Result<Response, PageProblem> {
+    async fn no_answer_if_there(
+        &self,
+        turn: &Turn,
+        person: PersonId,
+    ) -> Result<Response, PageProblem> {
         let app = self.to_open(turn.app.owner, turn.app.app.id).await?;
         let turn = &Turn {
             issuer: turn.issuer.clone(),
@@ -568,7 +605,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             now: turn.now,
             returned: None,
         };
-        self.no_answer(turn, WhyNot::Denied).await
+        self.no_answer(turn, WhyNot::Denied, Some(person)).await
     }
 
     fn signer(&self, turn: &Turn) -> Result<Signer, Failed> {
@@ -576,26 +613,39 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
     }
 
     /// Tells the app that nothing came of it, and no more than the standard has words for.
-    async fn no_answer(&self, turn: &Turn, why: WhyNot) -> Result<Response, PageProblem> {
+    async fn no_answer(
+        &self,
+        turn: &Turn,
+        why: WhyNot,
+        person: Option<PersonId>,
+    ) -> Result<Response, PageProblem> {
         let owner = self.owner(turn).await?;
         let set_up = app(&turn.app.connection).map_err(Failed::new)?;
-        let Ok(to) = turn.request.to(&set_up) else {
+        if turn.request.to(&set_up).is_err() {
             return Err(PageProblem::RequestOver);
+        }
+        let (signer, request, now) = (self.signer(turn)?, turn.request.clone(), turn.now);
+        let id = new_answer_id().map_err(Failed::new)?;
+        let sign = move || {
+            let answer = NoAnswer {
+                to: request.to(&set_up)?,
+                answers: request.id.as_deref(),
+                id,
+                now,
+                why,
+            };
+            answer.sign(&signer)
         };
-        let answer = NoAnswer {
-            to,
-            answers: turn.request.id.as_deref(),
-            id: new_answer_id().map_err(Failed::new)?,
-            now: turn.now,
-            why,
+        let posted = match person {
+            Some(person) => self.signing.place(person)?.sign(sign).await,
+            None => self.signing.for_a_stranger(sign).await,
         };
-        let posted = answer.sign(&self.signer(turn)?).map_err(Failed::new)?;
+        let posted = posted?.map_err(Failed::new)?;
         Ok(self.post(turn, owner, &posted))
     }
 
     /// The title of the organization that the app belongs to, for a page of ours. It is asked before the sign-in is
-    /// saved, since the same request cannot be sent again after that. And it is asked before anything is signed: that
-    /// takes the thread, so while many sign at once nobody there would hear the answer of the database in time.
+    /// saved, since the same request cannot be sent again after that.
     async fn owner(&self, turn: &Turn) -> Result<Option<String>, Failed> {
         let owner = self.storage.owner_of(turn.app.app.id).await;
         owner.map_err(Failed::stored::<S>)
@@ -651,13 +701,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             continue_at: CONTINUE.to_owned(),
             data,
         };
-        let by = By {
-            headers,
-            issuer: &turn.issuer,
-            from: self.from,
-            person: None,
-            at: Some((turn.app.owner, turn.app.app.id)),
-        };
+        let by = self.by(headers, turn);
         Ok(self.visits().keep_and_send(&by, &request, to).await?)
     }
 }

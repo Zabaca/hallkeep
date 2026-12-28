@@ -11,6 +11,7 @@
 
 use std::path::Path;
 use std::pin::Pin;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -20,8 +21,8 @@ use base64::engine::general_purpose::STANDARD;
 use hallkeep_api::table;
 use hallkeep_core::{
     Acting, AppId, Attempt, CameFrom, CodeTaken, ConnectedFrom, Connections, Event, Mail, MayTry,
-    OrganizationId, OwnMailServer, Postbox, RequestFault, SamlLogins, Tokens, Tries, Try,
-    Undelivered,
+    OrganizationId, OwnMailServer, PersonId, Postbox, RequestFault, SamlLogins, Sessions,
+    SignedInBy, Tokens, Tries, Try, Undelivered,
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
@@ -1111,6 +1112,7 @@ struct Everything {
     fixture: Fixture,
     right: Right,
     routes: TowerToHyperService<Router>,
+    ring: std::sync::Arc<KeyRing>,
     they: Stranger,
 }
 
@@ -1177,7 +1179,15 @@ impl Everything {
             outgoing: crate::outgoing::outgoing(""),
             post: std::sync::Arc::new(Post),
         };
-        let routes = router(opened.store(), address, set_up, keys, ring, outside, LIMITS);
+        let routes = router(
+            opened.store(),
+            address,
+            set_up,
+            keys,
+            ring.clone(),
+            outside,
+            LIMITS,
+        );
         // The keys are gone with whoever reads them.
         std::mem::forget(opened);
         let routes = TowerToHyperService::new(routes);
@@ -1194,6 +1204,7 @@ impl Everything {
             fixture,
             right: Right { app_secret, key },
             routes,
+            ring,
             they,
         }
     }
@@ -1292,6 +1303,92 @@ async fn no_stranger_takes_a_connection_with_each_request() {
     }
     assert!(too_many.is_empty(), "{too_many:#?}");
     assert!(any, "nothing is counted");
+}
+
+/// The cookies of so many new people of the organization, who are signed in and have the app with SAML.
+async fn signed_in(all: &Everything, many: usize) -> Vec<String> {
+    let (organization, app) = (all.fixture.a.organization, all.they.saml_app);
+    let numbers = format!("generate_series(1, {many}) n");
+    let join = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO people (id, name) SELECT md5('one ' || n)::uuid, 'Person ' || n FROM {numbers};
+        INSERT INTO memberships (id, organization_id, person_id, name, address, changed_at, address_said)
+            SELECT md5('member ' || n)::uuid, '{organization}', md5('one ' || n)::uuid, 'Person ' || n,
+                'person' || n || '@example.com', now(), true FROM {numbers};
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), md5('one ' || n)::uuid, 'person' || n || '@example.com', now()
+            FROM {numbers};
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), '{organization}', '{app}', md5('member ' || n)::uuid FROM {numbers}"
+    );
+    all.fixture.database.run(join).await;
+    let mut cookies = Vec::new();
+    for n in 1..=many {
+        let person = format!("SELECT md5('one {n}')::uuid");
+        let person: Uuid = all.fixture.database.value(person).await.parse().unwrap();
+        let session = RandomToken::new(TokenKind::Session).unwrap();
+        let hash = *session.hash().as_bytes();
+        let (by, now) = (SignedInBy::Passkey, OffsetDateTime::now_utc());
+        let store = &all.fixture.store;
+        let started = store.start_session(PersonId::from_uuid(person), by, hash, now);
+        started.await.unwrap().unwrap();
+        let set = Cookies::of(ISSUER).set(TokenKind::Session, &session);
+        cookies.push(kept(&set));
+    }
+    cookies
+}
+
+/// Refusal: however many come by SAML at once, with strangers among them, everybody who is signed in gets into the app,
+/// and `/healthz` answers meanwhile. All of it on one web thread. Nothing here goes by the time that a busy machine
+/// takes: that a signature leaves the thread is held in `saml-sign-in`.
+#[tokio::test]
+async fn many_who_come_by_saml_at_once_all_get_in() {
+    let all = Everything::start().await;
+    let store = all.fixture.store.with_patience(Duration::from_secs(60));
+    let ring = all.ring.clone();
+    let health = Router::new().route("/healthz", axum::routing::get(async || "ok"));
+    let routes = hallkeep_saml_sign_in::routes(store, crate::pages::Drawn, ring).merge(health);
+    let routes = TowerToHyperService::new(routes);
+    let ask = |request: Asked, is_signed_in: bool| {
+        let answer = routes.call(request);
+        async move {
+            let answer = answer.await.unwrap();
+            let status = answer.status().as_u16();
+            let said = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            (
+                is_signed_in,
+                status,
+                String::from_utf8_lossy(&said).into_owned(),
+            )
+        }
+    };
+    let people = signed_in(&all, 100).await;
+    let mut asked = JoinSet::new();
+    for _ in 0..100 {
+        let quiet = all.they.sent_by_saml(WIKI, WIKI_AT, "IsPassive=\"true\"");
+        asked.spawn(ask(quiet, false));
+    }
+    for cookie in people {
+        let mut request = all.they.sent_by_saml(WIKI, WIKI_AT, "");
+        let cookie = cookie.parse().unwrap();
+        request.headers_mut().insert("cookie", cookie);
+        asked.spawn(ask(request, true));
+    }
+    let request = all.they.asks("GET", "/healthz", &[], String::new());
+    assert_eq!(ask(request, false).await.1, 200);
+    assert!(!asked.is_empty(), "it is answered meanwhile");
+    let mut let_in = 0;
+    for (is_signed_in, status, said) in asked.join_all().await {
+        if is_signed_in {
+            assert_eq!(status, 200, "{}", title_of(&said));
+            assert!(said.contains("name=\"SAMLResponse\""), "{said}");
+            let_in += 1;
+        } else {
+            // Where there is no turn to count them, they are told to come back.
+            assert!([200, 429].contains(&status), "{}", title_of(&said));
+        }
+    }
+    assert_eq!(let_in, 100);
 }
 
 /// Whoever stole a secret still has it after it was ended or its app was turned off, and can send it as
