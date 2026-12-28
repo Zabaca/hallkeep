@@ -2,7 +2,7 @@
 
 What Hallkeep knows about connecting one well-known product: one JSON file for each in [`apps/`](apps), in the shape of [`schema.json`](schema.json). An app is added from one by `hallkeep app add --template`, by the agents' tool `add_app`, by a [file of settings](../docs/configuration-files/README.md) and by `POST .../apps`: what the file here says stands for whatever was not given, and then is checked as if it had been typed. `hallkeep import authentik look` reads from them where an app has its issuer, client id and secret, for whoever [moves in](../docs/moving/README.md). The console's picker and the docs pages are the rest of [ticket 35](../docs/tickets/35-app-templates.md).
 
-One function makes the app of a template: `Template::app` in [`crates/config/src/templates.rs`](../crates/config/src/templates.rs), and for SAML `Template::saml_app` in [`templates/saml.rs`](../crates/config/src/templates/saml.rs), which nothing offers yet. The files are built into the program, so a new or changed one is there with the next build. Provisioning adds its fields there.
+One function makes the app of a template: `Template::app` in [`crates/config/src/templates.rs`](../crates/config/src/templates.rs), and for SAML `Template::saml_app` in [`templates/saml.rs`](../crates/config/src/templates/saml.rs), which the API, the command and the agents' tool offer; the console and a file of settings do not yet. The files are built into the program, so a new or changed one is there with the next build. Provisioning adds its fields there.
 
 A file says, in the order in which somebody needs it:
 

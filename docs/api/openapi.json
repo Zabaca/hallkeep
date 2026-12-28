@@ -1283,11 +1283,19 @@
               "null"
             ]
           },
+          "connects_with": {
+            "description": "`oidc` or `saml`. Null when it cannot be connected.",
+            "example": "oidc",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "fills": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TemplateFills",
-                "description": "What the template says of the app, so that it can be told before it is made. Null when the\napp cannot be connected."
+                "description": "What the template says of an app with OpenID Connect, so that it can be told before it is made.\nNull for any other."
               },
               {
                 "type": "null"
@@ -1327,6 +1335,7 @@
           "version",
           "plan",
           "cannot",
+          "connects_with",
           "blanks",
           "fills"
         ],
@@ -3437,8 +3446,16 @@
         ]
       },
       "InTheApp": {
-        "description": "What to put where in an app that a template made.",
+        "description": "What to put where in an app that a template makes.",
         "properties": {
+          "first": {
+            "description": "What to read before the first setting: what it costs in the app, and what else has to be so there.",
+            "example": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "notes": {
             "description": "What costs an hour if nobody says it.",
             "example": [],
@@ -3481,6 +3498,7 @@
         "required": [
           "template",
           "title",
+          "first",
           "where",
           "settings",
           "notes",
@@ -6708,7 +6726,7 @@
             "type": "boolean"
           },
           "value": {
-            "description": "What to put there. Null when it holds the secret, which is shown only when it is made.",
+            "description": "What to put there. Null when it holds the secret, which is shown only when it is made, or the\ncertificate for SAML while there is no key.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "type": [
               "string",
@@ -7166,16 +7184,31 @@
             "example": "app_url",
             "type": "string"
           },
+          "several": {
+            "description": "Whether it takes several addresses, with a space or a new line between them.",
+            "example": false,
+            "type": "boolean"
+          },
           "title": {
             "example": "Grafana's address",
             "type": "string"
+          },
+          "usual": {
+            "description": "What is taken when nothing is given. Null when it has to be given.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "name",
           "title",
           "find",
-          "example"
+          "example",
+          "usual",
+          "several"
         ],
         "type": "object"
       },
@@ -7222,6 +7255,50 @@
           "offline_access"
         ],
         "type": "object"
+      },
+      "TemplateInFull": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AppTemplate"
+          },
+          {
+            "properties": {
+              "first": {
+                "description": "What to read before anything is done in the app: what it costs there, and what else has to be so.",
+                "example": [],
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "in_the_app": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/InTheApp",
+                    "description": "For an app with SAML, what to put where in it. What waits for a blank stands with the blank's name\nin braces. Null for any other app."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "notes": {
+                "description": "What to know of the organization's key for SAML.",
+                "items": {
+                  "$ref": "#/components/schemas/Note"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "first",
+              "in_the_app",
+              "notes"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "One app that Hallkeep knows how to connect, with what to do in it before it is added."
       },
       "TemplatePlan": {
         "description": "Whether the app has to be paid for before single sign-on works in it.",
@@ -9357,6 +9434,7 @@
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "in_the_app": {
+                    "first": [],
                     "notes": [],
                     "settings": [
                       {
@@ -9502,6 +9580,7 @@
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "in_the_app": {
+                    "first": [],
                     "notes": [],
                     "settings": [
                       {
@@ -10110,6 +10189,7 @@
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "in_the_app": {
+                    "first": [],
                     "notes": [],
                     "settings": [
                       {
@@ -10327,6 +10407,7 @@
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "in_the_app": {
+                    "first": [],
                     "notes": [],
                     "settings": [
                       {
@@ -13036,6 +13117,7 @@
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "in_the_app": {
+                    "first": [],
                     "notes": [],
                     "settings": [
                       {
@@ -20429,10 +20511,13 @@
                           "example": "https://grafana.example.com",
                           "find": "The address at which people open Grafana.",
                           "name": "app_url",
-                          "title": "Grafana's address"
+                          "several": false,
+                          "title": "Grafana's address",
+                          "usual": null
                         }
                       ],
                       "cannot": null,
+                      "connects_with": "oidc",
                       "fills": {
                         "groups_in_id_token": true,
                         "offline_access": true,
@@ -20467,6 +20552,110 @@
           }
         },
         "summary": "Lists the apps that Hallkeep knows how to connect, with what each asks for."
+      }
+    },
+    "/api/v1/organizations/{organization}/templates/{template}": {
+      "get": {
+        "description": "An app with SAML mostly wants the organization's values first and shows its own after, so its settings are here before it is added. They are the same for every app. Nothing is changed: where there is no key for SAML yet, \"notes\" says so, and making one is a request of its own. Needs the permission `read`.",
+        "operationId": "app_template",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of a template, from `GET .../templates`, or what people call its app.",
+            "in": "path",
+            "name": "template",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "blanks": [
+                    {
+                      "example": "https://grafana.example.com",
+                      "find": "The address at which people open Grafana.",
+                      "name": "app_url",
+                      "several": false,
+                      "title": "Grafana's address",
+                      "usual": null
+                    }
+                  ],
+                  "cannot": null,
+                  "connects_with": "oidc",
+                  "fills": {
+                    "groups_in_id_token": true,
+                    "offline_access": true,
+                    "pkce_required": true,
+                    "profile_in_id_token": false,
+                    "public": false,
+                    "redirect_addresses": [
+                      "{app_url}/login/generic_oauth"
+                    ]
+                  },
+                  "first": [],
+                  "in_the_app": {
+                    "first": [],
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
+                  "name": "grafana",
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "plan": {
+                    "needs": null,
+                    "single_sign_on": "free"
+                  },
+                  "title": "Grafana",
+                  "tried": true,
+                  "version": "13.4.1"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateInFull"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows one app that Hallkeep knows how to connect, with what to do in it before it is added."
       }
     }
   },

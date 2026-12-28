@@ -11,9 +11,9 @@
     {
       "name": "workspace",
       "title": "Your workspace's name in its address",
-      "find": "It is the part before .slack.com in the address of your workspace.",
+      "find": "It is what stands before .slack.com in the address of your workspace. With Enterprise it ends in .enterprise, as in northwind-dental.enterprise.",
       "example": "northwind-dental",
-      "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.]enterprise)?$"
     }
   ],
   "connections": [
@@ -40,7 +40,7 @@
         "launch_address": "https://{workspace}.slack.com"
       },
       "where": {
-        "text": "In the admin pages of a workspace: Workspace settings > Security > SSO & authentication, then Configure SAML. With Enterprise, an owner of the whole organization does it under Organization settings > Security > SSO Settings. Owners can still sign in with their address and password, which is the way back if it breaks."
+        "text": "In the admin pages of a workspace: Workspace settings > Security > SSO & authentication, then Configure SAML. With Enterprise, an owner of the whole organization does it under Organization settings > Security > SSO Settings. Turn it on with single sign-on optional: requiring it of everybody comes last, once you have signed in through Hallkeep. Owners can still sign in with their address and password, which is the way back if it breaks."
       },
       "settings": [
         { "field": "SAML 2.0 Endpoint URL", "value": "{saml_sso_address}" },
@@ -53,7 +53,7 @@
         },
         { "field": "x.509 Certificate", "value": "{saml_certificate}" }
       ],
-      "from": ["sso", "custom-saml"]
+      "from": ["sso", "custom-saml", "entra"]
     }
   ],
   "provisioning": {
@@ -72,10 +72,16 @@
     { "text": "Owners can still sign in with their address and password, so a mistake here does not lock them out.", "from": ["sso"] },
     { "text": "Members who must use single sign-on get a letter and have 72 hours to connect their account.", "from": ["sso"] }
   ],
-  "unknown": [],
+  "unknown": [
+    {
+      "what": "What an Enterprise organization's names are unique within. Slack's page shows YOURDOMAIN.slack.com, and here it follows the address, so it ends in .enterprise.slack.com.",
+      "looked": ["custom-saml", "entra"]
+    }
+  ],
   "sources": [
     { "id": "sso", "url": "https://slack.com/help/articles/203772216-SAML-single-sign-on", "read": "2026-12-27" },
     { "id": "custom-saml", "url": "https://slack.com/help/articles/205168057-Custom-SAML-single-sign-on", "read": "2026-12-28" },
+    { "id": "entra", "url": "https://learn.microsoft.com/en-us/entra/identity/saas-apps/slack-tutorial", "read": "2026-12-28" },
     { "id": "scim", "url": "https://slack.com/help/articles/212572638-Manage-members-with-SCIM-provisioning", "read": "2026-12-27" },
     { "id": "scim-api", "url": "https://docs.slack.dev/admins/scim-api/", "read": "2026-12-27" }
   ],

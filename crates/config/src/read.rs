@@ -1195,6 +1195,17 @@ impl<'t> Reader<'t> {
             || (BTreeMap::new(), HashMap::new()),
             |(blanks, spots)| (blanks.is, spots),
         );
+        if named.is.is_by_saml() {
+            let detail = format!(
+                "{} signs people in by SAML, and a file of settings cannot add it from a template yet.",
+                named.is.title
+            );
+            let fix = format!(
+                "Add it with \"hallkeep app add --template {}\", and leave it out of this file.",
+                named.is.name
+            );
+            return self.wrong(named.spot, &within(&part.at, "template"), detail, fix);
+        }
         match named.is.app(&blanks) {
             Ok(is) => Some(At {
                 spot: named.spot,
