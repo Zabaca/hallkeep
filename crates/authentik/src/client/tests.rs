@@ -781,7 +781,7 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
         .map(|(who, at)| (who.0, at.day()))
         .collect();
     let expected = vec![(1, 20), (3, 1), (4, 17)];
-    assert_eq!((last, changed.back_to), (expected, None));
+    assert_eq!(last, expected);
     let signed_up: Vec<_> = changed.signed_up.iter().collect();
     assert_eq!(signed_up.len(), 1);
     assert_eq!(
@@ -800,8 +800,7 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
     let limited = Authentik::within(&at, Secret::new(TOKEN.to_owned()), false, few).unwrap();
     let changed = limited.changed_own(&moving).await.unwrap();
     let last: Vec<_> = changed.last.keys().map(|who| who.0).collect();
-    assert_eq!((last, changed.back_to.unwrap().day()), (vec![1, 4], 2));
-    assert_eq!(changed.since, changed.back_to);
+    assert_eq!((last, changed.since.unwrap().day()), (vec![1, 4], 2));
 
     // Whoever is no superuser any more may be shown less of it.
     let (authentik, _) = server(answer(0)).await;

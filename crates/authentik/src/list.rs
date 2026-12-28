@@ -18,6 +18,9 @@ use crate::{
     TheirPerson, Told, ToldTo, Why, seen,
 };
 
+/// So many who cannot open an app are named beside it.
+const NAMED: usize = 3;
+
 /// All that was read there, at one time.
 #[derive(Debug)]
 pub struct Reading {
@@ -214,8 +217,7 @@ impl Reading {
         let before = self.moving.people.iter();
         let before = before.filter(|(id, person)| was_before(id, person));
         ChangedThere {
-            kept_for: self.moving.log_kept.clone(),
-            back_to: self.changed.back_to,
+            since: self.changed.since,
             people: newest(&self.changed.last),
             signed_up: newest(&self.changed.signed_up),
             before: before.filter_map(|(id, _)| comes(id)).collect(),
@@ -281,6 +283,9 @@ impl Reading {
             Condition::Flow { flow } => WhyShut::Flow(flow.clone()),
             other => WhyShut::Other(other.to_string()),
         });
+        let closed_to = self.moving.people.keys();
+        let closed_to = closed_to.filter(|person| !here.contains(person));
+        let closed_to: Vec<_> = closed_to.filter_map(come).collect();
         let mut comes = AppComes {
             app: id.0.clone(),
             name,
@@ -293,6 +298,11 @@ impl Reading {
                 .filter(|person| !here.contains(person))
                 .filter_map(come)
                 .collect(),
+            closed_to: if closed_to.len() > NAMED {
+                Vec::new()
+            } else {
+                closed_to
+            },
             shut: shut.collect(),
             ids,
             tells_login,

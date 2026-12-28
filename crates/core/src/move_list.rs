@@ -263,11 +263,9 @@ impl WhyStays {
 /// Who wrote their own details there, as far back as it is still known.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedThere {
-    /// For how long such changes are kept there, as it is set there.
-    pub kept_for: String,
-    /// Since when, if there were more than were read.
+    /// Nothing is known of what was before. None when nobody can say since when it is.
     #[serde(with = "time::serde::rfc3339::option")]
-    pub back_to: Option<OffsetDateTime>,
+    pub since: Option<OffsetDateTime>,
     /// Of those who come, each once with the last time. The newest first.
     pub people: Vec<ChangedOwn>,
     /// Those of them who signed themselves up there, and so wrote their own address. The newest first.
@@ -296,6 +294,8 @@ pub struct AppComes {
     pub open_here: usize,
     /// Those who come and could open it there, and cannot here.
     pub only_there: Vec<String>,
+    /// Those who come and cannot open it here, when they are few enough to be named.
+    pub closed_to: Vec<String>,
     /// Why nobody can open it here. Empty when somebody may.
     pub shut: Vec<WhyShut>,
     pub ids: IdsOf,

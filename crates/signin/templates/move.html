@@ -2,32 +2,39 @@
 {% block script %}{% include "times.html" %}{% endblock %}
 {% block title %}{{ self.title() }}{% endblock %}
 {% block size %} class="long"{% endblock %}
-{#- A long name of a machine breaks after a dot. -#}
-{% block question %}{% let whole = self.title() %}{% for part in whole.split('.') %}{% if !loop.first %}.<wbr>{% endif %}{{ part }}{% endfor %}{% endblock %}
+{% block question %}{{ self.title() }}{% endblock %}
 {% block tone %}{% if shown.agreed.is_some() %}over{% else %}accent{% endif %} stays{% endblock %}
 {% block more %}
 <div class="coming">
-{% for chapter in &chapters %}<h2>{{ chapter.title }}</h2>
+<p><b>Nothing changes for anybody tomorrow.</b> Your people go on signing in where they do now, and nothing is changed there.</p>
+<dl><div><dt>The old login</dt><dd>{{ old }}</dd></div><div><dt>The new login, where this page is</dt><dd>{{ new }}</dd></div></dl>
+<p>This yes puts these people on the new login too, as people of {{ organization }}: their name, their address{% if read.copies_passwords %} and, where it can be copied, the password that they have now{% endif %}. From then on they can sign in at both.</p>
+<p>Your apps are switched to the new login later, one by one. That is not part of this yes: agree with whoever runs the move when it happens and who tells your people. Until then, whoever leaves has to be shut out at both.</p>
+<p><b>{{ read.adds_up }}</b></p>
+{% if !read.first.is_empty() %}<section class="loud"><h2>Put this right first</h2>
+{% let items = &read.first %}{% include "move_items.html" %}</section>
+{% endif %}<h2>What only you can say</h2>
+{% for chapter in &read.owner %}<h3>{{ chapter.title }}</h3>
 {% for one in &chapter.says %}<p>{{ one }}</p>
-{% endfor %}{% for item in &chapter.items %}{% if item.names.is_empty() %}<div class="one"><b>{{ item.says }}</b>{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}</div>
-{% else if item.has_pages() %}<div class="one"><b>{{ item.says }}</b>{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}<p><a href="{{ here }}/{{ item.key }}">Read all {{ item.names.len() }} names</a></p></div>
-{% else %}<details class="one"{% if item.opens() %} open{% endif %}><summary>{{ item.says }}</summary>{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}
-<ul>
-{% for line in &item.names %}{% include "move_line.html" %}{% endfor %}</ul></details>
-{% endif %}{% endfor %}{% for one in &chapter.after %}<p>{{ one }}</p>
-{% endfor %}{% endfor %}</div>
+{% endfor %}{% let items = &chapter.items %}{% include "move_items.html" %}{% for one in &chapter.after %}<p>{{ one }}</p>
+{% endfor %}{% endfor %}{% if !read.helper.is_empty() %}<h2>For whoever runs the move</h2>
+<p>This part is technical, and you need not understand it. Have them read it before you say yes.</p>
+{% let items = &read.helper %}{% include "move_items.html" %}{% endif %}<h2>What cannot be undone</h2>
+<p>An app finds what belongs to somebody by an id that the login tells it. The new login goes on telling each app the id that the old one tells it now, and after an app is switched that is never changed again. If it is wrong for somebody, they find another person's things in that app, or none of their own.</p>
+<p>All else can be undone. You can remove anybody from the new login at any time, and the old one stays as it is.</p>
+</div>
 {% endblock %}
 {% block note %}Read from authentik {{ list.release }} at {{ list.from }} on {{ self.read_at()|safe }}.{% endblock %}
 {% block answer %}
 {% if let Some((who, at)) = &shown.agreed %}
-<p class="big">{{ who.name }} said yes {{ self::ago(now - *at) }}. Whoever runs Hallkeep can bring them now, for {{ self.left() }} more.</p>
+<p class="big">{{ who.name }} said yes {{ self::ago(now - *at) }}. Whoever runs the move can copy them now, for {{ self.left() }} more.</p>
 {% else %}
-<p class="big">{% if lately %}{% if list.apps.is_empty() %}Everybody named here gets in here once they are brought.{% else %}The id by which an app knows somebody never changes here. This alone cannot be taken back.{% endif %}{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
-<p class="hint">{% if !lately || list.apps.is_empty() %}The id by which an app knows somebody never changes here. {% endif %}A person can be ended here at any time, and nothing is changed in authentik.</p>
+<p class="big">{% if lately %}{% if let Some(better) = read.better_first() %}{{ better }}{% else %}Are these your people, and are the addresses theirs?{% endif %}{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
+<p class="hint">If an app gets a wrong id for somebody, that cannot be undone once the app is switched. All else can.</p>
 <div class="stack">
 {% if lately %}<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="seen" value="{{ print }}"><button class="b yes">{{ self.yes() }}</button></form>
 {% else %}<a class="b yes" href="{{ here }}/sign-in">Sign in again</a>
 {% endif %}</div>
-<p class="hint">Without an answer nothing happens, and in {{ self.left() }} this is over.</p>
+<p class="hint">Is something wrong? Do not say yes. Have it put right, and ask whoever runs the move to read the list again: you then get a new page like this one. This one ends by itself in {{ self.left() }}, and without a yes nothing happens.</p>
 {% endif %}
 {% endblock %}

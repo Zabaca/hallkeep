@@ -206,6 +206,7 @@ fn whoever_signed_themselves_up_is_told_apart_and_so_is_whoever_nobody_knows_it_
         (TheirPerson(5), DAY),
     ]);
     let changed = listed(&reading).changed;
+    assert_eq!(changed.since, Some(DAY));
     let signed_up: Vec<_> = changed.signed_up.iter().map(|one| &one.person).collect();
     assert_eq!(signed_up, [&there(4), &there(1)]);
     assert_eq!(changed.before, [there(2), there(3)]);
@@ -404,6 +405,7 @@ fn whoever_could_open_an_app_there_and_cannot_here_is_named_with_the_reason() {
     access(&mut reading, one);
     let app = listed(&reading).apps.remove(0);
     assert_eq!((app.only_there, app.shut), (vec![there(2)], vec![]));
+    assert_eq!(app.closed_to, [there(2), there(3)]);
     let nobody = Access::Nobody {
         because: vec![
             Condition::Flow {

@@ -182,6 +182,7 @@ impl Authentik {
             since: self.log_begins(&moving.log_kept).await?,
             ..OwnChanges::default()
         };
+        let mut back_to = None;
         // From the newest on, so what comes meanwhile only moves the rest along, and nothing is passed over.
         let mut seen = BTreeSet::new();
         for number in 1_usize.. {
@@ -197,7 +198,7 @@ impl Authentik {
                 if !seen.insert(event.pk) {
                     continue;
                 }
-                changed.back_to = Some(event.created);
+                back_to = Some(event.created);
                 let wrote = &event.context;
                 let is_detail =
                     wrote.username.is_some() || wrote.name.is_some() || wrote.email.is_some();
@@ -216,14 +217,14 @@ impl Authentik {
             }
             if number.saturating_mul(PAGE) >= page.pagination.count || seen.len() == before {
                 // Nothing is older than this.
-                changed.back_to = None;
+                back_to = None;
                 break;
             }
             if seen.len() >= self.limits.things {
                 break;
             }
         }
-        changed.since = changed.since.max(changed.back_to);
+        changed.since = changed.since.max(back_to);
         self.as_superuser().await?;
         Ok(changed)
     }

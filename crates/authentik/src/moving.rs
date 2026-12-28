@@ -223,8 +223,6 @@ pub struct OwnChanges {
     pub signed_up: BTreeMap<TheirPerson, OffsetDateTime>,
     /// Nothing is known of what was before. None when its log is empty and nobody can read how long it is kept.
     pub since: Option<OffsetDateTime>,
-    /// Since when, if there was more than was read.
-    pub back_to: Option<OffsetDateTime>,
 }
 
 /// What authentik itself answered, for every person who comes and every app: who can open it. It asks

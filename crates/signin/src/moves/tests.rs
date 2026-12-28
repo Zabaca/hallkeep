@@ -1,7 +1,11 @@
+use std::collections::BTreeMap;
+
 use hallkeep_core::{
-    ChangedOwn, ChangedThere, IdsOf, LetPast, LoginThere, OwnerWaits, PasswordThere, Stays,
-    WhyLetter, WhyNoIds, WhyStays,
+    AppComes, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, LetPast, LoginThere, Method,
+    OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter, WhyNoId, WhyNoIds, WhyShut,
+    WhyStays,
 };
+use time::Duration;
 use time::macros::datetime;
 
 use super::*;
@@ -12,21 +16,24 @@ fn id(number: usize) -> String {
     format!("there-{number:04}")
 }
 
+const THERE: PasswordThere = PasswordThere {
+    rounds: 1_000_000,
+    set_at: NOW,
+};
+
 fn person(number: usize) -> PersonComes {
     PersonComes {
         name: format!("Person {number}"),
         address: format!("person{number}@example.com"),
-        login: format!("login{number}"),
+        address_here: None,
+        login: format!("person{number}"),
         ids: BTreeMap::from([("hashed_user_id".to_owned(), format!("hash-{number}"))]),
-        comes_in: ComesIn::Password(PasswordThere {
-            rounds: 1_000_000,
-            set_at: NOW,
-        }),
+        comes_in: ComesIn::PasswordAndDigits(THERE),
         here: HereAlready::No,
     }
 }
 
-/// So many with a password each, and one app that all of them can open. Nothing is odd.
+/// So many with a password and digits each, and one app that all of them can open. Nothing is odd.
 fn list(count: usize) -> MoveList {
     MoveList {
         from: "https://authentik.example.com".to_owned(),
@@ -37,7 +44,7 @@ fn list(count: usize) -> MoveList {
         stay: Vec::new(),
         owners_wait: Vec::new(),
         changed: ChangedThere {
-            kept_for: "days=365".to_owned(),
+            since: Some(NOW - Duration::days(365)),
             ..ChangedThere::default()
         },
         apps: vec![AppComes {
@@ -46,6 +53,9 @@ fn list(count: usize) -> MoveList {
             title: "Wiki".to_owned(),
             open_there: count,
             open_here: count,
+            only_there: Vec::new(),
+            closed_to: Vec::new(),
+            shut: Vec::new(),
             ids: IdsOf::Kind("hashed_user_id".to_owned()),
             tells_login: false,
             without: BTreeMap::new(),
@@ -56,110 +66,137 @@ fn list(count: usize) -> MoveList {
     }
 }
 
-fn titles(chapters: &[Chapter]) -> Vec<&str> {
-    chapters.iter().map(|one| one.title).collect()
+fn rules_with(methods: &[Method]) -> Rules {
+    let mut rules = Rules::default();
+    rules.methods = methods.iter().copied().collect();
+    rules
 }
 
-/// All that a chapter says, with its names.
-fn words(chapters: &[Chapter], title: &str) -> String {
-    let one = chapters.iter().find(|one| one.title == title).unwrap();
-    format!("{one:?}")
+fn around(sends_mail: bool) -> Around {
+    Around {
+        old: "authentik.example.com".to_owned(),
+        new: "login.example.com".to_owned(),
+        sends_mail,
+        rules: Rules::default(),
+        now: NOW,
+    }
+}
+
+fn read_with_mail(list: &MoveList) -> Read {
+    read(list, &around(true))
+}
+
+/// The keys of a chapter, each with how many are in it.
+fn keys<'a>(read: &'a Read, title: &str) -> Vec<(&'a str, usize)> {
+    let one = read.owner.iter().find(|one| one.title == title);
+    let items = one.into_iter().flat_map(|one| &one.items);
+    items.map(|one| (&*one.key, one.names.len())).collect()
+}
+
+fn of<'a>(read: &'a Read, key: &str) -> &'a Item {
+    let owner = read.owner.iter().flat_map(|one| &one.items);
+    let mut all = read.first.iter().chain(owner);
+    all.find(|item| item.key == key).unwrap()
+}
+
+fn says(items: &[Item]) -> Vec<&str> {
+    items.iter().map(|one| &*one.says).collect()
+}
+
+const ADDRESSES: &str = "Are these addresses still theirs?";
+const COMES: &str = "Who comes";
+const STAYS: &str = "Who stays behind";
+const FIRST_TIME: &str = "How they get in the first time";
+const APPS: &str = "What they find in their apps";
+
+fn set_here(list: &mut MoveList, number: usize, here: HereAlready) {
+    list.people.get_mut(&id(number)).unwrap().here = here;
+}
+
+fn set_comes_in(list: &mut MoveList, number: usize, comes_in: ComesIn) {
+    list.people.get_mut(&id(number)).unwrap().comes_in = comes_in;
 }
 
 #[test]
 fn a_small_firm_with_nothing_odd_has_little_to_read() {
-    let chapters = chapters(&list(12), true, NOW);
+    let read = read_with_mail(&list(12));
+    let titles: Vec<_> = read.owner.iter().map(|one| one.title).collect();
+    assert_eq!(titles, [COMES, FIRST_TIME, APPS]);
+    assert!(read.first.is_empty() && read.helper.is_empty(), "{read:?}");
+    assert_eq!(read.better_first(), None);
     assert_eq!(
-        titles(&chapters),
-        ["Who comes", "How they get in", "The apps"]
+        read.adds_up,
+        "12 people are in the old login, and all of them come."
     );
-    let items: Vec<_> = chapters.iter().map(|one| one.items.len()).collect();
-    assert_eq!(items, [1, 1, 1]);
     // The names of those who come are the only ones that are not closed.
-    let open: Vec<_> = chapters
-        .iter()
-        .flat_map(|one| &one.items)
-        .map(Item::opens)
+    let open: Vec<_> = read
+        .items()
+        .map(|one| (one.key.clone(), one.opens()))
         .collect();
-    assert_eq!(open, [true, false, false]);
+    let expected = [("people", true), ("digits", false), ("apps", true)];
+    assert_eq!(open, expected.map(|(key, open)| (key.to_owned(), open)));
     // No app, nothing on apps.
     let mut without = list(12);
     without.apps.clear();
-    assert_eq!(
-        titles(&self::chapters(&without, true, NOW)),
-        ["Who comes", "How they get in"]
-    );
+    assert_eq!(read_with_mail(&without).owner.len(), 2);
 }
 
+/// Refusal: nobody's address is vouched for without a word that they wrote it themselves, or that nobody knows.
 #[test]
-fn what_is_odd_stands_first_and_by_name() {
-    let mut list = list(6);
-    let at = |days| NOW - Duration::days(days);
-    let changed = [(0, 1), (1, 89), (2, 91)];
-    let changed = changed.map(|(number, days)| ChangedOwn {
+fn who_wrote_their_own_address_stands_before_all_else_that_an_owner_reads() {
+    let mut list = list(8);
+    let own = |number, days| ChangedOwn {
         person: id(number),
-        at: at(days),
-    });
-    list.changed.people = changed.into();
-    list.login = Some(LoginThere {
-        everybody_may: vec!["make things in the schema public".to_owned()],
-        has_no_end: false,
-    });
-    list.owners_wait = vec![OwnerWaits {
-        name: "Noor Haddad".to_owned(),
-        address: "noor@example.com".to_owned(),
-    }];
-    list.people.get_mut(&id(3)).unwrap().here = HereAlready::Member;
-    list.apps[0].without = BTreeMap::from([(id(4), WhyNoId::Alike), (id(5), WhyNoId::Invalid)]);
-    let all = chapters(&list, true, NOW);
-    assert_eq!(all[0].title, "Look at this first");
-    let first: Vec<_> = all[0]
-        .items
-        .iter()
-        .map(|one| (&*one.key, one.names.len()))
-        .collect();
+        at: NOW - Duration::days(days),
+    };
+    list.changed.signed_up = vec![own(6, 5), own(7, 300)];
+    list.changed.before = vec![id(4), id(5)];
+    list.changed.people = vec![own(0, 1), own(1, 89), own(2, 91)];
+    let read = read_with_mail(&list);
+    assert_eq!(read.owner[0].title, ADDRESSES);
     assert_eq!(
-        first,
+        keys(&read, ADDRESSES),
         [
-            ("", 0),
+            ("signed-up", 2),
+            ("before", 2),
             ("changed", 2),
-            ("changed-before", 1),
-            ("owners", 1),
-            ("members", 1),
-            ("without-wiki", 2)
+            ("changed-before", 1)
         ]
     );
-    let said = words(&all, "Look at this first");
-    for part in [
-        "Everybody may make things in the schema public",
-        "authentik keeps this for 365 days.",
-        "Noor Haddad",
-        "does not end after 90 days",
-        "signs in there as login4",
-        "Person 5",
-    ] {
-        assert!(said.contains(part), "{part}: {said}");
-    }
-    list.changed.back_to = Some(at(300));
-    let said = words(&chapters(&list, true, NOW), "Look at this first");
-    assert!(
-        said.contains("more than were read") && !said.contains("365"),
-        "{said}"
+    assert_eq!(
+        of(&read, "signed-up").says,
+        "2 people signed themselves up at the old login and typed their own address"
     );
+    assert!(of(&read, "signed-up").opens() && !of(&read, "before").opens());
+    assert_eq!(
+        of(&read, "before").says,
+        "Of 2 more nobody can tell whether they did too"
+    );
+    assert!(of(&read, "before").then[0].contains("before 27 December 2025"));
+    // Also when nobody is known to have done so.
+    list.changed.signed_up.clear();
+    list.changed.since = None;
+    let read = read_with_mail(&list);
+    let before = of(&read, "before");
+    assert_eq!(
+        before.says,
+        "Of 2 people nobody can tell whether they typed their own address"
+    );
+    assert!(before.then[0].contains("has no record of"), "{before:?}");
 }
 
-/// Refusal: whoever does not get in with what they had is told apart, and who does not come is not among them.
+/// Everybody who comes is in one of the groups, also whoever is here already.
 #[test]
-fn whoever_needs_a_letter_or_stays_is_named_with_the_reason() {
-    let mut list = list(4);
-    let letter = |list: &mut MoveList, number, why| {
-        list.people.get_mut(&id(number)).unwrap().comes_in = ComesIn::Letter(why);
-    };
-    letter(&mut list, 0, WhyLetter::NoPassword);
-    letter(&mut list, 1, WhyLetter::Beside);
-    // A member gets in as they do now.
-    letter(&mut list, 2, WhyLetter::NoPassword);
-    list.people.get_mut(&id(2)).unwrap().here = HereAlready::Member;
+fn the_numbers_add_up() {
+    let mut list = list(12);
+    set_comes_in(&mut list, 0, ComesIn::Password(THERE));
+    set_comes_in(&mut list, 1, ComesIn::Letter(WhyLetter::NoPassword));
+    set_comes_in(&mut list, 2, ComesIn::Letter(WhyLetter::Beside));
+    // They get in as they do now, whatever they have there.
+    set_comes_in(&mut list, 3, ComesIn::Letter(WhyLetter::NoPassword));
+    set_here(&mut list, 3, HereAlready::Member);
+    set_here(&mut list, 4, HereAlready::Waits);
+    set_here(&mut list, 5, HereAlready::Came);
     let stays = |name: &str, why| Stays {
         name: name.to_owned(),
         login: "x".to_owned(),
@@ -168,115 +205,310 @@ fn whoever_needs_a_letter_or_stays_is_named_with_the_reason() {
     };
     list.stay = vec![
         stays("Kim", WhyStays::WritesAddress),
-        stays("Ana", WhyStays::LeftHere),
+        stays("Ana", WhyStays::Disabled),
+        stays("Bo", WhyStays::CameAndLeft),
     ];
+    for (rules, sends_mail) in [
+        (Rules::default(), true),
+        (Rules::default(), false),
+        (rules_with(&[Method::OutsideLogin]), true),
+    ] {
+        let around = Around {
+            rules,
+            ..around(sends_mail)
+        };
+        let read = read(&list, &around);
+        assert_eq!(
+            read.adds_up,
+            "15 people are in the old login: 12 come, 3 stay behind."
+        );
+        for (title, count) in [(COMES, 12), (FIRST_TIME, 12), (STAYS, 3)] {
+            let all: usize = keys(&read, title).iter().map(|(_, count)| count).sum();
+            assert_eq!(all, count, "{title} {read:?}");
+        }
+    }
+    let read = read_with_mail(&list);
+    assert_eq!(
+        keys(&read, FIRST_TIME),
+        [
+            ("digits", 7),
+            ("step", 1),
+            ("letter-0", 1),
+            ("letter-1", 1),
+            ("as-now", 2)
+        ]
+    );
+    assert_eq!(
+        keys(&read, COMES),
+        [("people", 9), ("members", 1), ("waits", 1), ("came", 1)]
+    );
+}
+
+/// Refusal: nobody is said to get in with their password who then opens nothing. Without mail nobody can set up
+/// what the usual rules ask for.
+#[test]
+fn whoever_could_open_nothing_here_is_named_at_the_top() {
+    let mut list = list(3);
+    set_comes_in(&mut list, 0, ComesIn::Password(THERE));
+    set_comes_in(&mut list, 1, ComesIn::Letter(WhyLetter::NoPassword));
+    let with = read_with_mail(&list);
+    assert!(with.first.is_empty());
+    assert!(
+        of(&with, "step")
+            .says
+            .contains("and then sets up a second step")
+    );
+    let without = read(&list, &around(false));
+    let stuck = of(&without, "stuck");
+    assert_eq!(stuck.names.len(), 2);
+    assert!(stuck.opens() && stuck.then[0].contains("cannot send mail"));
+    assert!(without.better_first().unwrap().starts_with("1 thing "));
+    assert_eq!(
+        keys(&without, FIRST_TIME),
+        [("digits", 1), ("stuck-too", 2)]
+    );
+    assert!(says(&without.helper).contains(&"Hallkeep has no mail server"));
+    // Rules that let nobody in are no matter of the mail.
+    let nobody = Around {
+        rules: rules_with(&[]),
+        ..around(true)
+    };
+    let nobody = read(&list, &nobody);
+    assert_eq!(of(&nobody, "stuck").names.len(), 3);
+    assert!(of(&nobody, "stuck").then[0].contains("let nobody in"));
+    assert!(nobody.helper.is_empty());
+}
+
+#[test]
+fn whoever_stays_is_named_for_the_owner_and_mended_by_the_other() {
+    let mut list = list(2);
+    let stays = |name: &str, why| Stays {
+        name: name.to_owned(),
+        login: name.to_lowercase(),
+        address: None,
+        why,
+    };
+    list.stay = vec![
+        stays("Kim", WhyStays::WritesAddress),
+        stays("Ana", WhyStays::LeftHere),
+        stays("Bo", WhyStays::CameAndLeft),
+    ];
+    let read = read_with_mail(&list);
+    let chapter = read.owner.iter().find(|one| one.title == STAYS).unwrap();
+    let words = format!("{chapter:?}");
+    assert!(words.contains("Kim") && words.contains("Do not invite them"));
+    assert!(!words.contains("goauthentik"), "{words}");
+    let helper = format!("{:?}", read.helper);
+    assert!(helper.contains("can-change-email") && !helper.contains("member here"));
+    // An invitation is right for whoever left here.
+    list.stay.remove(0);
+    let read = read_with_mail(&list);
+    let chapter = read.owner.iter().find(|one| one.title == STAYS).unwrap();
+    assert!(chapter.after.is_empty() && read.helper.is_empty());
+    assert_eq!(read.better_first(), None);
+}
+
+/// Refusal: an app that would know nobody is not one thing among others, and one that knows some says who it
+/// would not know.
+#[test]
+fn an_app_that_takes_people_for_new_ones_is_not_among_those_that_know_them() {
+    let mut list = list(4);
+    let mut other = |title: &str, change: &dyn Fn(&mut AppComes)| {
+        let mut app = list.apps[0].clone();
+        app.title = title.to_owned();
+        app.app = title.to_lowercase();
+        change(&mut app);
+        list.apps.push(app);
+    };
+    other("Vault", &|app| {
+        app.ids = IdsOf::Nobody(WhyNoIds::LoginCanChange);
+    });
+    other("Notes", &|app| {
+        app.without = BTreeMap::from([(id(0), WhyNoId::Invalid), (id(1), WhyNoId::Written)]);
+    });
+    other("Books", &|app| {
+        app.without = (0..4).map(|one| (id(one), WhyNoId::Written)).collect();
+    });
+    other("Photos", &|app| app.ids = IdsOf::Nobody(WhyNoIds::Proxy));
+    other("Link", &|app| {
+        app.ids = IdsOf::Nobody(WhyNoIds::NotConnected);
+    });
+    let read = read_with_mail(&list);
+    assert_eq!(
+        says(&read.first),
+        [
+            "In Vault everybody would start from nothing",
+            "In Books everybody would start from nothing"
+        ]
+    );
+    assert_eq!(
+        keys(&read, APPS),
+        [("apps", 1), ("without-notes", 2), ("", 0), ("not-in-it", 1)]
+    );
+    assert_eq!(
+        read.better_first().unwrap(),
+        "3 things on this page are better put right first. They are marked."
+    );
+    assert_eq!(
+        of(&read, "without-notes").names[1].more,
+        ["what it knows them by is something that they can write themselves"]
+    );
+    let helper = says(&read.helper).join("\n");
+    for app in ["Vault", "Notes", "Books", "Photos"] {
+        assert!(helper.contains(&format!("{app}: ")), "{app}: {helper}");
+    }
+    assert!(!helper.contains("Link"));
+}
+
+#[test]
+fn whoever_opens_an_app_there_and_not_here_is_named_and_the_reason_said() {
+    let mut list = list(12);
+    let wiki = &mut list.apps[0];
+    wiki.open_here = 11;
+    wiki.closed_to = vec![id(3)];
+    let read = read_with_mail(&list);
+    assert_eq!(
+        of(&read, "apps").names[0].more,
+        ["11 of the 12 who come can open it, all but Person 3"]
+    );
+    let wiki = &mut list.apps[0];
+    wiki.only_there = vec![id(3)];
+    let read = read_with_mail(&list);
+    assert_eq!(
+        of(&read, "closed-wiki").says,
+        "1 person can open Wiki today and could not through the new login"
+    );
+    let wiki = &mut list.apps[0];
+    wiki.shut = vec![WhyShut::Flow("only-staff".to_owned())];
+    let read = read_with_mail(&list);
+    let shut = of(&read, "closed-wiki");
+    assert_eq!(
+        shut.says,
+        "Nobody could open Wiki through the new login yet"
+    );
+    assert!(shut.then[1].contains("checks something"));
+    assert!(read.helper[0].then[0].contains("--let-past only-staff"));
+
+    // Somebody said that it may be left out.
+    let wiki = &mut list.apps[0];
+    (wiki.shut, wiki.only_there, wiki.closed_to) = (vec![], vec![], vec![]);
+    wiki.open_here = 12;
     list.let_past = vec![LetPast {
         flow: "only-staff".to_owned(),
         called: "Staff".to_owned(),
         turns_away: vec!["It asks for a group.".to_owned()],
         apps: vec!["Wiki".to_owned()],
     }];
-    let all = chapters(&list, true, NOW);
-    let in_ = words(&all, "How they get in");
-    for part in [
-        "1 person by a letter",
-        "They have no password there.",
-        "such as a passkey",
-    ] {
-        assert!(in_.contains(part), "{part}: {in_}");
-    }
-    assert!(
-        !in_.contains("Person 2") && !in_.contains("sends no mail"),
-        "{in_}"
+    let read = read_with_mail(&list);
+    let apps = &read.owner.last().unwrap().items;
+    assert_eq!(
+        apps[1].says,
+        "More people than today may be able to open Wiki"
     );
-    let without_mail = words(&chapters(&list, false, NOW), "How they get in");
-    assert!(without_mail.contains("sends no mail"), "{without_mail}");
-    let stay = words(&all, "Who stays behind");
-    for part in ["Kim", "can-change-email", "Ana", "Do not invite"] {
-        assert!(stay.contains(part), "{part}: {stay}");
+    assert_eq!(read.helper[0].then[0], "It asks for a group.");
+}
+
+/// Refusal: a yes covers nothing that the page does not show: what an app goes on being told of each person.
+#[test]
+fn a_sign_in_name_that_an_app_is_told_is_shown_person_by_person() {
+    let mut list = list(3);
+    list.people.get_mut(&id(1)).unwrap().login = "boss".to_owned();
+    let page = |list: &MoveList| format!("{:?}", read_with_mail(list));
+    assert!(page(&list).contains("signs in at the old login as boss"));
+    assert!(!page(&list).contains("as person2"));
+    list.apps[0].tells_login = true;
+    let mut second = list.apps[0].clone();
+    second.title = "Books".to_owned();
+    let mut third = second.clone();
+    third.title = "Notes".to_owned();
+    third.without = BTreeMap::from([(id(0), WhyNoId::Alike)]);
+    list.apps.extend([second, third]);
+    let read = read_with_mail(&list);
+    let two = of(&read, "logins-0");
+    assert_eq!(two.says, "Wiki and Books are also told a sign-in name");
+    assert_eq!(two.names[2].more, ["goes on being person2 there"]);
+    assert_eq!(of(&read, "logins-1").names.len(), 2);
+}
+
+/// Refusal: what stands there by now is not shown as if it were the address here.
+#[test]
+fn whoever_came_before_stands_with_the_address_here() {
+    let mut list = list(3);
+    for (number, here) in [(1, HereAlready::Waits), (2, HereAlready::Came)] {
+        let one = list.people.get_mut(&id(number)).unwrap();
+        one.here = here;
+        one.address_here = Some(format!("here{number}@example.com"));
+        one.login = format!("person{number}@example.com");
     }
-    let past = words(&all, "What people had to pass there, and do not here");
-    assert!(
-        past.contains("only-staff") && past.contains("Before Wiki."),
-        "{past}"
-    );
-    // An invitation is right for whoever left here.
-    list.stay.remove(0);
-    let stay = words(&chapters(&list, true, NOW), "Who stays behind");
-    assert!(!stay.contains("Do not invite"), "{stay}");
+    let read = read_with_mail(&list);
+    for (key, number) in [("waits", 1), ("came", 2)] {
+        let item = of(&read, key);
+        let one = &item.names[0];
+        assert_eq!(one.address, format!("here{number}@example.com"));
+        let by_now = format!("the old login has person{number}@example.com by now");
+        assert_eq!(one.more, [by_now]);
+        assert!(item.then[1].contains("change it here in the console"));
+    }
+    assert_eq!(of(&read, "people").says, "1 person for the first time");
 }
 
 #[test]
-fn an_app_that_takes_people_for_new_ones_is_not_among_those_that_know_them() {
-    let mut list = list(2);
-    let mut other = list.apps[0].clone();
-    other.title = "Vault".to_owned();
-    other.ids = IdsOf::Nobody(WhyNoIds::LoginCanChange);
-    let mut closed = list.apps[0].clone();
-    closed.title = "Ledger".to_owned();
-    closed.open_here = 0;
-    let mut in_part = list.apps[0].clone();
-    in_part.title = "Notes".to_owned();
-    in_part.tells_login = true;
-    in_part.without = BTreeMap::from([(id(0), WhyNoId::Invalid)]);
-    list.apps.extend([other, closed, in_part]);
-    let all = chapters(&list, true, NOW);
-    let apps = &all.last().unwrap().items;
-    let says: Vec<_> = apps.iter().map(|one| &*one.says).collect();
-    assert_eq!(
-        says,
-        [
-            "1 app knows everybody again",
-            "\"Vault\"",
-            "\"Ledger\"",
-            "\"Notes\""
-        ]
+fn what_whoever_runs_the_move_has_to_know_begins_with_the_login_to_the_database() {
+    let mut list = list(3);
+    list.login = Some(LoginThere {
+        everybody_may: vec!["make things in the schema public".to_owned()],
+        has_no_end: false,
+    });
+    list.stay = vec![Stays {
+        name: "Kim".to_owned(),
+        login: "kim".to_owned(),
+        address: None,
+        why: WhyStays::Locked,
+    }];
+    list.owners_wait = vec![OwnerWaits {
+        name: "Noor Haddad".to_owned(),
+        address: "noor@example.com".to_owned(),
+    }];
+    let read = read_with_mail(&list);
+    assert!(
+        read.helper[0]
+            .says
+            .contains("make things in the schema public")
     );
-    assert!(apps[1].then[1].contains("can-change-username"));
-    assert_eq!(
-        apps[2].then,
-        [
-            "2 people could open it there, and 0 can here.",
-            "It knows those who come again."
-        ]
-    );
-    assert_eq!(
-        apps[3].then[1],
-        "It knows those who come again, but for those named at the top. It goes on being told what they signed in as there."
-    );
-}
-
-#[test]
-fn a_later_run_begins_with_who_is_new() {
-    let mut list = list(5);
-    list.people.get_mut(&id(1)).unwrap().here = HereAlready::Waits;
-    list.people.get_mut(&id(2)).unwrap().here = HereAlready::Came;
-    let comes = who_comes(&list);
-    let items = comes
-        .items
-        .iter()
-        .map(|one| (&*one.key, one.names.len(), one.opens()));
-    let items: Vec<_> = items.collect();
-    assert_eq!(
-        items,
-        [("people", 3, true), ("waits", 1, false), ("came", 1, false)]
-    );
+    assert_eq!(read.helper.len(), 2);
+    let owner = format!("{:?}", read.owner);
+    assert!(owner.contains("Noor Haddad") && !owner.contains("schema"));
 }
 
 #[test]
 fn a_long_list_is_closed_and_a_longer_one_has_pages() {
     for (count, opens, has_pages) in [(200, true, false), (201, false, false), (501, false, true)] {
-        let comes = who_comes(&list(count));
-        assert_eq!(
-            (comes.items[0].opens(), comes.items[0].has_pages()),
-            (opens, has_pages)
-        );
+        let read = read_with_mail(&list(count));
+        let all = of(&read, "people");
+        assert_eq!((all.opens(), all.has_pages()), (opens, has_pages));
     }
 }
 
+/// Each has a page by it, so no two may be the same.
 #[test]
-fn a_length_of_time_is_said_in_words() {
-    assert_eq!(kept("days=365"), "365 days");
-    assert_eq!(kept("weeks=3;days=2"), "3 weeks and 2 days");
-    assert_eq!(kept("x"), "x");
+fn no_two_lists_have_one_key() {
+    let mut list = list(6);
+    let mut second = list.apps[0].clone();
+    second.app = "notes".to_owned();
+    list.apps.push(second);
+    for app in &mut list.apps {
+        app.tells_login = true;
+        app.only_there = vec![id(1)];
+        app.without = BTreeMap::from([(id(0), WhyNoId::Alike)]);
+    }
+    for (number, why) in [(2, WhyLetter::NoPassword), (3, WhyLetter::Beside)] {
+        set_comes_in(&mut list, number, ComesIn::Letter(why));
+    }
+    let mut keys: Vec<_> = read_with_mail(&list).items().map(|one| one.key).collect();
+    keys.retain(|key| !key.is_empty());
+    let count = keys.len();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), count);
+    assert!(count > 8, "{keys:?}");
 }
