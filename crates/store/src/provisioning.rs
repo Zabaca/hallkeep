@@ -280,7 +280,8 @@ impl EverybodyStorage for Store {
     async fn everybody_rows(&self, owner: OrganizationId, app: AppId) -> Result<Vec<Somebody>> {
         self.in_organization(owner, |mut tx| async move {
             // One statement, so that nobody who joins by an invitation meanwhile is in neither half of it. Whoever
-            // has left counts for as long as an account is known as theirs, and a yes takes that from them.
+            // has left counts for as long as an account is known as theirs, and a yes takes that from them. An
+            // invitation to the address of a member is nobody beside them.
             let rows = sqlx::query(
                 "SELECT m.id, false AS is_invited,
                     CASE WHEN m.ended_at IS NULL THEN m.address::text END AS address,
@@ -290,9 +291,12 @@ impl EverybodyStorage for Store {
                     AND k.app_id = $2 AND k.membership_id = m.id
                 WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL)
                 UNION ALL
-                SELECT id, true, address::text, NULL, '{}', NULL FROM invitations
-                WHERE organization_id = $1 AND used_at IS NULL AND revoked_at IS NULL
-                    AND expires_at > now()",
+                SELECT i.id, true, i.address::text, NULL, '{}', NULL FROM invitations i
+                WHERE i.organization_id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL
+                    AND i.expires_at > now()
+                    AND NOT EXISTS (SELECT FROM memberships m
+                        WHERE m.organization_id = $1 AND m.ended_at IS NULL
+                            AND m.address_key = i.address_key)",
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
@@ -810,6 +814,17 @@ mod tests {
                 sha256(('late' || id)::bytea), now() - interval '1 hour', now() - interval '1 day'
             FROM invitations WHERE address = 'invited@example.com'";
         fixture.database.run(sql).await;
+        assert_eq!(addresses().await, ["invited@example.com"]);
+
+        // One that is to somebody who works here already is not somebody else, who would keep them from it.
+        let sql = format!(
+            "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at)
+            SELECT gen_random_uuid(), i.organization_id, upper(m.address), i.role_id,
+                sha256(('again' || i.id)::bytea), i.expires_at
+            FROM invitations i JOIN memberships m ON m.organization_id = i.organization_id
+            WHERE i.address = 'invited@example.com' AND m.id = '{member}'"
+        );
+        fixture.database.run(&sql).await;
         assert_eq!(addresses().await, ["invited@example.com"]);
 
         // Whoever has left is among them for as long as an account is known as theirs.
