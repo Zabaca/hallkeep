@@ -931,6 +931,10 @@ async fn too_many_groups_are_explained() {
 async fn another_certificate_is_given_with_the_command_that_is_printed() {
     let mut world = World::new().await;
     world.checks(true).await;
+    // People are sent to it with the old one, which is said beside it.
+    let good = world.key.signs(&world.to_be_signed(), RSA_SHA256);
+    let page = world.browser.get(&good).await;
+    world.wiki.answer(&page);
     let new = Key::new();
     let signed = new.signs(&world.to_be_signed(), RSA_SHA256);
     assert_eq!(world.browser.get(&signed).await.status, 400);
@@ -944,7 +948,11 @@ async fn another_certificate_is_given_with_the_command_that_is_printed() {
     );
     std::fs::write(&file, pem).unwrap();
     let line = "hallkeep saml change wiki --certificate FILE";
-    told.has(&[&format!("\"{line}\""), "takes the place of all"]);
+    told.has(&[
+        &format!("\"{line}\""),
+        "takes the place of all",
+        "People are sent to Wiki with an answer as it is set now, last at",
+    ]);
     let line = line.replace("FILE", &format!("'{}'", file.display()));
     world.helper.good(&line);
     std::fs::remove_file(&file).unwrap();
@@ -1012,7 +1020,7 @@ async fn nothing_is_to_be_changed_about_an_app_that_was_answered_as_it_is_set() 
             told.has(&[
                 "People are sent to Wiki with an answer as it is set now, last at",
                 "A link on any page can ask for this in the name of Wiki",
-                "itself was changed",
+                "If it happens each time somebody begins in Wiki itself, the two are set up differently",
             ]);
             if fault == SamlFault::Address {
                 // Whoever did change it there finds how.
@@ -1040,13 +1048,18 @@ async fn nothing_is_to_be_changed_about_an_app_that_was_answered_as_it_is_set() 
         .good("hallkeep app change wiki --title 'Our wiki'");
     world.browser.get(&evil).await;
     assert_eq!(world.helper.explain(ROBIN).commands(), [""; 0]);
-    // Nor does it come back when the log and their sign-in are gone, one after the other.
+    // Nor does it come back when the log is gone and they have signed out, one after the other.
     world
         .run("SET session_replication_role = replica; DELETE FROM audit_log WHERE kind = 'app_opened'")
         .await;
     let told = world.helper.explain(ROBIN);
     assert_eq!(told.commands(), [""; 0], "{}", told.said);
     told.has(&["with an answer as it is set now, and the address"]);
+    world
+        .run("SET session_replication_role = replica; UPDATE app_sessions SET ended_at = now()")
+        .await;
+    let told = world.helper.explain(ROBIN);
+    assert_eq!(told.commands(), [""; 0], "{}", told.said);
 }
 
 /// Whoever goes over to another key reads which apps let nobody in without its certificate, before and after.
@@ -1091,4 +1104,134 @@ async fn going_over_to_another_key_names_the_apps_that_need_it() {
         .helper
         .good(&format!("hallkeep saml sign-with {back}"));
     assert!(said.contains("Wiki (wiki)"), "{said}");
+}
+
+/// An app that so far was opened from Hallkeep's own page alone, as while it is being set up: its own requests were
+/// never right, and it is told what differs, without a command (refusal R17).
+#[tokio::test]
+async fn an_app_that_was_opened_from_here_alone_is_told_what_differs() {
+    let mut world = World::new().await;
+    for (fault, both) in [
+        (
+            SamlFault::EmailNames,
+            [
+                "In Wiki, have it ask for persistent (NameIDFormat)",
+                "or have Hallkeep call people there by their address, as emailAddress",
+            ],
+        ),
+        (
+            SamlFault::PersistentNames,
+            [
+                "In Wiki, have it ask for emailAddress (NameIDFormat)",
+                "or have Hallkeep call people there by their permanent id, as persistent",
+            ],
+        ),
+        (
+            SamlFault::NotSigned,
+            [
+                "Hallkeep is set to take only what Wiki signed",
+                "Only if Wiki has no such setting, have Hallkeep check no more",
+            ],
+        ),
+        (
+            SamlFault::Address,
+            ["its own settings show where", "Then send it among"],
+        ),
+    ] {
+        println!("== {fault:?}");
+        world.checks(false).await;
+        world.is_set_for(fault).await;
+        if fault == SamlFault::NotSigned {
+            world.checks(true).await;
+        }
+        world.run(IS_THEIRS).await;
+        world.is_set_anew().await;
+        let path = format!("{}/open/{}", world.wiki.path(), world.wiki.saml.app.id);
+        let page = world.browser.get(&path).await;
+        world.wiki.answer(&page);
+        world.does(fault).await;
+        let told = world
+            .helper
+            .explain(&world.last("app_request_refused").await);
+        assert_eq!(told.commands(), [""; 0], "{}", told.said);
+        assert!(!told.said.contains("nothing to change"), "{}", told.said);
+        told.has(&both);
+        told.has(&["If it happens each time somebody begins in Wiki itself"]);
+    }
+}
+
+/// What a name is made of stays as it is where only its kind is another one than the app asks for.
+#[tokio::test]
+async fn only_the_kind_of_a_name_is_changed_where_that_is_enough() {
+    let mut world = World::new().await;
+    for (from, format, fault, line) in [
+        (
+            "address",
+            "persistent",
+            SamlFault::EmailNames,
+            "hallkeep saml change wiki --name-format email",
+        ),
+        (
+            "permanent_id",
+            "email",
+            SamlFault::PersistentNames,
+            "hallkeep saml change wiki --name-format persistent",
+        ),
+    ] {
+        world.names(from, format).await;
+        world.is_set_anew().await;
+        world.does(fault).await;
+        let told = world
+            .helper
+            .explain(&world.last("app_request_refused").await);
+        told.has(&[&format!("\"{line}\"")]);
+        assert!(!told.said.contains("--name-from"), "{}", told.said);
+        world.helper.good(line);
+        let page = world.does(fault).await;
+        world.wiki.answer(&page);
+    }
+}
+
+/// Refusal R17. That another organization says yes to an offer of the app changes nothing of how it is connected, so
+/// it is no reason to change something for a stranger's link.
+#[tokio::test]
+async fn an_app_that_is_opened_to_another_organization_was_answered_all_the_same() {
+    let mut world = World::with(|connection| {
+        connection.addresses[0].address = "https://wiki.example.com/acs".to_owned();
+    })
+    .await;
+    world.wiki.address = "https://wiki.example.com/acs".to_owned();
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    world.wiki.answer(&page);
+    let south = OrganizationId::new();
+    world
+        .run(&format!(
+            "INSERT INTO organizations (id, name, title) VALUES ('{south}', 'south', 'Southwind');
+            INSERT INTO roles (id, organization_id, key, title)
+                SELECT gen_random_uuid(), '{south}', key, title FROM roles WHERE app_id IS NULL"
+        ))
+        .await;
+    // As it is written when a person there says yes to the offer.
+    world
+        .run(&format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT organization_id, id, '{south}' FROM apps"
+        ))
+        .await;
+
+    // Robin follows a link that anybody can write.
+    let evil = answer_to("https://wiki.example.com/~evil/acs");
+    let evil = world.wiki.asking(&evil, "");
+    assert_eq!(world.browser.get(&evil).await.status, 400);
+    let told = world.helper.explain(ROBIN);
+    for line in told.commands() {
+        world.helper.good(line);
+    }
+    let page = world.browser.get(&evil).await;
+    assert!(
+        !page.body.contains("SAMLResponse"),
+        "answered at ~evil after {:?}",
+        told.commands()
+    );
+    assert_eq!(told.commands(), [""; 0], "{}", told.said);
 }
