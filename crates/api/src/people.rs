@@ -134,7 +134,7 @@ pub struct RecoveryShown {
     started_at: OffsetDateTime,
     by: ActorShown,
     /// When the link stops working if the letter went out at once. While the mail server is away the letter
-    /// waits, for a day at most, and the link works for an hour from then on. Stopping the recovery stops
+    /// waits, for a day at most, and the time counts from then on. Stopping the recovery stops
     /// that too.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T10:30:00Z")]

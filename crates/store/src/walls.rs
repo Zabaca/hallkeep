@@ -26,8 +26,9 @@ agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
+app_person_ids    | si   | s    | s    |      |
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
-approvals         | siu  |      |      |      |
+approvals         | siu  |      |      |      | find_invitation s
 apps              | siud | s    |      |      | find_app s
 apps_that_worked  | siu  |      |      |      | find_token s
 asked_access      |      | siud | siud |      |
@@ -51,6 +52,7 @@ kept_hosts        |      |      |      |      | operator sid, upkeep s
 key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
+known_elsewhere   | si   | su   | su   |      |
 known_files       | siud |      |      |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
@@ -60,6 +62,7 @@ mail_settings     | siud |      |      |      | jobs s
 managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s
 memberships       | su   | s    | s    | i    | operator s
+moves             | siud |      |      |      |
 named_in_files    | siud |      |      |      |
 named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
@@ -67,7 +70,7 @@ oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
-passwords         |      | siud | siud |      |
+passwords         |      | siud | siud |      | upkeep s
 pending_requests  |      |      |      |      | sign_in siud
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator su, find_person s
@@ -405,10 +408,12 @@ async fn may(store: &Store, scope: Settings, table: &Table, rows: &[String]) -> 
     may
 }
 
-/// Everybody typed their password too in each session, which is all that they may take out of one.
+/// Everybody typed their password too in each session, which is all that they may take out of one. Each password
+/// was brought here and its day is over, or upkeep would find none.
 async fn show_passwords(fixture: &Fixture) {
     let typed = "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
-        SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions";
+        SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions;
+        UPDATE passwords SET unused_until = now() - interval '1 day'";
     fixture.database.run(typed).await;
 }
 
@@ -918,7 +923,13 @@ async fn what_happened_stays_so_on_every_table() {
     // Nothing in these ever changes.
     assert_eq!(
         without,
-        ["audit_log", "audit_log_about", "departures", "subjects"]
+        [
+            "app_person_ids",
+            "audit_log",
+            "audit_log_about",
+            "departures",
+            "subjects"
+        ]
     );
 }
 
@@ -1878,6 +1889,28 @@ async fn a_purpose_finds_only_what_it_is_for() {
         let sql = format!("DELETE FROM {table}");
         assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(1));
     }
+
+    // A link leads to an approval while it waits, and to none that was handed out without one, as with
+    // anything but an invitation.
+    let without_a_link = "INSERT INTO approvals
+            (id, organization_id, agent_id, key_id, kind, change, seen, request, request_hash, expires_at)
+        SELECT gen_random_uuid(), organization_id, agent_id, key_id, kind, change, seen, request,
+            sha256(id::text::bytea), expires_at FROM approvals";
+    superuser.execute(without_a_link).await.unwrap();
+    let counted = async |has: &str| -> u64 {
+        let sql = format!("SELECT count(*) FROM approvals WHERE link_hash IS {has}");
+        fixture.database.value(&sql).await.parse().unwrap()
+    };
+    let (linked, without) = (counted("NOT NULL").await, counted("NULL").await);
+    assert!(linked > 0 && without > 0, "{linked} {without}");
+    let sql = || "SELECT FROM approvals".to_owned();
+    let finding = system(System::FindInvitation);
+    assert_eq!(attempt(store, finding, sql()).await, Ok(linked));
+    let answered = "UPDATE approvals SET answered_at = now(), approved = false, request = NULL, answered_by =
+            (SELECT id FROM memberships m WHERE m.organization_id = approvals.organization_id LIMIT 1)
+        WHERE link_hash IS NOT NULL";
+    superuser.execute(answered).await.unwrap();
+    assert_eq!(attempt(store, finding, sql()).await, Ok(0));
 
     // A link that was made at the machine itself, and no letter's, is nothing that sending letters finds.
     let sql = "UPDATE recovery_links SET sent_at = now() WHERE sent_to IS NOT NULL";

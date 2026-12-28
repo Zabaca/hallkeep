@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, Acting, Actor, ByName, Event, FailedLetter, Failure, FullySignedIn, GroupId,
-    INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
-    InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId, LETTERS_TO_ONE_IN_A_DAY,
-    Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention, NameParts, Named,
-    NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy,
-    OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once, Opens, OrganizationId, Page,
-    Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending, SessionId, Sorted,
-    Thing, Through, ToJoin, highest, may_invite, still_invites, within_makers,
+    Accepted, Acting, Actor, ApprovalId, ApprovalState, ByName, Event, FailedLetter, Failure,
+    FullySignedIn, GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
+    InvitationId, InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId,
+    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
+    NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed,
+    NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, OfLink, Once, Opens,
+    OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending,
+    SessionId, Sorted, Thing, Through, ToJoin, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -26,7 +26,7 @@ use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{Judged, before, listed, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
-use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
+use crate::scope::{AsPerson, InOrganization, Joining, Mode, System, Tx};
 use crate::sessions::hold;
 use crate::tokens::Ended;
 
@@ -238,6 +238,14 @@ impl Invitations for Store {
         Ok(found.filter(|invited| now < invited.expires_at))
     }
 
+    async fn of_link(&self, link: [u8; 32], now: OffsetDateTime) -> Result<Option<OfLink>> {
+        let found = self.at_link(link).await?;
+        Ok(found.filter(|found| match found {
+            OfLink::Says(invited) => now < invited.expires_at,
+            OfLink::Waits => true,
+        }))
+    }
+
     async fn invited_as(
         &self,
         invited: &Invited,
@@ -283,7 +291,7 @@ impl Invitations for Store {
             }
             let mut tx = finding.joining(id, new.id).await?;
             let verified_at = used.by_mail.then_some(now);
-            let made = tx.join_as_new_person(&new.name, &used.address, verified_at, now);
+            let made = tx.join_as_new_person(&new.name, &used.address, true, verified_at, now);
             let membership = made.await?;
             tx.set_name_parts(membership, &new.parts).await?;
             let mut tx = tx.as_person(new.id).await?;
@@ -375,7 +383,7 @@ impl Invitations for Store {
                     joining.begin_again(id, &name, &used).await?;
                     id
                 }
-                None => joining.join_as(&name, &used.address).await?,
+                None => joining.join_as(&name, &used.address, true).await?,
             };
             // Also when they give none: what somebody who came back was called before stands beside another
             // name now.
@@ -571,6 +579,14 @@ impl Store {
 
     /// What a link says, also one whose time is over. Anyone can make one up.
     async fn said_by(&self, link: [u8; 32]) -> Result<Option<Invited>> {
+        Ok(match self.at_link(link).await? {
+            Some(OfLink::Says(invited)) => Some(*invited),
+            Some(OfLink::Waits) | None => None,
+        })
+    }
+
+    /// What there is of a link, asked in one with all others that are asked at the same moment.
+    async fn at_link(&self, link: [u8; 32]) -> Result<Option<OfLink>> {
         let found = self.together(
             |store| &store.pages.invitations,
             link,
@@ -579,51 +595,77 @@ impl Store {
         found.await
     }
 
-    /// What the links that were not used or ended say.
-    async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], Invited>> {
+    /// What the links that were not used or ended say, and which of the others wait for a yes.
+    async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], OfLink>> {
         let links: &Vec<&[u8]> = &links.iter().map(|link| &link[..]).collect();
-        self.system(System::FindInvitation, |mut tx| async move {
-            let there: Vec<(Uuid, [u8; 32])> = sqlx::query_as(
-                "SELECT organization_id, token_hash::bytea FROM invitations
+        // At one moment: a yes is either saved for all that is asked here, or for none of it.
+        self.run(
+            Mode::OneMoment,
+            System::FindInvitation,
+            |mut tx| async move {
+                let there: Vec<(Uuid, [u8; 32])> = sqlx::query_as(
+                    "SELECT organization_id, token_hash::bytea FROM invitations
                 WHERE token_hash = ANY($1) AND used_at IS NULL AND revoked_at IS NULL",
-            )
-            .bind(links)
-            .fetch_all(tx.connection())
-            .await?;
-            let (mut tx, mut found) = (tx.anywhere(), HashMap::new());
-            for (organization, link) in there {
-                let organization = OrganizationId::from_uuid(organization);
-                let inside = tx.in_organization(organization).await?;
-                let (mut inside, invited) = inside.invited(&link).await?;
-                let Some((used, expires_at)) = invited else {
-                    tx = inside.anywhere();
-                    continue;
-                };
-                let to = inside.settings(None).await?.organization.title;
-                let rules = inside.rules(None).await?.rules;
-                let was_here = inside.who_left(&used.address).await?.is_some();
-                let mut finding = inside.enter(System::FindPerson).await?;
-                let mut holder = Holder::Nobody;
-                if used.by_mail {
-                    (finding, holder) = finding.holder(&used.address).await?;
+                )
+                .bind(links)
+                .fetch_all(tx.connection())
+                .await?;
+                // An agent has these already, and asked for the invitation that would have them. Both are
+                // asked before the transaction goes into an organization, after which it looks in that one
+                // alone.
+                let waiting: Vec<(Uuid, Uuid, [u8; 32])> = sqlx::query_as(
+                    "SELECT organization_id, id, link_hash::bytea FROM approvals
+                WHERE link_hash = ANY($1) AND answered_at IS NULL",
+                )
+                .bind(links)
+                .fetch_all(tx.connection())
+                .await?;
+                let (mut tx, mut found) = (tx.anywhere(), HashMap::new());
+                for (organization, link) in there {
+                    let organization = OrganizationId::from_uuid(organization);
+                    let inside = tx.in_organization(organization).await?;
+                    let (mut inside, invited) = inside.invited(&link).await?;
+                    let Some((used, expires_at)) = invited else {
+                        tx = inside.anywhere();
+                        continue;
+                    };
+                    let to = inside.settings(None).await?.organization.title;
+                    let rules = inside.rules(None).await?.rules;
+                    let was_here = inside.who_left(&used.address).await?.is_some();
+                    let mut finding = inside.enter(System::FindPerson).await?;
+                    let mut holder = Holder::Nobody;
+                    if used.by_mail {
+                        (finding, holder) = finding.holder(&used.address).await?;
+                    }
+                    let invited = Invited {
+                        organization,
+                        to,
+                        address: used.address,
+                        name: used.name,
+                        is_known: holder == Holder::Stays,
+                        has_left: matches!(holder, Holder::Left(_)),
+                        was_here,
+                        by_mail: used.by_mail,
+                        takes: rules.methods,
+                        expires_at,
+                    };
+                    found.insert(link, OfLink::Says(Box::new(invited)));
+                    tx = finding.anywhere();
                 }
-                let invited = Invited {
-                    organization,
-                    to,
-                    address: used.address,
-                    name: used.name,
-                    is_known: holder == Holder::Stays,
-                    has_left: matches!(holder, Holder::Left(_)),
-                    was_here,
-                    by_mail: used.by_mail,
-                    takes: rules.methods,
-                    expires_at,
-                };
-                found.insert(link, invited);
-                tx = finding.anywhere();
-            }
-            Ok((tx, found))
-        })
+                let now = OffsetDateTime::now_utc();
+                for (organization, approval, link) in waiting {
+                    let organization = OrganizationId::from_uuid(organization);
+                    let mut inside = tx.in_organization(organization).await?;
+                    let approval = inside.approval(ApprovalId::from_uuid(approval), now);
+                    // One whose day is over, or whose agent has ended, is over like any other link.
+                    if approval.await?.state == ApprovalState::Waits {
+                        found.insert(link, OfLink::Waits);
+                    }
+                    tx = inside.anywhere();
+                }
+                Ok((tx, found))
+            },
+        )
         .await
     }
 }
@@ -1229,7 +1271,7 @@ impl Tx<InOrganization> {
     }
 
     /// Someone's place here, and when they left it, if they did.
-    async fn place_of(
+    pub(crate) async fn place_of(
         &mut self,
         person: PersonId,
     ) -> Result<Option<(MembershipId, Option<OffsetDateTime>)>> {
@@ -1404,7 +1446,7 @@ impl Tx<System> {
 
     /// Frees an address for whoever has just shown that it is theirs. Somebody who belongs nowhere any more
     /// loses it: who reads the mail there now need not be who they were. False when it is not free.
-    async fn let_go(self, address: &str, now: OffsetDateTime) -> Result<(Self, bool)> {
+    pub(crate) async fn let_go(self, address: &str, now: OffsetDateTime) -> Result<(Self, bool)> {
         let (tx, holder) = self.holder(address).await?;
         let Holder::Left(person) = holder else {
             return Ok((tx, holder == Holder::Nobody));
@@ -1546,20 +1588,26 @@ impl Tx<AsPerson> {
 }
 
 impl Tx<Joining> {
-    /// Makes the membership of somebody who was never here. That they join with this address says that it is
-    /// theirs, so this is only for what the person does themselves.
-    pub(crate) async fn join_as(&mut self, name: &str, address: &str) -> Result<MembershipId> {
+    /// Makes the membership of somebody who was never here. `said` is that the address is theirs, as whoever
+    /// joins with it says, so it is only for what the person does themselves.
+    pub(crate) async fn join_as(
+        &mut self,
+        name: &str,
+        address: &str,
+        said: bool,
+    ) -> Result<MembershipId> {
         let (organization, person) = self.both();
         let id = MembershipId::new();
         sqlx::query(
             "INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
-            VALUES ($1, $2, $3, $4, $5, true)",
+            VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(id.as_uuid())
         .bind(organization)
         .bind(person)
         .bind(name)
         .bind(address)
+        .bind(said)
         .execute(self.connection())
         .await?;
         Ok(id)
@@ -4327,5 +4375,49 @@ mod tests {
         assert!(vega.unwrap().is_some());
         let written = format!("{written} operator{}", b.organization);
         assert_eq!(fixture.database.value(log).await, written);
+    }
+
+    /// Links that are asked at the same moment are asked in one, and each is told what it is told alone.
+    #[tokio::test]
+    async fn a_link_that_waits_is_told_the_same_beside_one_that_works() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let hex = |n: u8| format!("decode(repeat('{n:02x}', 32), 'hex')");
+        // One that waits and one that works in each of two organizations.
+        for (side, waits, works) in [(a, 1, 3), (b, 2, 4)] {
+            let (organization, role) = (side.organization, side.roles.member);
+            let sql = format!(
+                "UPDATE approvals SET link_hash = {} WHERE organization_id = '{organization}'
+                    AND link_hash IS NOT NULL;
+                INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at)
+                VALUES (gen_random_uuid(), '{organization}', 'r{works}@example.com', '{role}', {},
+                    now() + interval '1 day')",
+                hex(waits),
+                hex(works)
+            );
+            fixture.database.run(sql).await;
+        }
+        let ask = async |links: &[u8]| {
+            let links: Vec<_> = links.iter().map(|n| [*n; 32]).collect();
+            let found = store.clone().find_invitations(links.clone()).await;
+            let found = found.unwrap();
+            let is = links.iter().map(|link| match found.get(link) {
+                Some(OfLink::Says(_)) => "works",
+                Some(OfLink::Waits) => "waits",
+                None => "over",
+            });
+            is.collect::<Vec<_>>().join(" ")
+        };
+        for (links, told) in [
+            (&[1][..], "waits"),
+            (&[3], "works"),
+            (&[9], "over"),
+            (&[1, 2], "waits waits"),
+            (&[1, 3], "waits works"),
+            (&[1, 4], "waits works"),
+            (&[3, 1, 2, 4, 9], "works waits waits works over"),
+        ] {
+            assert_eq!(ask(links).await, told, "{links:?}");
+        }
     }
 }

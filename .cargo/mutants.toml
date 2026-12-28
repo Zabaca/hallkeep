@@ -19,6 +19,7 @@ examine_globs = [
     "crates/sign-up/**",
     "crates/signin/**",
     "crates/store/**",
+    "crates/visits/**",
 ]
 
 # What the fuzz targets call is itself a test, so nothing tests it.

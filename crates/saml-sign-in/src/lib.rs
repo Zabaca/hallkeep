@@ -1,15 +1,155 @@
 //! Signing in to apps by SAML (ticket 32). `saml` reads and signs, `keys` opens what is sealed, `core`
-//! judges, and here they come together. It knows no database: what is stored is an argument.
+//! judges, and here they come together. It knows no database: what is stored is an argument, or is asked for
+//! through traits in `core`.
 //!
-//! So far it has the keys (32b), how an app is set up, and what waits while somebody signs in (32c). The pages
-//! come with 32d.
+//! An app sends somebody with a request, or they come from the page of their apps. [`routes`] has the way
+//! from there to an answer that a page of ours posts:
+//!
+//! 1. The request is held against the app that it names, which has to be the organization's (refusal R49).
+//! 2. Whoever has to sign in is sent to the pages of `signin`, with the request kept for their browser alone.
+//! 3. [`decide_access`](hallkeep_core::decide_access) says whether they may open the app.
+//! 4. The store writes down that they do and says what the app is told, all from one moment.
+//! 5. The answer is signed, and names the way to sign in that the app asked for, or there is none (R48).
 
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Extension};
+use axum::http::HeaderMap;
+use axum::middleware::from_fn;
+use axum::response::Response;
+use axum::routing::get;
+use hallkeep_core::{
+    AccessStorage, CameFrom, Connections, SamlApps, SamlLogins, Sessions, SignIns, Tries, Waiting,
+};
+use hallkeep_keys::KeyRing;
+use hallkeep_visits::{Choosing, Issuer, Visits, no_head, protect};
+
+mod answer;
 mod app;
 mod kept;
 mod keys;
+mod problem;
+mod visit;
+mod ways;
 
 pub use app::{NoApp, Unfit, app, certificate, fits, from_which};
 /// Whether an app can be told that somebody is called this.
 pub use hallkeep_saml::is_name as is_person_id;
 pub use kept::{KeptRequest, LONGEST_KEPT};
 pub use keys::{Certificates, KeyError, certificates, metadata, new_key, open};
+pub use problem::PageProblem;
+
+/// Where a person comes back to from the sign-in pages.
+pub const CONTINUE: &str = "/saml/continue";
+
+/// Bytes of a form with a request in it. What of it is read has a limit of its own, and each letter can take
+/// three in a form.
+const LONGEST_FORM: usize = 3 * hallkeep_saml::LONGEST_REQUEST;
+
+/// What this needs of the database.
+pub trait Storage:
+    SamlApps
+    + SamlLogins
+    + Connections
+    + SignIns
+    + Waiting
+    + Sessions
+    + AccessStorage
+    + Tries
+    + Clone
+    + 'static
+{
+}
+
+impl<S> Storage for S where
+    S: SamlApps
+        + SamlLogins
+        + Connections
+        + SignIns
+        + Waiting
+        + Sessions
+        + AccessStorage
+        + Tries
+        + Clone
+        + 'static
+{
+}
+
+/// An answer on its way to an app. Whoever posts it is signed in there, so it goes into no log.
+pub struct Posting {
+    /// The app's title.
+    pub app: String,
+    /// The one address of the app's that this answer is for.
+    pub address: String,
+    /// The field `SAMLResponse`.
+    pub answer: String,
+    /// The app's own, given back as it came.
+    pub relay_state: Option<String>,
+}
+
+/// The pages that a person can see on the way, which are drawn elsewhere so that all of Hallkeep's look the
+/// same. `asked` is the headers of whoever is to read it.
+pub trait Pages: Clone + Send + Sync + 'static {
+    fn problem(&self, problem: PageProblem, asked: &HeaderMap) -> Response;
+
+    /// Asks through which of their organizations someone opens an app.
+    fn choose(&self, choosing: Choosing) -> Response;
+
+    /// Sends the browser on to the app with the answer.
+    fn post(&self, posting: Posting) -> Response;
+}
+
+#[derive(Clone)]
+struct Visiting<S, P> {
+    storage: S,
+    pages: P,
+    ring: Arc<KeyRing>,
+    /// Read once: it never changes after setup.
+    issuer: Issuer,
+    /// Where it came from, because there is an end to what is written down for one network.
+    from: Option<CameFrom>,
+}
+
+pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, ring: Arc<KeyRing>) -> Router {
+    let visiting = Visiting {
+        storage,
+        pages,
+        ring,
+        issuer: Arc::default(),
+        from: None,
+    };
+    Router::new()
+        .route("/saml/{organization}", get(visit::describe::<S, P>))
+        .route(
+            "/saml/{organization}/sign-in",
+            get(visit::by_redirect::<S, P>)
+                .post(visit::by_post::<S, P>)
+                .head(async || no_head("GET, POST")),
+        )
+        .route(
+            "/saml/{organization}/open/{app}",
+            get(visit::begin_here::<S, P>).head(async || no_head("GET")),
+        )
+        .route(
+            CONTINUE,
+            get(visit::go_on::<S, P>).head(async || no_head("GET")),
+        )
+        .layer(DefaultBodyLimit::max(LONGEST_FORM))
+        .layer(from_fn(protect))
+        .with_state(visiting)
+}
+
+impl<S: Storage, P: Pages> Visiting<S, P> {
+    fn from(self, from: Option<Extension<CameFrom>>) -> Self {
+        let from = from.map(|Extension(from)| from);
+        Self { from, ..self }
+    }
+
+    fn visits(&self) -> Visits<'_, S> {
+        Visits {
+            storage: &self.storage,
+            issuer: &self.issuer,
+        }
+    }
+}

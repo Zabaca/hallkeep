@@ -347,11 +347,15 @@ impl<S> Tx<S> {
     }
 
     /// Postgres cannot tell how many rows a policy lets through and takes it for one, and so would rather
-    /// read all there is and sort it than follow the index, which has the order. From here on it does not.
+    /// read all there is and sort it than follow the index, which has the order. From here on it does not,
+    /// nor does it sort what another index has in half of the order, which is a switch of its own.
     pub(crate) async fn follow_indexes(&mut self) -> Result<()> {
-        sqlx::query("SELECT set_config('enable_sort', 'off', true)")
-            .execute(self.connection())
-            .await?;
+        sqlx::query(
+            "SELECT set_config('enable_sort', 'off', true),
+                set_config('enable_incremental_sort', 'off', true)",
+        )
+        .execute(self.connection())
+        .await?;
         Ok(())
     }
 

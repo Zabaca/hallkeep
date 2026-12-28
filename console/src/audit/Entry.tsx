@@ -43,7 +43,7 @@ const Inside = ({ entry }: { entry: AuditEntry }) => {
   const { details, actor, reference } = entry;
   const more = Object.entries(words.labels).flatMap(([name, label]) => {
     // Of what an agent asked for it is a word for programs, and the sentence says it.
-    if (name === "what" && entry.kind === "approval_asked") return [];
+    if (name === "what" && /^approval_(asked|answered)$/.test(entry.kind)) return [];
     const value = (details as Record<string, unknown>)[name];
     return typeof value === "string" || typeof value === "number"
       ? [{ label, value: String(value) }]

@@ -7,9 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, AppId, Approval,
-    ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, ByName,
-    Came, CanAnswer, Did, EntryActor, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known,
+    APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Answered, AppId,
+    Approval, ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before,
+    ByName, Came, CanAnswer, Did, EntryActor, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known,
     KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MayAllow, MembershipId,
     NAMES_TOLD, Named, NotAllowed, OrganizationId, Over, OwnKey, Page, Permission, PersonId,
     PlanId, Reach, Ref, RequestLeft, Risk, Role, SessionId, Sorted, Thing, Through, ToAsk, Yes,
@@ -81,6 +81,8 @@ struct Allowed {
     /// The role that they have now.
     role: Role,
     seen: String,
+    /// What they said yes to, for the entry that says so. Apart, since every transaction carries this.
+    of: Box<Answered>,
 }
 
 impl Watched {
@@ -333,6 +335,12 @@ impl Tx<InOrganization> {
             by: yes.by.actor(),
             role,
             seen: yes.seen.clone(),
+            of: Box::new(Answered {
+                asked_by: Some(waits.agent),
+                what: Some(kind(&waits.asked).to_owned()),
+                about: waits.asked.asked_for(),
+                reason: None,
+            }),
         });
         Ok(())
     }
@@ -456,7 +464,7 @@ impl Tx<InOrganization> {
     }
 
     /// Whether they signed in within the last minutes, with all that the organization asks for.
-    async fn signed_in_lately(
+    pub(crate) async fn signed_in_lately(
         &mut self,
         person: PersonId,
         session: SessionId,
@@ -1282,11 +1290,12 @@ impl Tx<InOrganization> {
     }
 
     async fn mark_approved(&mut self, allowed: &Allowed, now: OffsetDateTime) -> Result<()> {
-        self.mark_answered(allowed.approval, allowed.by, true, now)
+        self.mark_answered(allowed.approval, allowed.by, true, None, now)
             .await?;
         let event = Event::ApprovalAnswered {
             approval: allowed.approval,
             approved: true,
+            of: allowed.of.clone(),
         };
         self.record_answer(allowed.by, allowed.approval, &event)
             .await
@@ -1297,6 +1306,7 @@ impl Tx<InOrganization> {
         id: ApprovalId,
         by: Actor,
         approved: bool,
+        no_reason: Option<&str>,
         now: OffsetDateTime,
     ) -> Result<()> {
         let Actor::Person(by) = by else {
@@ -1304,7 +1314,7 @@ impl Tx<InOrganization> {
         };
         let marked: Option<Option<Uuid>> = sqlx::query_scalar(
             "UPDATE approvals SET answered_at = $3, answered_by = $4, approved = $5, request = NULL,
-                done_at = CASE WHEN $5 THEN $3 END
+                done_at = CASE WHEN $5 THEN $3 END, no_reason = $6
             WHERE organization_id = $1 AND id = $2 AND answered_at IS NULL AND expires_at > $3
             RETURNING (change ->> 'plan')::uuid",
         )
@@ -1313,6 +1323,7 @@ impl Tx<InOrganization> {
         .bind(now)
         .bind(by.as_uuid())
         .bind(approved)
+        .bind(no_reason)
         .fetch_optional(self.connection())
         .await?;
         match marked {
@@ -1402,7 +1413,7 @@ macro_rules! select_approvals {
     ($rest:literal) => {
         concat!(
             "SELECT p.id, p.agent_id, a.name::text AS agent_name, p.key_id, p.change, p.created_at,
-                p.expires_at, p.answered_at, p.approved, w.id AS answered_by,
+                p.expires_at, p.answered_at, p.approved, p.no_reason, w.id AS answered_by,
                 w.name::text AS answered_name, m.id AS word_of, m.name::text AS word_name,
                 ARRAY(SELECT r.key::text FROM membership_roles h
                     JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
@@ -1510,6 +1521,7 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         expires_at: row.try_get("expires_at")?,
         answered_at: row.try_get("answered_at")?,
         answered_by: member("answered_by", "answered_name")?,
+        no_reason: row.try_get("no_reason")?,
         stopped_by,
         done_already: row.try_get("done_already")?,
         done_by,
@@ -1517,7 +1529,11 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
 }
 
 impl Tx<InOrganization> {
-    async fn approval(&mut self, id: ApprovalId, now: OffsetDateTime) -> Result<Approval> {
+    pub(crate) async fn approval(
+        &mut self,
+        id: ApprovalId,
+        now: OffsetDateTime,
+    ) -> Result<Approval> {
         let row = sqlx::query(select_approvals!("AND p.id = $3"))
             .bind(self.organization())
             .bind(now)
@@ -1627,13 +1643,14 @@ impl Tx<InOrganization> {
         .await?;
         self.show(new.id, &new.asked).await?;
         sqlx::query(
-            "UPDATE approvals SET request = $3, key_id = $4
+            "UPDATE approvals SET request = $3, key_id = $4, link_hash = $5
             WHERE organization_id = $1 AND id = $2 AND answered_at IS NULL",
         )
         .bind(self.organization())
         .bind(new.id.as_uuid())
         .bind(&new.request)
         .bind(key.as_uuid())
+        .bind(new.link_hash.as_ref().map(<[u8; 32]>::as_slice))
         .execute(self.connection())
         .await?;
         sqlx::query("UPDATE plans SET waits_until = NULL WHERE organization_id = $1 AND id = $2")
@@ -2064,8 +2081,8 @@ impl Approvals for Store {
             let expires_at = now + APPROVAL_LASTS;
             sqlx::query(
                 "INSERT INTO approvals (organization_id, id, agent_id, key_id, kind, change, seen,
-                    request, request_hash, created_at, expires_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                    request, request_hash, created_at, expires_at, link_hash)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
             .bind(tx.organization())
             .bind(new.id.as_uuid())
@@ -2078,6 +2095,7 @@ impl Approvals for Store {
             .bind(new.request_hash.as_slice())
             .bind(now)
             .bind(expires_at)
+            .bind(new.link_hash.as_ref().map(<[u8; 32]>::as_slice))
             .execute(tx.connection())
             .await?;
             tx.keep_plan(&new.asked, expires_at).await?;
@@ -2223,7 +2241,13 @@ impl Approvals for Store {
         .await
     }
 
-    async fn refuse(&self, by: &Acting, id: ApprovalId, now: OffsetDateTime) -> Result<Approval> {
+    async fn refuse(
+        &self,
+        by: &Acting,
+        id: ApprovalId,
+        reason: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Approval> {
         let now = now.truncate_to_microsecond();
         self.take_away(by, Permission::Read, |mut tx, own| async move {
             let waits = tx.approval_that_waits(id, now).await?;
@@ -2233,11 +2257,17 @@ impl Approvals for Store {
                 return Err(NotAllowed::Permission.into());
             }
             tx.answered_by_others(&waits, by).await?;
-            tx.mark_answered(id, by.actor(), false, now).await?;
+            tx.mark_answered(id, by.actor(), false, reason, now).await?;
             tx.word.approval = Some(id);
             let event = Event::ApprovalAnswered {
                 approval: id,
                 approved: false,
+                of: Box::new(Answered {
+                    what: Some(kind(&waits.asked).to_owned()),
+                    about: waits.asked.asked_for(),
+                    asked_by: Some(waits.agent),
+                    reason: reason.map(str::to_owned),
+                }),
             };
             tx.record(by.actor(), &event).await?;
             let approval = tx.approval(id, now).await?;

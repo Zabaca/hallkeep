@@ -7,10 +7,10 @@ use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
-    Actor, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId, Event,
-    Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed,
-    OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SamlAccount, SecondStep,
-    SignInRefusal, Thing, Through, ToldApp, decide_inside,
+    Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
+    Event, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed,
+    NotKept, OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SamlAccount,
+    SecondStep, SignInRefusal, Thing, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -25,7 +25,7 @@ use crate::approvals::words;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
-use crate::plans::words::count;
+use crate::plans::words::{count, quoted};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -225,7 +225,7 @@ pub struct Details {
     roles: Option<Vec<RoleShown>>,
     #[schema(nullable = false)]
     changes: Option<Vec<Changed>>,
-    /// Why the app was refused.
+    /// Why the app was refused. Of a no to an agent, why, in the words of whoever said it.
     #[schema(nullable = false)]
     reason: Option<String>,
     /// What was wrong with what an app sent, or why nobody was signed in.
@@ -307,6 +307,9 @@ pub struct Details {
     approval: Option<Uuid>,
     #[schema(nullable = false)]
     approved: Option<bool>,
+    /// The agent that had asked for what was answered. `what` and whom or what it is about are with it.
+    #[schema(nullable = false)]
+    asked_by: Option<Who>,
     /// How many more things an agent asked for at once than the one that is told of here.
     #[schema(nullable = false)]
     more: Option<usize>,
@@ -326,6 +329,17 @@ pub struct Details {
     /// is called there what they would be.
     #[schema(nullable = false)]
     was: Option<Vec<WasCalled>>,
+    // 31
+    /// The yes to what comes from another login server.
+    #[serde(rename = "move")]
+    #[schema(nullable = false)]
+    a_move: Option<Uuid>,
+    /// Whether whoever was brought from there was a member before. Then they keep all that they had.
+    #[schema(nullable = false)]
+    was_here: Option<bool>,
+    /// Whether the password that they had there opens their place here.
+    #[schema(nullable = false)]
+    with_password: Option<bool>,
     // 32d
     /// Whether somebody of another organization is called so too, whom nobody here can see.
     #[schema(nullable = false)]
@@ -611,6 +625,24 @@ fn asked_for(what: &str, about: &Gravest) -> String {
     format!("asked to {asked}{}", more.unwrap_or_default())
 }
 
+/// What a person answered an agent, with what it had asked for.
+fn answered(approved: bool, of: &Answered) -> String {
+    // An entry of an older version holds the answer alone.
+    let (Some(agent), Some(what)) = (&of.asked_by, &of.what) else {
+        let answer = if approved { "approved" } else { "refused" };
+        return format!("{answer} what an agent asked for");
+    };
+    let answer = if approved { "yes" } else { "no" };
+    let why = of.reason.as_deref();
+    let why = why.map(|why| format!(", and said why: {}", quoted(why)));
+    format!(
+        "said {answer} to the agent {}, which {}{}",
+        agent.name,
+        asked_for(what, &of.about),
+        why.unwrap_or_default()
+    )
+}
+
 /// What someone did, after their name.
 pub fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
@@ -635,7 +667,10 @@ pub fn did(event: &Event) -> String {
         ),
         Event::PasskeyAdded => "added a passkey".to_owned(),
         Event::AppOpened {
-            app: one, email, ..
+            app: one,
+            email,
+            not_kept,
+            ..
         } => {
             let more = match email {
                 None | Some(EmailTold::Told) => "",
@@ -646,7 +681,20 @@ pub fn did(event: &Event) -> String {
                     ", which asked for their address. Whether it was told one is not said here, since that can show which addresses somebody has elsewhere"
                 }
             };
-            format!("was signed in to {}{more}", app(one))
+            let not_kept: Vec<_> = not_kept
+                .iter()
+                .map(|one| match one {
+                    NotKept::Limits => "limits on the answer",
+                    NotKept::AttributeSet => "one set of attributes of several",
+                })
+                .collect();
+            let not_kept = if not_kept.is_empty() {
+                String::new()
+            } else {
+                let asked = not_kept.join(" and ");
+                format!(". It asked for {asked}, which Hallkeep does not keep to")
+            };
+            format!("was signed in to {}{more}{not_kept}", app(one))
         }
         Event::AppRequestRefused {
             app: one,
@@ -787,6 +835,28 @@ pub fn did(event: &Event) -> String {
                 member.name, app.title
             )
         }
+        // 31
+        Event::MoveAgreed { .. } => "said yes to what comes from another login server".to_owned(),
+        Event::MemberBrought {
+            member,
+            was_here,
+            with_password,
+        } => {
+            let more = match (was_here, with_password) {
+                (true, _) => ", who was here already",
+                (false, true) => ", with the password that they had there",
+                (false, false) => "",
+            };
+            format!("brought {} from another login server{more}", member.name)
+        }
+        Event::BroughtPasswordEnded { member } => format!(
+            "ended the password that came with {} from another login server, since nobody used it in time",
+            member.name
+        ),
+        Event::AppPersonIdKept { app, member } => format!(
+            "kept who {} is in the app {}, as another login server had it",
+            member.name, app.title
+        ),
         // 32d
         Event::SamlNameRefused {
             app: one,
@@ -807,6 +877,10 @@ pub fn did(event: &Event) -> String {
                 app(one)
             )
         }
+        Event::SamlAnswerTooLong { app: one } => format!(
+            "could not open {}: with all their groups and roles, what it is told of them is longer than an app takes. Have it told fewer of them",
+            app(one)
+        ),
         Event::SamlIdShared {
             app: one, others, ..
         } => {
@@ -995,12 +1069,7 @@ pub fn did(event: &Event) -> String {
         Event::PlanApplied { file, .. } => format!("applied a plan from the file {file}"),
         // 17
         Event::ApprovalAsked { what, about, .. } => asked_for(what, about),
-        Event::ApprovalAnswered { approved, .. } => if *approved {
-            "approved what an agent asked for"
-        } else {
-            "refused what an agent asked for"
-        }
-        .to_owned(),
+        Event::ApprovalAnswered { approved, of, .. } => answered(*approved, of),
         Event::AgentEnded { agent } => format!("ended the agent {} and its keys", agent.name),
         // 25b
         // Whoever did it is who asked.
@@ -1515,6 +1584,7 @@ mod tests {
             email,
             sign_in: None,
             with: Vec::new(),
+            not_kept: Vec::new(),
         };
         for (event, said) in [
             (

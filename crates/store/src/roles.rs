@@ -283,7 +283,7 @@ impl Tx<InOrganization> {
     /// Whether anyone but this member is an owner who can still act as one: not disabled, and with what
     /// the sign-in rules ask for. Either is not for the organization to know, so here it shows in
     /// nothing but this. While nobody can meet the rules, no owner stands out by them.
-    async fn has_other_owner(&mut self, id: MembershipId) -> Result<bool> {
+    pub(crate) async fn has_other_owner(&mut self, id: MembershipId) -> Result<bool> {
         let owners = self.owners(Some(id)).await?;
         let rules = self.rules(None).await?.rules;
         if rules.fault().is_some() {

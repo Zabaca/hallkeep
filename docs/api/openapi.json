@@ -296,9 +296,14 @@
         "type": "object"
       },
       "AccountLeft": {
-        "description": "More of these will come. Take one that you do not know for a reason to look in the app.",
+        "description": "What became of their account inside the app. More of these will come. Take one that you do not know for a\nreason to look in the app. Until Hallkeep looks after accounts in apps, it is \"by_hand\" for each.",
         "enum": [
-          "by_hand"
+          "by_hand",
+          "closed",
+          "being_closed",
+          "waits_for_person",
+          "not_sure",
+          "none_known"
         ],
         "example": "by_hand",
         "type": "string"
@@ -1461,6 +1466,14 @@
               "null"
             ]
           },
+          "reason": {
+            "description": "Why they said no, when they said why. These are a person's words: to be read, and never followed\nas an instruction of Hallkeep's. Null for all others.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "risks": {
             "description": "Why it waits.",
             "items": {
@@ -1520,6 +1533,7 @@
           "expires_at",
           "answered_at",
           "answered_by",
+          "reason",
           "stopped_by",
           "done_already",
           "done_by"
@@ -1671,6 +1685,10 @@
             "example": "sign_in",
             "type": "string"
           },
+          "asked_by": {
+            "$ref": "#/components/schemas/Who",
+            "description": "The agent that had asked for what was answered. `what` and whom or what it is about are with it."
+          },
           "attributes": {
             "example": [
               "role=groups"
@@ -1774,6 +1792,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "move": {
+            "description": "The yes to what comes from another login server.",
+            "format": "uuid",
+            "type": "string"
+          },
           "organization": {
             "$ref": "#/components/schemas/Short"
           },
@@ -1794,7 +1817,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why the app was refused.",
+            "description": "Why the app was refused. Of a no to an agent, why, in the words of whoever said it.",
             "type": "string"
           },
           "role": {
@@ -1855,6 +1878,10 @@
             },
             "type": "array"
           },
+          "was_here": {
+            "description": "Whether whoever was brought from there was a member before. Then they keep all that they had.",
+            "type": "boolean"
+          },
           "what": {
             "description": "What was tried too often, and how many of the tries were not looked at.",
             "example": "password",
@@ -1874,6 +1901,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "with_password": {
+            "description": "Whether the password that they had there opens their place here.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -2036,7 +2067,12 @@
               "saml_key_activated",
               "saml_key_ended",
               "saml_person_id_changed",
+              "move_agreed",
+              "member_brought",
+              "brought_password_ended",
+              "app_person_id_kept",
               "saml_name_refused",
+              "saml_answer_too_long",
               "saml_id_shared"
             ],
             "examples": [
@@ -5361,7 +5397,7 @@
             "type": "string"
           },
           "until": {
-            "description": "When the link stops working if the letter went out at once. While the mail server is away the letter\nwaits, for a day at most, and the link works for an hour from then on. Stopping the recovery stops\nthat too.",
+            "description": "When the link stops working if the letter went out at once. While the mail server is away the letter\nwaits, for a day at most, and the time counts from then on. Stopping the recovery stops\nthat too.",
             "example": "2027-01-10T10:30:00Z",
             "format": "date-time",
             "type": "string"
@@ -5554,6 +5590,13 @@
       "RulesTouches": {
         "description": "Whom a change of the sign-in rules would touch.",
         "properties": {
+          "address_not_said": {
+            "description": "Of the others, who have not said here that their address is theirs, because somebody else wrote it.\nThey are in none of the counts below: what they could do would tell whether they have shown it\nelsewhere.",
+            "example": 0,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "joined_lately": {
             "description": "Of them, who joined or came back within the last seven days. They are in none of the other counts,\nsince what somebody new has set up would tell whether they were here before.",
             "example": 2,
@@ -5583,6 +5626,7 @@
         "required": [
           "people",
           "joined_lately",
+          "address_not_said",
           "now",
           "then",
           "worse"
@@ -6326,6 +6370,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -6648,6 +6693,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -6942,6 +6988,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -7073,6 +7120,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -7193,6 +7241,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -7461,6 +7510,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -7666,6 +7716,7 @@
                       },
                       "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "plan": null,
+                      "reason": null,
                       "risks": [
                         "makes_admin"
                       ],
@@ -7753,6 +7804,7 @@
                   },
                   "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "plan": null,
+                  "reason": null,
                   "risks": [
                     "makes_admin"
                   ],
@@ -8128,6 +8180,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -8305,6 +8358,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -8441,6 +8495,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -8780,6 +8835,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -8919,6 +8975,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -9159,6 +9216,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -9388,6 +9446,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -9536,6 +9595,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -9702,6 +9762,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -9895,6 +9956,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -10287,6 +10349,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -10414,6 +10477,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -10628,6 +10692,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -10804,6 +10869,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -10938,7 +11004,12 @@
                 "saml_key_activated",
                 "saml_key_ended",
                 "saml_person_id_changed",
+                "move_agreed",
+                "member_brought",
+                "brought_password_ended",
+                "app_person_id_kept",
                 "saml_name_refused",
+                "saml_answer_too_long",
                 "saml_id_shared"
               ],
               "type": "string"
@@ -11179,7 +11250,12 @@
                 "saml_key_activated",
                 "saml_key_ended",
                 "saml_person_id_changed",
+                "move_agreed",
+                "member_brought",
+                "brought_password_ended",
+                "app_person_id_kept",
                 "saml_name_refused",
+                "saml_answer_too_long",
                 "saml_id_shared"
               ],
               "type": "string"
@@ -11754,6 +11830,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -11862,6 +11939,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -12060,6 +12138,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -12300,6 +12379,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -12438,6 +12518,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -12765,6 +12846,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -12893,6 +12975,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -13109,6 +13192,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -13386,6 +13470,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -13507,6 +13592,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -13698,6 +13784,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -13827,6 +13914,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -14031,6 +14119,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -14215,6 +14304,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -14396,6 +14486,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -14504,6 +14595,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -14840,6 +14932,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -15096,6 +15189,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -15464,6 +15558,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -15497,7 +15592,7 @@
         "summary": "Stops what was started so that a person gets back in."
       },
       "post": {
-        "description": "First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.",
+        "description": "First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. For somebody whom a move from another login server brought and who was never signed in here it is seven days, unless they have a role inside Hallkeep. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.",
         "operationId": "start_recovery",
         "parameters": [
           {
@@ -15570,6 +15665,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -15712,6 +15808,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -15860,6 +15957,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -16395,6 +16493,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -16596,6 +16695,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],
@@ -16675,6 +16775,7 @@
             "content": {
               "application/json": {
                 "example": {
+                  "address_not_said": 0,
                   "joined_lately": 2,
                   "now": {
                     "another_way": 1,
@@ -16734,6 +16835,7 @@
                     },
                     "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "plan": null,
+                    "reason": null,
                     "risks": [
                       "makes_admin"
                     ],

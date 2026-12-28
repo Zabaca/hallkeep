@@ -174,7 +174,7 @@ impl There {
 }
 
 async fn run(server: &PgConnectOptions, statements: &str) {
-    let mut connection = server.connect().await.unwrap();
+    let mut connection = connect(server).await.unwrap();
     let ran = sqlx::raw_sql(AssertSqlSafe(statements.to_owned()));
     ran.execute(&mut connection).await.unwrap();
     connection.close().await.unwrap();
@@ -592,6 +592,29 @@ async fn a_login_that_can_do_more_is_refused() {
     .await;
 }
 
+/// The one before can still be counted when the next comes.
+#[tokio::test]
+async fn whoever_comes_while_the_login_is_in_use_waits_their_turn() {
+    There::with(0, |there| async move {
+        there.has_password(1, HASH, moment()).await;
+        let it = there.admin.clone().username(&there.login);
+        let holds = connect(&it).await.unwrap();
+        let goes = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            holds.close().await.unwrap();
+        });
+        assert_eq!(there.read().await.unwrap().passwords.len(), 1);
+        goes.await.unwrap();
+
+        let stays = connect(&it).await.unwrap();
+        let refused = there.read().await.unwrap_err();
+        assert_eq!(refused, NotOpened::InUse(there.login.clone()));
+        stays.close().await.unwrap();
+        assert_eq!(there.read().await.unwrap().passwords.len(), 1);
+    })
+    .await;
+}
+
 /// A setting of the login's own makes it a small one, and one word makes it the great one again.
 #[tokio::test]
 async fn a_login_counts_as_what_it_came_in_as() {
@@ -964,6 +987,7 @@ fn every_refusal_has_a_code_and_says_what_to_do() {
         NotOpened::PasswordInAddress,
         NotOpened::Unreachable,
         NotOpened::LedElsewhere("PGHOSTADDR"),
+        NotOpened::InUse("hallkeep_import".to_owned()),
         NotOpened::NotSafe,
         NotOpened::LoginRefused,
         NotOpened::NoDatabase,

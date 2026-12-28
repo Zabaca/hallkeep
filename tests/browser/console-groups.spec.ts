@@ -25,6 +25,39 @@ test("someone is found among 5,000 people and put in a group", async ({
   await expect(page.getByText("Already in it")).toBeVisible();
 });
 
+test("that somebody was not put in stays told, with their name, until it is put away", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`);
+  await page.route(/\/members$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fulfill({
+      status: 409,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        code: "changed_meanwhile",
+        title: "It changed meanwhile",
+        detail: "Nothing was done.",
+        fix: "Try again.",
+      }),
+    });
+  });
+  const find = page.getByLabel("Put someone in");
+  await find.fill("mina");
+  await page.getByRole("button", { name: "Put in" }).click();
+  const told = beside(page).getByRole("alert").filter({ hasText: "Mina Okafor was not put in" });
+  await expect(told).toContainText("It changed meanwhile");
+  await find.fill("nobody at all");
+  await expect(page.getByText("Nobody here is called that.")).toBeVisible();
+  await expect(told).toBeVisible();
+  await told.getByRole("button", { name: "Put away" }).click();
+  await expect(told).toHaveCount(0);
+  await expect(find).toBeFocused();
+});
+
 test("removing a group says what is lost, and asks", async ({ hallkeep, device: _, page }) => {
   const { home, groups } = await northwind(hallkeep, page);
   await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`);
@@ -166,4 +199,18 @@ pictures(async ({ look, page, groups }) => {
     await page.getByRole("button", { name: "Add the group" }).click();
     await expect(page.locator("[aria-invalid=true]").first()).toBeVisible();
   });
+});
+
+test("a group that is there already is named, with the way to it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=new-group`);
+  await beside(page).getByRole("textbox", { name: "What people call it" }).fill("Front desk");
+  await beside(page).getByRole("button", { name: "Add the group" }).click();
+  await expect(beside(page)).toContainText("There is a group called front-desk already.");
+  await beside(page).getByRole("button", { name: /Front desk/ }).click();
+  await expect(page).toHaveURL(new RegExp(`open=group\\.${groups.get("front-desk")}`));
 });

@@ -1,7 +1,9 @@
--- A login that reads the hashes of an authentik 2026.8. In a database that was made with Postgres 15 or
--- later it can do nothing else. In an older one, also when its server was updated since, it can also make
--- things in "public", as every login there, and by them do whatever authentik can.
--- So remove it the same day, with login-remove.sql. That it ends by itself does not undo what it made.
+-- A login that reads the hashes of an authentik 2026.8. Remove it at once after the move, in every case, with
+-- login-remove.sql. That it ends by itself does not undo what it made.
+--
+-- Where everybody may make things in the schema public, it can do that too, and by it whatever authentik can.
+-- So it is in a database from before Postgres 15, also after its server was updated or it was moved to a newer
+-- one. \dn+ public shows it: a line that begins with =UC/
 --
 -- For the database that this authentik runs on, by a login that may make others and give rights to
 -- authentik's tables. Never for a copy or a backup: it still has the passwords and the apps with digits that

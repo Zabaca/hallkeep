@@ -320,6 +320,7 @@ pub struct Told<'a> {
     pub not_before: OffsetDateTime,
     pub ends: OffsetDateTime,
     pub signed_in_at: OffsetDateTime,
+    pub class: &'a str,
     pub until: Option<OffsetDateTime>,
     pub person: Called<'a>,
     pub attributes: Vec<(String, Vec<String>)>,
@@ -339,6 +340,7 @@ impl Outer<'_> {
             told.person.name,
         )
         .name_id_format(format(told.person.format))
+        .authn_context_class_ref(told.class)
         .authn_instant(theirs(told.signed_in_at)?);
         asked.in_response_to = self.answers;
         asked.session_not_on_or_after = told.until.map(theirs).transpose()?;

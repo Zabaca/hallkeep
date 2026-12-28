@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the store's tests that look at how Postgres comes to an answer: those that count what it read, give
-# it wrong counts, or read its plan. CI does so on the next major version, which may choose other ways.
+# it wrong counts, or read its plan or its settings. CI does so on the next major version, which may choose
+# other ways.
 #
 #   HALLKEEP_TEST_DATABASE_URL=postgres://... scripts/test-plans
 set -euo pipefail
@@ -8,13 +9,37 @@ cd "$(dirname "$0")/.."
 
 : "${HALLKEEP_TEST_DATABASE_URL:?is the server to run them on}"
 
-# By what they call, so that a new one is among them.
-tests="$(find crates/store/src -name '*.rs' -exec awk '
-  match($0, /fn [a-z0-9_]+/) { name = substr($0, RSTART + 3, RLENGTH - 3) }
-  /\.count_as\(|\.all_read\(|"EXPLAIN|query_as\(WITHOUT_WALLS\)/ { print name }
-' {} + | sort -u)"
-[ -n "$tests" ] || { echo "scripts/test-plans: no test was found." >&2; exit 1; }
-echo "$tests"
+fail() {
+  echo "scripts/test-plans: $*" >&2
+  exit 1
+}
 
-# shellcheck disable=SC2086 # Each name is a word of its own.
-cargo test --quiet --locked --package hallkeep-store --lib -- $tests
+store() { cargo test --quiet --locked --package hallkeep-store --lib -- "$@"; }
+
+# By what they call, so that a new one is among them. What a function within a test calls is the test's. The
+# functions in `helps` look at it for the tests that call them. Any other is named itself, and is found out
+# below to be no test: then it belongs in `helps`, or its callers would be missed.
+helps='count_as|all_read|all_read_of|rows_read|rows_at_most'
+named="$(find crates/store/src -name '*.rs' -exec awk -v helps="$helps" '
+  FNR == 1 { open = 0 }
+  !open && /^ *(pub(\([a-z]+\))? )?(async )?fn [a-z0-9_]+/ {
+    match($0, /^ */); end = substr($0, 1, RLENGTH) "}"; open = 1
+    match($0, /fn [a-z0-9_]+/); name = substr($0, RSTART + 3, RLENGTH - 3)
+    if ($0 ~ /[;}]$/) open = 0
+  }
+  $0 == end { open = 0 }
+  open && name !~ "^(" helps ")$" && ($0 ~ "\\.(" helps ")\\(" ||
+    /"EXPLAIN|query_as\(WITHOUT_WALLS\)|pg_stat_[a-z_]*user_tables|current_setting\(.enable_/) { print name }
+' {} + | LC_ALL=C sort -u)"
+[ -n "$named" ] || fail "no test was found."
+
+there="$(store --list | sed -n 's/: test$//p')"
+tests=()
+while read -r name; do
+  found="$(grep -E "(^|::)$name\$" <<<"$there")" || fail "$name is no test. Name it in 'helps' here, so that the tests that call it are found."
+  while read -r test; do tests+=("$test"); done <<<"$found"
+done <<<"$named"
+
+printf '%s\n' "${tests[@]}"
+said="$(store --exact "${tests[@]}" | tee /dev/stderr)"
+grep -qF "ok. ${#tests[@]} passed" <<<"$said" || fail "${#tests[@]} are named, and not all of them ran."

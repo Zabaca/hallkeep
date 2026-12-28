@@ -240,6 +240,11 @@ impl Event {
             | Self::Recovered
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
+            // Only whoever runs the machine does the last two, once an owner has said yes in person.
+            | Self::MoveAgreed { .. }
+            | Self::MemberBrought { .. }
+            | Self::BroughtPasswordEnded { .. }
+            | Self::AppPersonIdKept { .. }
             // Only whoever runs the machine does these two.
             | Self::AddressTakenBack { .. }
             | Self::HostFreed { .. }
@@ -261,7 +266,8 @@ impl Event {
             | Self::SamlKeyAdded { .. }
             | Self::SamlKeyEnded { .. }
             // It says what was not done.
-            | Self::SamlNameRefused { .. } => None,
+            | Self::SamlNameRefused { .. }
+            | Self::SamlAnswerTooLong { .. } => None,
         }
     }
 
@@ -369,6 +375,9 @@ impl Event {
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }
             | Self::InvitationAccepted { member, .. }
+            | Self::MemberBrought { member, .. }
+            | Self::BroughtPasswordEnded { member }
+            | Self::AppPersonIdKept { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
@@ -419,6 +428,10 @@ impl Event {
             Self::ApprovalAsked { about, .. } => {
                 names.extend(about.member.iter().map(person));
                 names.extend(about.app.iter().map(app));
+            }
+            Self::ApprovalAnswered { of, .. } => {
+                names.extend(of.about.member.iter().map(person));
+                names.extend(of.about.app.iter().map(app));
             }
             _ => {}
         }
@@ -480,7 +493,9 @@ impl Event {
             | Self::AccessAsked { app, .. }
             | Self::AccessDeclined { app, .. }
             | Self::SamlPersonIdChanged { app, .. }
+            | Self::AppPersonIdKept { app, .. }
             | Self::SamlNameRefused { app, .. }
+            | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
@@ -925,6 +940,9 @@ impl MayAllow {
     }
 }
 
+/// The most letters that the reason of a no has.
+pub const LONGEST_REASON: usize = 500;
+
 /// A change that an agent asked for and that a person has to allow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approval {
@@ -943,6 +961,8 @@ pub struct Approval {
     pub expires_at: OffsetDateTime,
     pub answered_at: Option<OffsetDateTime>,
     pub answered_by: Option<Named<MembershipId>>,
+    /// Why they said no, when they said why, in their own words.
+    pub no_reason: Option<String>,
     /// Somebody whom it is about, when they ended the agent or its key while it waited. They may, and it is
     /// told to whoever looks, or their own removal would be gone without a word.
     pub stopped_by: Option<Named<MembershipId>>,
@@ -1013,6 +1033,9 @@ pub struct ToAsk {
     pub request: Vec<u8>,
     /// The same request again finds the one that waits by this.
     pub request_hash: [u8; 32],
+    /// The hash of the secret of an invitation link that the agent is handed now, before the yes. Whoever
+    /// opens it meanwhile is told that it is not ready ([`crate::OfLink::Waits`]).
+    pub link_hash: Option<[u8; 32]>,
 }
 
 /// A person's yes to a change that waits. With it the change is made, or nothing is.
@@ -1177,11 +1200,12 @@ pub trait Approvals: Management {
         over: Over,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// A person says no.
+    /// A person says no, and may say why: see [`LONGEST_REASON`].
     fn refuse(
         &self,
         by: &Acting,
         id: ApprovalId,
+        reason: Option<&str>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Approval, Self::Error>> + Send;
 }
@@ -1201,6 +1225,15 @@ pub struct Told {
     pub notes: Vec<String>,
 }
 
+/// What a change of the sign-in rules comes to, for whoever answers for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RulesCompared {
+    /// Each rule that would change: what it is, as it is now, and as it would be.
+    pub rows: Vec<(String, String, String)>,
+    /// Whom that touches.
+    pub says: Vec<String>,
+}
+
 /// Why a person's yes came to nothing, for them to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotDone {
@@ -1218,6 +1251,14 @@ pub trait Approves: Clone + Send + Sync + 'static {
         by: &Acting,
         approval: &Approval,
     ) -> impl Future<Output = Result<Told, NotDone>> + Send;
+
+    /// For a change of the sign-in rules that waits, how they are now beside how they would be, and whom
+    /// that touches. None for all else.
+    fn compared(
+        &self,
+        by: &Acting,
+        approval: &Approval,
+    ) -> impl Future<Output = Option<RulesCompared>> + Send;
 
     /// The person allows it, and it is made at once. `seen` is [`Asked::seen`] of what they were shown.
     fn allow(
