@@ -270,3 +270,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | With another `saml.id` sent beside a template, "what to enter" still gives the template's | Take it from the finished app | PR 189 |
 | `naming` with only `from` sent beside a template drops its `within`, `meant_for` and format without a word; the answer shows the result | Keep what was not sent, or say it | PR 189 |
 | Two addresses with a comma between them at a blank for one address (figma) become one address | Refuse it as at AWS | PR 189 |
+| Where our id replaces another system's, a yes to take the account over does not close it yet when its person leaves: a person is asked again | 33d-2 | PR 172 |
+| When a known account is gone and a yes gave another, a person is asked about that one when its owner leaves | Seen seldom; with 33f | PR 172 |
