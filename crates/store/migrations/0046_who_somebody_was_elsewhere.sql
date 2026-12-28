@@ -36,7 +36,8 @@ CREATE TRIGGER only_that_they_came BEFORE UPDATE ON known_elsewhere FOR EACH ROW
 CREATE TRIGGER one_way BEFORE UPDATE ON known_elsewhere FOR EACH ROW EXECUTE FUNCTION one_way();
 
 -- What an app calls somebody, where that is not their id in `subjects`: what it called them before it came here.
--- The app takes whoever is called so for that person ever after. So it never changes, and goes only with the app.
+-- The app takes whoever is called so for that person ever after. So it never changes, stays when they leave or are
+-- removed, and goes only with the app.
 CREATE TABLE app_person_ids (
     organization_id uuid NOT NULL REFERENCES organizations,
     app_id uuid NOT NULL,
@@ -44,14 +45,17 @@ CREATE TABLE app_person_ids (
     -- OpenID Connect Core, section 2: ASCII, 255 at most, and an A is no a. A front check sends it in a header,
     -- which loses a space at either end.
     called text COLLATE "C" NOT NULL CHECK (length(called) <= 255 AND called ~ '^[!-~]([ -~]*[!-~])?$'),
+    -- With SAML an app may read a capital as a small letter.
+    folded text COLLATE "C" NOT NULL GENERATED ALWAYS AS (saml_fold(called)) STORED,
     -- The app was told `name_there` of `known_elsewhere` as well, and goes on being told it. No other app is.
     tells_name boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (organization_id, app_id, person_id),
-    CONSTRAINT app_person_ids_one_person_key UNIQUE (organization_id, app_id, called),
+    CONSTRAINT app_person_ids_one_person_key UNIQUE (organization_id, called, app_id),
     FOREIGN KEY (organization_id, app_id) REFERENCES apps (organization_id, id) ON DELETE CASCADE
 );
 CREATE INDEX app_person_ids_of_person ON app_person_ids (person_id);
+CREATE INDEX app_person_ids_folded ON app_person_ids (organization_id, app_id, folded);
 CREATE TRIGGER permanent BEFORE UPDATE ON app_person_ids FOR EACH ROW
     EXECUTE FUNCTION refuse('what an app calls somebody never changes');
 
@@ -72,6 +76,33 @@ CREATE POLICY person_reads ON known_elsewhere FOR SELECT USING (person_id = scop
 CREATE POLICY person_comes ON known_elsewhere FOR UPDATE USING (person_id = scope_person());
 CREATE POLICY person_reads ON app_person_ids FOR SELECT USING (person_id = scope_person());
 CREATE POLICY ending_reads ON app_person_ids FOR SELECT USING (scope_purpose() = 'ending');
+-- For `one_person_by_an_id`: whoever is called what this person is.
+CREATE POLICY person_meets ON app_person_ids FOR SELECT USING (called IN (
+    SELECT s.subject::text FROM subjects s
+    WHERE s.organization_id = app_person_ids.organization_id AND s.person_id = scope_person()));
+
+-- No id from elsewhere is one that we made for somebody else, whichever of the two comes first. Two at the same
+-- moment do not see each other. That takes an id from elsewhere that is one we are just making at random.
+CREATE FUNCTION one_person_by_an_id() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (CASE TG_TABLE_NAME
+        WHEN 'subjects' THEN EXISTS (SELECT FROM hallkeep.app_person_ids i
+            WHERE i.organization_id = NEW.organization_id AND i.person_id <> NEW.person_id
+                AND i.called = to_jsonb(NEW) ->> 'subject')
+        ELSE EXISTS (SELECT FROM hallkeep.subjects s
+            WHERE s.organization_id = NEW.organization_id AND s.person_id <> NEW.person_id
+                AND s.subject::text = to_jsonb(NEW) ->> 'called')
+    END) THEN
+        RAISE EXCEPTION 'an app would take one person for another by this id'
+            USING ERRCODE = 'unique_violation', CONSTRAINT = 'one_person_by_an_id';
+    END IF;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER one_person_by_an_id AFTER INSERT ON subjects
+    FOR EACH ROW EXECUTE FUNCTION one_person_by_an_id();
+CREATE TRIGGER one_person_by_an_id AFTER INSERT ON app_person_ids
+    FOR EACH ROW EXECUTE FUNCTION one_person_by_an_id();
 
 -- What an app of this owner knows somebody by. Whatever tells an app who somebody is reads it here. Without an
 -- app it is their id with the owner.

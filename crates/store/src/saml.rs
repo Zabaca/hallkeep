@@ -493,7 +493,8 @@ impl Tx<InOrganization> {
             return Ok(was);
         };
         // What another member would be called without one of their own, also by an app that is set to the
-        // other of the two, since it can be set anew. Of whoever left, `take_saml_name` asks.
+        // other of the two, since it can be set anew. Of whoever left, `take_saml_name` asks. What an app called
+        // somebody before it came here is nobody else's, also after they left.
         let anothers: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM memberships m
                     WHERE m.organization_id = $1 AND m.id <> $2 AND m.ended_at IS NULL
@@ -503,11 +504,17 @@ impl Tx<InOrganization> {
                         AND s.person_id <> (SELECT person_id FROM memberships
                             WHERE organization_id = $1 AND id = $2)
                         AND NOT EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1
-                            AND m.person_id = s.person_id AND m.ended_at IS NOT NULL))",
+                            AND m.person_id = s.person_id AND m.ended_at IS NOT NULL))
+                OR EXISTS (SELECT FROM app_person_ids i
+                    WHERE i.organization_id = $1 AND i.app_id = $4
+                        AND i.folded = saml_fold($3)
+                        AND i.person_id <> (SELECT person_id FROM memberships
+                            WHERE organization_id = $1 AND id = $2))",
         )
         .bind(self.organization())
         .bind(member.as_uuid())
         .bind(id)
+        .bind(app.as_uuid())
         .fetch_one(self.connection())
         .await?;
         if anothers {
@@ -603,8 +610,7 @@ impl Tx<AsPerson> {
         }
         self.create_subject(owner).await?;
         let through = Some(granted.place().organization);
-        // With SAML it has what it calls them in a table of its own, which is read below.
-        let profile = self.profile(owner, None, through).await?;
+        let profile = self.profile(owner, Some(granted.app().id), through).await?;
 
         let mut there = self.in_organization(owner).await?;
         there.hold_saml_connection(granted.app().id).await?;
@@ -1111,6 +1117,12 @@ mod tests {
         let (made, subject) = sql.split_once(';').unwrap();
         fixture.database.run(made).await;
         let subject = fixture.database.value(subject.to_owned()).await;
+        // What the app called somebody before it came here, whom it can know so by SAML too.
+        let before = format!("before {member}");
+        for anothers in [&before, &before.to_uppercase()] {
+            assert_eq!(set(other, Some(anothers)).await, taken, "{anothers}");
+            set(member, Some(anothers)).await.unwrap();
+        }
         let shout = address.to_uppercase();
         for anothers in [&address, &shout, &subject, &subject.to_uppercase()] {
             assert_eq!(set(other, Some(anothers)).await, taken, "{anothers}");
@@ -1491,6 +1503,8 @@ mod tests {
             panic!("they have access");
         };
         assert_eq!(one.name, subject);
+        // The one that the app had for them before it came here, also by SAML.
+        assert_eq!(subject, format!("before {}", me.membership));
         assert_eq!(logged(one.sign_in).await, "nothing");
         let attributes = SamlChange {
             attributes: Some(vec![filled("mail", SamlSource::Address)]),

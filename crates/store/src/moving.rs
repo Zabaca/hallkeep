@@ -195,15 +195,23 @@ impl Store {
     /// Keeps as whom an app knew those who came, each by their id there. It is done before the app comes here,
     /// for all of them or for nobody: whoever is left out would be somebody new to it. With `tells_name` it is
     /// told what they signed in as there too, as it was before. A refusal says whom it is about, if one person.
+    ///
+    /// It takes an owner's yes to a move as [`Store::bring`] does, whose print is of these ids too. For an app that
+    /// comes after the day of the first, there is another.
     pub async fn keep_app_person_ids(
         &self,
         of: OrganizationId,
+        by: (MoveId, [u8; 32]),
         app: &Ref<AppId>,
         known: &BTreeMap<String, String>,
         tells_name: bool,
+        now: OffsetDateTime,
     ) -> Result<Result<(), (Option<String>, MoveRefused)>> {
         self.in_organization(of, |mut tx| async move {
             tx.hold().await?;
+            if let Err(refused) = tx.is_agreed(by, now).await? {
+                return Ok((tx, Err((None, refused))));
+            }
             let id = tx.hold_app(app).await?;
             if let Some(refused) = tx.keeps_no_ids(id).await? {
                 return Ok((tx, Err((None, refused))));
@@ -742,7 +750,8 @@ mod tests {
                 .map(|(id, called)| (id.to_string(), called.to_string()));
             let (known, app) = (known.collect(), Ref::Id(a.app));
             let store = &self.fixture.store;
-            let kept = store.keep_app_person_ids(a.organization, &app, &known, tells_name);
+            let kept =
+                store.keep_app_person_ids(a.organization, self.by, &app, &known, tells_name, now());
             kept.await.unwrap()
         }
 
@@ -1074,6 +1083,19 @@ mod tests {
         let opened = moving.keep(&[("1", "robin")], false).await;
         assert_eq!(opened, one("1", MoveRefused::OpenedAlready));
         moving.nobody_opened_it().await;
+        // It takes the same yes as bringing them.
+        let (a_move, print) = moving.by;
+        let asks = [
+            ((MoveId::new(), print), now(), MoveRefused::NotAgreed),
+            ((a_move, [9; 32]), now(), MoveRefused::Changed),
+            (moving.by, now() + MOVE_LASTS, MoveRefused::NotAgreed),
+        ];
+        for (by, at, why) in asks {
+            let known = BTreeMap::from([("1".to_owned(), "robin".to_owned())]);
+            let (store, app) = (&moving.fixture.store, Ref::Id(a.app));
+            let kept = store.keep_app_person_ids(a.organization, by, &app, &known, false, at);
+            assert_eq!(kept.await.unwrap(), Err((None, why)));
+        }
         let their = "SELECT subject FROM subjects WHERE organization_id";
         let their = format!(
             "{their} = '{}' AND person_id = '{}'",
@@ -1135,6 +1157,70 @@ mod tests {
         database.run(saml).await;
         let saml = moving.keep(&[("1", "robin")], false).await;
         assert_eq!(saml, Err((None, MoveRefused::UsesSaml)));
+    }
+
+    /// Refusal: whom an app knew by an id is that person for good, also after they left. No id is one that we made
+    /// for somebody else, whichever of the two comes first.
+    #[tokio::test]
+    async fn an_id_at_an_app_is_one_persons_for_good() {
+        use hallkeep_core::Departures;
+
+        let moving = Moving::begin().await;
+        let (fixture, store) = (&moving.fixture, &moving.fixture.store);
+        let (database, a) = (&fixture.database, &fixture.a);
+        moving.came(&a.member, "1").await;
+        moving.came(&a.shared, "2").await;
+        moving.nobody_opened_it().await;
+        assert_eq!(moving.keep(&[("1", "robin")], false).await, Ok(()));
+        let by = Acting::operator(a.organization);
+        let left = store.end_membership(&by, a.member.membership, now()).await;
+        left.unwrap();
+        let theirs = moving.keep(&[("2", "robin")], false).await;
+        assert_eq!(theirs, Err((Some("2".to_owned()), MoveRefused::IdTaken)));
+        assert_eq!(moving.count("app_person_ids").await, "1");
+
+        let id = Uuid::now_v7();
+        let kept = |person: PersonId| {
+            format!(
+                "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+                VALUES ('{}', '{}', '{}', '{id}')",
+                a.organization,
+                a.app,
+                person.as_uuid()
+            )
+        };
+        let gone = "SET session_replication_role = replica; DELETE FROM subjects";
+        database.run(gone).await;
+        // In the person's own scope, as when they first open an app.
+        let make = async |person: PersonId| {
+            let made = store.as_person(person, |mut tx| async move {
+                sqlx::query(
+                    "INSERT INTO subjects (organization_id, person_id, subject) VALUES ($1, $2, $3)",
+                )
+                .bind(a.organization.as_uuid())
+                .bind(person.as_uuid())
+                .bind(id)
+                .execute(tx.connection())
+                .await?;
+                Ok((tx, ()))
+            });
+            made.await
+        };
+        database.run(kept(a.shared.person)).await;
+        let state = "23505".to_owned();
+        assert_eq!(make(a.admin.person).await, Err(Error::Refused { state }));
+        // What the app called them can be what we call them.
+        assert_eq!(make(a.shared.person).await, Ok(()));
+
+        database
+            .run("SET session_replication_role = replica; DELETE FROM app_person_ids")
+            .await;
+        let mut superuser = database.superuser().await;
+        let done = sqlx::query(AssertSqlSafe(kept(a.admin.person))).execute(&mut superuser);
+        let error = done.await.unwrap_err();
+        let constraint = error.as_database_error().unwrap().constraint();
+        assert_eq!(constraint, Some("one_person_by_an_id"));
+        database.run(kept(a.shared.person)).await;
     }
 
     /// Refusal: what somebody signed in as elsewhere is told to no app that did not know it.
