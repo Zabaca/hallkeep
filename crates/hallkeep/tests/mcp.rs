@@ -523,6 +523,19 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         !added["next"].as_str().unwrap().contains("secret"),
         "{added}"
     );
+
+    // By a file, the answer does not say that all is done and leave it there.
+    let file = "[apps.pages]\ntemplate = \"notion\"\nblanks = { entity_id = \"https://n.example.com\", acs_address = \"https://n.example.com/acs\" }\n";
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let next = applied["next"].as_str().unwrap();
+    assert!(next.contains("nobody gets in"), "{applied}");
+    let notes = applied["notes"].to_string();
+    // The template's name is told as a word of others, as every name in a request is.
+    assert!(
+        notes.contains("what_is_here with what=templates") && notes.contains("search=notion"),
+        "{applied}"
+    );
 }
 
 /// One app of one template, added all four ways: as the console asks the API, by the command, by an

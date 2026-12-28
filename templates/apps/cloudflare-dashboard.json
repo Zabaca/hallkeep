@@ -51,6 +51,7 @@
     "from": ["scim"]
   },
   "notes": [
+    { "text": "Cloudflare knows people by their address: before an address is given to somebody new, end the old account there.", "from": ["dashboard-sso"] },
     {
       "text": "Turning dashboard SSO on holds for everybody with an address at your domain, in every Cloudflare account. First make an API token with the role SSO Connector Edit, so that you can turn it off if you lock yourself out, and test the provider.",
       "from": ["dashboard-sso"]
