@@ -53,7 +53,6 @@ crates/cli/src/run.rs: --profile {name}
 crates/store/src/setup.rs: hallkeep in this database belongs to {owner}, and the login {login}
 
 # Short names, ids, versions, references and words of Hallkeep's own.
-console/src/apps/Picker.words.ts: hallkeep app templates ${name}
 console/src/apps/as-text.ts: --group ${to.group}
 console/src/apps/as-text.ts: --person ${to.person}
 console/src/apps/as-text.ts: --role ${role}
