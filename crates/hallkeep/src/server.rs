@@ -270,7 +270,7 @@ async fn wait_out(error: &io::Error, open: &Connections) {
 mod tests {
     use axum::Extension;
     use hallkeep_keys::READ_AGAIN_WITHIN;
-    use hallkeep_store::testing::{Fixture, TestDatabase};
+    use hallkeep_store::testing::{Fixture, TestDatabase, connect};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
     use tokio::net::TcpStream;
     use tokio::sync::oneshot;
@@ -385,6 +385,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_that_waits_for_the_database_ends_and_leaves_nothing_behind() {
         let fixture = Fixture::create().await;
+        connect(&fixture.store).await;
         let server = serve(whole(&fixture.store, SHORT)).await;
         // Without keys nothing is signed, and an app is told that it passes.
         let keys = server.get("/oauth/keys").await;
@@ -433,7 +434,9 @@ mod tests {
     async fn health_says_whether_the_database_answers() {
         let database = TestDatabase::create().await;
         let store = Store::open(&database.url()).await.unwrap();
-        let server = serve(whole(&store, SHORT)).await;
+        connect(&store).await;
+        // Without its database it tries to connect anew, which can take longer than SHORT.
+        let server = serve(whole(&store, LIMITS)).await;
         for path in ["/healthz", "/readyz"] {
             let answer = server.get(path).await;
             assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -453,6 +456,7 @@ mod tests {
     #[tokio::test]
     async fn without_a_signing_key_hallkeep_says_that_it_is_starting() {
         let fixture = Fixture::create().await;
+        connect(&fixture.store).await;
         let server = serve(whole(&fixture.store, SHORT)).await;
         let page = "/oauth/sign-out?id_token_hint=hint";
         for (path, says) in [
@@ -478,6 +482,7 @@ mod tests {
     #[tokio::test]
     async fn a_signing_key_that_does_not_open_is_for_whoever_runs_hallkeep() {
         let fixture = Fixture::create().await;
+        connect(&fixture.store).await;
         let routes = without_keys(&fixture.store, SHORT, NoKeys::Closed);
         let server = serve(routes).await;
         let page = "/oauth/sign-out?id_token_hint=hint";
@@ -510,6 +515,7 @@ mod tests {
             outgoing: crate::outgoing::outgoing(""),
             post,
         };
+        connect(store).await;
         let routes = router(store, address(), Arc::default(), keys, ring, outside, SHORT);
         let server = serve(routes).await;
         let now = OffsetDateTime::now_utc();

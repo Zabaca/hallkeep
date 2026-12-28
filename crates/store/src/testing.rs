@@ -134,6 +134,18 @@ pub async fn open(url: &str) -> Store {
     panic!("the test server does not answer");
 }
 
+/// Opens some connections of each kind before a test begins that gives them little time. Through the port of
+/// a container on a Mac, one of a hundred new ones takes seconds.
+pub async fn connect(store: &Store) {
+    let lanes = [&store.judging, &store.reading, &store.changing].map(|lane| &lane.pool);
+    for pool in lanes.into_iter().chain([&store.pool]) {
+        let two = tokio::try_join!(pool.acquire(), pool.acquire());
+        drop(two.expect("the database answers"));
+        // They are given back a moment later. Until then the next one to ask would open another.
+        until("they are at hand", async || pool.num_idle() >= 2).await;
+    }
+}
+
 /// How many transactions this store and its clones began.
 pub fn begun(store: &Store) -> u32 {
     store.begun.load(Ordering::Relaxed)
@@ -334,7 +346,8 @@ impl TestDatabase {
 }
 
 /// What ends with a connection, for one that is kept. What it read and wrote is counted at once, too.
-const AS_IF_NEW: &str = "ROLLBACK; RESET SESSION AUTHORIZATION; RESET ALL; DISCARD TEMP;
+/// Without the `BEGIN`, Postgres logs each time that there is nothing to roll back.
+const AS_IF_NEW: &str = "BEGIN; ROLLBACK; RESET SESSION AUTHORIZATION; RESET ALL; DISCARD TEMP;
     SELECT pg_advisory_unlock_all(), pg_stat_force_next_flush();
     SET search_path = hallkeep, pg_temp";
 
@@ -502,7 +515,8 @@ mod tests {
                 .run("CREATE TEMPORARY TABLE here (); SET ROLE pg_monitor; SET jit = off; SELECT pg_advisory_lock(1)")
                 .await;
         }
-        let left = "SELECT concat_ws(' ', pg_backend_pid(), current_user = session_user, current_setting('jit'),
+        database.run("BEGIN; CREATE TABLE half ()").await;
+        let left = "SELECT concat_ws(' ', pg_backend_pid(), to_regclass('hallkeep.half'), current_user = session_user, current_setting('jit'),
             to_regclass('pg_temp.here'), current_setting('search_path'),
             (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()))";
         let as_new = format!("{first} t on hallkeep, pg_temp 0");
