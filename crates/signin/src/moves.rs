@@ -469,6 +469,8 @@ fn apps(list: &MoveList) -> Chapter {
         let mut then = vec![opens];
         if let Some((says, fix)) = trouble {
             then.push(format!("It takes them for somebody new. {says} {fix}"));
+        } else if ids > 0 {
+            then.push("It knows those who come again.".to_owned());
         }
         items.push(Item {
             says: format!("\"{}\"", app.title),

@@ -18,6 +18,8 @@ fn person(number: i64) -> Person {
         name: format!("Person {number}"),
         address: Some(format!("Person{number}@example.com")),
         changes_address: false,
+        changes_login: false,
+        locked: false,
         password_set_at: None,
         known_as: KnownAs {
             hashed: String::new(),
@@ -61,6 +63,7 @@ fn there() -> (Moving, TheySay) {
         apps: BTreeMap::from([(wiki(), app("Wiki"))]),
         gates: Vec::new(),
         left: Vec::new(),
+        log_kept: "days=365".to_owned(),
     };
     let said = TheySay {
         opens: BTreeMap::from([(wiki(), set([TheirPerson(1), TheirPerson(2)]))]),

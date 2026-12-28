@@ -13,7 +13,7 @@ use hallkeep_authentik::{
 use hallkeep_keys::{Checked, Password, Totp};
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection as _, PgConnection};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 fn as_reader(authentik: &Authentik, token: &str) -> hallkeep_authentik::Authentik {
     let token = Secret::new(token.to_owned());
@@ -52,6 +52,7 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     each_app_knows_them_by_what_it_did(&authentik, &reader, &moving, &said).await;
     what_people_prove_themselves_with(&authentik, &reader, &moving, &ids).await;
     what_only_its_database_has(&authentik, &reader, &ids).await;
+    who_changed_their_own_details(&authentik, &reader, &ids).await;
     who_can_change_an_address(&authentik, &reader, &ids).await;
     a_setting_closes_what_is_given_to_nobody(&authentik, &reader, &moving).await;
     let another = as_reader(&authentik, &authentik.token_of_another().await);
@@ -343,6 +344,28 @@ async fn what_only_its_database_has(
     connection.close().await.unwrap();
     let refused = login.read(&moving).await.unwrap_err();
     assert_eq!(refused, NotOpened::LoginRefused);
+}
+
+/// authentik writes it down when somebody does so themselves, and neither what an admin writes for them nor
+/// all that was filled in here looks like it.
+async fn who_changed_their_own_details(
+    authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
+    ids: &[(&Person, TheirPerson)],
+) {
+    let moving = reader.read(&[]).await.unwrap();
+    authentik.rename(ids[15].1.0, "Written by an admin").await;
+    let changed = reader.changed_own(&moving).await.unwrap();
+    assert!(
+        changed.last.is_empty() && changed.back_to.is_none(),
+        "{changed:?}"
+    );
+    let before = OffsetDateTime::now_utc() - Duration::MINUTE;
+    authentik.renames_themselves("person016", "Written by themselves");
+    let changed = reader.changed_own(&moving).await.unwrap();
+    assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
+    assert!(changed.last[&ids[16].1] > before, "{changed:?}");
+    assert_eq!(moving.log_kept, "days=365");
 }
 
 async fn who_can_change_an_address(

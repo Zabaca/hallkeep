@@ -452,6 +452,19 @@ impl Authentik {
         assert!(status.is_success(), "{path}: {status}");
     }
 
+    /// Writes a new name for somebody, as an admin there does.
+    pub async fn rename(&self, person: i64, name: &str) {
+        let path = format!("core/users/{person}/");
+        self.change(&path, json!({ "name": name })).await;
+    }
+
+    /// Signs somebody in and sends in the page of their own settings with another name.
+    pub fn renames_themselves(&self, login: &str, name: &str) {
+        let program = include_str!("own_settings.py");
+        let said = inside(&format!("LOGIN, NAME = '{login}', '{name}'\n{program}"));
+        assert!(said.lines().any(|line| line == "RENAMED"), "{said}");
+    }
+
     /// Whether authentik takes these digits of an app now.
     pub fn takes_digits(&self, login: &str, digits: &str) -> bool {
         let said = inside(&format!(

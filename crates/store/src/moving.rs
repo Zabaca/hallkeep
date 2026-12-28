@@ -1033,6 +1033,26 @@ mod tests {
             kept.await.unwrap()
         }
 
+        /// What the page is told of them before anybody says yes.
+        async fn meets(&self, who: &[&Comes]) -> Vec<Option<Meets>> {
+            let asked = who.iter().map(|one| AskedAbout {
+                id_there: one.id_there.clone(),
+                login: one.name_there.clone(),
+                address: one.address.clone(),
+            });
+            let asked: Vec<_> = asked.collect();
+            let to = self.fixture.a.organization;
+            let met = self.fixture.store.who_meets(to, &asked).await.unwrap();
+            assert!(
+                met.keys()
+                    .all(|id| asked.iter().any(|one| one.id_there == *id))
+            );
+            asked
+                .iter()
+                .map(|one| met.get(&one.id_there).copied())
+                .collect()
+        }
+
         async fn count(&self, from: &str) -> String {
             let database = &self.fixture.database;
             database.value(format!("SELECT count(*) FROM {from}")).await
@@ -1095,7 +1115,10 @@ mod tests {
 
         let owner = inside(store, a, &a.admin).await;
         let (shown, lately) = store.move_shown(&owner, new.id, now()).await.unwrap();
-        assert_eq!((shown.print, shown.agreed.clone(), lately), (PRINT, None, true));
+        assert_eq!(
+            (shown.print, shown.agreed.clone(), lately),
+            (PRINT, None, true)
+        );
         // The same for whoever brings it at the machine, in this organization and for its day.
         let kept = |to, at| store.move_kept(to, new.id, at);
         assert_eq!(kept(a.organization, now()).await, Ok(Some(shown)));
@@ -1136,7 +1159,7 @@ mod tests {
             Err(over(ApprovalState::Approved))
         );
         let shown = store.move_shown(&owner, new.id, now()).await.unwrap();
-        assert_eq!(shown.agreed.unwrap().0.id, a.admin.membership);
+        assert_eq!(shown.0.agreed.unwrap().0.id, a.admin.membership);
 
         // It counts for nothing else, for nobody else, no longer than what was shown is kept, and while whoever gave it is an owner.
         assert_eq!(bring([6; 32]).await, Err(MoveRefused::Changed));
@@ -1434,7 +1457,18 @@ mod tests {
         let before = means().await;
         let here = moving.bring(&comes("1", "Member-A@example.com")).await;
         assert_eq!(here, Ok(Brought::WasHere(a.member.membership)));
+        // The page says the same before it, but for an address that is somebody's elsewhere (R43).
         let refuses = async |who: &Comes, why| {
+            let met = match why {
+                MoveRefused::NotSaid => Some(Meets::Stays(WhyStays::AddressNotSaid)),
+                MoveRefused::CameAsAnother => Some(Meets::Stays(WhyStays::CameAsAnother)),
+                MoveRefused::NameTaken => Some(Meets::Stays(WhyStays::SameLogin)),
+                MoveRefused::Left => Some(Meets::Stays(WhyStays::LeftHere)),
+                _ => None,
+            };
+            if who.id_there == "2" {
+                assert_eq!(moving.meets(&[who]).await, [met], "{who:?}");
+            }
             assert_eq!(moving.bring(who).await, Err(why), "{who:?}");
         };
         let says = async |said: bool| {
@@ -1478,6 +1512,45 @@ mod tests {
                 .await,
             "1"
         );
+    }
+
+    /// Many at once, each by themselves: who is new, who came before, and two whose names there read the same.
+    #[tokio::test]
+    async fn an_owner_is_told_whom_this_organization_knows() {
+        let moving = Moving::begin().await;
+        let came = comes("1", NEW);
+        assert!(matches!(moving.bring(&came).await, Ok(Brought::New(_))));
+        let mut again = comes("1", "another@example.com");
+        again.name_there = "Another name there".to_owned();
+        let (mut one, mut two) = (
+            comes("2", "two@example.com"),
+            comes("3", "three@example.com"),
+        );
+        one.name_there = "Kim".to_owned();
+        two.name_there = "KIM".to_owned();
+        let new = comes("4", "four@example.com");
+        let same = Some(Meets::Stays(WhyStays::SameLogin));
+        assert_eq!(
+            moving.meets(&[&again, &one, &two, &new]).await,
+            [Some(Meets::Here(HereAlready::Waits)), same, same, None]
+        );
+        assert_eq!(moving.meets(&[]).await, []);
+        let known = "SET session_replication_role = replica;
+            UPDATE known_elsewhere SET came_at = now()";
+        moving.fixture.database.run(known).await;
+        assert_eq!(
+            moving.meets(&[&came]).await,
+            [Some(Meets::Here(HereAlready::Came))]
+        );
+        // Nothing of another organization is told.
+        let asked = AskedAbout {
+            id_there: "1".to_owned(),
+            login: "1 there".to_owned(),
+            address: NEW.to_owned(),
+        };
+        let other = moving.fixture.b.organization;
+        let met = moving.fixture.store.who_meets(other, &[asked]).await;
+        assert_eq!(met, Ok(BTreeMap::new()));
     }
 
     /// Refusal: no id makes somebody another person at an app, and either all of them are kept or none.
