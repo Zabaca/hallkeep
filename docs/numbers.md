@@ -67,8 +67,8 @@ One night a week `scripts/large check` compares the rows with `scripts/large.row
 | a person | 4.1 / 129 | 3.3 / 707 | 8.3 / 315 | 5.6 / 5,466 |
 | a person, with what is known of them | 2.9 / 21 | 1.9 / 1 | 4.1 / 1 | 2.9 / 1 |
 | what somebody can open | 9.1 / 1,053 | 16.2 / 17,192 | 28.0 / 16,800 | 42.4 / 77,559 |
-| who can open an app of everybody | 6.2 / 642 | 28.8 / 18,064 | 36.9 / 46,691 | 34.7 / 73,999 |
-| who cannot open an app of everybody | 7.1 / 764 | 968.3 / 5,577,767 | 838.1 / 832,006 | 1145.1 / 5,725,006 |
+| who can open an app of everybody | 18.8 / 654 | 18.9 / 18,062 | 13.6 / 7,725 | 35.8 / 73,997 |
+| who cannot open an app of everybody | 24.6 / 776 | 245.7 / 95,219 | 218.6 / 84,119 | 224.6 / 318,927 |
 | groups: first page | 2.3 / 13 | 2.0 / 51 | 5.5 / 400 | 2.1 / 51 |
 | apps: first page | 3.0 / 816 | 2.5 / 3,217 | 7.9 / 1,120 | 2.9 / 2,968 |
 | apps: a name | 2.7 / 168 | 19.6 / 1,763 | 4.1 / 1,257 | 2.5 / 1,763 |
