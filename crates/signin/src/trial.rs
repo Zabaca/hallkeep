@@ -359,7 +359,7 @@ mod tests {
             address: "https://wiki.example.com/acs?a=1&b=2".to_owned(),
             name: Some("<script>".to_owned()),
             naming: SamlNaming {
-                format: SamlNameFormat::Email,
+                format: hallkeep_core::SamlNameFormat::Email,
                 from: SamlNameFrom::Address,
                 within: Some("<within>".to_owned()),
                 meant_for: Some("<meant>".to_owned()),
