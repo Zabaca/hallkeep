@@ -2530,6 +2530,53 @@ pub(crate) mod tests {
         }
     }
 
+    /// Refusal R43, for a password too: it is typed with an address, so an address that was only written for
+    /// an owner does not make it a way in either. Of themselves, signed in, they are not told a different thing
+    /// than what is so.
+    #[tokio::test]
+    async fn a_password_counts_no_more_than_the_address_that_goes_with_it() {
+        for said in [false, true] {
+            for shown in ["now()", "NULL"] {
+                let fixture = Fixture::create().await;
+                let (store, a) = (&fixture.store, &fixture.a);
+                let member = a.member.person.as_uuid();
+                set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
+                let sql = format!(
+                    "SET session_replication_role = replica;
+                    UPDATE organizations SET rules =
+                        '{{\"methods\": [\"passkey\", \"email_code\"], \"second_step\": false}}' WHERE id = '{0}';
+                    DELETE FROM membership_roles h USING roles r WHERE r.id = h.role_id AND r.key = 'owner'
+                        AND h.organization_id = '{0}' AND h.membership_id <> '{1}';
+                    UPDATE memberships SET created_at = now() - interval '30 days';
+                    DELETE FROM passkeys WHERE person_id = '{member}';
+                    DELETE FROM person_emails WHERE person_id = '{member}';
+                    INSERT INTO person_emails (id, person_id, address, verified_at)
+                        VALUES (gen_random_uuid(), '{member}', 'guess@example.com', {shown});
+                    UPDATE memberships SET address = 'guess@example.com', address_said = {said} WHERE id = '{1}'",
+                    a.organization, a.member.membership
+                );
+                fixture.database.run(&sql).await;
+                // They signed in with a passkey that is gone since.
+                let password = methods(&[Method::Passkey, Method::Password]);
+                let by = Acting::operator(a.organization);
+                let others = store.weigh_rules(&by, None, &password, now()).await;
+                assert_eq!(
+                    others.is_ok(),
+                    said && shown == "now()",
+                    "said {said}, shown {shown}"
+                );
+
+                let own = inside(store, a, &a.member).await;
+                let own = store.weigh_rules(&own, None, &password, now()).await;
+                assert_eq!(
+                    own.is_ok(),
+                    shown == "now()",
+                    "their own: said {said}, shown {shown}: {own:?}"
+                );
+            }
+        }
+    }
+
     /// Refusal R19: of the owners there is always one who can get in by the rules there are.
     #[tokio::test]
     async fn the_last_owner_is_one_who_can_get_in() {
