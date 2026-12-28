@@ -590,6 +590,7 @@ dependencies = [
  "base64",
  "hallkeep-core",
  "hallkeep-keys",
+ "hallkeep-visits",
  "serde",
  "serde_json",
  "time",
@@ -643,6 +644,19 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "hallkeep-visits"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "serde",
+ "serde_json",
+ "time",
+ "tracing",
 ]
 
 [[package]]
