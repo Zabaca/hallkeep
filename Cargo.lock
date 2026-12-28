@@ -1627,6 +1627,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hallkeep-sign-up"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "base64 0.23.1",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "hallkeep-signin"
 version = "0.0.0"
 dependencies = [

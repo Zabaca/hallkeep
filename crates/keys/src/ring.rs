@@ -62,6 +62,9 @@ pub enum Purpose {
     Approval,
     /// What an organization signs with for SAML. Its owner is the organization.
     SamlKey,
+    /// A sum that a browser works out before a sign-up. It goes to the browser and comes back, and no row keeps
+    /// it. Its owner is the app.
+    Sum,
 }
 
 /// Where a sealed value belongs. It opens nowhere else.
@@ -369,6 +372,7 @@ impl Purpose {
             Self::MailPassword => "mail password",
             Self::Approval => "approval",
             Self::SamlKey => "saml key",
+            Self::Sum => "sum",
         }
     }
 }
