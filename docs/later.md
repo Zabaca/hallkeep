@@ -299,3 +299,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | An app that shows what a refusal by SAML says (mod_auth_mellon) has no reference to show: our status has no `StatusMessage` | The number that somebody can quote, in `StatusMessage` | PR 193 |
 | No test is red when the apps of which it is not clear whether they are told sign-in names drop out of `told_logins()`; what it does is right | One test on the page with such an app | PR 180 |
 | When an app asks by SAML for a way to sign in that does not exist here, the log of an app's other organization says "a stronger way than Kim had used" | Say that there is no such way | PR 192 |
+| "My apps" can show two lines for one app that somebody asked for at two organizations, without saying which is which | The organization's name in the line, with 42f | PR 186 |
