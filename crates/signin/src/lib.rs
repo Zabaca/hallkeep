@@ -24,6 +24,7 @@ use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
 
 mod address;
+mod answer_page;
 mod approvals;
 mod asking;
 mod assets;
@@ -46,6 +47,7 @@ mod tries;
 mod when;
 
 pub use address::{BadAddress, PublicAddress};
+pub use answer_page::AnswerPage;
 pub use pages::ChoosePage;
 pub use problem::Problem;
 pub use sign_out::SignedOutPage;

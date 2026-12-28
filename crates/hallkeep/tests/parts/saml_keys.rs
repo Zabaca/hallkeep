@@ -1,4 +1,4 @@
-//! What tickets 32b to 32d write to the log. Their routes come with 32e.
+//! What tickets 31 and 32b to 32d write to the log. Their routes come with 32e and 36d.
 
 use super::Part;
 
@@ -18,10 +18,29 @@ pub const PART: Part = Part {
                 "was": [{ "id": "{id}", "name": "Sam Lind", "left_at": "2027-01-10T12:00:00Z" }],
                 "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }] }"#,
         ),
+        ("move_agreed", r#"{ "move": "{id}" }"#),
+        (
+            "member_brought",
+            r#"{ "member": { "id": "{id}", "name": "Robin Vega" }, "was_here": false,
+                "with_password": true }"#,
+        ),
+        (
+            "brought_password_ended",
+            r#"{ "member": { "id": "{id}", "name": "Robin Vega" } }"#,
+        ),
+        (
+            "app_person_id_kept",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
+                "member": { "id": "{id}", "name": "Robin Vega" } }"#,
+        ),
         (
             "saml_name_refused",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
                 "was": [{ "id": "{id}", "name": "Sam Lind" }], "elsewhere": false }"#,
+        ),
+        (
+            "saml_answer_too_long",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
         ),
         (
             "saml_id_shared",

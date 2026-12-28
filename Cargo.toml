@@ -29,6 +29,7 @@ hallkeep-scim = { path = "crates/scim" }
 hallkeep-sign-up = { path = "crates/sign-up" }
 hallkeep-signin = { path = "crates/signin" }
 hallkeep-store = { path = "crates/store" }
+hallkeep-visits = { path = "crates/visits" }
 
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 askama = "0.16.1"

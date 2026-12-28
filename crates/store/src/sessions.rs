@@ -774,6 +774,18 @@ impl Tx<AsPerson> {
         Ok(Some((AppId::from_uuid(app), row)))
     }
 
+    /// Whoever was brought here got in by themselves. From then on a move changes nothing of theirs.
+    pub(crate) async fn has_come(&mut self, now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "UPDATE known_elsewhere SET came_at = $2 WHERE person_id = $1 AND came_at IS NULL",
+        )
+        .bind(self.person())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// The session unless it is over, and what that was judged by.
     async fn open_session(
         &mut self,
@@ -812,6 +824,7 @@ impl Tx<AsPerson> {
         .bind(opened_at)
         .execute(self.connection())
         .await?;
+        self.has_come(now).await?;
         for proof in &new.proofs {
             let (method, organization) = method(proof.proven);
             let idle_by = proof.idle_by.iter();

@@ -1160,3 +1160,36 @@ async fn nothing_secret_of_an_end_is_logged_or_stored() {
         assert!(!audit.contains(secret), "{audit}");
     }
 }
+
+/// The person is known to the app by an id from before it came here.
+fn is_called(app: &App, called: &str) -> String {
+    format!(
+        "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+        SELECT organization_id, id, (SELECT id FROM people), $one${called}$one$ FROM apps WHERE id = '{}'",
+        app.id
+    )
+}
+
+/// An app that is removed is told the end of each sign-in by the id that it knows.
+#[tokio::test]
+async fn an_app_that_is_removed_is_told_who_it_was() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect_offline(&server, "Wiki", true).await;
+    server.database.run(is_called(&app, "robin-7")).await;
+    let told = Told::default();
+    let there = told.listen().await;
+    tell_at(&server, &app, &format!("{there}/wiki")).await;
+    let tokens = app.open(&server, &mut browser).await;
+    let id = claims(&server, &app, &tokens["id_token"], "JWT").await;
+    assert_eq!(id["sub"], "robin-7");
+    let gone = browser
+        .delete("/api/v1/organizations/northwind-dental/apps/wiki")
+        .await;
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    told.until(1).await;
+    let (_, body) = told.got.lock().unwrap()[0].clone();
+    let token = json!(body.strip_prefix("logout_token=").unwrap());
+    let said = claims(&server, &app, &token, "logout+jwt").await;
+    assert_eq!((&said["sub"], &said["sid"]), (&id["sub"], &id["sid"]));
+}

@@ -11,11 +11,12 @@ use hallkeep_core::{
     AppSessionId, AskedAt, CameFrom, CodeOf, ConnectedApp, PersonId, RequestFault, decide_again,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
+use hallkeep_visits::Failed;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::parameters::Parameters;
-use crate::problem::{AppProblem, Failed, Wrong};
+use crate::problem::{AppProblem, Wrong};
 use crate::{App, Pages, Storage};
 
 /// The parameters of both requests. What kind of token it is can be seen from the token, so

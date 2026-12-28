@@ -197,6 +197,13 @@ pub fn new_salt() -> Result<[u8; 32], LibraryFailed> {
     Ok(salt)
 }
 
+/// 160 random bits, as SAML wants them in the id of an answer. It is no secret.
+pub fn new_answer_id() -> Result<[u8; 20], LibraryFailed> {
+    let mut id = [0; 20];
+    rand::fill(&mut id)?;
+    Ok(id)
+}
+
 /// A number for a person to read out and an admin to find an entry by, such as `7F3K-20QX`. It is no
 /// secret.
 pub fn new_reference() -> Result<String, LibraryFailed> {

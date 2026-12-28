@@ -326,7 +326,7 @@ fn tell(
     now: OffsetDateTime,
 ) -> Result<Response, Refusal> {
     let profile = &session.profile;
-    let Some(subject) = profile.subject else {
+    let Some(subject) = &profile.subject else {
         return Err(Refusal::failed(
             "someone has a cookie and no id for the app",
         ));
@@ -366,7 +366,7 @@ fn tell(
     let headers = response.headers_mut();
     protect(headers);
     for (name, value) in [
-        (PERSON, Some(subject.to_string())),
+        (PERSON, Some(subject.clone())),
         (NAME, Some(profile.name.clone())),
         (EMAIL, profile.address.clone()),
         (GROUPS, granted.groups().map(list)),
