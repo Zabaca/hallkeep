@@ -172,12 +172,12 @@ impl Store {
         .await
     }
 
-    /// The owners whom a move brought and who have never signed in here. While nobody else could get in as one, no
-    /// password of theirs ends.
+    /// The owners whose password from there stays past its time, though nobody has used it: just those whom
+    /// [`Self::end_unused_passwords`] passes over for this organization.
     pub async fn owners_who_wait(&self, to: OrganizationId) -> Result<Vec<OwnerWaits>> {
         self.in_organization(to, |mut tx| async move {
-            let owners: Vec<(String, String)> = sqlx::query_as(
-                "SELECT coalesce(m.name::text, ''), coalesce(m.address::text, '')
+            let owners: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
+                "SELECT m.id, m.person_id, coalesce(m.name::text, ''), coalesce(m.address::text, '')
                 FROM roles r
                 JOIN membership_roles h ON h.organization_id = r.organization_id AND h.role_id = r.id
                 JOIN memberships m ON m.organization_id = h.organization_id AND m.id = h.membership_id
@@ -185,14 +185,31 @@ impl Store {
                     AND m.ended_at IS NULL AND EXISTS (SELECT FROM known_elsewhere e
                         WHERE e.organization_id = $1 AND e.membership_id = m.id
                             AND e.was_made AND e.came_at IS NULL)
-                ORDER BY 1, 2",
+                ORDER BY 3, 4",
             )
             .bind(tx.organization())
             .fetch_all(tx.connection())
             .await?;
-            let owners = owners.into_iter();
-            let owners = owners.map(|(name, address)| OwnerWaits { name, address });
-            Ok((tx, owners.collect()))
+            let mut wait = Vec::new();
+            for (member, person, name, address) in owners {
+                if !tx.keeps_unused_password(MembershipId::from_uuid(member)).await? {
+                    continue;
+                }
+                let mut them = tx.as_person(PersonId::from_uuid(person)).await?;
+                // Whoever needs a letter has none.
+                let is_unused: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT FROM passwords
+                        WHERE person_id = $1 AND unused_until IS NOT NULL)",
+                )
+                .bind(person)
+                .fetch_one(them.connection())
+                .await?;
+                tx = them.in_organization(to).await?;
+                if is_unused {
+                    wait.push(OwnerWaits { name, address });
+                }
+            }
+            Ok((tx, wait))
         })
         .await
     }
@@ -442,6 +459,12 @@ impl Store {
 }
 
 impl Tx<InOrganization> {
+    /// An owner's stays while no other owner counts, whatever this one has or has shown elsewhere: that it ended
+    /// is in the log, which would tell it (refusal R43).
+    async fn keeps_unused_password(&mut self, owner: MembershipId) -> Result<bool> {
+        Ok(!self.has_other_owner(owner).await?)
+    }
+
     /// One whose time is not over.
     async fn move_now(&mut self, id: MoveId, now: OffsetDateTime) -> Result<Move> {
         let row = sqlx::query(
@@ -869,15 +892,13 @@ impl Tx<AsPerson> {
         if is_over.flatten() != Some(true) {
             return Ok((self, false));
         }
-        // An owner's stays while no other owner counts, whatever this one has or has shown elsewhere: that it
-        // ended is in the log, which would tell it (refusal R43).
         for (organization, membership, _, is_owner, _) in &places {
             if *is_owner {
                 let mut there = self
                     .in_organization(OrganizationId::from_uuid(*organization))
                     .await?;
                 let owner = MembershipId::from_uuid(*membership);
-                let is_needed = !there.has_other_owner(owner).await?;
+                let is_needed = there.keeps_unused_password(owner).await?;
                 self = there.as_person(person).await?;
                 if is_needed {
                     return Ok((self, false));
@@ -1401,11 +1422,28 @@ mod tests {
             (database.value(left).await, database.value(told).await)
         };
         let is = |left: &str, told: &str| (left.to_owned(), told.to_owned());
+        // An owner who reads who comes next is told of just those whose password stays.
+        let named = async || {
+            let named = store.owners_who_wait(a.organization).await.unwrap();
+            let named = named.into_iter().map(|one| one.address);
+            named.collect::<Vec<_>>()
+        };
+        let whose_stays = async || {
+            let whose = "SELECT coalesce(string_agg(m.address::text, ' ' ORDER BY m.address), '')
+                FROM passwords p JOIN memberships m USING (person_id) WHERE p.unused_until IS NOT NULL";
+            let whose = database.value(whose).await;
+            whose
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
         // Neither owner has said that their address is theirs, so neither counts for the other and both
         // stay, however often it is looked at.
         for _ in 0..2 {
+            let named = named().await;
             store.remove_expired().await.unwrap();
             assert_eq!(left().await, is("2", "1"));
+            assert_eq!(named, whose_stays().await);
         }
         // One of them says so, and counts: the other's ends, and theirs is the one that stays.
         let said = format!(
@@ -1414,8 +1452,10 @@ mod tests {
             brought[0].1
         );
         database.run(said).await;
+        let before = named().await;
         store.remove_expired().await.unwrap();
         assert_eq!(left().await, is("1", "2"));
+        assert_eq!(before, whose_stays().await);
         let stays = "SELECT person_id FROM passwords WHERE unused_until IS NOT NULL";
         let stays: Uuid = database.value(stays).await.parse().unwrap();
         assert_eq!(stays, brought[0].0.as_uuid());
@@ -1428,6 +1468,7 @@ mod tests {
 
         let another = becomes(a, a.member.membership, "owner");
         database.run(another).await;
+        assert_eq!(named().await, Vec::<String>::new());
         store.remove_expired().await.unwrap();
         assert_eq!(left().await, is("0", "3"));
     }
@@ -1585,6 +1626,11 @@ mod tests {
             .database
             .run(becomes(a, brought, "owner"))
             .await;
+        // Their password ends as any other while another owner counts.
+        assert_eq!(waits(a.organization).await, Ok(Vec::new()));
+        let gone = "SET session_replication_role = replica; DELETE FROM membership_roles";
+        let gone = format!("{gone} WHERE membership_id = '{}'", a.admin.membership);
+        moving.fixture.database.run(gone).await;
         let owner = OwnerWaits {
             name: came.name.clone(),
             address: came.address.clone(),

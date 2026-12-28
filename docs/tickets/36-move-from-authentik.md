@@ -399,7 +399,7 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 - *Two apps that show digits, or more, for one person:* a letter. Hallkeep takes one, and nobody can say which phone they still have.
 - *What somebody signs in as there with letters that cannot be seen,* or that reads the same as another's: they stay behind, and it is said before the yes.
 - *An address that is somebody's in another organization is not told on the page* (R43). Only bringing them refuses it.
-- *Owners whom an earlier run brought and who have not been here yet are named,* also when they do not come this time or are gone from authentik. While no other owner can get in, their password from there stays past its days (contract 31).
+- *Owners whom an earlier run brought and who have not been here yet are named,* also when they do not come this time or are gone from authentik. Just those are named whose password from there stays past its days, since no other owner counts as able to get in (contract 31): one test holds the two together.
 - *With nobody to bring, no owner is asked,* and the command says why each stays.
 - *The command names no refusal of authentik's database without the reminder* of `login-remove.sql` once a login was given, also when it failed.
 - *A list of more than 200 names is closed and one of more than 500 has pages of its own.*

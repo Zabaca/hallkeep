@@ -19,7 +19,7 @@ pub struct MoveList {
     pub release: String,
     pub people: BTreeMap<String, PersonComes>,
     pub stay: Vec<Stays>,
-    /// Owners here whom an earlier run brought and who have not been here yet, whatever became of them there.
+    /// Owners here whom an earlier run brought and whose password stays past its time, though nobody has used it.
     pub owners_wait: Vec<OwnerWaits>,
     pub changed: ChangedThere,
     pub apps: Vec<AppComes>,
@@ -46,7 +46,7 @@ pub struct PersonComes {
     pub here: HereAlready,
 }
 
-/// Their password does not end by itself while no other owner could get in.
+/// Their password does not end by itself while no other owner counts as able to get in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnerWaits {
     pub name: String,

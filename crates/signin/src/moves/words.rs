@@ -713,7 +713,7 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
         },
     );
     let owners = owners.map(|item| {
-        item.then("An owner can change everything here. The copied password of an owner does not run out while no other owner could get in. Ask them to sign in, or have their role as owner taken away.")
+        item.then("An owner can change everything here. Their copied password does not run out as others do, because no other owner is sure to get in yet. Ask them or another owner to sign in here and to confirm their address, or have their role as owner taken away.")
             .open()
     });
     let items = items.into_iter().chain([letter]).flatten();
