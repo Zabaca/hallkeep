@@ -33,6 +33,9 @@ pub const MOST_KEPT: usize = 1024 * 1024;
 /// What the PNG decoder may hold besides the dots.
 const PNG_ROOM: usize = 4 * 1024 * 1024;
 
+/// Held while a picture is read. It guards nothing that a panic could leave half done.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 /// A picture that was drawn anew.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Picture {
@@ -121,11 +124,9 @@ struct Dots {
 ///
 /// When it is not a still PNG, JPEG or WebP picture within the limits, or does not read to its end.
 pub fn clean(sent: &[u8]) -> Result<Picture, Refused> {
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     if sent.len() > MOST_BYTES {
         return Err(Refused::TooManyBytes);
     }
-    // It guards nothing that a panic could leave half done.
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let dots = if sent.starts_with(b"\x89PNG\r\n\x1a\n") {
         read_png(sent)?

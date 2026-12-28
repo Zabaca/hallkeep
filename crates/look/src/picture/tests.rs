@@ -1,5 +1,6 @@
 use super::*;
 use proptest::prelude::*;
+use std::time::Duration;
 
 // 16 by 12 dots, a white block on green, made with ImageMagick, `cjpeg`, `cwebp` and `webpmux`.
 const PLAIN_JPEG: &[u8] = include_bytes!("../../cases/pictures/plain.jpg");
@@ -435,6 +436,36 @@ fn a_broken_picture_is_refused() {
     assert_eq!(clean(&riff(&[])), Err(Refused::Broken));
     assert_eq!(clean(b"\xff\xd8\xff"), Err(Refused::Broken));
     assert_eq!(clean(b"\x89PNG\r\n\x1a\n"), Err(Refused::Broken));
+}
+
+/// All of its dots are there, and what closes the file is not, or not all of it.
+#[test]
+fn a_png_that_ends_before_its_end_is_refused() {
+    let whole = plain_png(3, 3);
+    assert!(clean(&whole).is_ok());
+    // The last piece is 12 bytes: none of it, half of it, all but one.
+    for short in [12, 6, 1] {
+        let cut = &whole[..whole.len() - short];
+        assert_eq!(clean(cut), Err(Refused::Broken), "short by {short}");
+    }
+}
+
+/// So that what the worst file costs is paid once, however many are sent.
+#[test]
+fn a_picture_waits_for_the_one_before_it() {
+    let (done, is_done) = std::sync::mpsc::channel();
+    let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let second = std::thread::spawn(move || done.send(clean(&plain_png(1, 1))));
+    // Alone it takes well under a millisecond.
+    assert!(is_done.recv_timeout(Duration::from_millis(500)).is_err());
+    drop(turn);
+    assert!(
+        is_done
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap()
+            .is_ok()
+    );
+    second.join().unwrap().unwrap();
 }
 
 /// Every refusal says what it is in words and has a code of its own.
