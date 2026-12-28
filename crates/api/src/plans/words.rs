@@ -177,7 +177,8 @@ pub fn of_entry(entry: &PlanEntry, reader: Reader) -> String {
         }
         (Kind::App, Does::Remove) => {
             format!(
-                "Remove the app {it}, with its connection, its roles and all access to it. Adding it again gives it another client id and secret."
+                "Remove the app {it}, with its connection, its roles and all access to it. Adding it again gives it another client id and secret.{}",
+                crate::approvals::words::lost(&entry.for_good)
             )
         }
         (Kind::AppSecret, _) => format!(

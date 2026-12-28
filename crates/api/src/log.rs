@@ -361,18 +361,34 @@ pub struct Details {
     for_good: Option<GoneForGood>,
 }
 
-#[derive(ToSchema)]
-#[allow(dead_code, reason = "it describes what the log holds")]
+/// What goes for good with an app that is removed.
+#[derive(Serialize, ToSchema)]
 pub struct GoneForGood {
-    /// How many people it knew by an id of their own.
+    /// How many people the app knows by an id of their own.
     #[schema(example = 37)]
     ids: usize,
-    /// Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
-    /// that nobody had come to so, and that knew nobody by an id of their own.
+    /// Whether what was set up in it for SAML goes too, its addresses and its certificates. It is false of an app
+    /// that nobody came to so, and that knows nobody by an id of their own.
+    #[schema(example = true)]
     saml: bool,
-    /// Of how many people an account there was known, or an address by which there can be one.
+    /// Of how many people an account there is known, or an address by which there can be one.
     #[schema(example = 0)]
     accounts: usize,
+}
+
+impl From<ForGood> for GoneForGood {
+    fn from(lost: ForGood) -> Self {
+        let ForGood {
+            ids,
+            saml,
+            accounts,
+        } = lost;
+        Self {
+            ids,
+            saml,
+            accounts,
+        }
+    }
 }
 
 #[derive(ToSchema)]

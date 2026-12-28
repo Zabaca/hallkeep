@@ -166,7 +166,7 @@ impl ForGood {
     }
 
     /// Of what there is something, without how much.
-    fn kinds(self) -> Self {
+    pub fn kinds(self) -> Self {
         let Self {
             ids,
             saml,

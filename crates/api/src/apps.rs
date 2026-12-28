@@ -18,6 +18,7 @@ use crate::access::{LackingNames, lacking_names};
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::flag;
+use crate::log::GoneForGood;
 use crate::plans::words::named;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Route, SEARCH, page, search};
@@ -81,7 +82,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppShown>(),
             remove,
         )
-        .more("Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .more("Nobody can sign in to it any more. Adding it again gives it another client id and secret. What else goes, and nobody can make again, is in \"for_good\" of the app: read it first. With any of that an agent's request waits for a person, and a person needs a sign-in from the last 15 minutes. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
         .versioned(),
         Route::inside(
             Method::POST,
@@ -355,6 +356,8 @@ pub struct AppToShow {
     /// The configuration file that sets this. Null when none does.
     #[schema(required = true, example = "hallkeep.toml")]
     set_by_file: Option<String>,
+    /// What goes with it when it is removed, and nobody can make again.
+    for_good: GoneForGood,
 }
 
 /// What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
@@ -597,7 +600,17 @@ async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>
     call.storage.set_by(&call.by, &what).await.map_err(failed)
 }
 
-async fn answer<S: Storage>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
+async fn lost_with<S: Storage>(app: &App, call: &Call<S>) -> Result<GoneForGood, Problem> {
+    let lost = call.storage.lost_with_app(&call.by, app.id).await;
+    Ok(lost.map_err(failed)?.into())
+}
+
+async fn answer<S: Storage>(
+    app: App,
+    call: &Call<S>,
+    set_by_file: Option<String>,
+    for_good: GoneForGood,
+) -> Answer {
     let (id, version) = (app.id, app.version);
     let (lacking_names, lacking_names_not_looked_up) = if app.needs_full_name {
         lacking_names(call, id).await
@@ -610,6 +623,7 @@ async fn answer<S: Storage>(app: App, call: &Call<S>, set_by_file: Option<String
         sign_ins: sign_ins(call, &[id]).await.remove(&id),
         app: AppInFull::of(app, call, None),
         set_by_file,
+        for_good,
     };
     Answer::of(&shown).at_version(version)
 }
@@ -634,7 +648,8 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
     let app = app.map_err(failed)?;
     let file = file_of(&app, &call).await?;
-    Ok(answer(app, &call, file).await)
+    let for_good = lost_with(&app, &call).await?;
+    Ok(answer(app, &call, file, for_good).await)
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -706,6 +721,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
     // Asked before, so that a change that was done is not answered with an error.
     let file = file_of(&app, &call).await?;
+    let for_good = lost_with(&app, &call).await?;
     // This never changes, and decides which addresses the app may have.
     let public = app.oidc.public;
     let has_front_check = app.oidc.front_check_address.is_some();
@@ -741,7 +757,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_app(&call.by, &id, call.version, &change, call.now)
         .await;
-    Ok(answer(app.map_err(failed)?, &call, file).await)
+    Ok(answer(app.map_err(failed)?, &call, file, for_good).await)
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

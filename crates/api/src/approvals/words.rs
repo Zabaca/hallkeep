@@ -622,7 +622,7 @@ fn shall(event: &Event, asked: &Asked) -> String {
 }
 
 /// What nobody can make again once the app is gone.
-fn lost(for_good: &ForGood) -> String {
+pub fn lost(for_good: &ForGood) -> String {
     let ForGood {
         ids,
         saml,
@@ -1685,5 +1685,43 @@ mod tests {
         );
         assert!(will(&key(true, None), &[]).contains("see everything and change nothing"));
         assert!(will(&key(false, Some(Vec::new())), &[]).contains("change only no app"));
+    }
+
+    /// Whoever applies a file, and whoever allows it, reads what goes for good with an app as whoever is asked
+    /// about the app alone does.
+    #[test]
+    fn a_plan_says_what_goes_for_good_in_the_same_words() {
+        use hallkeep_core::{Does, Kind, PlanEntry};
+
+        use crate::plans::words::{Reader, of_entry};
+
+        let says = |for_good| {
+            let entry = PlanEntry {
+                does: Does::Remove,
+                kind: Kind::App,
+                at: "apps.wiki".to_owned(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
+                of: None,
+                role: None,
+                changes: Vec::new(),
+                who: Vec::new(),
+                for_good,
+            };
+            let said = [Reader::File, Reader::Person].map(|reader| of_entry(&entry, reader));
+            assert_eq!(said[0], said[1]);
+            without_marks(&said[0])
+        };
+        let before = says(ForGood::default());
+        assert!(
+            before.ends_with("another client id and secret."),
+            "{before}"
+        );
+        let for_good = ForGood {
+            ids: 37,
+            saml: true,
+            accounts: 3,
+        };
+        assert_eq!(says(for_good), format!("{before}{}", lost(&for_good)));
     }
 }

@@ -44,6 +44,7 @@ pub fn nothing() -> Setup {
         people: people.collect(),
         groups: BTreeMap::new(),
         apps: BTreeMap::new(),
+        for_good: BTreeMap::new(),
         marks: BTreeMap::new(),
         keys: Vec::new(),
         own_mail_server: false,

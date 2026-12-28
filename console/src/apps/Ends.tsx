@@ -4,6 +4,7 @@ import { type Read, readAgain, useInLists } from "../api/read.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { Confirm } from "../kit/Confirm.tsx";
 import { words } from "./App.words.ts";
+import { forGood } from "./for-good.ts";
 import { heldTo } from "./held-to.ts";
 import { type Users, whoLoses } from "./Secret.tsx";
 
@@ -57,7 +58,13 @@ export const Ends = ({
       <Confirm
         trigger={words.remove.trigger(title)}
         title={words.remove.title(title)}
-        lost={[...who, words.remove.access, words.remove.secrets, ...front]}
+        lost={[
+          ...who,
+          ...forGood(app.for_good),
+          words.remove.access,
+          words.remove.secrets,
+          ...front,
+        ]}
         waits={waits}
         yes={{
           label: words.remove.yes(title),

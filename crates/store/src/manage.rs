@@ -4,8 +4,8 @@
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, ByName, Entry, EntryFilter, EntryId,
-    Event, Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Lacking, Listed,
-    MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown,
+    Event, Failure, ForGood, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Lacking,
+    Listed, MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown,
     MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once,
     OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId, Session,
     Sorted, Thing, Through, Whoami, Words,
@@ -721,6 +721,14 @@ impl Management for Store {
         self.read(by, |mut tx| async move {
             let app = tx.app(app).await?;
             Ok((tx, app))
+        })
+        .await
+    }
+
+    async fn lost_with_app(&self, by: &Acting, app: AppId) -> Result<ForGood> {
+        self.read(by, |mut tx| async move {
+            let lost = tx.lost_with(&[app]).await?.remove(&app);
+            Ok((tx, lost.unwrap_or_default()))
         })
         .await
     }

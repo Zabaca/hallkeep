@@ -1,6 +1,6 @@
 //! What goes for good with an app, and who has to say yes to it.
 
-use hallkeep_core::ForGood;
+use hallkeep_core::{ForGood, Plan, PlanFailure};
 
 use super::*;
 
@@ -186,6 +186,11 @@ async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
             place.keep(app, kept).await;
         }
         let person = owner(&place.fixture).await;
+        let store = &place.fixture.store;
+        let app = Ref::Name("one".to_owned());
+        let app = store.app(&place.by, &app).await.unwrap().id;
+        let told = store.lost_with_app(&place.by, app).await;
+        assert_eq!(told, Ok(for_good), "{kept:?}");
         signed_in_before(&place.fixture, 16).await;
         let by_hand = place.remove(&place.by, "one").await;
         let by_file = place.apply(&place.by, &["one", "full"]).await;
@@ -271,6 +276,49 @@ async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
         assert_ne!(now.events, asked.events, "{app}");
         assert!(place.is_there(app).await);
     }
+}
+
+/// Whoever applies a plan was told what goes for good. When something of another kind goes too by then, the plan is
+/// to be read again. How much it is changes all the time, and an app that stays loses nothing.
+#[tokio::test]
+async fn a_plan_says_what_goes_for_good_and_is_held_to_the_kinds() {
+    let place = Place::with(&["one", "two"]).await;
+    let store = &place.fixture.store;
+    let person = owner(&place.fixture).await;
+    place.keep("two", &[Kept::Brought(0)]).await;
+    let plan = async |wanted: Wanted| store.make_plan(&person, &wanted, now()).await.unwrap();
+    let apply = async |plan: &Plan| store.apply_plan(&person, plan.id, now()).await.map(drop);
+    let only_one = || wanted(&["one"]);
+    let without_removing = || Wanted {
+        allow_remove: false,
+        ..only_one()
+    };
+
+    // It stays, with whatever comes.
+    let stays = plan(without_removing()).await;
+    let ids = |ids| ForGood {
+        ids,
+        ..ForGood::default()
+    };
+    assert_eq!(stays.tells.left[0].for_good, ids(1));
+    let goes = plan(only_one()).await;
+    assert_eq!(goes.tells.changes[0].for_good, ids(1));
+    place.keep("two", &[Kept::Saml]).await;
+    assert_eq!(apply(&stays).await, Ok(()));
+    let what = vec!["what goes with apps.two".to_owned()];
+    let changed = Err(PlanFailure::Changed(what).into());
+    assert_eq!(apply(&goes).await, changed);
+    assert!(place.is_there("two").await);
+
+    let goes = plan(only_one()).await;
+    let both = ForGood {
+        saml: true,
+        ..ids(1)
+    };
+    assert_eq!(goes.tells.changes[0].for_good, both);
+    place.keep("two", &[Kept::Brought(4)]).await;
+    assert_eq!(apply(&goes).await, Ok(()));
+    assert!(!place.is_there("two").await);
 }
 
 /// Refusal R26. Whose an account is can be written down while the app is being removed. That is waited for, and it

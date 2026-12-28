@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
-    FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
+    ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
     MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole, NewFrontCheck, NewGroup,
     OrganizationId, Permission, PlanId, Role, RoleId, Rules, RulesChange, RulesFault, Settings,
     SettingsChange, Storage,
@@ -213,6 +213,8 @@ pub struct Setup {
     pub groups: BTreeMap<GroupId, GroupThere>,
     /// Its own, and those of others that are open to it.
     pub apps: BTreeMap<AppId, AppThere>,
+    /// What nobody can make again if they are removed, of the apps that a file sets.
+    pub for_good: BTreeMap<AppId, ForGood>,
     /// Which file sets what.
     pub marks: BTreeMap<Mark, String>,
     /// The keys that work and go back to a person.
@@ -549,6 +551,9 @@ pub struct PlanEntry {
     /// Who is put in, taken out or given something.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub who: Vec<About>,
+    /// What goes with an app that is removed and cannot be made again.
+    #[serde(default, skip_serializing_if = "ForGood::is_nothing")]
+    pub for_good: ForGood,
 }
 
 /// How many are named of those whom something happens to, where there is no room for all.
@@ -690,6 +695,18 @@ impl Tells {
     /// Whether the organization stays just as it is.
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
+    }
+
+    /// The same but for how much goes with an app. People get an id there while a plan waits, so it is held to the
+    /// kinds of things alone, as a yes to it is, and to nothing of an app that stays.
+    pub fn without_counts(mut self) -> Self {
+        for entry in &mut self.changes {
+            entry.for_good = entry.for_good.kinds();
+        }
+        for entry in &mut self.left {
+            entry.for_good = ForGood::default();
+        }
+        self
     }
 
     /// Whether nothing is left to do of it, for other organizations neither.
@@ -905,6 +922,7 @@ mod tests {
                 role: None,
                 changes: Vec::new(),
                 who: vec![one; who],
+                for_good: ForGood::default(),
             }
         };
         let lost_by = |count| {

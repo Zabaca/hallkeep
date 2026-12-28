@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
-    EntryId, ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
-    MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId,
-    PlanFailure, Role, RoleId, SamlFailure, SamlKeyFailure, Session, Storage,
+    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, InvitationFailure, KeyId,
+    MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
+    OrganizationId, PlanFailure, Role, RoleId, SamlFailure, SamlKeyFailure, Session, Storage,
     provisioning::ProvisioningFailure,
 };
 
@@ -668,6 +668,13 @@ pub trait Management: Storage<Error: Into<Failure>> {
         by: &Acting,
         app: &Ref<AppId>,
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
+
+    /// What goes with this app when it is removed and cannot be made again.
+    fn lost_with_app(
+        &self,
+        by: &Acting,
+        app: AppId,
+    ) -> impl Future<Output = Result<ForGood, Self::Error>> + Send;
 
     /// Adds an app that is open to the organization's own members, none of whom has access yet.
     fn add_app(

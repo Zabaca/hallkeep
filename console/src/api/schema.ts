@@ -333,7 +333,7 @@ export interface paths {
         post?: never;
         /**
          * Removes an app, and with it all access to it.
-         * @description Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set "enabled" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.
+         * @description Nobody can sign in to it any more. Adding it again gives it another client id and secret. What else goes, and nobody can make again, is in "for_good" of the app: read it first. With any of that an agent's request waits for a person, and a person needs a sign-in from the last 15 minutes. To stop it for a while, set "enabled" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.
          */
         delete: operations["remove_app"];
         options?: never;
@@ -1932,6 +1932,8 @@ export interface components {
         };
         /** @description An app, with the configuration file that it comes from. */
         AppToShow: components["schemas"]["AppInFull"] & {
+            /** @description What goes with it when it is removed, and nobody can make again. */
+            for_good: components["schemas"]["GoneForGood"];
             lacking_names: components["schemas"]["LackingNames"] | null;
             /**
              * @description The app needs the two, and who lacks one could not be looked up. So the answer says neither that
@@ -2743,20 +2745,22 @@ export interface components {
             proxy_networks?: string[];
             refuse_sent_headers?: boolean;
         };
+        /** @description What goes for good with an app that is removed. */
         GoneForGood: {
             /**
-             * @description Of how many people an account there was known, or an address by which there can be one.
+             * @description Of how many people an account there is known, or an address by which there can be one.
              * @example 0
              */
             accounts: number;
             /**
-             * @description How many people it knew by an id of their own.
+             * @description How many people the app knows by an id of their own.
              * @example 37
              */
             ids: number;
             /**
-             * @description Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
-             *     that nobody had come to so, and that knew nobody by an id of their own.
+             * @description Whether what was set up in it for SAML goes too, its addresses and its certificates. It is false of an app
+             *     that nobody came to so, and that knows nobody by an id of their own.
+             * @example true
              */
             saml: boolean;
         };
@@ -6486,6 +6490,11 @@ export interface operations {
                      * @example {
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "enabled": true,
+                     *       "for_good": {
+                     *         "accounts": 0,
+                     *         "ids": 37,
+                     *         "saml": true
+                     *       },
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "lacking_names": {
@@ -6734,6 +6743,11 @@ export interface operations {
                      * @example {
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "enabled": true,
+                     *       "for_good": {
+                     *         "accounts": 0,
+                     *         "ids": 37,
+                     *         "saml": true
+                     *       },
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "lacking_names": {

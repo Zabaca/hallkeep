@@ -1687,6 +1687,14 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
     };
     place.server.database.run(few.to_owned()).await;
     place.server.database.run(one(place.a.member.person)).await;
+    let goes = json!({ "ids": 1, "saml": true, "accounts": 1 });
+    let shown = place.get("/apps/wiki", &agent).await;
+    assert_eq!(shown["for_good"], goes);
+    let same = json!({ "launch_address": "https://wiki.example.com/start" });
+    let changed = place
+        .ask(Method::PATCH, "/apps/wiki", Some(same), &agent)
+        .await;
+    assert_eq!(changed.body["for_good"], goes, "{}", changed.body);
     let asked = place.ask(Method::DELETE, "/apps/wiki", None, &agent).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
     let approval = &asked.body["approval"];

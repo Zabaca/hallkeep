@@ -1328,6 +1328,10 @@
           },
           {
             "properties": {
+              "for_good": {
+                "$ref": "#/components/schemas/GoneForGood",
+                "description": "What goes with it when it is removed, and nobody can make again."
+              },
               "lacking_names": {
                 "oneOf": [
                   {
@@ -1368,7 +1372,8 @@
               "sign_ins",
               "lacking_names",
               "lacking_names_not_looked_up",
-              "set_by_file"
+              "set_by_file",
+              "for_good"
             ],
             "type": "object"
           }
@@ -3054,21 +3059,23 @@
         "type": "object"
       },
       "GoneForGood": {
+        "description": "What goes for good with an app that is removed.",
         "properties": {
           "accounts": {
-            "description": "Of how many people an account there was known, or an address by which there can be one.",
+            "description": "Of how many people an account there is known, or an address by which there can be one.",
             "example": 0,
             "minimum": 0,
             "type": "integer"
           },
           "ids": {
-            "description": "How many people it knew by an id of their own.",
+            "description": "How many people the app knows by an id of their own.",
             "example": 37,
             "minimum": 0,
             "type": "integer"
           },
           "saml": {
-            "description": "Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app\nthat nobody had come to so, and that knew nobody by an id of their own.",
+            "description": "Whether what was set up in it for SAML goes too, its addresses and its certificates. It is false of an app\nthat nobody came to so, and that knows nobody by an id of their own.",
+            "example": true,
             "type": "boolean"
           }
         },
@@ -8428,7 +8435,7 @@
     },
     "/api/v1/organizations/{organization}/apps/{app}": {
       "delete": {
-        "description": "Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.",
+        "description": "Nobody can sign in to it any more. Adding it again gives it another client id and secret. What else goes, and nobody can make again, is in \"for_good\" of the app: read it first. With any of that an agent's request waits for a person, and a person needs a sign-in from the last 15 minutes. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.",
         "operationId": "remove_app",
         "parameters": [
           {
@@ -8592,6 +8599,11 @@
                 "example": {
                   "created_at": "2027-01-10T09:30:00Z",
                   "enabled": true,
+                  "for_good": {
+                    "accounts": 0,
+                    "ids": 37,
+                    "saml": true
+                  },
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "lacking_names": {
@@ -8746,6 +8758,11 @@
                 "example": {
                   "created_at": "2027-01-10T09:30:00Z",
                   "enabled": true,
+                  "for_good": {
+                    "accounts": 0,
+                    "ids": 37,
+                    "saml": true
+                  },
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "lacking_names": {
