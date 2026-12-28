@@ -2216,6 +2216,9 @@ async fn someone_in_two_organizations_chooses_through_which() {
     let page = browser.get(&to).await;
     assert_eq!(page.status, 200, "{}", page.body);
     assert!(page.body.contains("Where do you want to open Wiki?"));
+    let line = "This is the sign-in at <bdi>login.example.com</bdi>. It is for <bdi>Wiki</bdi>, an app \
+        of <bdi>Northwind Dental</bdi>.";
+    assert!(page.body.contains(line), "{}", page.body);
     assert!(page.body.contains("Northwind Dental"));
     assert!(!page.body.contains("<Dental>"));
     assert!(

@@ -3,6 +3,7 @@
 
 #![allow(dead_code, reason = "each file of tests uses a part of it")]
 
+pub mod authentik;
 pub mod helper;
 
 use std::collections::BTreeMap;
@@ -202,6 +203,11 @@ impl Server {
             command.env("TOKIO_WORKER_THREADS", threads.to_string());
         }
         command
+    }
+
+    /// For a command at the machine that seals something.
+    pub fn ring(&self) -> &str {
+        &self.ring
     }
 
     /// What the program opens with that is sealed in its database.
