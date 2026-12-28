@@ -221,3 +221,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Accounts at an app: asking for a look again while it is being tried does not bring the next try forward, which can be 2 hours away | A person who asks is looked after at once | PR 172 |
 | Approval to turn `answers_anyway` off: "until the same is changed at the app". What has to change there is what the app asks for | Words, in `approvals/words.rs` | PR 177 |
 | An approval says "is open to nobody here yet" of an app that people had and lost | Words | found with PR 177 |
+| `hallkeep saml read` prints `--name-from permanent_id` without saying what it means: an app that already has people from another login server may take each of them for somebody new | One sentence beside the command, with the way by ids from before. For 32e-4's second part, which touches it | PR 177 |
+| Its note says to have the app ask for `emailAddress` or `persistent`, but not to run `read` again afterwards; the command printed below is for the old kind | Words, likewise | PR 177 |
+| For an app that is here already at the same address `saml read` prints an `add` that is refused (`saml_address_taken`), where `saml change` is what helps | Older than PR 177 | PR 177 |
+| The example for `saml/metadata` in `openapi.json` shows the note `nobody_has_access`, which that call never gives | The example | PR 177 |
+| An agent can add an app with `answers_anyway` on without a person's word, since nobody has it yet; whether whoever then gives access is told of it was not tried | The organization's own rules hold with it on or off | PR 177 |
