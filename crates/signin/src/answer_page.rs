@@ -10,8 +10,8 @@ use crate::pages::show;
 use crate::problem::{Problem, Told, protect};
 
 /// The page's own policy, for an app at `https` and for one that was registered without it. It is the usual one
-/// but for `form-action`, which has the scheme alone: Chromium and WebKit hold it against wherever the app leads
-/// on to as well, and many lead on to another host (ADR 0008). In its place, there is one form on the page, to
+/// but for `form-action`, which has the scheme alone: Chromium holds it against wherever the app leads on to as
+/// well, and many lead on to another host (ADR 0008). In its place, there is one form on the page, to
 /// the one address that the app registered, and everything in it is escaped (refusal R49).
 const POLICIES: [(&str, HeaderValue); 2] = [
     (

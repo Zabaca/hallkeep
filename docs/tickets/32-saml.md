@@ -77,6 +77,9 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32d-2, from `written-addresses` (PR 120):** an app that names people by address gets nobody whose address is not said to be theirs (`NoAddress`). On the way in everybody whose address is not said is asked, with mail or without, and whether or not it is shown elsewhere, also where the address is only an attribute. "Not now" counts for the session and the app. At an app that names people by address it cannot lead on, so the page says what then.
 - **32e, 32g, from 32d:** changing an app's id says what stands in its way (`saml_id_fixed`), and changing an address says when "another account" is over with it.
 - **32e, 32g, from 32d:** adding an app, and its page, offer "This is another account there, with people of its own" (`another_account`) where the id is there already. The app's page shows of which others that was said. `docs/approval/README.md` says that an app under an id from before waits always.
+- **32e, 32g, from the review of 32d-1:** a person who moves an address themselves is not stopped, but the page tells them before they save what follows, in numbers: with which app this one shares its id from then on, and how many people then wait until somebody says whose their name is.
+- **32f, from 32d-2:** what is wrong with a request by SAML is in the log with a reference, and why, but what to do about it is not explained yet: those sentences speak of OpenID Connect. The page that shows an app's troubles needs its own for SAML.
+- **32e, from 32d-2:** `crates/hallkeep/examples/add_saml_app.rs`, by which the tests in a browser add an app, goes when the command can.
 - **32g, from 32d:** `saml_name_refused` counts in the console where `app_refused` does: under a number that somebody quotes, among what lately stopped people at an app, and where it is explained why somebody cannot open it.
 - **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. It is opened before the question is asked, not only when the yes comes: until then the approval and the log take the certificate's fingerprint from the row, which nobody has checked against the key, so whoever can write in the database could have the log name another (seen by hk-r11-1; nobody gets in by it). `docs/signing-key.md` names SAML where a ring is lost.
 - **32e, from 32c:** `docs/approval/README.md` says what waits of an app with SAML, and that an id which belonged to somebody waits always. The setting for agents in the console says so too.
@@ -245,3 +248,34 @@ Built 2026-12-27: the memory of names, and nothing yet of the way in, which is 3
 **Not checked:** the mutants of the new files, since the machine was busy.
 
 **Left:** somebody of another organization who is not let in has nobody who can give the word: the admins of the app cannot see them, and their own do not have the app. The way for that comes with the one for giving a name up (32g).
+
+## Result of 32d-2
+
+Built 2026-12-27: the way in. Nothing makes an app with SAML on `main` until 32e.
+
+**What there is**
+
+| | |
+|---|---|
+| `GET /saml/{organization}` | What the organization's login says of itself to apps (metadata) |
+| `GET`, `POST /saml/{organization}/sign-in` | Where apps send people. By POST nobody is looked at, since our cookies do not come along: the request is kept, and the browser comes back to `/saml/continue` |
+| `GET /saml/{organization}/open/{app}` | From the page of somebody's apps, for an app that has no address of its own to open |
+| `GET /saml/continue` | Back from signing in, from choosing an organization and from "Is it yours?". The request is held against the app as it is by then, access is decided anew, and the address is read in the transaction that opens the app |
+| The page that brings the answer | One form to the one address, sent by a small script, or by its button. A policy of its own (ADR 0008) |
+| `crates/visits` | What OpenID Connect and SAML do alike with somebody whom an app sent: the kept request and its cookie, the session, tries, the choice between organizations. It was in `oidc`, and is there no more |
+
+**Decided here**
+
+- **Nothing goes to an app before its request holds.** Until then there is a page of ours with a number, which repeats nothing of what was sent, and an entry in the organization's log that says in our words what was wrong. Of what was sent only an address that is not registered is there, in its short form.
+- **An organization without SAML has no such addresses:** 404, and nothing is written down.
+- **What the app asked for beyond an answer** (`Request::wants`): a class of signing in is met only by what this organization's rules took. A passkey, or a password with a second step, meets the two names that are in use for several factors (REFEDS and Microsoft's). Whoever could still do it is sent to sign in, once; otherwise the app gets `NoAuthnContext`. `minimum` and `maximum` count only for a class that is named and was proven, `better` never.
+- **An outside login alone meets no class.** Nothing is known here of how somebody signed in there. python3-saml asks for `PasswordProtectedTransport` unless told not to, so an app that keeps that setting lets nobody in who came by an outside login alone.
+- **Everybody whose address is not said is asked first,** where the app calls people by it and also where it is only told it. An app that asks for no page (`IsPassive`) has nobody asked. Somebody who signed in by an outside login alone is not asked either, since whoever runs that could sign in as them. "Not now" leads on to an app that is only told the address. One that goes by it lets nobody in then, and the page says how to change that.
+- **Limits and a set of attributes** that an app asks for are not kept, and the entry of the opening says so (`not_kept`).
+- **What would be too long for an app** is found before the opening is written down, by making the answer once on trial when there are more than 200 groups and roles. The person is told, and the log has `saml_answer_too_long`.
+- **If signing fails after the opening is written down,** the entry and the sign-in to the app stay, though the app heard nothing. Everything that can be tried before is: the key is opened first.
+- **Going back** does not send an answer a second time.
+
+**Tried:** the whole way against the running program (`hallkeep` `saml`); with an app that python3-saml makes, which signs its requests (`scripts/test-saml`); in Chromium, Firefox and WebKit with a password, to an app that leads on to another host, by redirect and by POST, with the script and without. In this walk only Chromium stopped when the app's address was named in the policy, and not WebKit as in the try above. 100 requests at once by a stranger take 5 transactions at most.
+
+**Not checked:** an app at work, such as Slack; that comes with 32e and 32h. The mutants of the new files.

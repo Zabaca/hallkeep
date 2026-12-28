@@ -111,6 +111,11 @@ export class Hallkeep {
     return execFileSync(program, command, { env: this.env, encoding: "utf8" });
   }
 
+  /** Runs a program that the tests have beside it, over the same database. */
+  helper(program: string, more: NodeJS.ProcessEnv, command: string[]): string {
+    return execFileSync(program, command, { env: { ...this.env, ...more }, encoding: "utf8" });
+  }
+
   /** Runs a command that a person has to allow, and gives the page where they do. */
   asks(...command: string[]): string {
     try {
