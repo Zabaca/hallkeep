@@ -219,3 +219,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Moving from authentik: in the list of sign-in names, those from before the log begins have no mark, though nobody can tell of them either | They are named under "Are these addresses still theirs?" | PR 167 |
 | Accounts at an app: when the tries for a look end after a day, nothing says so (no trouble, no look under way) | Say when it ended and why, with the way to ask again | PR 172 |
 | Accounts at an app: asking for a look again while it is being tried does not bring the next try forward, which can be 2 hours away | A person who asks is looked after at once | PR 172 |
+| Approval to turn `answers_anyway` off: "until the same is changed at the app". What has to change there is what the app asks for | Words, in `approvals/words.rs` | PR 177 |
+| An approval says "is open to nobody here yet" of an app that people had and lost | Words | found with PR 177 |
