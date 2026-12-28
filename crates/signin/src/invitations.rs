@@ -17,8 +17,8 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
     Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, NameParts,
-    NewMeans, NewPasskey, NewPerson, NoTitle, Opens, PersonId, RequestId, Session, SignedInBy,
-    ToJoin, Try, title,
+    NewMeans, NewPasskey, NewPerson, NoTitle, OfLink, Opens, PersonId, RequestId, Session,
+    SignedInBy, ToJoin, Try, title,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,15 @@ const OVER: Problem = told(&Told {
     code: "invitation_over",
     title: "This invitation does not work any more",
     detail: "An invitation works once and for a week, and only the newest one counts. If you have joined already, just sign in. If not, ask whoever invited you to send it again.",
+});
+
+/// For whoever has the link that an agent was handed, before anybody said yes (refusal R45). It names
+/// nobody, and only the link itself gets this answer.
+const NOT_YET: Problem = told(&Told {
+    status: StatusCode::NOT_FOUND,
+    code: "invitation_not_ready",
+    title: "This invitation is not ready yet",
+    detail: "Somebody has to say yes to it first; try the same link later.",
 });
 
 const MEMBER_ALREADY: Problem = told(&Told {
@@ -325,8 +334,12 @@ async fn working<S: Storage>(
     };
     let attempt = here.attempt(Try::Link, Some(&hash));
     app.may_try(attempt).await?;
-    let invited = app.storage.invited(hash, OffsetDateTime::now_utc());
-    let invited = invited.await.map_err(Problem::stored::<S>)?.ok_or(OVER)?;
+    let found = app.storage.of_link(hash, OffsetDateTime::now_utc());
+    let invited = match found.await.map_err(Problem::stored::<S>)? {
+        Some(OfLink::Says(invited)) => *invited,
+        Some(OfLink::Waits) => return Err(NOT_YET),
+        None => return Err(OVER),
+    };
     app.storage.it_worked(attempt).await;
     Ok((hash, invited))
 }

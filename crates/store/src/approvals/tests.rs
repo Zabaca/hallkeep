@@ -43,7 +43,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         .ask(asks, &to_ask(asked_for(Risk::MakesAdmin)), now)
         .await;
     walk.did("ask", asked).await;
-    let refused = store.refuse(by, waits, now).await;
+    let refused = store.refuse(by, waits, None, now).await;
     walk.did("refuse", refused).await;
     let ended = store.end_agent(by, &Ref::Id(side.agent), now).await;
     walk.did("end_agent", ended).await;
@@ -90,6 +90,7 @@ pub(crate) fn to_ask(asked: Asked) -> ToAsk {
         asked,
         request: b"sealed".to_vec(),
         request_hash,
+        link_hash: None,
     }
 }
 
@@ -788,7 +789,7 @@ async fn no_agent_answers_or_changes_what_waits() {
         .unwrap()
         .id;
     assert_eq!(set(&agent, false).await, for_people);
-    let no = store.refuse(&agent, approval, now()).await;
+    let no = store.refuse(&agent, approval, None, now()).await;
     assert_eq!(no.map(drop), Err(refused(ApprovalFailure::ForPeople)));
     // With itself in the place of a person, and with whoever is at the machine, who has no name here.
     for by in [agent.clone(), Acting::operator(a.organization)] {
@@ -939,14 +940,14 @@ async fn a_yes_is_judged_when_the_change_is_made() {
     let session = start.await.unwrap().unwrap();
     let admin = hallkeep_core::decide_inside(store, a.admin.person, a.organization, session, now());
     let admin = admin.await.unwrap().unwrap();
-    let no = store.refuse(&admin, approval_owner, now()).await;
+    let no = store.refuse(&admin, approval_owner, None, now()).await;
     assert_eq!(
         no.map(drop),
         Err(NotAllowed::Permission.into()),
         "an owner says that"
     );
     let no = store
-        .refuse(&owner_by, approval_owner, now())
+        .refuse(&owner_by, approval_owner, None, now())
         .await
         .unwrap();
     assert_eq!(no.state, ApprovalState::Refused);
@@ -1031,11 +1032,11 @@ async fn whoever_an_agent_works_for_answers_as_anyone_with_their_role() {
         store.take_role(&operator, id, was).await.unwrap();
     }
     let other = inside(store, a, &a.member).await;
-    let no = store.refuse(&other, approval, now()).await;
+    let no = store.refuse(&other, approval, None, now()).await;
     assert_eq!(no.map(drop), Err(NotAllowed::Permission.into()));
     let admin = inside(store, a, &a.admin).await;
     assert_eq!(admin.role(), Role::Auditor);
-    let no = store.refuse(&admin, approval, now()).await.unwrap();
+    let no = store.refuse(&admin, approval, None, now()).await.unwrap();
     assert_eq!(no.state, ApprovalState::Refused);
 }
 
@@ -1077,7 +1078,7 @@ async fn whoever_a_change_is_about_does_not_answer_it() {
             let about = || refused(ApprovalFailure::AboutThemselves);
             let id = approval.id;
             assert_eq!(store.may_allow(&admin, id).await, Err(about()));
-            let no = store.refuse(&admin, id, now()).await;
+            let no = store.refuse(&admin, id, None, now()).await;
             assert_eq!(no.map(drop), Err(about()));
             let yes = store.with_yes(Yes {
                 approval: id,
@@ -1087,7 +1088,7 @@ async fn whoever_a_change_is_about_does_not_answer_it() {
             let yes = yes.end_membership(agent, kim, now()).await;
             assert_eq!(yes.map(drop), Err(about()));
             assert_eq!(store.may_allow(&boss, id).await, Ok(()));
-            store.refuse(&boss, id, now()).await.unwrap();
+            store.refuse(&boss, id, None, now()).await.unwrap();
         }
     }
     // With nobody else who could, they may. Somebody who is disabled is nobody else.
@@ -1100,7 +1101,7 @@ async fn whoever_a_change_is_about_does_not_answer_it() {
     );
     fixture.database.run(alone).await;
     assert_eq!(store.may_allow(&admin, id).await, Ok(()));
-    store.refuse(&admin, id, now()).await.unwrap();
+    store.refuse(&admin, id, None, now()).await.unwrap();
 }
 
 /// The same for access and a place in a group that they lose, which wait once agents took something from ten
@@ -1153,7 +1154,7 @@ async fn whoever_loses_something_by_name_does_not_answer_it() {
         let about = refused(ApprovalFailure::AboutThemselves);
         assert_eq!(may, if is_about { Err(about) } else { Ok(()) });
         assert_eq!(store.may_allow(&boss, approval).await, Ok(()));
-        store.refuse(&boss, approval, now()).await.unwrap();
+        store.refuse(&boss, approval, None, now()).await.unwrap();
     }
 }
 
@@ -1399,7 +1400,7 @@ async fn only_what_stops_with_somebody_is_named_when_they_leave() {
         assert_eq!(named().await, all, "{table}: {again}");
     }
     let admin = inside(store, a, &a.admin).await;
-    store.refuse(&admin, by_second, now()).await.unwrap();
+    store.refuse(&admin, by_second, None, now()).await.unwrap();
     assert_eq!(named().await, [by_first]);
     // What stopped with them once is not named again when they come back and leave a second time.
     end_membership(store, &operator, whom).await.unwrap();
@@ -1606,7 +1607,10 @@ async fn a_yes_that_is_said_many_times_at_once_counts_once() {
         let (new, seen) = (new.clone(), asked.seen.clone());
         all.spawn(async move {
             if number % 4 == 3 {
-                return store.refuse(&person, approval, now()).await.map(|_| false);
+                return store
+                    .refuse(&person, approval, None, now())
+                    .await
+                    .map(|_| false);
             }
             let yes = store.with_yes(Yes {
                 approval,
@@ -1674,7 +1678,10 @@ async fn an_agent_that_asks_again_waits_once_and_no_agent_floods_the_page() {
     let filter = ApprovalFilter { waiting: true };
     let all = store.approvals(&person, filter, PAGE, now()).await.unwrap();
     assert_eq!(all.items.len(), 21);
-    store.refuse(&person, approval.id, now()).await.unwrap();
+    store
+        .refuse(&person, approval.id, None, now())
+        .await
+        .unwrap();
     store
         .ask(&by, &to_ask(asked_for(Risk::MakesAdmin)), now())
         .await
@@ -1697,7 +1704,7 @@ async fn an_agent_that_asks_again_waits_once_and_no_agent_floods_the_page() {
         .unwrap();
     let found = store.approval(&person, another.id, now()).await.unwrap();
     assert_eq!(found.state, ApprovalState::Outdated);
-    let no = store.refuse(&person, another.id, now()).await;
+    let no = store.refuse(&person, another.id, None, now()).await;
     let over = ApprovalFailure::NoLongerWaits(ApprovalState::Outdated);
     assert_eq!(no.map(drop), Err(refused(over)));
     let known = store.waits_already(&other, first.request_hash, now()).await;
@@ -1712,7 +1719,7 @@ async fn an_agent_that_asks_again_waits_once_and_no_agent_floods_the_page() {
     let theirs = inside(store, &fixture.b, &fixture.b.admin).await;
     let found = store.approval(&theirs, approval.id, now()).await;
     assert_eq!(found.map(drop), Err(missing(Thing::Approval)));
-    let no = store.refuse(&theirs, approval.id, now()).await;
+    let no = store.refuse(&theirs, approval.id, None, now()).await;
     assert_eq!(no.map(drop), Err(missing(Thing::Approval)));
 }
 
@@ -2127,8 +2134,8 @@ async fn an_answer_takes_the_role_and_counts_once() {
     assert_eq!(store.may_allow(&owner, approval).await, Ok(()));
     let who = owner.actor();
     let twice = store.read(&owner, |mut tx| async move {
-        tx.mark_answered(approval, who, false, now()).await?;
-        let again = tx.mark_answered(approval, who, true, now()).await;
+        tx.mark_answered(approval, who, false, None, now()).await?;
+        let again = tx.mark_answered(approval, who, true, None, now()).await;
         Ok((tx, again))
     });
     let over = ApprovalFailure::NoLongerWaits(ApprovalState::Expired);
