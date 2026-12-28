@@ -153,6 +153,8 @@ pub struct ForGood {
     /// Of how many people an account there is known, or an address by which there can be one. People said yes to
     /// it, or it is found again only for those who are still here: nobody closes the account of whoever has left.
     pub accounts: usize,
+    /// Whether one of these accounts is known by its id. Only with that a yes to it is kept, which goes too.
+    pub accounts_known: bool,
 }
 
 impl ForGood {
@@ -161,21 +163,39 @@ impl ForGood {
             ids,
             saml,
             accounts,
+            accounts_known,
         } = *self;
-        ids == 0 && !saml && accounts == 0
+        ids == 0 && !saml && accounts == 0 && !accounts_known
     }
 
-    /// Of what there is something, without how much.
-    fn kinds(self) -> Self {
+    /// Whether something goes of a kind that is not among these. How much of each is no matter.
+    pub fn has_more_than(&self, known: &Self) -> bool {
         let Self {
             ids,
             saml,
             accounts,
+            accounts_known,
+        } = known.kinds();
+        let goes = self.kinds();
+        goes.ids > ids
+            || goes.saml && !saml
+            || goes.accounts > accounts
+            || goes.accounts_known && !accounts_known
+    }
+
+    /// Of what there is something, without how much.
+    pub fn kinds(self) -> Self {
+        let Self {
+            ids,
+            saml,
+            accounts,
+            accounts_known,
         } = self;
         Self {
             ids: ids.min(1),
             saml,
             accounts: accounts.min(1),
+            accounts_known,
         }
     }
 }

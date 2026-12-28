@@ -1361,6 +1361,7 @@ dependencies = [
  "bcrypt",
  "clap",
  "hallkeep-api",
+ "hallkeep-authentik",
  "hallkeep-cli",
  "hallkeep-config",
  "hallkeep-console",

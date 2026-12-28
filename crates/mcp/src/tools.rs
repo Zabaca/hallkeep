@@ -240,7 +240,11 @@ struct PlanChanges {
     /// members of a group, is the whole list: whoever is left out of it is told of in the answer and stays,
     /// unless allow_remove is true.
     text: String,
-    /// True to take out whoever and whatever is left out of a list that is named.
+    /// True to take out whoever and whatever is left out of a list that is named. With a file that is kept, an app
+    /// that it names no more is removed. Something can go with the app that nobody can make again: ids of its own by
+    /// which it knows people, its setup for SAML, or what is known of the accounts that people have in it. That
+    /// waits for a person only where agents have to ask. Otherwise it is gone as soon as the plan is applied, so
+    /// ask whoever you act for first.
     #[serde(default)]
     allow_remove: bool,
     /// Leave this out for a change for once, which is the usual. Only when you were asked to keep a

@@ -118,7 +118,7 @@ impl Layout {
 }
 
 /// A hash as authentik keeps it.
-pub struct Hash(Zeroizing<String>);
+pub struct Hash(pub(crate) Zeroizing<String>);
 
 impl Hash {
     /// The hash itself, for whoever keeps it.
@@ -149,7 +149,7 @@ pub enum Form {
 
 impl Form {
     /// None when nobody can sign in with it: there is none, or it was made unusable.
-    fn of(hash: &str) -> Option<Self> {
+    pub(crate) fn of(hash: &str) -> Option<Self> {
         if hash.is_empty() || hash.starts_with('!') {
             return None;
         }
@@ -181,7 +181,7 @@ pub struct DigitsKey(Zeroizing<Vec<u8>>);
 impl DigitsKey {
     const LENGTH: usize = 20;
 
-    fn read(hex: &str) -> Option<Self> {
+    pub(crate) fn read(hex: &str) -> Option<Self> {
         if hex.len() != 2 * Self::LENGTH || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return None;
         }
@@ -245,6 +245,10 @@ pub enum NotOpened {
     PasswordInAddress,
     #[error("No database answers there, or it broke off.")]
     Unreachable,
+    #[error("The certificate that PGSSLROOTCERT names cannot be read.")]
+    CertificateUnreadable,
+    #[error("PGSSLCERT and PGSSLKEY only work together, and one of them is not set.")]
+    HalfACertificate,
     #[error("{0} is set here, and it leads to another address than the one that was given.")]
     LedElsewhere(&'static str),
     #[error(
@@ -293,6 +297,8 @@ impl NotOpened {
             Self::PasswordInAddress => "authentik_database_password_in_address",
             Self::Unreachable => "authentik_database_unreachable",
             Self::LedElsewhere(_) => "authentik_database_led_elsewhere",
+            Self::CertificateUnreadable => "authentik_database_certificate_unreadable",
+            Self::HalfACertificate => "authentik_database_half_a_certificate",
             Self::NotSafe => "authentik_database_not_safe",
             Self::LoginRefused => "authentik_database_login_refused",
             Self::InUse(_) => "authentik_database_login_in_use",
@@ -322,6 +328,12 @@ impl NotOpened {
             }
             Self::LedElsewhere(_) => {
                 "Take it out of the environment, and give the address of the database itself."
+            }
+            Self::CertificateUnreadable => {
+                "Give the path of a file that this login can read, with a certificate in it (PEM)."
+            }
+            Self::HalfACertificate => {
+                "Set both, or neither if the database asks for a password alone."
             }
             Self::NotSafe => {
                 "Name your own authority's certificate in PGSSLROOTCERT, or bring the database to this machine with ssh -L."
@@ -393,6 +405,13 @@ pub struct Database {
 impl Database {
     /// Over TLS with a certificate that is checked, unless the database is on this machine.
     pub fn at(address: &str, password: Secret) -> Result<Self, NotOpened> {
+        Self::found(address, password).map_err(|why| match why {
+            NotOpened::NoAddress if holds_a_password(address) => NotOpened::PasswordInAddress,
+            why => why,
+        })
+    }
+
+    fn found(address: &str, password: Secret) -> Result<Self, NotOpened> {
         let at = Url::parse(address.trim()).map_err(|_| NotOpened::NoAddress)?;
         if at.password().is_some() {
             return Err(NotOpened::PasswordInAddress);
@@ -443,6 +462,7 @@ impl Database {
         if std::env::var_os("PGHOSTADDR").is_some_and(|there| !there.is_empty()) {
             return Err(NotOpened::LedElsewhere("PGHOSTADDR"));
         }
+        is_certified(|name| std::env::var(name).ok(), self.is_here)?;
         let options = PgConnectOptions::new_without_pgpass()
             .host(&self.host)
             .port(self.port)
@@ -488,6 +508,31 @@ impl Database {
         let _ = connection.close().await;
         read
     }
+}
+
+/// Whether an address that cannot be read had a password in it. One with a `/`, a `?` or a `#` makes it end there.
+fn holds_a_password(address: &str) -> bool {
+    let login = address.split_once("//").map(|(_, rest)| rest);
+    let login = login.and_then(|rest| rest.rsplit_once('@'));
+    login.is_some_and(|(login, _)| login.contains(':'))
+}
+
+/// What the driver takes from the environment to show itself and to know the other side. When it is wrong, the
+/// driver says so in words that are of something else.
+fn is_certified(set: impl Fn(&str) -> Option<String>, is_here: bool) -> Result<(), NotOpened> {
+    const BEGINS: &str = "-----BEGIN CERTIFICATE-----";
+    if set("PGSSLCERT").is_some() != set("PGSSLKEY").is_some() {
+        return Err(NotOpened::HalfACertificate);
+    }
+    // On this machine nobody is asked for one. It can stand in the variable itself, too.
+    let named = set("PGSSLROOTCERT").filter(|named| !is_here && !named.contains(BEGINS));
+    if let Some(named) = named {
+        let there = std::fs::read_to_string(named).ok();
+        there
+            .filter(|there| there.contains(BEGINS))
+            .ok_or(NotOpened::CertificateUnreadable)?;
+    }
+    Ok(())
 }
 
 /// too_many_connections, whether of this login or of all.

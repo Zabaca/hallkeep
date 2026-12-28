@@ -736,6 +736,11 @@ impl Tx<InOrganization> {
         }
     }
 
+    /// Whether a person reads all that this does before it is done, or did.
+    pub(crate) fn is_shown_first(&self) -> bool {
+        self.is_allowed() || matches!(self.watched.who, Some(Who::Agent { asks: true, .. }))
+    }
+
     /// Whether a person's yes is being carried out, which finds nothing to do when all is so already.
     pub(crate) fn is_allowed(&self) -> bool {
         self.watched.allowed.is_some()
