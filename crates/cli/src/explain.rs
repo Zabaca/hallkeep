@@ -463,7 +463,7 @@ fn flags(at: &str, body: &Value) -> Option<Vec<String>> {
         let flag = match name.as_str() {
             "app" => "--app",
             "person" => "--person",
-            "id" => "--id-there",
+            "id_there" => "--id-there",
             "was" => "--was",
             "saml.checks_requests" => "--checks-requests",
             "saml.addresses" => "--address",
@@ -611,7 +611,7 @@ mod tests {
             (
                 "POST",
                 "/apps/wiki/saml/people",
-                json!({ "person": "0193", "id": "{id}", "was": ["0194", "0195"] }),
+                json!({ "person": "0193", "id_there": "{id}", "was": ["0194", "0195"] }),
                 "hallkeep saml give-id wiki --id-there ID --person 0193 --was 0194 --was 0195",
             ),
             (

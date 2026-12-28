@@ -343,14 +343,17 @@ impl Teller<'_> {
             "the id that they have here"
         };
         let give = |detail: &'static str, was: &[SamlIdHolder]| {
-            let mut body = json!({ "person": person.id.as_uuid(), "id": "{id}" });
+            let mut body = json!({ "person": person.id.as_uuid(), "id_there": "{id}" });
             if let Some(body) = body.as_object_mut().filter(|_| !was.is_empty()) {
                 let was: Vec<_> = was.iter().map(|one| one.id.as_uuid()).collect();
                 body.insert("was".to_owned(), json!(was));
             }
             let path = format!("/apps/{}/saml/people", self.app_name());
             RequestShown {
-                fill_in: vec![FillIn { name: "id", detail }],
+                fill_in: vec![FillIn {
+                    name: "id",
+                    detail,
+                }],
                 ..self.request("POST", &path, Some(body))
             }
         };

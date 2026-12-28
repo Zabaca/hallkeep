@@ -1,0 +1,797 @@
+//! What somebody who helps reads when a sign-in by SAML went wrong, and that it mends it (ticket 32f). What an
+//! explanation says is done, by typing it where it is a command, and then the same person gets in.
+
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::rsa::KeyPair;
+use aws_lc_rs::signature::RSA_PKCS1_SHA256;
+use hallkeep_core::{PersonId, SamlFault, Sessions, SignedInBy};
+use hallkeep_keys::{RandomToken, TokenKind};
+
+use super::support::helper::{Helper, Told};
+use super::support::{SESSION, run};
+use super::*;
+
+const RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+const RSA_SHA1: &str = "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
+const ROBIN: &str = "--person robin@example.com --app wiki";
+
+/// The private key of an app, and its certificate.
+struct Key {
+    private: Vec<u8>,
+    certificate: Vec<u8>,
+}
+
+impl Key {
+    fn new() -> Self {
+        let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256).unwrap();
+        let named = rcgen::CertificateParams::new(["wiki.example.com".to_owned()]).unwrap();
+        Self {
+            certificate: named.self_signed(&pair).unwrap().der().to_vec(),
+            private: pair.serialize_der(),
+        }
+    }
+
+    /// The address with a signature over all that it sends.
+    fn signs(&self, path: &str, algorithm: &str) -> String {
+        let (at, query) = path.split_once('?').unwrap();
+        let mut named = Url::parse(ISSUER).unwrap();
+        named.query_pairs_mut().append_pair("SigAlg", algorithm);
+        let over = format!("{query}&{}", named.query().unwrap());
+        let pair = KeyPair::from_pkcs8(&self.private).unwrap();
+        let mut signature = vec![0; pair.public_modulus_len()];
+        let random = SystemRandom::new();
+        pair.sign(&RSA_PKCS1_SHA256, &random, over.as_bytes(), &mut signature)
+            .unwrap();
+        let mut signed = Url::parse(ISSUER).unwrap();
+        let signature = STANDARD.encode(signature);
+        signed
+            .query_pairs_mut()
+            .append_pair("Signature", &signature);
+        format!("{at}?{over}&{}", signed.query().unwrap())
+    }
+}
+
+struct World {
+    server: Server,
+    helper: Helper,
+    browser: Browser,
+    wiki: App,
+    key: Key,
+}
+
+impl World {
+    async fn new() -> Self {
+        Self::with(|_| ()).await
+    }
+
+    async fn with(change: impl FnOnce(&mut SamlConnection)) -> Self {
+        let server = Server::start().await;
+        let (browser, _) = server.set_up().await;
+        // What of it waits for a person is a test of approvals.
+        let alone = "UPDATE organizations SET agents_need_approval = false";
+        server.database.run(alone).await;
+        let key = Key::new();
+        let wiki = connect(&server, "Wiki", |connection| {
+            connection.certificates = vec![certificate(&key.certificate).unwrap()];
+            change(connection);
+        })
+        .await;
+        Self {
+            helper: Helper::owner(&server),
+            server,
+            browser,
+            wiki,
+            key,
+        }
+    }
+
+    async fn run(&self, sql: &str) {
+        self.server.database.run(sql).await;
+    }
+
+    async fn checks(&self, does: bool) {
+        self.run(&format!(
+            "UPDATE saml_connections SET checks_requests = {does}"
+        ))
+        .await;
+    }
+
+    fn sign_in_address(&self) -> String {
+        format!("{ISSUER}{}/sign-in", self.wiki.path())
+    }
+
+    /// A good one, as an app sends it that signs.
+    fn to_be_signed(&self) -> String {
+        let to = format!("Destination=\"{}\"", self.sign_in_address());
+        self.wiki.asking(&to, "")
+    }
+
+    fn at(&self, attributes: &str, when: OffsetDateTime) -> String {
+        let when = at(when);
+        let attributes = format!("IssueInstant=\"{when}\" {attributes}");
+        self.wiki
+            .sends(&self.wiki.written(&attributes, &self.wiki.id, ""))
+    }
+
+    /// Does what is wrong in this way.
+    async fn does(&mut self, fault: SamlFault) -> Page {
+        let now = OffsetDateTime::now_utc();
+        let hour = time::Duration::HOUR;
+        let usual = "ID=\"_1\" Version=\"2.0\"";
+        let wiki = &self.wiki;
+        let path = match fault {
+            SamlFault::NoApp => {
+                let usual = format!("{usual} IssueInstant=\"{}\"", at(now));
+                wiki.sends(&wiki.written(&usual, "https://evil.example.com", ""))
+            }
+            SamlFault::SeveralApps => {
+                self.second_with_the_same_id().await;
+                self.wiki.asking("", "")
+            }
+            SamlFault::Address => wiki.asking(&answer_to("https://wiki.example.com/ACS"), ""),
+            SamlFault::NotSigned => {
+                self.checks(true).await;
+                self.to_be_signed()
+            }
+            SamlFault::WrongSignature => {
+                self.checks(true).await;
+                Key::new().signs(&self.to_be_signed(), RSA_SHA256)
+            }
+            SamlFault::UnfitSignature => {
+                self.checks(true).await;
+                self.key.signs(&self.to_be_signed(), RSA_SHA1)
+            }
+            SamlFault::SignedInside => {
+                self.checks(true).await;
+                let inside = r#"<d:Signature xmlns:d="http://www.w3.org/2000/09/xmldsig#"><d:SignedInfo><d:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><d:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><d:Reference URI="_1"><d:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><d:DigestValue>AAAA</d:DigestValue></d:Reference></d:SignedInfo><d:SignatureValue>AAAA</d:SignatureValue></d:Signature>"#;
+                let request = STANDARD.encode(self.wiki.request("_1", "", inside));
+                let to = format!("{}/sign-in", self.wiki.path());
+                let fields = [("SAMLRequest", request.as_str())];
+                return self.browser.send_form(&to, &fields).await;
+            }
+            SamlFault::TooLong => format!(
+                "{}&RelayState={}",
+                {
+                    let path = wiki.asking("", "");
+                    path.split_once("&RelayState").unwrap().0.to_owned()
+                },
+                "a".repeat(5000)
+            ),
+            SamlFault::Unreadable => {
+                format!("{}/sign-in?SAMLRequest=evil.example.com", wiki.path())
+            }
+            SamlFault::NoIssuer => {
+                let usual = format!("{usual} IssueInstant=\"{}\"", at(now));
+                let request = wiki.written(&usual, "", "");
+                wiki.sends(&request.replace("<a:Issuer></a:Issuer>", ""))
+            }
+            SamlFault::UnfitId => self.at("ID=\"1 2\" Version=\"2.0\"", now),
+            SamlFault::TooOld => self.at(usual, now - hour),
+            SamlFault::NotYet => self.at(usual, now + hour),
+            SamlFault::ForAnotherAddress => {
+                wiki.asking("Destination=\"https://evil.example.com/saml\"", "")
+            }
+            SamlFault::AnotherVersion => self.at("ID=\"_1\" Version=\"1.1\"", now),
+            SamlFault::AnotherBinding => wiki.asking(
+                "ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Artifact\"",
+                "",
+            ),
+            SamlFault::AsksForSomeone => wiki.asking(
+                "",
+                "<a:Subject><a:NameID>evil@example.com</a:NameID></a:Subject>",
+            ),
+            SamlFault::NameKind => wiki.asking("", &kind("1.1:nameid-format:emailAddress", "")),
+            SamlFault::NameMeantFor => wiki.asking(
+                "",
+                &kind(
+                    "2.0:nameid-format:persistent",
+                    "SPNameQualifier=\"https://group.example.com\"",
+                ),
+            ),
+            SamlFault::WayNotMet => {
+                self.proven("password").await;
+                self.wiki.asking("IsPassive=\"true\"", &wants(&[SEVERAL]))
+            }
+            SamlFault::WayNotThere => wiki.asking("", &wants(&[KERBEROS])),
+        };
+        self.browser.get(&path).await
+    }
+
+    /// How the browser's sign-in was proven, and nothing beside.
+    async fn proven(&self, by: &str) {
+        self.run(&format!(
+            "SET session_replication_role = replica; DELETE FROM session_proofs;
+            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"password\"], \"second_step\": false}}';
+            INSERT INTO session_proofs (id, session_id, person_id, method, proven_at, passkey_id)
+            SELECT gen_random_uuid(), s.id, s.person_id, '{by}', now(),
+                CASE '{by}' WHEN 'passkey' THEN (SELECT id FROM passkeys LIMIT 1) END
+            FROM sessions s WHERE s.revoked_at IS NULL"
+        ))
+        .await;
+    }
+
+    async fn second_with_the_same_id(&self) {
+        connect(&self.server, "Notes", |_| ()).await;
+        self.run(&format!(
+            "SET session_replication_role = replica;
+            UPDATE saml_connections SET entity_id = '{0}'; UPDATE saml_addresses SET entity_id = '{0}'",
+            self.wiki.id
+        ))
+        .await;
+    }
+
+    /// The same sign-in once the explanation was followed.
+    async fn does_it_right(&mut self, fault: SamlFault) {
+        let page = match fault {
+            // What the app sends is right now, just as it was.
+            SamlFault::Address => {
+                let first = self.wiki.address.clone();
+                "https://wiki.example.com/ACS".clone_into(&mut self.wiki.address);
+                let page = self.does(fault).await;
+                self.wiki.answer(&page);
+                // And the other one still is.
+                self.wiki.address = first;
+                self.browser.get(&self.wiki.asking("", "")).await
+            }
+            SamlFault::NotSigned => {
+                let path = self.to_be_signed();
+                let page = self.browser.get(&path).await;
+                self.wiki.answer(&page);
+                // The other way out, which is said first.
+                self.checks(true).await;
+                let path = self.key.signs(&self.to_be_signed(), RSA_SHA256);
+                self.browser.get(&path).await
+            }
+            SamlFault::WrongSignature | SamlFault::UnfitSignature => {
+                let path = self.key.signs(&self.to_be_signed(), RSA_SHA256);
+                self.browser.get(&path).await
+            }
+            SamlFault::SeveralApps => {
+                let address = answer_to(&self.wiki.address.replace('&', "&amp;"));
+                self.browser.get(&self.wiki.asking(&address, "")).await
+            }
+            SamlFault::ForAnotherAddress => {
+                let path = self.to_be_signed();
+                self.browser.get(&path).await
+            }
+            SamlFault::AnotherBinding => {
+                let post = "ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\"";
+                self.browser.get(&self.wiki.asking(post, "")).await
+            }
+            SamlFault::NameKind => {
+                let asks = kind("2.0:nameid-format:persistent", "");
+                self.browser.get(&self.wiki.asking("", &asks)).await
+            }
+            SamlFault::NameMeantFor => {
+                self.run(
+                    "UPDATE saml_connections SET name_meant_for = 'https://group.example.com'",
+                )
+                .await;
+                let page = self.does(fault).await;
+                self.wiki.answer(&page);
+                self.run("UPDATE saml_connections SET name_meant_for = NULL")
+                    .await;
+                self.browser.get(&self.wiki.asking("", "")).await
+            }
+            SamlFault::WayNotMet => {
+                self.proven("passkey").await;
+                self.browser
+                    .get(&self.wiki.asking("IsPassive=\"true\"", &wants(&[SEVERAL])))
+                    .await
+            }
+            SamlFault::WayNotThere => {
+                self.run("UPDATE saml_connections SET answers_anyway = true")
+                    .await;
+                let page = self.does(fault).await;
+                self.wiki.answer(&page);
+                self.run("UPDATE saml_connections SET answers_anyway = false")
+                    .await;
+                self.browser.get(&self.wiki.asking("", "")).await
+            }
+            _ => self.browser.get(&self.wiki.asking("", "")).await,
+        };
+        self.wiki.answer(&page);
+        // Not the start of the next.
+        self.checks(false).await;
+        self.run("DELETE FROM apps WHERE name = 'notes'").await;
+    }
+
+    async fn last(&self, kind: &str) -> String {
+        let entry = logged(&self.server, kind).await;
+        entry["reference"].as_str().unwrap().to_owned()
+    }
+
+    /// Somebody else who is a member and is signed in.
+    async fn colleague(&self) -> Browser {
+        let access = "INSERT INTO people (id, name) VALUES (gen_random_uuid(), 'Kim Aziz');
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), id, 'kim@example.com', now()
+                FROM people WHERE name = 'Kim Aziz';
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT gen_random_uuid(), o.id, p.id, p.name, 'kim@example.com', true
+                FROM organizations o, people p WHERE p.name = 'Kim Aziz';
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), a.organization_id, a.id, m.id FROM apps a, memberships m
+                WHERE m.name = 'Kim Aziz'";
+        self.run(access).await;
+        kim(&self.server).await
+    }
+
+    /// What is only looked at leaves nothing behind.
+    async fn traces(&self) -> String {
+        let all = "SELECT concat_ws(' ', (SELECT count(*) FROM app_sessions),
+            (SELECT count(*) FROM saml_names), (SELECT count(*) FROM saml_requests),
+            (SELECT count(*) FROM audit_log), (SELECT count(*) FROM subjects))";
+        self.server.database.value(all).await
+    }
+}
+
+/// Somebody else in a browser of their own, signed in.
+async fn kim(server: &Server) -> Browser {
+    let person = "SELECT id FROM people WHERE name = 'Kim Aziz'";
+    let person: Uuid = server.database.value(person).await.parse().unwrap();
+    let person = PersonId::from_uuid(person);
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let (hash, now) = (*token.hash().as_bytes(), OffsetDateTime::now_utc());
+    let started = server
+        .store
+        .start_session(person, SignedInBy::Passkey, hash, now);
+    started.await.unwrap().unwrap();
+    let mut browser = server.browser();
+    let cookie = token.expose().to_owned();
+    browser.cookies.insert(SESSION.to_owned(), cookie);
+    browser
+}
+
+fn answer_to(address: &str) -> String {
+    format!("AssertionConsumerServiceURL=\"{address}\"")
+}
+
+fn kind(format: &str, more: &str) -> String {
+    format!("<p:NameIDPolicy Format=\"urn:oasis:names:tc:SAML:{format}\" {more}/>")
+}
+
+/// Who can mend it, whether by typing something, and what has to be said. A new fault does not compile before
+/// it is here, and in `World::does`.
+fn expected(fault: SamlFault) -> (&'static str, bool, &'static [&'static str]) {
+    let keeper = "app_keeper";
+    match fault {
+        SamlFault::NoApp => (keeper, false, &["\"saml.id\"", "letter for letter"]),
+        SamlFault::SeveralApps => (keeper, false, &["AssertionConsumerServiceURL"]),
+        SamlFault::Address => (
+            "admin",
+            true,
+            &[
+                "Sent        https://wiki.example.com/ACS",
+                "Capital and small letters differ",
+                "look at it twice",
+                "--address 0=https://wiki.example.com/acs --address https://wiki.example.com/ACS",
+            ],
+        ),
+        SamlFault::NotSigned => (
+            "admin",
+            true,
+            &[
+                "Have Wiki sign its requests",
+                "Only if Wiki has no such setting",
+                "anybody can begin a sign-in in the name of Wiki",
+                "--checks-requests false",
+            ],
+        ),
+        SamlFault::SignedInside => (
+            "admin",
+            true,
+            &["by redirect", "Only if Wiki has no such setting"],
+        ),
+        SamlFault::WrongSignature => (
+            "admin",
+            false,
+            &[
+                "somebody else may be sending requests in the name of Wiki",
+                "fingerprint",
+                "hallkeep saml read",
+            ],
+        ),
+        SamlFault::UnfitSignature => (keeper, false, &["RSA and SHA-256"]),
+        SamlFault::TooLong => (keeper, false, &["RelayState"]),
+        SamlFault::Unreadable => (keeper, false, &["is often cut"]),
+        SamlFault::NoIssuer => (keeper, false, &["Issuer"]),
+        SamlFault::UnfitId => (keeper, false, &["begins with a letter or _"]),
+        SamlFault::TooOld | SamlFault::NotYet => {
+            (keeper, false, &["clock", "when the request came"])
+        }
+        SamlFault::ForAnotherAddress => (keeper, false, &["/sign-in, letter for letter"]),
+        SamlFault::AnotherVersion => (keeper, false, &["SAML 2.0"]),
+        SamlFault::AnotherBinding => (keeper, false, &["HTTP-POST"]),
+        SamlFault::AsksForSomeone => (keeper, false, &["Subject"]),
+        SamlFault::NameKind => (
+            keeper,
+            false,
+            &["ask for persistent", "--name-from address"],
+        ),
+        SamlFault::NameMeantFor => (keeper, false, &["SPNameQualifier", "--name-for"]),
+        SamlFault::WayNotMet => (keeper, false, &["A passkey"]),
+        SamlFault::WayNotThere => (keeper, false, &["--answers-anyway true"]),
+    }
+}
+
+/// None of them is an app with OpenID Connect.
+fn says_nothing_of_oidc(told: &Told) {
+    for word in ["client_id", "secret", "token", "redirect_addresses", "PKCE"] {
+        assert!(!told.said.contains(word), "{word}: {}", told.said);
+    }
+}
+
+#[tokio::test]
+async fn each_fault_of_an_app_is_explained_and_the_fix_mends_it() {
+    // Of one app and person only so many are written down in a minute.
+    for some in SamlFault::ALL.chunks(7) {
+        each_is_mended(some).await;
+    }
+}
+
+async fn each_is_mended(faults: &[SamlFault]) {
+    let mut world = World::with(|connection| {
+        connection.addresses[0].address = "https://wiki.example.com/acs".to_owned();
+    })
+    .await;
+    world.wiki.address = "https://wiki.example.com/acs".to_owned();
+    for &fault in faults {
+        println!("== {fault:?}");
+        let (who, is_typed, says) = expected(fault);
+        let page = world.does(fault).await;
+        let entry = logged(&world.server, "app_request_refused").await;
+        assert_eq!(
+            entry["saml"],
+            serde_json::to_value(fault).unwrap(),
+            "{entry}"
+        );
+        let reference = entry["reference"].as_str().unwrap();
+        if page.status == 400 {
+            assert!(page.body.contains(reference), "{}", page.body);
+        }
+        let told = world.helper.explain(reference);
+        assert_eq!(told.json["saml"], entry["saml"], "{}", told.said);
+        assert_eq!(told.who_mends(), who, "{}", told.said);
+        told.has(says);
+        says_nothing_of_oidc(&told);
+        // Whoever wrote the request wrote these.
+        assert!(!told.said.contains("evil"), "{}", told.said);
+        assert_eq!(told.json["mended"], false);
+        assert_eq!(!told.commands().is_empty(), is_typed, "{}", told.said);
+        if is_typed {
+            world.helper.mends(&told);
+            let later = world.helper.explain(reference);
+            assert_eq!(later.json["mended"], true, "{}", later.said);
+        }
+        world.does_it_right(fault).await;
+    }
+}
+
+/// An address is only put into a command where it is a small change to one that the app has, and never in
+/// place of the others.
+#[tokio::test]
+async fn an_address_from_elsewhere_is_in_no_command() {
+    let mut world = World::new().await;
+    for (sent, says) in [
+        (
+            "https://evil.example.net/acs",
+            &[
+                "evil.example.net",
+                "whoever wrote the request may not have been Wiki",
+            ][..],
+        ),
+        ("http://wiki.example.com/acs?a=1&amp;b=2", &["Wiki"]),
+    ] {
+        world
+            .browser
+            .get(&world.wiki.asking(&answer_to(sent), ""))
+            .await;
+        let told = world
+            .helper
+            .explain(&world.last("app_request_refused").await);
+        assert_eq!(told.json["saml"], "address");
+        told.has(says);
+        for command in told.commands() {
+            assert!(
+                !command.contains("evil") && !command.contains("http:"),
+                "{command}"
+            );
+        }
+    }
+    // A shell does nothing with what is in it, and both that it has are the app's then.
+    let sent = "https://wiki.example.com/$(id)?a=`id`;id|id&amp;b";
+    world
+        .browser
+        .get(&world.wiki.asking(&answer_to(sent), ""))
+        .await;
+    let told = world
+        .helper
+        .explain(&world.last("app_request_refused").await);
+    if !told.commands().is_empty() {
+        world.helper.mends(&told);
+        let has = "SELECT string_agg(address, ' ' ORDER BY place) FROM saml_addresses";
+        assert_eq!(
+            world.server.database.value(has).await,
+            "https://wiki.example.com/acs?a=1&b=2 https://wiki.example.com/$(id)?a=`id`;id|id&b"
+        );
+    }
+    // By its number, which is not one that it has.
+    let numbered = world.wiki.asking("AssertionConsumerServiceIndex=\"7\"", "");
+    world.browser.get(&numbered).await;
+    let told = world
+        .helper
+        .explain(&world.last("app_request_refused").await);
+    told.has(&["its address number 7", "AssertionConsumerServiceURL"]);
+    assert_eq!(told.commands(), [""; 0]);
+}
+
+/// An entry from before the log said which refusal it was.
+#[tokio::test]
+async fn an_older_entry_asks_for_a_new_one() {
+    let mut world = World::new().await;
+    world.does(SamlFault::NotSigned).await;
+    let reference = world.last("app_request_refused").await;
+    world
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE audit_log SET details = details - 'saml' WHERE kind = 'app_request_refused'",
+        )
+        .await;
+    let told = world.helper.explain(&reference);
+    assert_eq!(told.json["saml"], Value::Null);
+    told.has(&["not in an entry as old as this", "with the new reference"]);
+    says_nothing_of_oidc(&told);
+}
+
+/// Refusal R35. Whose name it is, and both ways out of it.
+#[tokio::test]
+async fn a_name_of_somebody_else_is_explained_and_both_ways_out_are_typed() {
+    let mut world = World::with(by_address).await;
+    world.run(IS_THEIRS).await;
+    let mut kim = world.colleague().await;
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    world.wiki.answer(&page);
+    let opened = world.helper.explain(ROBIN);
+    assert_eq!(
+        (opened.code(), &opened.json["now"]["opens"]),
+        ("opened", &json!(true))
+    );
+    opened.has(&["Whether Wiki let them in is not known here"]);
+
+    // The name goes to somebody else, as an address does after somebody left.
+    let goes = "SET session_replication_role = replica;
+        UPDATE saml_names SET person_id = (SELECT id FROM people WHERE name = 'Kim Aziz')";
+    world.run(goes).await;
+    let before = world.traces().await;
+    let told = world.helper.explain(ROBIN);
+    assert_eq!(world.traces().await, before);
+    assert_eq!(
+        (told.code(), &told.json["now"]),
+        (
+            "name_of_someone_else",
+            &json!({ "opens": false, "roles": [], "reason": "name_of_someone_else" })
+        ),
+        "{}",
+        told.said
+    );
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    let reference = world.last("saml_name_refused").await;
+    assert!(page.body.contains(&reference), "{}", page.body);
+    let told = world.helper.explain(&reference);
+    assert_eq!(
+        (told.code(), told.who_mends()),
+        ("name_of_someone_else", "admin")
+    );
+    told.has(&[
+        "is what it calls Kim Aziz",
+        "hallkeep saml give-id wiki",
+        "--was",
+    ]);
+    says_nothing_of_oidc(&told);
+    assert!(!told.said.contains("got into"), "{}", told.said);
+    assert_eq!(told.json["mended"], false);
+    let line = told.commands()[0].to_owned();
+
+    // It is another person: an id of their own, and nobody's before.
+    let (another, _) = line.split_once(" --was").unwrap();
+    world.helper.good(&another.replace("ID", "robin-2"));
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    assert_eq!(world.wiki.answer(&page).name(), "robin-2");
+    let later = world.helper.explain(&reference);
+    assert_eq!(later.json["mended"], true, "{}", later.said);
+    world
+        .wiki
+        .answer(&kim.get(&world.wiki.asking("", "")).await);
+
+    // Or it is theirs, and whose it was is named. A person says so, and an agent only asks.
+    let theirs = line.replace("ID", "robin@example.com");
+    let (good, said) = world.helper.types(&theirs);
+    assert!(
+        !good && said.contains("A person has to allow this first"),
+        "{said}"
+    );
+    assert!(said.contains("belonged to \"Kim Aziz\""), "{said}");
+    let request = &told.json["fix"]["requests"][0];
+    let mut body = request["body"].clone();
+    body["id_there"] = json!("robin@example.com");
+    let path = request["path"].as_str().unwrap();
+    let given = world.browser.post(path, &body).await;
+    assert_eq!(given.status, 200, "{}", given.body);
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    assert_eq!(world.wiki.answer(&page).name(), "robin@example.com");
+}
+
+/// Refusal R35. What is missing is said as the app's condition. Which of the two it is stays with the person.
+#[tokio::test]
+async fn somebody_without_an_address_is_told_of_alike_whatever_the_reason() {
+    let mut world = World::with(by_address).await;
+    let mut said = Vec::new();
+    for reason in [
+        "UPDATE person_emails SET verified_at = NULL; UPDATE memberships SET address_said = true",
+        "UPDATE person_emails SET verified_at = now(); UPDATE memberships SET address_said = false",
+    ] {
+        world
+            .run(&format!("SET session_replication_role = replica; {reason}"))
+            .await;
+        let before = world.traces().await;
+        let told = world.helper.explain(ROBIN);
+        assert_eq!(world.traces().await, before);
+        assert_eq!(told.code(), "address_needed", "{}", told.said);
+        assert_eq!(told.json["now"]["opens"], false);
+        told.has(&["Wiki knows people by their address"]);
+        assert_eq!(told.commands(), [""; 0]);
+        said.push(told.said);
+        let page = world.browser.get(&world.wiki.asking("", "")).await;
+        assert!(!page.body.contains("SAMLResponse"), "{}", page.body);
+    }
+    assert_eq!(said[0], said[1]);
+    world.run(IS_THEIRS).await;
+    let told = world.helper.explain(ROBIN);
+    assert_eq!(told.json["now"]["opens"], true, "{}", told.said);
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    world.wiki.answer(&page);
+}
+
+/// Somebody new at an app that knows people by an id of our own gets one as they come.
+#[tokio::test]
+async fn whoever_has_no_id_yet_is_not_said_to_be_kept_out() {
+    let mut world = World::new().await;
+    let before = world.traces().await;
+    let told = world.helper.explain(ROBIN);
+    assert_eq!(world.traces().await, before);
+    assert_eq!(told.json["now"]["opens"], true, "{}", told.said);
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    world.wiki.answer(&page);
+}
+
+/// Refusal R49. An organization that the app is only open to reads that it did not go well, and neither what
+/// was sent, how the app is set up, nor whose name it was.
+#[tokio::test]
+async fn an_admin_of_another_organization_reads_no_more_than_the_page_said() {
+    let mut world = World::with(|connection| {
+        by_address(connection);
+        connection.addresses[0].address = "https://wiki.example.com/private/acs".to_owned();
+    })
+    .await;
+    world.wiki.address = "https://wiki.example.com/private/acs".to_owned();
+    world.run(IS_THEIRS).await;
+    let south = OrganizationId::new();
+    let theirs = format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{south}', 'south', 'Southwind');
+        INSERT INTO roles (id, organization_id, key, title)
+            SELECT gen_random_uuid(), '{south}', key, title FROM roles WHERE app_id IS NULL;
+        INSERT INTO people (id, name) VALUES (gen_random_uuid(), 'Kim Aziz');
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), id, 'kim@example.com', now() FROM people WHERE name = 'Kim Aziz';
+        INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), '{south}', id, name, 'kim@example.com', true
+            FROM people WHERE name = 'Kim Aziz';
+        INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT organization_id, id, '{south}' FROM apps;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), '{south}', a.id, m.id FROM apps a, memberships m
+            WHERE m.organization_id = '{south}'"
+    );
+    world.run(&theirs).await;
+    let mut kim = kim(&world.server).await;
+    let (good, made) = run(
+        &world.server.database,
+        &[
+            "key",
+            "create",
+            "--owner",
+            "--organization",
+            "south",
+            "--json",
+        ],
+    );
+    assert!(good, "{made}");
+    let south_helper = Helper::with(&world.server, &serde_json::from_str(&made).unwrap());
+
+    let secrets = |told: &Told| {
+        for word in [
+            "Robin",
+            "private",
+            "NameID",
+            "naming",
+            "not-theirs",
+            "saml give-id",
+            "persistent",
+        ] {
+            assert!(!told.said.contains(word), "{word}: {}", told.said);
+        }
+        assert_eq!(told.json["saml"], Value::Null, "{}", told.said);
+        assert_eq!(told.commands(), [""; 0], "{}", told.said);
+    };
+    let theirs = async |kind: &str| {
+        let entry = format!(
+            "SELECT reference FROM audit_log WHERE kind = '{kind}' AND organization_id = '{south}'
+            ORDER BY id DESC LIMIT 1"
+        );
+        world.server.database.value(entry).await
+    };
+    // As when an address went from one to the other.
+    world
+        .wiki
+        .answer(&kim.get(&world.wiki.asking("", "")).await);
+    let goes = "SET session_replication_role = replica;
+        UPDATE saml_names SET person_id = (SELECT id FROM people WHERE name = 'Robin Vega')";
+    world.run(goes).await;
+    // The name that they would have there is somebody's of the organization that has the app.
+    let page = kim.get(&world.wiki.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    let told = south_helper.explain(&theirs("saml_name_refused").await);
+    assert_eq!(told.code(), "name_of_someone_else");
+    told.has(&["Ask the organization that Wiki belongs to"]);
+    secrets(&told);
+    // What the app asked for that they do not do.
+    let asks = kind(
+        "2.0:nameid-format:persistent",
+        "SPNameQualifier=\"not-theirs\"",
+    );
+    let page = kim.get(&world.wiki.asking("", &asks)).await;
+    assert!(!page.body.contains("not-theirs"), "{}", page.body);
+    let told = south_helper.explain(&theirs("app_request_refused").await);
+    secrets(&told);
+}
+
+/// Where the longest answer is that an app takes, it is said, and not found out once the app counts as opened.
+#[tokio::test]
+async fn too_many_groups_are_explained() {
+    let mut world = World::with(|connection| {
+        connection.attributes = vec![SamlAttribute {
+            name: "groups".to_owned(),
+            from: SamlSource::Groups,
+        }];
+    })
+    .await;
+    let many = format!(
+        "SET session_replication_role = replica;
+        WITH made AS (INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), o.id, 'group-' || n || repeat('x', 40), 'Group ' || n
+            FROM organizations o, generate_series(1, 6000) n RETURNING id, organization_id),
+        opened AS (INSERT INTO access (id, organization_id, app_id, group_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM made)
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+        SELECT g.organization_id, g.id, m.id FROM made g, memberships m",
+        world.wiki.saml.app.id
+    );
+    world.run(&many).await;
+    // As the database does by itself a moment later.
+    world.run("ANALYZE").await;
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    let reference = world.last("saml_answer_too_long").await;
+    assert!(page.body.contains(&reference), "{}", page.body);
+    let told = world.helper.explain(&reference);
+    assert_eq!((told.code(), told.who_mends()), ("told_too_much", "admin"));
+    told.has(&["longer than an app takes", "\"saml.attributes\""]);
+    says_nothing_of_oidc(&told);
+    world
+        .run("UPDATE saml_connections SET attributes = '{}', sources = '{}'")
+        .await;
+    let page = world.browser.get(&world.wiki.asking("", "")).await;
+    world.wiki.answer(&page);
+}
