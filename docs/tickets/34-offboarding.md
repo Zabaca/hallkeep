@@ -42,3 +42,80 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 ## From the reading of PR 141 (2026-12-27)
 
 **The end of a membership asks the database about 100 times, one after the other; the report is less than half of it.** With a database 40 ms away an end takes 4.6 s, at 80 ms 7.8 s and the report still lacks invitations and files, and above 100 ms the first try can run into the API's 15 s, after which nothing is ended and the answer says to look. This ticket asks in fewer goes, for the whole end and not for the report alone, and the report stops early enough that the end fits into the limit. hk-r12-1's measurement: `hallkeep-wt/lists/r141-slow.rs`, `r141-run.sh`.
+
+## On paper: what is left (2026-12-28, not yet read by the lead)
+
+Held against the code of main at ca02ea2e.
+
+### Line by line
+
+| Build and Done when | Today |
+|---|---|
+| Before: what they have, what will end | There: `?before=true`, `person end` without `--yes`, `person_leaves` without `now`, the console's page before the button |
+| Which apps can only be closed by hand | Every app says `by_hand`, since nothing can connect one before 33e |
+| Whether they are the last owner | There: refused beforehand in the words of the end |
+| Agents' keys: each given to somebody or ended | All stop. Nothing hands one over, and I would not build it (question 3) |
+| The act in one transaction | There: membership, sign-ins, tokens, codes, groups, access, keys, invitations to their address |
+| Then jobs: tell the apps, close accounts | Telling is there. 33's jobs close accounts; no app can be connected yet |
+| The report, made as the jobs end | There for sign-ins (`telling`, `told`, `not_told`, `ended`, five minutes of tokens). For accounts: 33f |
+| Lines ticked, by whom | **Missing** |
+| Never "done" of what it could not see | There: `unread`, `not_told` |
+| Leaving on a date | **Missing** |
+| Several at once from a list | **Missing** |
+| Other organizations untouched and unsaid | There |
+| As a page to print and as JSON | JSON is there. **No page to print** |
+| Their data to be gone | **Missing** |
+| Done when: four apps in one leaving, one not answering | **No such test.** The parts are held each alone; the trial saw a leaver out of its two apps, one a real Grafana, after 287 s |
+
+### The missing parts
+
+**Ticks and the page to print.** A line that needs a person can be ticked: an app that they used and that stands `by_hand`, `not_sure`, `ended` or `not_told`; a file that names them; a key to be made anew; an invitation to be sent again. Kept: which line, who, when. A tick can be taken back, and changes nothing but the report: it never turns "by hand" into "closed". Whoever may end people may tick, an agent too, under its name, with no yes. An auditor reads. Ticks go when the report goes. A question of 33 is answered where it is, not ticked. The same report has two more sentences from `later.md`: an app that goes by the address may give whoever comes next to it the old account, and an app that anybody may sign up to (41) lets them back as somebody new. "Print" prints the page as it stands, every app open, with the ticks and what is unread.
+
+**Leaving on a date.** At the button: "Now" or "On", a date and a time in the viewer's zone, 18:00 to begin with. Kept as one instant; the database's clock says when it has come. The job does the very end of today, and the report is made then. **If the program is off at that hour, nobody signs in to anything through it meanwhile,** and at its start it does what is due before it answers anybody; the report says when it was due and when it was done. Tokens given out before work for up to five minutes, and the sessions of apps go on as after any end. Before the date, whoever reads people sees "Leaves on 31 January at 18:00" at the person and in the list, and admins see on Home who leaves in the next 14 days. The person themselves is told nothing (question 2). Taking it back is one button until the hour. It is refused when set for the reasons that an end is refused now, and looked at again at the hour: the last owner does not end, and Home says so to the owners. A right that whoever set it has lost since changes nothing: it was decided. Ended sooner by hand, the date is gone; who comes back has none.
+
+**Several at once.** Tick people in the list, or paste addresses. One page says what ends for each. **All or none:** if one of them cannot be ended (above your role, the last owner, not here), nothing is done and each such is named. One change, one yes for an agent, one report each. At most 50. Also with a date. `person end a@… b@…` or `--from FILE`; `person_leaves` takes a list. It needs the quick end, or the organization stands still for minutes.
+
+**Accounts in the report (33f, hk-b12's).** Not mine. It changes the word at each app and names who waits. Ticks come after its words, and its lines on Home stand beside the dates'.
+
+### A quick end with a database far away
+
+Measured on main with the probe of PR 141's reading: an end asks **97 times, one after the other**: 35 to prepare a statement that its connection had not run before, 18 to set and release the nine save points of the report, 44 to run something. Of the 97, 51 are the report's reading. It takes 0.3 s here, 4.7 s at 40 ms and 8.3 s at 80 ms, where invitations and files are already missing. Meanwhile every other change in the organization waits, and at 80 ms one was told `busy`.
+
+- The report's reads become **two statements** (what ends: groups, access, keys, sign-ins; what is only told: apps opened, requests, invitations, files), each behind one save point: about 10 exchanges in place of those 51. The organization's lock and the member, each asked for twice today, are asked for once. **The price:** a part that fails or hangs takes its half with it, no longer itself alone; each half says so in `unread`.
+- The report's time is what is left of the request's 15 s, less what the writing needs.
+- A test counts the exchanges of an end through a slow line and fails above 55. Aimed at: about 2.5 s at 40 ms and 4.5 s at 80 ms. What is left is locks, judging and writing, one after the other; above about 200 ms an end still does not fit into the 15 s.
+
+### Their data to be gone
+
+The database refuses to change a log entry, and removes one only when it is older than the organization keeps them (365 days unless said otherwise). Name and address stand in the membership, its invitations, the log (who did it, and what it was about), the reports, and what 33 keeps of their accounts. What apps have of them, Hallkeep cannot reach.
+
+- **Way 1: blank them.** An owner asks for it for somebody who has left. Membership, invitations, reports and the log entries show "somebody who left"; the id stays, so what one person did and got still hangs together. One database function may do this and nothing else to the log, and the log says that it was done and by whom.
+- **Way 2: leave the log alone.** Blank everything else now, and tell the person the day on which the last entry goes.
+
+**My word: way 1, narrowed.** Blank what is about them and their own sign-ins. **Where they changed something for others, as an admin or helper, their name stays** until the log lets it go: that is what the log is for. Only an owner, never an agent, not earlier than 30 days after they left, and not while an account of theirs waits or is still to be closed, since closing goes by what was known of them. Not checked: what any law asks for. Their sign-in itself, which belongs to no organization, is not part of this.
+
+### Who may
+
+An admin ends anyone up to admin, and an owner only an owner; nobody ends the last owner; anyone may leave. An agent with a key that may manage people does the same up to its role. Where agents need approval, ending an admin or an owner waits for a yes, and so does whatever takes access from more than 10 people in a day. **Proposed: a date set or taken back by an agent always waits,** since a hundred dates take from nobody on the day they are set. A list waits by what it takes as a whole.
+
+### Parts
+
+Lines without tests. Each migration's number comes from the lead.
+
+| Part | What | Lines | Touches what others hold |
+|---|---|---|---|
+| **34a** Ticks and print (a migration) | store, API, CLI, MCP, the report page | 1,200 | `departures.rs` and the report's shape, which 33f changes: after 33f. The new table takes 178's two policies for removal |
+| **34b** A quick end | `store/departures.rs` | 700 | The same file: after 33f |
+| **34c** A date (a migration) | job, API, CLI, MCP, person and list, Home | 1,400 | `home.rs` (33f); 178 has to end a date with its organization |
+| **34d** A list | API, CLI, MCP, People | 900 | After 34b |
+| **34e** The names (a migration) | the function, API, CLI, the person's page | 800 | The log's triggers and walls, and 178's removal: after 178 |
+| **34f** Done when | one test: a Grafana session, a SAML app, a front-checked app and a provisioned account, one app not answering, each looked into | 400 of test | After 33e and 33f |
+
+Order: 34b, 34a, 34c, 34d, 34e, 34f.
+
+### Questions for the lead
+
+1. Way 1 narrowed, or way 2?
+2. Does the person see their own date? I say no: a date is often set before they are told.
+3. Handing a key to somebody: drop it? Whoever leaves knows the key's secret, so a key handed over is a key that they still have. Whoever takes the work on makes a new one.
+4. An agent's date always waits for a yes?
