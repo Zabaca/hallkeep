@@ -30,7 +30,10 @@ fn person(number: usize) -> PersonComes {
         login_here: None,
         login: format!("person{number}"),
         ids: BTreeMap::from([("hashed_user_id".to_owned(), format!("hash-{number}"))]),
-        comes_in: ComesIn::PasswordAndDigits(THERE),
+        comes_in: ComesIn::PasswordAndDigits {
+            password: THERE,
+            app: 1,
+        },
         here: HereAlready::No,
     }
 }

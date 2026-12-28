@@ -287,6 +287,17 @@ pub fn certificate(der: &[u8]) -> Result<Certificate, Refusal> {
     }
 }
 
+/// One as people copy it: in PEM, or the letters alone, as they stand in metadata.
+pub fn certificate_in(text: &str) -> Result<Certificate, Refusal> {
+    let read = if text.contains("-----BEGIN") {
+        Certificate::from_pem(text.trim().as_bytes())
+    } else {
+        Certificate::from_base64(text)
+    };
+    let read = read.map_err(|_| Refusal::UnfitCertificate)?;
+    certificate(read.as_der())
+}
+
 /// Whether a signature by its key can be checked. A key that is not RSA is long enough in each kind
 /// that the library reads.
 fn fits(certificate: &Certificate) -> bool {
@@ -571,11 +582,13 @@ pub fn read_metadata(sent: &str, longest: usize) -> Result<AppMetadata, Refusal>
             certificates.push(certificate);
         }
     }
+    let names = role.name_id_formats.iter();
     Ok(AppMetadata {
         id: metadata.entity_id.trim().to_owned(),
         addresses: addresses.collect(),
         certificates,
         signs: role.authn_requests_signed == Some(true),
+        names: names.map(|one| named(one.trim())).collect(),
     })
 }
 

@@ -518,6 +518,15 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - *A yes counts for the page of the same version alone.* The list has the number of its page (`MoveList::PAGE`), one more whenever the page names more before a yes. A page of 36d-1 has none: it is not shown any more, and brings nobody.
 - *A brought password that is used in the moment in which it ends* stays (from `docs/later.md`, found at PR 148).
 
+**After its first readers** (PR 180)
+
+- *Digits have the number of their app.* The list said only that somebody comes with digits, so another app put in the place of the one that the owner read of came over in silence. authentik counts its apps and gives no number twice, and the login of docs/moving reads that number now. Whoever made that login before makes it anew.
+- *The same command twice at once* said of people who are here that they did not come. Whoever finds that somebody came as another looks once more who that is.
+- *Everybody who is left out is named,* also when nobody comes.
+- *In the files are those alone of whom the owner read that they come,* and who came by their id there. By an address alone, somebody who was added since would have put the member who has it here into their groups. Whoever else would come by now is named.
+- *What somebody signed in as when they came stays,* and the page said the one of today. It says both now, asks to look before the yes, and an app that is told sign-in names keeps no id of them. So the page has the number 2. **How it is put right:** if the one that stays is their own, it is given back to them in authentik and the list is read again. If it is somebody else's, nothing here can change it until 36d-2c, and the page says not to switch such an app before. 36d-2c has to let go of the name with the person.
+- *The guard for an address that is somebody's elsewhere* could be taken out and nothing changed, since the table refuses the same. What it does is to say so before anybody is written down, and that is what is tested.
+
 **What the page says of undoing** is true for 2a alone. With 2c, "whoever is removed is not copied a second time" and "tell whoever runs the move" change.
 
 **Tried:** the real program, killed while the third of six was being written, and the database shut at the same place: two were here whole, nothing of the third, and the same command brought the rest. A database that is gone only for a moment is asked again by itself. Between the look and the doing one person each got another password, address or name, was disabled, locked, or allowed to write their address, and one was added. The files were planned and applied as they were written. Somebody signed in with the password and the digits from there. The authentik in these tests is one of ours, with a real Postgres and the login of docs/moving. A real authentik into Hallkeep is the "Done when" of 36, in 2b.

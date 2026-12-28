@@ -8,32 +8,45 @@
       "name": "organization",
       "title": "Your organization's name on GitHub",
       "find": "It is the part after github.com/ in the address of your organization's page.",
-      "example": "northwind-dental"
+      "example": "northwind-dental",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
     }
   ],
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "GitHub takes SAML here, and Hallkeep does not sign in by SAML yet.",
-      "app": {
-        "acs_address": "https://github.com/orgs/{organization}/saml/consume",
-        "entity_id": "https://github.com/orgs/{organization}",
-        "metadata_address": "https://github.com/orgs/{organization}/saml/metadata",
-        "start_address": "https://github.com/orgs/{organization}/sso"
+      "hallkeep": "ready",
+      "first": [
+        "Download the organization's recovery codes while you set it up: they get an owner in when Hallkeep is down.",
+        "GitHub is told each person's permanent id in Hallkeep as their name, which never changes. Somebody whom it knows by another id from an earlier login server is given that one with \"hallkeep saml give-id\" before they sign in."
+      ],
+      "add": {
+        "id": "https://github.com/orgs/{organization}",
+        "addresses": ["https://github.com/orgs/{organization}/saml/consume"],
+        "naming": { "format": "persistent", "from": "permanent_id" },
+        "attributes": [
+          { "name": "emails", "from": "address" }
+        ],
+        "launch_address": "https://github.com/orgs/{organization}/sso"
       },
-      "name_id": {
-        "value": "An identifier of the person that never changes and that a human can read. Any persistent format."
-      },
-      "attributes": [],
+      "metadata_address": "https://github.com/orgs/{organization}/saml/metadata",
       "where": {
-        "text": "On the organization: Settings > Authentication security, under SAML single sign-on, select Enable SAML authentication, and download the recovery codes: they get an owner in when Hallkeep is down. Require SAML SSO authentication comes last, once people have signed in through Hallkeep, because it removes the members who have not."
+        "text": "On the organization: Settings > Authentication security, under SAML single sign-on, select Enable SAML authentication. Require SAML SSO authentication comes last, once people have signed in through Hallkeep, because it removes the members who have not."
       },
       "settings": [
         { "field": "Sign on URL", "value": "{saml_sso_address}" },
-        { "field": "Issuer", "value": "{saml_issuer}", "optional": true, "note": "GitHub needs it when teams are synchronized." },
+        {
+          "field": "Issuer",
+          "value": "{saml_issuer}",
+          "optional": true,
+          "note": "GitHub needs it when teams are synchronized."
+        },
         { "field": "Public Certificate", "value": "{saml_certificate}" },
-        { "field": "Signature Method and Digest Method", "value": "Those that the certificate's signatures use.", "note": "Press Test SAML configuration before saving: it must succeed." }
+        {
+          "field": "Signature Method and Digest Method",
+          "value": "RSA-SHA256 and SHA256.",
+          "note": "Press Test SAML configuration before saving: it must succeed."
+        }
       ],
       "from": ["org-saml", "saml-reference", "recovery"]
     }

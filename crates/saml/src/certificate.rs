@@ -18,6 +18,11 @@ impl Certificate {
         library::certificate(der).map(Self)
     }
 
+    /// From what an app's settings page or its metadata shows of it.
+    pub fn from_text(text: &str) -> Result<Self, Refusal> {
+        library::certificate_in(text).map(Self)
+    }
+
     pub(crate) fn of(certificate: library::Certificate) -> Self {
         Self(certificate)
     }

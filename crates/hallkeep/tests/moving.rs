@@ -10,7 +10,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use hallkeep_keys::Totp;
+use hallkeep_core::MoveList;
+use hallkeep_keys::{Totp, text_print};
 use hallkeep_store::testing::until;
 use serde_json::{Value, json};
 use support::authentik::{ItsDatabase, an_app_is_told_of, an_authentik};
@@ -49,7 +50,7 @@ impl Move {
             let number = one["pk"].as_u64().unwrap();
             its.password(number, HASH, SET_AT).await;
             if one["has_digits"] == true {
-                its.digits(number).await;
+                its.digits(number, ItsDatabase::KEY).await;
             }
         }
         let people = Arc::new(Mutex::new(json!(all)));
@@ -497,6 +498,292 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
         "{}",
         page.body
     );
+}
+
+/// Refusal R41: another app that shows digits, put in the place of the one that the owner read of, does not come, nor
+/// the password without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn digits_that_somebody_got_after_the_yes_do_not_come() {
+    let mut kim = person(3, "Kim Aziz");
+    kim["has_digits"] = json!(true);
+    let mut there = Move::of(vec![kim]).await;
+    let id = there.agreed().await;
+    let other = b"ABCDEFGHIJKLMNOPQRST";
+    there.its.digits(3, other).await;
+    let done = there.brings(&id, "");
+    assert_eq!(done["new"], 1);
+    assert_eq!(
+        names(&done["need_a_letter"]),
+        [("Kim Aziz", "password_changed")]
+    );
+    let has = "SELECT (SELECT count(*) FROM passwords p JOIN known_elsewhere k USING (person_id)) || ' ' ||
+        (SELECT count(*) FROM second_steps s JOIN known_elsewhere k USING (person_id))";
+    assert_eq!(there.value(has).await, "0 0");
+}
+
+/// Two at once find the same people not here yet. Whoever comes second finds them brought, and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_command_twice_at_once_brings_everybody_once_and_says_so() {
+    let all = (1..=5).map(|number| person(number, &format!("Person {number}")));
+    let mut there = Move::of(all.collect()).await;
+    let id = there.agreed().await;
+    let begin = || {
+        let mut command = there.command(&format!("--move {id} --json"));
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.spawn().unwrap()
+    };
+    // Until there is a table of this name, and for twenty seconds at most.
+    let held = "BEGIN; SET LOCAL session_replication_role = replica;
+        SELECT FROM organizations FOR NO KEY UPDATE;
+        DO $$ BEGIN FOR n IN 1..200 LOOP
+            EXIT WHEN EXISTS (SELECT FROM pg_class WHERE relname = 'let_go'); PERFORM pg_sleep(0.1);
+        END LOOP; END $$; COMMIT";
+    let waits = "SELECT count(*) FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    let ((), both) = tokio::join!(there.server.database.run(held), async {
+        there.is_slow(true).await;
+        let one = begin();
+        until("one waits", async || there.value(waits).await == "1").await;
+        let two = begin();
+        until("two wait", async || there.value(waits).await == "2").await;
+        there
+            .server
+            .database
+            .run("CREATE TABLE public.let_go ()")
+            .await;
+        [one, two]
+    });
+    let mut new = 0;
+    for one in both {
+        let done = one.wait_with_output().unwrap();
+        let said = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+        let done: Value = serde_json::from_str(&said).unwrap_or_else(|_| panic!("{said}"));
+        assert_eq!(done["brought"], 5, "{said}");
+        assert_eq!(names(&done["not_brought"]), []);
+        new += done["new"].as_u64().unwrap();
+    }
+    assert_eq!(new, 5);
+    assert_eq!(there.value(WHOLE).await, "5 5 5 5 5");
+    assert_eq!(there.value(HALF).await, "0");
+}
+
+/// When nobody comes, everybody is named all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_is_left_out_is_named_also_when_nobody_comes() {
+    let all = [person(1, "New Name"), person(2, "Gone Since")];
+    let mut there = Move::of(all.to_vec()).await;
+    let id = there.agreed().await;
+    {
+        let mut people = there.people.lock().unwrap();
+        people[0]["name"] = json!("The Boss");
+        people[1]["is_active"] = json!(false);
+    }
+    let (exit, said) = there.types(&format!("--move {id} --json"));
+    assert_eq!(exit, 7, "{said}");
+    let done: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(done["code"], "nobody_brought");
+    let left_out = [("Gone Since", "gone_there"), ("New Name", "changed_there")];
+    assert_eq!(names(&done["not_brought"]), left_out);
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(said.contains("2 people were left out"), "{said}");
+    for one in [
+        "Not as the owner read it any more: their name.",
+        "    New Name (person1@example.com)",
+        "    Gone Since (person2@example.com)",
+    ] {
+        assert!(said.contains(one), "{said}");
+    }
+}
+
+/// Refusal R41: with the address of a member, somebody of whom no owner has read puts that member into no group.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_name_nobody_of_whom_the_owner_did_not_read() {
+    let all = [person(1, "As Before"), person(2, "New Address")];
+    let mut there = Move::of(all.to_vec()).await;
+    // Two members who have said that their address is theirs.
+    let members = "SET session_replication_role = replica;
+        UPDATE memberships SET address_said = true;
+        WITH p AS (INSERT INTO people (id, name) VALUES (gen_random_uuid(), 'Lee Hart') RETURNING id)
+        INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, p.id, 'Lee Hart', 'lee@example.com', true FROM organizations o, p;
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), person_id, address, now() FROM memberships";
+    there.server.database.run(members).await;
+    let id = there.agreed().await;
+    {
+        let mut people = there.people.lock().unwrap();
+        let all = people.as_array_mut().unwrap();
+        all[1]["email"] = json!("lee@example.com");
+        let mut added = person(9, "Added Since");
+        added["email"] = json!("robin@example.com");
+        all.push(added);
+    }
+    there.its.password(9, HASH, SET_AT).await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    let done = there.brings(&id, &format!("--into {}", folder.display()));
+    assert_eq!(
+        names(&done["not_read_of"]),
+        [("Added Since", "not_read_of")]
+    );
+    assert_eq!(
+        names(&done["not_brought"]),
+        [("New Address", "changed_there")]
+    );
+    let groups = std::fs::read_to_string(folder.join("groups.toml")).unwrap();
+    assert!(
+        groups.contains("members = [\"person1@example.com\"]"),
+        "{groups}"
+    );
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(
+        said.contains("Not in the files, since the owner did not read that they come"),
+        "{said}"
+    );
+
+    // Whoever came before and stays behind on the next page is in no file by the yes to it, whatever they are by then.
+    let locks = |is: bool| there.people.lock().unwrap()[0]["password_locked"] = json!(is);
+    locks(true);
+    let (id, path) = there.asks();
+    locks(false);
+    there.says_yes(&path).await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    let done = there.brings(&id, &format!("--into {}", folder.display()));
+    assert_eq!(names(&done["not_read_of"]), [("As Before", "not_read_of")]);
+    let groups = std::fs::read_to_string(folder.join("groups.toml")).unwrap();
+    assert!(!groups.contains("person1@example.com"), "{groups}");
+}
+
+/// Refusal R41: what somebody signed in as when they came stays. The page of a later move says that one, asks the
+/// owner to look before the yes, and the command names them, whichever of the two is right.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_page_says_the_sign_in_name_that_is_kept_here() {
+    let all = [person(1, "Lee Hart"), person(2, "Kim Aziz")].map(|mut one| {
+        one["is_told_by_login"] = json!(true);
+        one
+    });
+    let mut there = Move::of(all.to_vec()).await;
+    let first = there.agreed().await;
+    there.brings(&first, "");
+    there.people.lock().unwrap()[0]["username"] = json!("lee");
+
+    let (second, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    let kept =
+        "SELECT name_there FROM known_elsewhere k JOIN memberships m ON m.id = k.membership_id
+        WHERE m.name = 'Lee Hart'";
+    let kept = there.value(kept).await;
+    assert_eq!(kept, "login1");
+    assert!(
+        page.contains(&format!("is {kept} here, and lee at the old login by now")),
+        "{page}"
+    );
+    for never in [
+        "goes on being lee there",
+        "everybody finds their own things again",
+    ] {
+        assert!(!page.contains(never), "{page}");
+    }
+    let (before, after) = page
+        .split_once("was copied with another sign-in name")
+        .unwrap();
+    let mark = "Look at this before you say yes";
+    assert!(
+        before.contains(mark) || after.split("</summary>").next().unwrap().contains(mark),
+        "{page}"
+    );
+    assert!(page.contains("do not switch Wiki"), "{page}");
+    there.says_yes(&path).await;
+    let done = there.brings(&second, "");
+    assert_eq!(done["came_before"], 2);
+    assert_eq!(
+        names(&done["other_sign_in_name"]),
+        [("Lee Hart", "came_with_another_login")]
+    );
+    let (_, said) = there.types(&format!("--move {second}"));
+    assert!(
+        said.contains("They came with the sign-in name login1"),
+        "{said}"
+    );
+}
+
+/// Refusal R41: a page of another version is not shown, and a yes to it brings nobody, though nothing of it was
+/// changed since: its print is its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_to_the_page_of_another_version_brings_nobody() {
+    let mut there = Move::of(vec![person(1, "Kim Aziz")]).await;
+    let (id, path) = there.asks();
+    there.says_yes(&path).await;
+    let shown = there.value("SELECT shown::text FROM moves").await;
+    let mut list: MoveList = serde_json::from_str(&shown).unwrap();
+    for (page, is_ours) in [
+        (MoveList::PAGE - 1, false),
+        (MoveList::PAGE + 1, false),
+        (MoveList::PAGE, true),
+    ] {
+        list.page = page;
+        let text = serde_json::to_string(&list).unwrap();
+        let print: String = text_print(&text)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let of_another = format!(
+            "SET session_replication_role = replica;
+            UPDATE moves SET shown = '{}', print = decode('{print}', 'hex')",
+            text.replace('\'', "''")
+        );
+        there.server.database.run(of_another).await;
+        let status = there.owner.0.get(&path).await.status;
+        assert_eq!(status, if is_ours { 200 } else { 404 }, "{page}");
+        let (exit, said) = there.types(&format!("--move {id}"));
+        let is_refused = exit == 6 && said.contains("move_changed");
+        assert_eq!(
+            (exit == 0, is_refused),
+            (is_ours, !is_ours),
+            "{page} {said}"
+        );
+    }
+}
+
+/// The command that is printed for after the yes is copied into any shell, so an address in it is one word there, or
+/// is not in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_for_after_the_yes_is_the_same_to_every_shell() {
+    let mut there = Move::of(vec![person(1, "Kim Aziz")]).await;
+    let (_, said) = there.types("--json");
+    let asked: Value = serde_json::from_str(&said).unwrap();
+    let link = asked["link"].as_str().unwrap();
+    there.says_yes(&link[link.find("/moves/").unwrap()..]).await;
+    // Typed as it stands there, it brings them.
+    let next = asked["then"].as_str().unwrap();
+    let typed: Vec<_> = next.split(' ').skip(1).collect();
+    let folder = tempfile::tempdir().unwrap();
+    let mut command = support::command(&there.server.database, &typed);
+    command
+        .current_dir(&folder)
+        .env("AUTHENTIK_TOKEN", "open-sesame")
+        .env("AUTHENTIK_DATABASE_PASSWORD", ItsDatabase::PASSWORD)
+        .env("HALLKEEP_KEY_RING", there.server.ring());
+    let done = command.output().unwrap();
+    let said = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+    assert!(done.status.success(), "{next}\n{said}");
+    assert_eq!(there.value(WHOLE).await, "1 1 1 1 1");
+
+    // All three are where this authentik is, and shells read two of them in their own ways.
+    let plain = there.authentik.clone();
+    let hints = ["Do not use it in cmd", "type it there by hand"];
+    for (more, stands, said_beside) in [
+        ("", plain.clone(), [false, false]),
+        ("/;/..", format!("'{plain}/;/..'"), [true, false]),
+        ("/!/..", "ADDRESS".to_owned(), [false, true]),
+    ] {
+        there.authentik = format!("{plain}{more}");
+        let (exit, said) = there.types("");
+        let stands = format!("hallkeep import authentik people {stands} --authentik-database ");
+        assert!(exit == 0 && said.contains(&stands), "{said}");
+        assert_eq!(hints.map(|hint| said.contains(hint)), said_beside, "{said}");
+    }
 }
 
 /// Broken off by a program that is killed and by a database that goes away, the same command brings the rest, and

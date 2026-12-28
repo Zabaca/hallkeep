@@ -324,6 +324,12 @@ pub enum Cause {
     NotFetched,
 }
 
+/// Whether an app was opened by SAML. One that uses OpenID Connect always asks for a scope, and then comes for
+/// its tokens.
+pub fn is_by_saml(event: &Event) -> bool {
+    matches!(event, Event::AppOpened { scopes, .. } if scopes.is_empty())
+}
+
 impl Cause {
     /// None for what is no sign-in to an app.
     pub fn of(event: &Event, fetched: Fetched) -> Option<Self> {

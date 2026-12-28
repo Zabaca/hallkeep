@@ -260,11 +260,13 @@ impl ItsDatabase {
             .await;
     }
 
-    pub async fn digits(&self, person: u64) {
-        let key: String = Self::KEY.iter().map(|byte| format!("{byte:02x}")).collect();
+    /// An app that shows digits by this key, in the place of any that they had.
+    pub async fn digits(&self, person: u64, key: &[u8; 20]) {
+        let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         self.there
             .run(format!(
-                "INSERT INTO public.authentik_stages_authenticator_totp_totpdevice (user_id, key)
+                "DELETE FROM public.authentik_stages_authenticator_totp_totpdevice WHERE user_id = {person};
+                INSERT INTO public.authentik_stages_authenticator_totp_totpdevice (user_id, key)
                 VALUES ({person}, '{key}')"
             ))
             .await;

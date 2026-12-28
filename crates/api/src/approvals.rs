@@ -133,6 +133,7 @@ pub enum RiskShown {
     HandsLink,
     /// An agent gets a key that changes something.
     MakesKey,
+    /// Everybody signs in by other rules. Or an app that uses SAML lets people in who did not sign in as it asks.
     ChangesSignInRules,
     /// An app is opened to another organization.
     OpensToOthers,
@@ -1012,7 +1013,7 @@ impl From<ApprovalFailure> for Problem {
             ApprovalFailure::OtherApps => Self::new(
                 Code::OtherApps,
                 "This key is made to change something of the apps that it names, and this is about something else. Nothing was changed.",
-                "\"GET /api/v1/organizations/{organization}/keys\" says for which apps it is. For anything else, ask an admin for another key.",
+                "\"GET /api/v1/organizations/{organization}/keys\" says for which apps it is. For anything else, such as another app or the organization's key for SAML, which is made once, ask an admin or an agent whose key is for all apps.",
             ),
         };
         Self {

@@ -31,7 +31,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DepartureShown>(),
             end_membership,
         )
-        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
+        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
         Route::inside(
             Method::GET,
             "/people/{person}/departure",

@@ -63,7 +63,12 @@ pub struct OwnerWaits {
 #[serde(rename_all = "snake_case")]
 pub enum ComesIn {
     Password(PasswordThere),
-    PasswordAndDigits(PasswordThere),
+    PasswordAndDigits {
+        password: PasswordThere,
+        /// The number that authentik gave the app that shows the digits. Another app has another, also when somebody
+        /// put it in the place of this one.
+        app: i32,
+    },
     /// An admin has to start it.
     Letter(WhyLetter),
 }
@@ -149,7 +154,7 @@ impl ComesIn {
         };
         let (there, second_step) = match self {
             Self::Password(there) => (there, false),
-            Self::PasswordAndDigits(there) => (there, true),
+            Self::PasswordAndDigits { password, .. } => (password, true),
             Self::Letter(_) => return without,
         };
         let has = Has {
@@ -440,6 +445,14 @@ impl MoveList {
     /// did not before a yes: a yes to the one before brings nobody then.
     pub const PAGE: u16 = 2;
 
+    /// Those that are told what people sign in as there, or of which that is not settled yet.
+    pub fn told_logins(&self) -> impl Iterator<Item = &AppComes> {
+        let unsettled = [WhyNoIds::LoginCanChange, WhyNoIds::LoginNotTold].map(IdsOf::Nobody);
+        self.apps
+            .iter()
+            .filter(move |app| app.tells_login || unsettled.contains(&app.ids))
+    }
+
     /// Who would find nothing any more in an app that they can open today.
     pub fn who_loses<'a>(
         &'a self,
@@ -505,7 +518,13 @@ mod tests {
             rounds: 1,
             set_at: OffsetDateTime::UNIX_EPOCH,
         };
-        let (alone, with_digits) = (ComesIn::Password(there), ComesIn::PasswordAndDigits(there));
+        let (alone, with_digits) = (
+            ComesIn::Password(there),
+            ComesIn::PasswordAndDigits {
+                password: there,
+                app: 1,
+            },
+        );
         let letter = ComesIn::Letter(WhyLetter::NoPassword);
         let rules = |methods: &[Method], second_step| Rules {
             methods: methods.iter().copied().collect(),

@@ -1693,6 +1693,14 @@ mod tests {
             MoveRefused::BelongsElsewhere,
         )
         .await;
+        // It is said before anybody is written down, and not by what then does not fit.
+        let writes = "CREATE FUNCTION writes() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'somebody was written down'; END $$;
+            CREATE TRIGGER writes BEFORE INSERT ON people FOR EACH ROW EXECUTE FUNCTION writes()";
+        database.run(writes).await;
+        let elsewhere = comes("2", "member-b@example.com");
+        refuses(&elsewhere, MoveRefused::BelongsElsewhere).await;
+        database.run("DROP TRIGGER writes ON people").await;
         // The same id with another person's place, and with a new one.
         refuses(&comes("1", NEW), MoveRefused::CameAsAnother).await;
         // An app could read the two names as one.

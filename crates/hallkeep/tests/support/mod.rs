@@ -78,6 +78,8 @@ pub struct Server {
     pub letters_at_once: Option<u16>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
+    /// Of every browser, so that they share their connections, and the program closes those when it ends.
+    pub http: reqwest::Client,
 }
 
 /// Another copy of the program over the same database, which stops when this is dropped.
@@ -101,9 +103,15 @@ impl Drop for Copy {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Some(process) = &mut self.process {
-            let _ = process.kill();
-            let _ = process.wait();
+        if let Some(process) = self.process.take() {
+            // Postgres closes its connections while it stands still. When it ends with them open, each keeps a
+            // port of this machine for a while, and there were 17 (`TestDatabase` says more).
+            let id = process.id().to_string();
+            let _ = Command::new("kill").args(["-STOP", &id]).status();
+            let base = String::new();
+            // Ends it, also when the database could not be dropped.
+            let _ends = Copy { process, base };
+            self.database.end();
         }
         // What the program had to say of it, for whoever reads why a test failed.
         if std::thread::panicking()
@@ -146,6 +154,12 @@ impl Server {
     }
 
     fn with(database: TestDatabase, store: Store, mail: Option<u16>) -> Self {
+        // Sooner than Hallkeep closes one that asks for nothing: on a slow machine it would do so while the
+        // next request is on its way.
+        let idle = Duration::from_secs(5);
+        let http = reqwest::Client::builder()
+            .redirect(Policy::none())
+            .pool_idle_timeout(idle);
         let mut server = Self {
             store,
             database,
@@ -159,6 +173,7 @@ impl Server {
             letters_at_once: None,
             process: None,
             log: Arc::default(),
+            http: http.build().unwrap(),
         };
         server.start_again();
         server
@@ -297,14 +312,8 @@ impl Server {
     }
 
     pub fn browser(&self) -> Browser {
-        // Sooner than Hallkeep closes one that asks for nothing: on a slow machine it would do so while the
-        // next request is on its way.
-        let idle = std::time::Duration::from_secs(5);
-        let http = reqwest::Client::builder()
-            .redirect(Policy::none())
-            .pool_idle_timeout(idle);
         Browser {
-            http: http.build().unwrap(),
+            http: self.http.clone(),
             base: self.base.clone(),
             cookies: BTreeMap::new(),
             headers: HeaderMap::new(),
@@ -329,7 +338,8 @@ impl Server {
         // goes out. On a very busy machine Postgres can end the transaction in which it is made, and the next
         // try is a minute later.
         let since = Instant::now();
-        while self.browser().get("/oauth/keys").await.status != 200 {
+        let mut asks = self.browser();
+        while asks.get("/oauth/keys").await.status != 200 {
             assert!(since.elapsed() < Duration::from_secs(90), "no signing key");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

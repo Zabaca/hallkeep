@@ -320,7 +320,7 @@ async fn what_only_its_database_has(
 
     // Whoever has not finished with theirs is not among them.
     assert!(read.digits.keys().eq([&ids[10].1]), "{:?}", read.digits);
-    let [Digits::Come(key)] = read.digits[&ids[10].1].as_slice() else {
+    let [Digits::Come { key, .. }] = read.digits[&ids[10].1].as_slice() else {
         panic!("{:?}", read.digits);
     };
     let digits = Totp::kept(key.show())

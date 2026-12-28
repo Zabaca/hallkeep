@@ -634,7 +634,7 @@ fn why_letter(why: Option<WhyLetter>) -> &'static str {
 /// Everybody who comes is in one of these.
 fn first_time(list: &MoveList, around: &Around) -> Chapter {
     let is = |day| move |one: &PersonComes| first_day(one, around) == Some(day);
-    let has_digits = |one: &PersonComes| matches!(one.comes_in, ComesIn::PasswordAndDigits(_));
+    let has_digits = |one: &PersonComes| matches!(one.comes_in, ComesIn::PasswordAndDigits { .. });
     let opens = is(FirstDay::Opens);
     let password = item(
         "password",
@@ -929,7 +929,8 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         })
     });
     let wrote = list.changed.logins.iter().filter_map(|id| {
-        let one = list.people.get(id)?;
+        // Of whoever has another one here it is said what stays.
+        let one = list.people.get(id).filter(|one| one.login_here.is_none())?;
         Some(Line::of(one).and(&format!("is {} at the old login", one.login)))
     });
     let wrote = (!can_be_told.is_empty()).then(|| sorted(wrote.collect()));
@@ -947,6 +948,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         .then("Look whether it is another person's: with that they could find that person's things. If it is, do not say yes, and tell whoever runs the move.")
         .mark(Mark::BeforeYes)
     });
+    let others = logins_that_stay(list);
     let not_in_it = item("not-in-it", not_in_it, |count| {
         format!(
             "For {} nothing is copied",
@@ -959,12 +961,48 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         says: vec!["This yes switches no app and lets nobody into one. It settles which person's things each of them finds in an app, from the day on which that app is switched.".to_owned()],
         items: all
             .chain(items)
+            .chain(others)
             .chain(logins)
             .chain(wrote)
             .chain(not_in_it)
             .collect(),
         ..Chapter::default()
     }
+}
+
+/// Those who came before with another sign-in name than they have there by now, when some app is told one, or can
+/// be. What stands here is what such an app would be told, whatever the list says of today.
+fn logins_that_stay(list: &MoveList) -> Option<Item> {
+    let told: Vec<_> = list.told_logins().map(|app| app.title.as_str()).collect();
+    if told.is_empty() {
+        return None;
+    }
+    let names = list.people.values().filter_map(|one| {
+        let here = one.login_here.as_ref()?;
+        let both = format!("is {here} here, and {} at the old login by now", one.login);
+        Some(Line {
+            more: vec![both],
+            ..Line::of(one)
+        })
+    });
+    let item = item("logins-here", sorted(names.collect()), |count| {
+        who(
+            count,
+            "was copied with another sign-in name",
+            "were copied with another sign-in name",
+        )
+    })?;
+    let apps = titles(&told);
+    Some(
+        item.then(format!(
+            "The one that was copied stays, and {apps} can know people by it."
+        ))
+        .then("If the one here is their own, have it given back to them at the old login, and the list read again.")
+        .then(format!(
+            "If the one here is not their own, nobody can change it yet. Until somebody can, do not switch {apps}: with another person's sign-in name they could find that person's things."
+        ))
+        .mark(Mark::BeforeYes),
+    )
 }
 
 /// Whether an app may find another person's things for somebody, by the id that it has of them or by what it is told
@@ -1139,7 +1177,7 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
         if has(WhyNoId::CameWithAnotherLogin) {
             add(
                 format!("{title}: somebody came before with another username"),
-                vec!["The app is told the username, and Hallkeep goes on telling the one with which somebody came. Give them that one again in authentik and have the list read again, or they start from nothing in it.".to_owned()],
+                vec!["The app is told the username, and Hallkeep goes on telling the one with which somebody came. If it is their own, give it to them again in authentik and have the list read again, or they start from nothing in it. If it is not, it cannot be changed here yet: do not switch the app.".to_owned()],
             );
         }
         if has(WhyNoId::Written) {

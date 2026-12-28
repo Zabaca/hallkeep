@@ -161,7 +161,7 @@ export interface paths {
         post?: never;
         /**
          * Takes away access that was given.
-         * @description Someone who was also given access in another way, such as through a group, keeps that. The answer is what was taken away. Needs the permission `manage_access`.
+         * @description Someone who was also given access in another way, such as through a group, keeps that. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. The answer is what was taken away. Needs the permission `manage_access`.
          */
         delete: operations["remove_access"];
         options?: never;
@@ -267,8 +267,8 @@ export interface paths {
         get: operations["list_apps"];
         put?: never;
         /**
-         * Adds an app that signs people in with OpenID Connect.
-         * @description The answer has all that the app's own settings page asks for, and its secret, which is never shown again. Nobody can open the app until they are given access. Needs the permission `manage_apps`.
+         * Adds an app that signs people in with OpenID Connect, or with SAML.
+         * @description The answer has all that the app's own settings page asks for, and with OpenID Connect its secret, which is never shown again. Nobody can open the app until they are given access. With SAML, "saml_settings" is what the app has to be given, and the organization's first key for it is made if there is none. Needs the permission `manage_apps`.
          */
         post: operations["add_app"];
         delete?: never;
@@ -309,7 +309,7 @@ export interface paths {
         post?: never;
         /**
          * Gives up an app of another organization.
-         * @description The access that was given to it here is gone, and whoever is signed in to it from here is signed out of it. To have it again, the other organization has to offer it again. The answer is how it was. Needs the permission `manage_apps`.
+         * @description The access that was given to it here is gone, and whoever is signed in to it from here is signed out of it. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. To have it again, the other organization has to offer it again. The answer is how it was. Needs the permission `manage_apps`.
          */
         delete: operations["give_up_app"];
         options?: never;
@@ -340,7 +340,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of an app, and leaves the rest as it is.
-         * @description A list that is sent takes the place of the whole list that is there. Its id, its client id and whether it is public never change. Needs the permission `manage_apps`.
+         * @description A list that is sent takes the place of the whole list that is there. Its id, its client id and whether it is public never change. Send "saml" without anything beside it; "apps/{app}/saml/check" shows before what it would do. Needs the permission `manage_apps`.
          */
         patch: operations["change_app"];
         trace?: never;
@@ -449,7 +449,7 @@ export interface paths {
         post?: never;
         /**
          * Closes an app to an organization, or takes back the offer.
-         * @description The access that was given there is gone, and whoever is signed in to the app from there is signed out of it. The answer is how it was. Needs the permission `manage_apps`.
+         * @description The access that was given there is gone, and whoever is signed in to the app from there is signed out of it. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. The answer is how it was. Needs the permission `manage_apps`.
          */
         delete: operations["close_app"];
         options?: never;
@@ -527,6 +527,70 @@ export interface paths {
          * @description Needs the permission `manage_apps`.
          */
         patch: operations["change_app_role"];
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/saml/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Shows how an app with SAML would be connected after a change, and what else that would do. Nothing is changed.
+         * @description Needs the permission `manage_apps`.
+         */
+        post: operations["check_saml_change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/saml/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the people who were given an id of their own at an app with SAML.
+         * @description All others are called there by what the app's "naming" says. Needs the permission `read`.
+         */
+        get: operations["list_saml_person_ids"];
+        put?: never;
+        /**
+         * Gives somebody the id by which an app with SAML knows them already.
+         * @description Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in "was". Needs the permission `manage_apps`.
+         */
+        post: operations["set_saml_person_id"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/saml/people/{person}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Takes somebody's own id at an app with SAML away.
+         * @description They are called there again by what the app's "naming" says, and the app can take them for somebody new. The answer is who they are. Needs the permission `manage_apps`.
+         */
+        delete: operations["end_saml_person_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/organizations/{organization}/apps/{app}/secret": {
@@ -1041,7 +1105,7 @@ export interface paths {
         post?: never;
         /**
          * Ends a person's place in the organization, and answers with the report on it.
-         * @description They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with "GET .../departure", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.
+         * @description They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with "GET .../departure", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.
          */
         delete: operations["end_membership"];
         options?: never;
@@ -1255,6 +1319,106 @@ export interface paths {
          * @description Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. How many are signed in and would have to sign in again is not told either: it would show when somebody did. Ask again just before the change, since people come, go and set things up meanwhile. Needs the permission `change_organization`.
          */
         post: operations["weigh_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/saml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows what apps with SAML know the organization's login by, with its keys.
+         * @description The id and the addresses are the same before there is a key, and never change. Needs the permission `read`.
+         */
+        get: operations["get_saml_login"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/saml/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes a key for SAML: the first one, which signs at once, or the next one beside it.
+         * @description The first is also made with the first app that uses SAML. Make it before when the app wants the certificate first. The next one signs nothing until it is told to: give its certificate to each app, and then go over to it. Needs the permission `manage_apps`.
+         */
+        post: operations["add_saml_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/saml/keys/{saml_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Ends the key for SAML that does not sign, for good.
+         * @description Apps are told of its certificate no longer. End one that somebody else may have at once: until then the metadata names it. Needs the permission `manage_apps`.
+         */
+        delete: operations["end_saml_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/saml/keys/{saml_key}/sign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * From then on this key signs every answer to apps with SAML. The one that did stays beside it.
+         * @description An app that does not have its certificate by then lets nobody in. The way back is the same request with the other key. Needs the permission `manage_apps`.
+         */
+        post: operations["sign_with_saml_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/saml/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Shows what the metadata of an app says, and saves nothing.
+         * @description Nothing shows that it is the app's own, so look at the addresses: people are sent there, with who they are. Then add the app with what it says. An address is asked by Hallkeep itself, over https and in public networks, unless whoever runs it allows others. Needs the permission `manage_apps`.
+         */
+        post: operations["read_saml_metadata"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1583,7 +1747,8 @@ export interface components {
              */
             id: string;
             /**
-             * @description Where the page with a person's apps leads. Without one the app is named there and is no link.
+             * @description Where the page with a person's apps leads. Without one the app is named there and is no link, but for one
+             *     with SAML: people come from there to where it takes answers.
              * @example https://grafana.example.com/
              */
             launch_address: string | null;
@@ -1676,6 +1841,7 @@ export interface components {
             in_the_app?: components["schemas"]["InTheApp"];
             /** @description What is still to be done, or to be known. */
             notes: components["schemas"]["Note"][];
+            saml_settings: components["schemas"]["SamlSettings"] | null;
             settings: components["schemas"]["Settings"] | null;
         };
         /** @description An app of somebody who left. */
@@ -1944,7 +2110,10 @@ export interface components {
             blanks?: {
                 [key: string]: string;
             };
-            /** @description Where the page with a person's apps leads. Without one the app is named there and is no link. */
+            /**
+             * @description Where the page with a person's apps leads. Without one the app is named there and is no link, but for one
+             *     with SAML: people come from there to where it takes answers.
+             */
             launch_address?: string;
             /**
              * @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.
@@ -1956,8 +2125,13 @@ export interface components {
              *     Without this, false.
              */
             needs_full_name?: boolean;
-            /** @description Has to be there without a template. */
+            /**
+             * @description For an app that uses OpenID Connect, and for one that gets a front check. Every app has
+             *     this or `saml`, or a template that says it.
+             */
             oidc?: components["schemas"]["OidcToAdd"];
+            /** @description For an app that uses SAML. */
+            saml?: components["schemas"]["SamlToAdd"];
             /**
              * @description The name of a template (`GET .../templates`). What it says of the app stands for whatever is
              *     left out here, and the answer says what to put where in the app.
@@ -1989,6 +2163,8 @@ export interface components {
             /** @description Whether it needs a first and a last name of each person, so that whoever lacks one is named. */
             needs_full_name?: boolean;
             oidc?: components["schemas"]["OidcToChange"];
+            /** @description By itself: with something beside it, it is refused. */
+            saml?: components["schemas"]["SamlToChange"];
             title?: string;
         };
         /**
@@ -2232,6 +2408,8 @@ export interface components {
              * @example 3F:0A:99
              */
             fingerprint?: string;
+            /** @description The app that an organization was made for, as a customer of whoever has the app. */
+            for_app?: components["schemas"]["Short"];
             /** @description What went with an app that was removed and that nobody can make again. Absent when there was nothing. */
             for_good?: components["schemas"]["GoneForGood"];
             /** @description Who lost the role or the access. */
@@ -2402,7 +2580,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "signed_up";
             on_word_of: components["schemas"]["Who"] | null;
             /**
              * Format: uuid
@@ -2468,7 +2646,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again";
         /** @description The report on somebody who left, or on what would end if they did. */
         Departure: {
             /** @description Every app that they could open, or that they opened as far as the audit log goes. Never a page of them. */
@@ -3343,6 +3521,18 @@ export interface components {
              */
             person: string;
         };
+        /**
+         * @description The metadata of an app, itself or where it is.
+         * @example {
+         *       "text": "<EntityDescriptor ..."
+         *     }
+         */
+        MetadataToRead: {
+            /** @description Where the app has it, in place of `text`. */
+            address?: string;
+            /** @description The whole of it. */
+            text?: string;
+        };
         /** @description An organization, and the caller in it. */
         MyOrganization: {
             /**
@@ -3780,6 +3970,24 @@ export interface components {
         PersonChanged: components["schemas"]["Person"] & {
             /** @description What else to know. Often there is nothing. */
             notes: components["schemas"]["Note"][];
+        };
+        /**
+         * @description An id to give to somebody at an app.
+         * @example {
+         *       "id_there": "robin-7",
+         *       "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+         *     }
+         */
+        PersonIdToSet: {
+            /** @description The one by which the app knows them already. */
+            id_there: string;
+            /**
+             * Format: uuid
+             * @description Their id here, from the list of people.
+             */
+            person: string;
+            /** @description Everybody who had the id before, by their ids here. An answer that refuses it for this names them. */
+            was?: string[];
         };
         /** @description When what somebody is called or shown with was changed last, and by whom. */
         PersonLastChanged: {
@@ -4316,6 +4524,12 @@ export interface components {
         Saml: {
             /** @description Where the app takes answers (assertion consumer service). The first is used where a sign-in names none. */
             addresses: components["schemas"]["SamlAddress"][];
+            /**
+             * @description Whether people get in also where the app asks for a way to sign in, or for a kind of name, that it does
+             *     not get. The answer says of both what is so.
+             * @example false
+             */
+            answers_anyway: boolean;
             /** @description What the app is told of a person beside their name. */
             attributes: components["schemas"]["SamlAttribute"][];
             /**
@@ -4351,6 +4565,21 @@ export interface components {
              */
             number: number | null;
         };
+        /**
+         * @description Where an app takes answers.
+         * @example {
+         *       "address": "https://notes.example.com/saml"
+         *     }
+         */
+        SamlAddressToSet: {
+            /** @description Exactly as the app has it, since it compares it. */
+            address: string;
+            /**
+             * Format: int32
+             * @description What the app's metadata calls it by (`index`), for one whose requests give only that.
+             */
+            number?: number;
+        };
         /** @description Something that the app is told of a person. */
         SamlAttribute: {
             /**
@@ -4363,6 +4592,136 @@ export interface components {
              * @example email
              */
             name: string;
+        };
+        /**
+         * @description Something that the app is told of a person.
+         * @example {
+         *       "from": "address",
+         *       "name": "email"
+         *     }
+         */
+        SamlAttributeToSet: {
+            /** @description `permanent_id`, `address`, `name`, `given_name`, `family_name`, `groups` or `roles`. */
+            from: string;
+            /** @description As the app wants it. */
+            name: string;
+        };
+        /** @description A certificate. */
+        SamlCertificate: {
+            /**
+             * Format: date-time
+             * @example 2032-01-09T12:00:00Z
+             */
+            ends_at: string;
+            /**
+             * @description SHA-256 over it, by which one is told from another.
+             * @example AB:CD:EF
+             */
+            fingerprint: string;
+            /**
+             * @example -----BEGIN CERTIFICATE-----
+             *     ...
+             *     -----END CERTIFICATE-----
+             */
+            pem: string;
+        };
+        /** @description How an app would be connected after a change. */
+        SamlChecked: {
+            /**
+             * Format: int32
+             * @description Of so many other apps with its id it was said that they are other accounts, which would be over.
+             * @example 0
+             */
+            accounts_over: number;
+            /** @description The same in words. Often there is nothing. */
+            notes: components["schemas"]["Note"][];
+            /**
+             * Format: int32
+             * @description So many people have a name that somebody else has at one of those, and could sign in to neither until
+             *     somebody says whose it is. It goes by what people are called in this organization. What they are called in
+             *     another is not known here, and a note says so where one of these apps is or was open to one.
+             * @example 0
+             */
+            people_who_would_wait: number;
+            /** @description As it would be. */
+            saml: components["schemas"]["Saml"];
+        };
+        /** @description One of the organization's keys for SAML. */
+        SamlKey: {
+            certificate: components["schemas"]["SamlCertificate"] | null;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When it was made, or began or stopped to sign.
+             * @example 2027-01-10T12:00:00Z
+             */
+            since: string;
+            state: components["schemas"]["SamlKeyState"];
+        };
+        /**
+         * @description `active`: it signs. `next`: it was made to sign after that. `former`: it did sign, and can again.
+         * @enum {string}
+         */
+        SamlKeyState: "active" | "next" | "former";
+        /** @description What apps know an organization's login by. */
+        SamlLogin: {
+            /**
+             * @description Its entity id, or issuer.
+             * @example https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /** @description None, one or two. The one that signs is the first. */
+            keys: components["schemas"]["SamlKey"][];
+            /**
+             * @description Where its metadata is, once there is a key.
+             * @example https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            metadata_address: string;
+            /** @description What is to be done. Often there is nothing. */
+            notes: components["schemas"]["Note"][];
+            /**
+             * @description Where apps send people to sign in (single sign-on service), by redirect or by POST.
+             * @example https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in
+             */
+            sign_in_address: string;
+        };
+        /** @description What the metadata of an app says that matters here. */
+        SamlMetadata: {
+            /** @description Where it takes answers, the usual one first. */
+            addresses: components["schemas"]["SamlAddress"][];
+            /** @description Those that it signs with. They matter only for an app whose requests are checked. */
+            certificates: components["schemas"]["SamlCertificate"][];
+            /**
+             * @description What the app calls itself.
+             * @example https://notes.example.com
+             */
+            id: string;
+            /**
+             * @description The kinds of name that it says it takes: `unspecified`, `email`, `persistent`, `transient` (a new one at
+             *     each sign-in) or `other`. Some apps ask for the first.
+             * @example [
+             *       "email"
+             *     ]
+             */
+            name_formats: string[];
+            /** @description What to add it with, so that it gets the first of those that there is here. */
+            naming: components["schemas"]["SamlNamingToAdd"];
+            /** @description Whether what it asks for could keep everybody out. Often there is nothing. */
+            notes: components["schemas"]["Note"][];
+            /**
+             * @description The apps here that call themselves the same. Added beside them it counts as the same app, unless
+             *     `another_account` says that it has people of its own.
+             */
+            same_id: components["schemas"]["Short"][];
+            /**
+             * @description Whether it says that it signs its requests.
+             * @example false
+             */
+            signs_requests: boolean;
         };
         /** @description What people are called at the app. */
         SamlNaming: {
@@ -4386,6 +4745,150 @@ export interface components {
              * @example null
              */
             within: string | null;
+        };
+        /** @description What people are to be called at an app, as its metadata wants it. */
+        SamlNamingToAdd: {
+            /**
+             * @description `email` or `persistent`.
+             * @example email
+             */
+            format: string;
+            /**
+             * @description `address`, or `permanent_id`: the one that never changes.
+             * @example address
+             */
+            from: string;
+        };
+        /** @description What people are called at the app. Without any of it, their address. */
+        SamlNamingToSet: {
+            /** @description `unspecified`, `email` or `persistent`. Without it, the one that goes with `from`. */
+            format?: string;
+            /** @description `address`, or `permanent_id`: the one that never changes. */
+            from?: string;
+            /** @description For whom they are (`SPNameQualifier`). Few apps ask for it. */
+            meant_for?: string | null;
+            /** @description Within what the names are unique (`NameQualifier`). Few apps ask for it. */
+            within?: string | null;
+        };
+        /** @description Somebody who was given an id of their own at an app. */
+        SamlPersonId: {
+            /**
+             * @description What the app is told that they are called.
+             * @example robin-7
+             */
+            id_there: string;
+            person: components["schemas"]["Who"];
+        };
+        /** @description Part of a list. */
+        SamlPersonIdList: {
+            items: components["schemas"]["SamlPersonId"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
+        /** @description What the app's own settings page asks for. Most take the metadata and find the rest in it. */
+        SamlSettings: {
+            /**
+             * @description The one that signs is the first. An app that takes two gets both, and goes on working when the key is
+             *     changed. Empty while there is no key, or none that opens.
+             */
+            certificates: components["schemas"]["SamlCertificate"][];
+            /**
+             * @description What the organization's login calls itself: its entity id, or issuer.
+             * @example https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description Where all of this is as metadata, for an app that reads it.
+             * @example https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            metadata_address: string;
+            /**
+             * @description Where the app sends people to sign in (single sign-on service), by redirect or by POST.
+             * @example https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in
+             */
+            sign_in_address: string;
+        };
+        /** @description How to connect an app with SAML. */
+        SamlToAdd: {
+            /**
+             * @description Where the app takes answers (assertion consumer service). People are sent there with who they are. The
+             *     first is used where a sign-in names none.
+             */
+            addresses: components["schemas"]["SamlAddressToSet"][];
+            /**
+             * @description Another app has or had this id, and this one is another account at the service, with people of its own,
+             *     such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
+             *     person at the other. It cannot be taken back. It is over when one of the two gets another address.
+             */
+            another_account?: boolean;
+            /**
+             * @description For an app that cannot be told to ask for less: with true, people get in also where it asks for a second
+             *     step, for another way to sign in or for another kind of name than they have. Whom your own rules let in
+             *     stays the same. Without this, false.
+             */
+            answers_anyway?: boolean;
+            /** @description What the app is told of a person beside their name. */
+            attributes?: components["schemas"]["SamlAttributeToSet"][];
+            /** @description Those that the app signs its requests with, each in PEM. They count only with `checks_requests`. */
+            certificates?: string[];
+            /**
+             * @description Whether each request has to be signed with the key of one of them. Without this, false. Only for an app
+             *     that sends its requests by redirect: one that posts them signs inside the document, which Hallkeep does
+             *     not check, and nobody would get in. Answers go to a registered address either way.
+             */
+            checks_requests?: boolean;
+            /** @description What the app calls itself: its entity id. */
+            id: string;
+            naming?: components["schemas"]["SamlNamingToSet"];
+            /** @description Which parts of an answer are signed: `both`, `answer` or `assertion`. Without this, `both`. */
+            signed?: string;
+        };
+        /**
+         * @description What to change of how an app is connected with SAML.
+         * @example {
+         *       "addresses": [
+         *         {
+         *           "address": "https://notes.example.com/saml"
+         *         }
+         *       ]
+         *     }
+         */
+        SamlToChange: {
+            /** @description All of them, in their order: those that are left out stop working. */
+            addresses?: components["schemas"]["SamlAddressToSet"][];
+            /**
+             * @description With true, it is another account at its service than every app that has or had its id, with people of
+             *     its own. It cannot be taken back.
+             */
+            another_account?: boolean;
+            /**
+             * @description For an app that cannot be told to ask for less: with true, people get in also where it asks for a second
+             *     step, for another way to sign in or for another kind of name than they have. Whom your own rules let in
+             *     stays the same. False counts from the next sign-in on.
+             */
+            answers_anyway?: boolean;
+            /** @description All of them. */
+            attributes?: components["schemas"]["SamlAttributeToSet"][];
+            /** @description All of them, each in PEM. For one that the app has already, its fingerprint is enough. */
+            certificates?: string[];
+            /**
+             * @description Only for an app that sends its requests by redirect: one that posts them signs inside the document,
+             *     which Hallkeep does not check, and nobody would get in.
+             */
+            checks_requests?: boolean;
+            /** @description An app whose people were given ids by hand, or that was said to be another account, keeps its id. */
+            id?: string;
+            /** @description Whoever is called something else is somebody else to the app. */
+            naming?: components["schemas"]["SamlNamingToSet"];
+            /** @description `both`, `answer` or `assertion`. */
+            signed?: string;
+        };
+        /** @description The same as for the change itself. */
+        SamlToCheck: {
+            saml: components["schemas"]["SamlToChange"];
         };
         /** @description One setting of the app. */
         SettingInApp: {
@@ -4841,6 +5344,7 @@ export interface components {
          *     | `saml_key_exists` | 409 | There is a second key for SAML already |
          *     | `saml_key_signs` | 409 | The key for SAML is in use |
          *     | `saml_key_over` | 409 | The certificate has ended |
+         *     | `saml_key_closed` | 409 | The key for SAML does not open |
          *     | `app_not_saml` | 409 | The app does not use SAML |
          *     | `app_not_oidc` | 409 | The app does not use OpenID Connect |
          *     | `saml_address_taken` | 409 | The address belongs to another app |
@@ -6428,6 +6932,7 @@ export interface operations {
                      *                 "number": null
                      *               }
                      *             ],
+                     *             "answers_anyway": false,
                      *             "attributes": [
                      *               {
                      *                 "from": "address",
@@ -6575,6 +7080,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -6591,6 +7097,18 @@ export interface operations {
                      *           "within": null
                      *         },
                      *         "signed": "both"
+                     *       },
+                     *       "saml_settings": {
+                     *         "certificates": [
+                     *           {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           }
+                     *         ],
+                     *         "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -6692,6 +7210,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -6708,6 +7227,18 @@ export interface operations {
                      *           "within": null
                      *         },
                      *         "signed": "both"
+                     *       },
+                     *       "saml_settings": {
+                     *         "certificates": [
+                     *           {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           }
+                     *         ],
+                     *         "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -7066,6 +7597,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -7082,6 +7614,18 @@ export interface operations {
                      *           "within": null
                      *         },
                      *         "signed": "both"
+                     *       },
+                     *       "saml_settings": {
+                     *         "certificates": [
+                     *           {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           }
+                     *         ],
+                     *         "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
                      *       },
                      *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
@@ -7191,6 +7735,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -7404,6 +7949,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -7420,6 +7966,18 @@ export interface operations {
                      *           "within": null
                      *         },
                      *         "signed": "both"
+                     *       },
+                     *       "saml_settings": {
+                     *         "certificates": [
+                     *           {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           }
+                     *         ],
+                     *         "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
                      *       },
                      *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
@@ -9101,6 +9659,422 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    check_saml_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "saml": {
+                 *         "addresses": [
+                 *           {
+                 *             "address": "https://notes.example.com/saml"
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["SamlToCheck"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "accounts_over": 0,
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "people_who_would_wait": 0,
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "answers_anyway": false,
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SamlChecked"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_saml_person_ids: {
+        parameters: {
+            query?: {
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id_there": "robin-7",
+                     *           "person": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           }
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SamlPersonIdList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    set_saml_person_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "id_there": "robin-7",
+                 *       "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PersonIdToSet"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id_there": "robin-7",
+                     *       "person": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "Robin Vega"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SamlPersonId"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    end_saml_person_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+                /** @description The person's id, from the list of people. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "Robin Vega"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Who"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     new_app_secret: {
         parameters: {
             query?: never;
@@ -9190,6 +10164,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -9206,6 +10181,18 @@ export interface operations {
                      *           "within": null
                      *         },
                      *         "signed": "both"
+                     *       },
+                     *       "saml_settings": {
+                     *         "certificates": [
+                     *           {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           }
+                     *         ],
+                     *         "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -9317,7 +10304,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "signed_up";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -9418,7 +10405,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "signed_up";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -14356,6 +15343,559 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["RulesTouches"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_saml_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "keys": [
+                     *         {
+                     *           "certificate": {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           },
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "since": "2027-01-10T12:00:00Z",
+                     *           "state": "active"
+                     *         }
+                     *       ],
+                     *       "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SamlLogin"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    add_saml_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "keys": [
+                     *         {
+                     *           "certificate": {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           },
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "since": "2027-01-10T12:00:00Z",
+                     *           "state": "active"
+                     *         }
+                     *       ],
+                     *       "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SamlLogin"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    end_saml_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The id of one of the organization's keys for SAML, from `GET .../saml`. */
+                saml_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "keys": [
+                     *         {
+                     *           "certificate": {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           },
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "since": "2027-01-10T12:00:00Z",
+                     *           "state": "active"
+                     *         }
+                     *       ],
+                     *       "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SamlLogin"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    sign_with_saml_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The id of one of the organization's keys for SAML, from `GET .../saml`. */
+                saml_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "keys": [
+                     *         {
+                     *           "certificate": {
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *           },
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "since": "2027-01-10T12:00:00Z",
+                     *           "state": "active"
+                     *         }
+                     *       ],
+                     *       "metadata_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "sign_in_address": "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SamlLogin"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    read_saml_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "text": "<EntityDescriptor ..."
+                 *     }
+                 */
+                "application/json": components["schemas"]["MetadataToRead"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "addresses": [
+                     *         {
+                     *           "address": "https://notes.example.com/saml",
+                     *           "number": null
+                     *         }
+                     *       ],
+                     *       "certificates": [
+                     *         {
+                     *           "ends_at": "2032-01-09T12:00:00Z",
+                     *           "fingerprint": "AB:CD:EF",
+                     *           "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *         }
+                     *       ],
+                     *       "id": "https://notes.example.com",
+                     *       "name_formats": [
+                     *         "email"
+                     *       ],
+                     *       "naming": {
+                     *         "format": "email",
+                     *         "from": "address"
+                     *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "same_id": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "staff",
+                     *           "title": "Staff"
+                     *         }
+                     *       ],
+                     *       "signs_requests": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SamlMetadata"];
                 };
             };
             /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */

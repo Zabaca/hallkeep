@@ -4,7 +4,7 @@
 
 use hallkeep_cli::OrganizationToCreate;
 use hallkeep_core::{
-    Acting, Failure, NewLink, OrganizationId, SignIns, day_and_time, mail_address, title,
+    Acting, Failure, NewLink, OrganizationId, SignIns, day_and_time, mail_address, plain_or, title,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_signin::PublicAddress;
@@ -162,10 +162,11 @@ pub async fn create_organization(
 
   {link}
 
-It is never shown again. If it is lost, a key for the new organization makes another: \"hallkeep key create --owner --organization {name}\", and with that key \"hallkeep invitation send-again {owner}\".",
+It is never shown again. If it is lost, a key for the new organization makes another: \"hallkeep key create --owner --organization {name}\", and with that key \"hallkeep invitation send-again {word}\".",
         title = organization.title,
         name = organization.name,
         day = until.get(..10).unwrap_or(&until),
+        word = plain_or(&owner, "ADDRESS"),
     ))
 }
 
@@ -194,11 +195,12 @@ pub async fn vouch(
     let vouched = vouched
         .await
         .map_err(|error| format!("{error} [{}]", error.code()))?;
+    let word = plain_or(address, "ADDRESS");
     match vouched {
         Vouched::Now(one, _) if json => Ok(as_json(address, &one, true, true)),
         Vouched::Before(one) if json => Ok(as_json(address, &one, true, false)),
         Vouched::Now(one, from) => Ok(format!(
-            "{address} counts as the address of {} from now on.{}{} Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {address} --take-back\".",
+            "{address} counts as the address of {} from now on.{}{} Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {word} --take-back\".",
             called(&one),
             from.map(|from| format!(" It does not count any more as that of {}, who is signed out.", called(&from))).unwrap_or_default(),
             one.gave_it_up_at.map(|at| format!(" They had said on {} that it is not theirs. If it was not them who asked you, take it back.", day_and_time(at))).unwrap_or_default(),
@@ -247,11 +249,11 @@ pub async fn vouch(
             ))
         }
         Vouched::Disabled(one) => Err(format!(
-            "{address} counts as the address of {}, who belongs to no organization any more, but is disabled and so keeps it. If you know that it is somebody else's now, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. Nothing was changed. [address_of_somebody_disabled]",
+            "{address} counts as the address of {}, who belongs to no organization any more, but is disabled and so keeps it. If you know that it is somebody else's now, take it back with \"hallkeep vouch {word} --take-back\", and then vouch for it again. Nothing was changed. [address_of_somebody_disabled]",
             called(&one)
         )),
         Vouched::Another => Err(format!(
-            "Somebody else has shown at this moment that {address} is theirs, so nothing was changed. If you know better, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. [address_taken]"
+            "Somebody else has shown at this moment that {address} is theirs, so nothing was changed. If you know better, take it back with \"hallkeep vouch {word} --take-back\", and then vouch for it again. [address_taken]"
         )),
     }
 }

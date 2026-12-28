@@ -15,7 +15,9 @@ use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open};
 /// ended, that member joining A (which adds only what neither may do alone), and the system scopes
 /// that may do anything at all.
 ///
-/// Every system scope also writes to the audit log, for what concerns no organization.
+/// Every system scope also writes to the audit log, for what concerns no organization. And `new_customer`
+/// reads the organization that it has just made and opens an app to it, which no row here is about: see
+/// `customers::nobody_says_that_an_organization_was_made_for_an_app_but_by_making_it`.
 const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
@@ -68,7 +70,7 @@ named_in_files    | siud |      |      |      |
 named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
 oidc_connections  | siud |      |      |      | find_app s
-organizations     | su   | s    |      |      | setup si, operator si, upkeep s
+organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_editions  | sid  | s    |      |      |
 outside_logins    | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
@@ -306,21 +308,25 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                 }
             }
         }
-        found.extend(own_rows_elsewhere(fixture, &table).await);
+        found.extend(own_rows_elsewhere(fixture, &table, &mut superuser).await);
         if text(&mut superuser, all).await != before {
             found.push(format!("{name}: its rows are not what they were"));
         }
     }
+    fixture.database.keep(superuser).await;
     found
 }
 
 /// The other half of `breaches`: rows that are the attacker's own in everything and only name
 /// organization A. A copy of A's row is refused for its person already, which would hide that nobody
 /// looks at its organization.
-async fn own_rows_elsewhere(fixture: &Fixture, table: &Table) -> Vec<String> {
+async fn own_rows_elsewhere(
+    fixture: &Fixture,
+    table: &Table,
+    superuser: &mut PgConnection,
+) -> Vec<String> {
     let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
     let name = &table.name;
-    let mut superuser = fixture.database.superuser().await;
     let mut found = Vec::new();
     if table.organization != Some("organization_id") {
         return found;
@@ -373,7 +379,7 @@ async fn own_rows_elsewhere(fixture: &Fixture, table: &Table) -> Vec<String> {
         }
     }
     for (who, scope, rows) in attacks {
-        for row in text(&mut superuser, rows).await {
+        for row in text(superuser, rows).await {
             let answer = attempt(store, scope, insert(table, &row)).await;
             if answer != Err(WALL.to_owned()) {
                 found.push(format!(

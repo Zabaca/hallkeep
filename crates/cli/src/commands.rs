@@ -14,6 +14,7 @@ use crate::organization::{ItsVersion, Organization, OrganizationToCreate, Settin
 use crate::people::{Membership, People};
 use crate::place::Place;
 use crate::problem::Problem;
+use crate::saml::Saml;
 
 /// How long a key works, as the API has it too.
 const USUAL_DAYS: u16 = 90;
@@ -84,6 +85,8 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     FrontCheck(FrontCheck),
     #[command(flatten)]
+    Saml(Saml),
+    #[command(flatten)]
     ConfigFiles(ConfigFiles),
     #[command(flatten)]
     Approvals(Approvals),
@@ -109,6 +112,7 @@ impl<M: Args> Command<M> {
             Self::People(command) => command.place(),
             Self::Organization(command) => command.place(),
             Self::FrontCheck(command) => command.place(),
+            Self::Saml(command) => command.place(),
             Self::ConfigFiles(command) => command.place(),
             Self::Approvals(command) => command.place(),
             Self::Asking(command) => command.place(),

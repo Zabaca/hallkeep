@@ -230,7 +230,10 @@ fn a_password_comes_only_with_all_that_stood_beside_it() {
         let proofs = reading.proofs.as_mut().unwrap();
         proofs.digits.insert(TheirPerson(number), digits);
     };
-    let key = || Digits::Come(DigitsKey::read(&"ab".repeat(20)).unwrap());
+    let key = || Digits::Come {
+        app: 7,
+        key: DigitsKey::read(&"ab".repeat(20)).unwrap(),
+    };
     let codes = SecondStep::RecoveryCodes;
     give(
         &mut reading,
@@ -263,7 +266,13 @@ fn a_password_comes_only_with_all_that_stood_beside_it() {
     };
     for (number, comes_in) in [
         (1, ComesIn::Password(there_)),
-        (2, ComesIn::PasswordAndDigits(there_)),
+        (
+            2,
+            ComesIn::PasswordAndDigits {
+                password: there_,
+                app: 7,
+            },
+        ),
         (3, ComesIn::Letter(WhyLetter::Beside)),
         (4, ComesIn::Letter(WhyLetter::DigitsDiffer)),
         (5, ComesIn::Letter(WhyLetter::SeveralDigits)),

@@ -188,8 +188,9 @@ impl Reading {
             let digits = match self.comes_in(*id) {
                 ComesIn::Letter(_) => continue,
                 ComesIn::Password(_) => None,
-                ComesIn::PasswordAndDigits(_) => match proofs.digits.get(id).map(Vec::as_slice) {
-                    Some([Digits::Come(key)]) => Some(key),
+                ComesIn::PasswordAndDigits { .. } => match proofs.digits.get(id).map(Vec::as_slice)
+                {
+                    Some([Digits::Come { key, .. }]) => Some(key),
                     _ => continue,
                 },
             };
@@ -239,7 +240,12 @@ impl Reading {
         let steps = self.steps.get(&id).unwrap_or(&none);
         match (SignsIn::with(steps), digits) {
             (SignsIn::Password, []) => ComesIn::Password(there),
-            (SignsIn::PasswordAndDigits, [Digits::Come(_)]) => ComesIn::PasswordAndDigits(there),
+            (SignsIn::PasswordAndDigits, [Digits::Come { app, .. }]) => {
+                ComesIn::PasswordAndDigits {
+                    password: there,
+                    app: *app,
+                }
+            }
             (SignsIn::ByLetter, []) => ComesIn::Letter(WhyLetter::Beside),
             (_, [Digits::Differ]) => ComesIn::Letter(WhyLetter::DigitsDiffer),
             (_, [_, _, ..]) => ComesIn::Letter(WhyLetter::SeveralDigits),

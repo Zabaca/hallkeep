@@ -1456,6 +1456,7 @@ dependencies = [
  "clap",
  "hallkeep-authentik",
  "hallkeep-config",
+ "hallkeep-core",
  "hallkeep-mcp",
  "reqwest",
  "serde",
@@ -1477,6 +1478,7 @@ dependencies = [
  "strsim",
  "time",
  "toml",
+ "toml_parser",
  "url",
  "uuid",
 ]

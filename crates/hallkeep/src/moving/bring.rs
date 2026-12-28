@@ -82,6 +82,8 @@ struct Done {
     came_before: usize,
     left_out: Vec<Named>,
     need_a_letter: Vec<Named>,
+    /// Those who have another sign-in name there by now than the one that was kept when they came.
+    other_login: Vec<Named>,
 }
 
 impl Done {
@@ -148,10 +150,7 @@ pub async fn bring(
     };
     let done = move_in.all(&reading).await?;
     if done.brought() == 0 {
-        let mut why: Vec<_> = done.left_out.iter().map(Named::why_and_fix).collect();
-        why.sort();
-        why.dedup();
-        return Err(Problem::new(
+        let problem = Problem::new(
             Exit::Refused,
             "nobody_brought",
             format!(
@@ -162,11 +161,14 @@ pub async fn bring(
                     "people were left out"
                 )
             ),
-            why.join(" "),
-        ));
+            "Below is why, with what to do about each of them.",
+        );
+        let named = done.left_out.iter().map(Named::json).collect();
+        let words = list("Not brought:", &done.left_out);
+        return Err(problem.naming("not_brought", named, words));
     }
     let files = match &asked.into {
-        Some(folder) => Some(files(store, &reading, to, folder.clone()).await?),
+        Some(folder) => Some(files(store, &reading, to, &agreed, folder.clone()).await?),
         None => None,
     };
     let apps = Ids {
@@ -180,6 +182,7 @@ pub async fn bring(
         let came = many(done.brought(), "person is", "people are");
         problem.and(&format!("{came} here, of {}.", agreed.people.len()))
     })?;
+    let not_read_of = not_read_of(&agreed, &now);
     let reminder = source.has_database().then(|| reminder(&reading));
     let warning = warning.map(|warning| warning.to_string());
     if json {
@@ -194,6 +197,8 @@ pub async fn bring(
             "came_before": done.came_before,
             "not_brought": named(&done.left_out),
             "need_a_letter": named(&done.need_a_letter),
+            "other_sign_in_name": named(&done.other_login),
+            "not_read_of": named(&not_read_of),
             "folder": files.map(|files| files.folder.display().to_string()),
             "files": files.map(|files| &files.names),
             "files_left_as_they_were": files.map(|files| &files.others),
@@ -205,6 +210,10 @@ pub async fn bring(
         return Ok(format!("{said:#}"));
     }
     let mut said = words(&done, &agreed, to);
+    if !not_read_of.is_empty() {
+        let title = "Not in the files, since the owner did not read that they come:";
+        said.push(list(title, &not_read_of));
+    }
     said.extend(files.map(|files| files.words()));
     said.extend(ids::words(&apps, until));
     said.extend(reminder);
@@ -309,11 +318,19 @@ impl MoveIn<'_> {
                     continue;
                 }
             }
-            let is_here = self
-                .now
-                .people
-                .get(id_there)
-                .is_some_and(|one| matches!(one.here, HereAlready::Member | HereAlready::Came));
+            let now = self.now.people.get(id_there);
+            if let Some(kept) = now.and_then(|one| one.login_here.as_ref())
+                && self.now.told_logins().next().is_some()
+            {
+                done.other_login.push(Named::of(
+                    person,
+                    "came_with_another_login",
+                    format!("They came with the sign-in name {kept}, and an app that is told one is told that."),
+                    "If it is their own, give it to them again in authentik. If it is not, it cannot be changed here yet: do not switch such an app.".to_owned(),
+                ));
+            }
+            let is_here =
+                now.is_some_and(|one| matches!(one.here, HereAlready::Member | HereAlready::Came));
             if !has_password && !is_here {
                 let (code, why) = match person.comes_in {
                     ComesIn::Letter(why) => ("no_password", why.says()),
@@ -326,7 +343,11 @@ impl MoveIn<'_> {
                     .push(Named::of(person, code, why.to_owned(), String::new()));
             }
         }
-        for all in [&mut done.left_out, &mut done.need_a_letter] {
+        for all in [
+            &mut done.left_out,
+            &mut done.need_a_letter,
+            &mut done.other_login,
+        ] {
             all.sort_by(Named::in_order);
         }
         Ok(done)
@@ -339,8 +360,30 @@ impl MoveIn<'_> {
         person: &PersonComes,
         password: Option<(&Password, Option<&DigitsKey>)>,
     ) -> Result<Result<Brought, MoveRefused>, Problem> {
-        let came = self.store.who_came(self.to, id_there).await;
-        let as_whom = came.map_err(stored)?.unwrap_or_else(PersonId::new);
+        let came = async || {
+            let came = self.store.who_came(self.to, id_there).await;
+            Ok::<_, Problem>(came.map_err(stored)?.unwrap_or_else(PersonId::new))
+        };
+        let as_whom = came().await?;
+        let brought = self.bring_as(as_whom, id_there, person, password).await?;
+        if brought != Err(MoveRefused::CameAsAnother) {
+            return Ok(brought);
+        }
+        // The same command can run twice at once, and the other one brought them since they were looked for.
+        let by_now = came().await?;
+        if by_now == as_whom {
+            return Ok(brought);
+        }
+        self.bring_as(by_now, id_there, person, password).await
+    }
+
+    async fn bring_as(
+        &self,
+        as_whom: PersonId,
+        id_there: &str,
+        person: &PersonComes,
+        password: Option<(&Password, Option<&DigitsKey>)>,
+    ) -> Result<Result<Brought, MoveRefused>, Problem> {
         let now = OffsetDateTime::now_utc();
         let password = match password {
             Some((password, digits)) => Some(ComesPassword {
@@ -388,7 +431,7 @@ impl Written {
     fn words(&self) -> String {
         let folder = hallkeep_authentik::seen(&self.folder.display().to_string());
         let mut said = format!(
-            "The groups and the apps are in {folder}, with whoever is a member here in them."
+            "The groups and the apps are in {folder}, with those in them who were read of and are here."
         );
         if !self.others.is_empty() {
             said += &format!(
@@ -400,19 +443,55 @@ impl Written {
     }
 }
 
-/// It asks once more who is here, since a file with anybody else in it is refused.
+/// Whoever would come by now without an owner having read it, and whoever was added there since and stays.
+fn not_read_of(agreed: &MoveList, now: &MoveList) -> Vec<Named> {
+    let stayed = |id: &String| {
+        let mut stay = agreed.stay.iter();
+        stay.any(|one| one.person.as_ref() == Some(id))
+    };
+    let come = now.people.iter();
+    let come = come.map(|(id, one)| (id, &one.name, &one.login, Some(&one.address)));
+    let stay = now.stay.iter().filter_map(|one| {
+        let id = one.person.as_ref().filter(|id| !stayed(id))?;
+        Some((id, &one.name, &one.login, one.address.as_ref()))
+    });
+    let all = come.chain(stay);
+    let all = all.filter(|(id, ..)| !agreed.people.contains_key(*id));
+    let mut all: Vec<_> = all
+        .map(|(_, name, login, address)| Named {
+            name: name.clone(),
+            login: login.clone(),
+            address: address.cloned().unwrap_or_default(),
+            code: "not_read_of",
+            why: "The owner did not read that they come.".to_owned(),
+            fix: "The next page has them: ask an owner anew, with the same command without --move."
+                .to_owned(),
+        })
+        .collect();
+    all.sort_by(Named::in_order);
+    all
+}
+
+/// It asks once more who is here, since a file with anybody else in it is refused. Only those are in them whom the
+/// owner read of, and who came as the person that they are there: by an address alone, somebody who was added there
+/// since would put the member who has it here into their groups.
 async fn files(
     store: &Store,
     reading: &Reading,
     to: &Mention<OrganizationId>,
+    agreed: &MoveList,
     folder: PathBuf,
 ) -> Result<Written, Problem> {
     let and = "Whoever was brought stays. Give the same command again to have the files.";
     let meets = store.who_meets(to.id, &reading.asks_about()).await;
     let meets = meets.map_err(|error| stored(error).and(and))?;
     let members = meets.into_iter().filter_map(|(id, meets)| match meets {
-        Meets::Here { address, .. } => Some((id, address)),
-        Meets::Stays(_) => None,
+        Meets::Here {
+            already: HereAlready::Waits | HereAlready::Came,
+            address,
+            ..
+        } if agreed.people.contains_key(&id) => Some((id, address)),
+        _ => None,
     });
     let members: BTreeMap<_, _> = members.collect();
     let files = reading.files(&to.name, &members);
@@ -455,6 +534,12 @@ fn words(done: &Done, agreed: &MoveList, to: &Mention<OrganizationId>) -> Vec<St
     if !done.need_a_letter.is_empty() {
         let title = "Came without a password. An admin has a link sent to each of them, from their page here:";
         said.push(list(title, &done.need_a_letter));
+    }
+    if !done.other_login.is_empty() {
+        said.push(list(
+            "Have another sign-in name there by now:",
+            &done.other_login,
+        ));
     }
     said
 }

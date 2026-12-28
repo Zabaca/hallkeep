@@ -88,14 +88,16 @@ It reads authentik once more and holds each person against what the owner read. 
 | Since the owner looked | What happens |
 |---|---|
 | Nothing is another | They come, with the password and the digits that they have there |
-| Their password, or what is asked for beside it | They come without it, and are named. An admin has a link sent to them, from their page in the console |
+| Their password, or what is asked for beside it, such as the app that shows their digits | They come without either, and are named. An admin has a link sent to them, from their page in the console |
 | Their name, their address, what they sign in as, or an id of theirs | They do not come, and are named. If the change is right, ask an owner anew |
 | They were disabled or locked, or can write their own address now | They do not come, and are named. Mend it there and give the same command again |
-| They were added | They do not come. The next page has them |
+| They were added | They do not come, are in no file, and are named. The next page has them |
 
 **If it is broken off,** by the machine, the network or a database, give the same command again. Whoever has come is here whole, the rest follows, and nobody comes twice. After the day it takes a new page and a new yes, and whoever has come stays.
 
-**The files** in the folder are those of step 3, with whoever is a member now. It never writes over a file that is there with something else in it, and says which those are.
+**If they have another sign-in name there by the next page,** the one with which they came stays, and an app that is told sign-in names is told that one. The page asks the owner to look at it, and the command names them. If the one that stays is their own, give it to them again in authentik and have the list read again. If it is not, it cannot be changed here yet: do not switch such an app until it can.
+
+**The files** in the folder are those of step 3, with those in them of whom the owner read, and who are here. It never writes over a file that is there with something else in it, and says which those are.
 
 **To take it back:** until you give this command, do not give it, and the yes runs out. After it, an admin ends each person here. **Whoever was ended does not come again:** they can only be invited, and an app may then take them for somebody new. In authentik nothing was changed.
 

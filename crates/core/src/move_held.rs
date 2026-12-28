@@ -436,7 +436,9 @@ mod tests {
     #[test]
     fn only_the_password_of_the_yes_comes() {
         let letter = ComesIn::Letter(WhyLetter::NoPassword);
-        let (alone, digits) = (ComesIn::Password, ComesIn::PasswordAndDigits);
+        let alone = ComesIn::Password;
+        let of = |app, password| ComesIn::PasswordAndDigits { password, app };
+        let digits = |password| of(1, password);
         for (read, now, held) in [
             (alone(password(0)), alone(password(0)), PasswordHeld::Same),
             (digits(password(0)), digits(password(0)), PasswordHeld::Same),
@@ -455,6 +457,12 @@ mod tests {
             (
                 alone(password(0)),
                 digits(password(0)),
+                PasswordHeld::Another,
+            ),
+            // Another app shows the digits by now.
+            (
+                digits(password(0)),
+                of(2, password(0)),
                 PasswordHeld::Another,
             ),
             (letter, letter, PasswordHeld::None),
