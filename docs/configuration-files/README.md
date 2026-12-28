@@ -84,7 +84,7 @@ Give the same secret to the app. A new one also needs its client id and the issu
 - Whoever loses an app by it is signed out of that app when it is applied, and the app is told if it has a `tell_sign_out_address`. Whoever still has the app in another way at the end stays signed in.
 - One plan takes away at most 1000 grants, places in groups, groups and roles in apps, taken together. A whole group counts once, however many are in it, and an app that goes does not count. More is refused as `plan_too_large`: leave a part of them in the file, plan and apply it, and take out the rest after that.
 - An app has at most 1000 roles, whichever way they are added.
-- A file is at most 1 MiB. A few are worked on at a time, one for each caller and each organization. The others wait up to 5 seconds and are then told `plans_busy`: try again.
+- A file is at most 1 MiB, and has at most 70,000 tables and 400,000 words, signs and line ends in it. Each `[...]` that begins a line, each `{` and each dot in a name counts as a table. A file of that length with nothing but small groups, the most that a real one holds, has 35,000 and 281,000. One with more is refused as `file_too_long`, with the place where it is too much, by `hallkeep check` too: split it into several files. A few are worked on at a time, one for each caller and each organization. The others wait up to 5 seconds and are then told `plans_busy`: try again.
 
 Each change has its own entry in the audit log, by whoever applied it and with the plan's id.
 
