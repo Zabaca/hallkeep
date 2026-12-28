@@ -58,8 +58,10 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     let another = as_reader(&authentik, &authentik.token_of_another().await);
     let refused = another.read(&[]).await.unwrap_err();
     assert_eq!(refused, NotRead::NeedsSuperuser);
-    // Last, since it closes nearly everything.
+    // Late, since it closes nearly everything.
     a_condition_on_signing_in(&authentik, &reader).await;
+    // Last, since nobody before it counts with one more person.
+    who_signed_themselves_up(&authentik, &reader).await;
 }
 
 async fn access(
@@ -361,11 +363,32 @@ async fn who_changed_their_own_details(
         "{changed:?}"
     );
     let before = OffsetDateTime::now_utc() - Duration::MINUTE;
-    authentik.renames_themselves("person016", "Written by themselves");
+    authentik.renames_themselves("person016", "Written by themselves", "");
     let changed = reader.changed_own(&moving).await.unwrap();
     assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
     assert!(changed.last[&ids[16].1] > before, "{changed:?}");
     assert_eq!(moving.log_kept, "days=365");
+
+    // The one it was done to, and not the admin who did it.
+    authentik.renames_themselves("person017", "Written as them", "akadmin");
+    let changed = reader.changed_own(&moving).await.unwrap();
+    let last: Vec<_> = changed.last.keys().collect();
+    assert_eq!(last, [&ids[16].1, &ids[17].1], "{changed:?}");
+    assert!(changed.signed_up.is_empty(), "{changed:?}");
+}
+
+async fn who_signed_themselves_up(authentik: &Authentik, reader: &hallkeep_authentik::Authentik) {
+    let signed_up = TheirPerson(authentik.signs_up("herself"));
+    let moving = reader.read(&[]).await.unwrap();
+    assert!(moving.people.contains_key(&signed_up), "{:?}", moving.left);
+    assert!(!moving.writes_attributes);
+    let changed = reader.changed_own(&moving).await.unwrap();
+    assert!(changed.signed_up.keys().eq([&signed_up]), "{changed:?}");
+    assert!(!changed.last.contains_key(&signed_up), "{changed:?}");
+    // Its log begins with itself: everybody here was made after that, but for the one that it has from the start.
+    let since = changed.since.unwrap();
+    let older = moving.people.values().filter(|one| one.made_at < since);
+    assert!(older.count() <= 1, "{since}");
 }
 
 async fn who_can_change_an_address(
