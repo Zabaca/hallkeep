@@ -127,7 +127,7 @@ To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a c
 | ~~How sign-ins to 50 apps went~~ | **Mended**: 0.03 to 0.07 s and 51,000 rows. It took 0.7 to 1.2 s and read 325,000, and with old counts it was refused | all open sign-ins of each app are read along `app_sessions_open_of_app` to find a few, twice |
 | ~~Lists of people~~ | **Mended**, as far as it takes no index: 30 to 80 ms for each page where it took 65 to 110, 6 for an address, and up to 160 for a group of everybody until Postgres has counted | each page counts everybody (`count(*)`), and a search by name looks at every name |
 | The whole organization in the program's memory | 38,000 people at once, 0.25 s | `Setup` is one value with everybody in it, for a file and for each plan |
-| Somebody in 300 organizations | 13 to 24 ms for each decision, against 3 | The statement of `decide_access` collects the roles inside Hallkeep, the groups and the access for all 300 (14,000 rows). Opening an app never reads the roles inside, and groups only for the app's owner. Its running time is 14.2 ms as it is, 7.5 without the roles inside, 9.4 with all three asked for the app's own organization alone, 0.5 with none of them (PR 119's review). Trying a connection does need the roles, so it takes a flag |
+| ~~Somebody in 300 organizations~~ | **Left as it is** (decided 2026-12-28, below): 15 to 20 ms for each decision, against 3 | The statement of `decide_access` collects the roles inside Hallkeep, the groups and the access for all 300 (14,000 rows) |
 
 The first page of keys (0.9 s) was the same fault as each request with a key, and is mended in 40a.
 
@@ -148,3 +148,14 @@ Not measured: a cold disk, making a plan from a file.
 **Result, sixth row (2026-12-28):** the sign-ins from before an app was last set are not read any more. The statement had asked for them with a time that it worked out beside a column, and behind the wall no index is used for that, so all open sign-ins of each app were read to keep a few. How far back the log of an app is looked at follows the index too when nothing was counted. No migration was needed. What is left: of an app that was set long ago and that nobody of its own organization opens, up to 10,000 sign-ins of others are gone through, about 2 to 4 ms for each thousand, so a page with very many such apps could still be refused; an index that begins with the app and the organization would end it. `explain::of_an_app_that_was_set_anew_no_older_sign_in_is_read` counts the rows.
 
 **Result, seventh row (2026-12-28):** counting everybody was not most of it, it takes 14 ms of 40,000 people, and an index of its own for it, tried once, was no quicker. Most went to the groups of the 50 people on a page: for each of them all groups of the organization were read, or the whole index of who is in which was hopped through. They are looked up by the person now, and each group by its id. An address was looked for among everybody once a connection had kept its plan, which has to do for all that can be asked, so these two statements are planned anew each time: 316 rows in place of 80,000. No migration was needed. A search by a part of a name still looks at every name, 40 to 80 ms with 40,000 people; an index for that needs the extension `pg_trgm`, which comes with Postgres and has to be made in the database first. One try of it, for the count alone, took 10 ms in place of 17. `people::a_page_of_people_reads_the_groups_of_those_on_it` counts the rows.
+
+**Decided, somebody in 300 organizations (2026-12-28): it stays as it is.** Each step reads less than the one before, and finds the same access for all 300 memberships. Running time of the one statement, by hand, counted:
+
+| What it reads | An app given in one of them | An app given in 299 |
+|---|---|---|
+| As it is | 15 ms | 20 ms |
+| Without the roles inside Hallkeep | 9 ms | 14 ms |
+| And groups only in the app's own organization | 8 ms | 12.6 ms |
+| And access only where the app was given to anybody | 6.5 ms | 13 ms |
+
+Most of what can be had, 6 ms, is in leaving out the roles inside. Then "no roles" could also mean "not asked", in the decision about who gets in, and somebody would one day take the one for the other. That is not worth 6 to 9 ms for one person who belongs to very many organizations.
