@@ -1,11 +1,13 @@
 //! The audit log: who did what, and when.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
+use hallkeep_core::provisioning::{Kind, Part};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed,
@@ -25,7 +27,7 @@ use crate::approvals::words;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
-use crate::plans::words::{count, quoted};
+use crate::plans::words::{count, listed, quoted};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -646,6 +648,30 @@ fn answered(approved: bool, of: &Answered) -> String {
     )
 }
 
+/// What a yes to the accounts in an app covers, as it is counted there.
+pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
+    let each = counts.iter().map(|(kind, many)| {
+        let (one, more) = match kind {
+            Kind::Make => ("is made", "are made"),
+            Kind::Match => ("is there and becomes theirs", "are there and become theirs"),
+            Kind::Change => ("is changed", "are changed"),
+            Kind::TurnOff => ("is turned off", "are turned off"),
+            Kind::Delete => ("is deleted for good", "are deleted for good"),
+            Kind::Fits => ("stays as it is", "stay as they are"),
+            Kind::Asks | Kind::NotTold | Kind::OfOthers | Kind::OfNobody => {
+                ("is left alone", "are left alone")
+            }
+        };
+        count(usize::try_from(*many).unwrap_or(usize::MAX), one, more)
+    });
+    let each: Vec<_> = each.collect();
+    if each.is_empty() {
+        "none so far".to_owned()
+    } else {
+        listed(&each)
+    }
+}
+
 /// What someone did, after their name.
 pub fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
@@ -911,6 +937,22 @@ pub fn did(event: &Event) -> String {
                 )
             }
         }
+        // 33
+        Event::AccountsAgreed {
+            app: one,
+            part,
+            counts,
+            ..
+        } => match part {
+            Part::Usual => format!(
+                "had the accounts in {} looked after: {}",
+                app(one),
+                accounts(counts)
+            ),
+            Part::Deletions => {
+                format!("had accounts in {} deleted: {}", app(one), accounts(counts))
+            }
+        },
         // 10b
         Event::TriesRefused {
             what,

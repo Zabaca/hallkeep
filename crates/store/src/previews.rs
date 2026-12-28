@@ -1,0 +1,529 @@
+//! What would be done with the accounts in an app, as it was read there, and a person's yes to it (ticket 33).
+//!
+//! A yes does nothing in the app. It writes beside each person what was agreed for them and has everybody looked at.
+//! Whoever settles an account does by it what would wait for a person otherwise.
+
+use std::collections::BTreeMap;
+
+use hallkeep_core::provisioning::{
+    AGREED_FOR, Kind, Look, NewPreview, OwnConnection, Part, Preview, ProvisioningFailure,
+    SHOWN_FOR, ShownLine, Side, State, ToRead, UnderWay,
+};
+use hallkeep_core::{
+    Acting, Actor, AppId, Event, Job, MembershipId, Named, NotAllowed, OrganizationId, Permission,
+    PreviewId, Ref,
+};
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use sqlx::types::Json;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::Store;
+use crate::called::{if_name_in, name_in, name_part_in};
+use crate::error::{Error, Result};
+use crate::jobs::attempts;
+use crate::manage::each;
+use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
+use crate::settling::known_account;
+
+fn number(count: i64) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+impl Tx<InOrganization> {
+    /// Everybody who can open the app, and whoever is known to have an account there, all at once. Whether an address
+    /// is still theirs is not in reach of the organization alone. Before somebody's account is made that is read as
+    /// they see it.
+    async fn to_read(&mut self, app: AppId) -> Result<Vec<ToRead>> {
+        let rows = sqlx::query(
+            "WITH may AS MATERIALIZED (
+                SELECT g.membership_id AS id FROM access g
+                WHERE g.organization_id = $1 AND g.app_id = $2 AND g.membership_id IS NOT NULL
+                UNION
+                SELECT i.membership_id FROM access g JOIN group_members i
+                    ON i.organization_id = $1 AND i.group_id = g.group_id
+                WHERE g.organization_id = $1 AND g.app_id = $2)
+            SELECT m.id, m.name::text, m.given_name::text, m.family_name::text,
+                CASE WHEN m.address_said THEN m.address::text END AS address,
+                m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
+                    WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
+                k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id
+            FROM memberships m
+            LEFT JOIN may ON may.id = m.id
+            LEFT JOIN app_accounts k
+                ON k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = m.id
+            WHERE m.organization_id = $1
+                AND (may.id IS NOT NULL AND m.ended_at IS NULL OR k.membership_id IS NOT NULL)
+            ORDER BY m.id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let read = |row: &PgRow| -> Result<ToRead> {
+            let side = if row.try_get("has")? {
+                Side::Have
+            } else {
+                Side::HaveNone
+            };
+            Ok(ToRead {
+                known: known_account(row, MembershipId::from_uuid(row.try_get("id")?))?,
+                side,
+                name: name_in(row, "name")?,
+                given_name: name_part_in(row, "given_name")?,
+                family_name: name_part_in(row, "family_name")?,
+                address: row.try_get("address")?,
+            })
+        };
+        rows.iter().map(read).collect()
+    }
+
+    async fn keep_lines(&mut self, id: PreviewId, new: &NewPreview) -> Result<()> {
+        // Whoever waits for somebody comes first, and each kind is together.
+        let mut lines: Vec<_> = new.lines.iter().collect();
+        lines.sort_by_key(|line| line.kind);
+        for (at, some) in lines.chunks(ROWS_AT_ONCE).enumerate() {
+            let first = i64::try_from(at * ROWS_AT_ONCE).map_err(|_| Error::Busy)?;
+            sqlx::query(
+                "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step)
+                SELECT $1, $2, ($3 + n - 1)::integer, member,
+                    jsonb_build_object('kind', kind, 'should', should, 'step', step::jsonb)
+                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[]) WITH ORDINALITY
+                    AS each (member, kind, should, step, n)",
+            )
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .bind(first)
+            .bind(each(some, |line| line.member.map(|(id, _)| id.as_uuid())))
+            .bind(each(some, |line| line.kind.as_str()))
+            .bind(each(some, |line| line.member.map(|(_, side)| side.as_str())))
+            .bind(each(some, |line| line.step.as_deref()))
+            .execute(self.connection())
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Whether those who can open the app, and those whose account there is known, are the ones that the preview is of.
+    async fn is_of_those_there(&mut self, app: AppId, id: PreviewId) -> Result<bool> {
+        let there = self.to_read(app).await?;
+        let shown: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT membership_id, step ->> 'should' FROM provisioning_steps
+            WHERE organization_id = $1 AND preview_id = $2 AND membership_id IS NOT NULL
+            ORDER BY membership_id",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let there = there
+            .iter()
+            .map(|one| (one.known.member.as_uuid(), one.side.as_str()));
+        let shown = shown.iter().map(|(id, side)| (*id, side.as_str()));
+        Ok(there.eq(shown))
+    }
+
+    /// Writes beside each person of these kinds what was agreed for them, and beside those of the others what they
+    /// wait with. Those of the smaller membership first, as everybody here locks them.
+    async fn agree_for_each(
+        &mut self,
+        app: AppId,
+        id: PreviewId,
+        [covered, waiting]: [&[&str]; 2],
+        by: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let mut last = Some(Uuid::nil());
+        while let Some(after) = last {
+            last = sqlx::query_scalar(
+                "WITH some AS MATERIALIZED (
+                    SELECT place, membership_id, step -> 'step' AS step,
+                        step ->> 'kind' = ANY ($4) AS is_covered
+                    FROM provisioning_steps
+                    WHERE organization_id = $1 AND preview_id = $2 AND membership_id > $3
+                        AND (step ->> 'kind' = ANY ($4) OR step ->> 'kind' = ANY ($5))
+                    ORDER BY membership_id LIMIT $6),
+                agreed AS (
+                    UPDATE provisioning_steps s SET agreed_by = $7, agreed_at = $8 FROM some
+                    WHERE s.organization_id = $1 AND s.preview_id = $2 AND s.place = some.place
+                        AND some.is_covered),
+                -- How `Waits` of the crate `scim` is written, which reads this.
+                beside AS (
+                    INSERT INTO app_accounts AS k
+                        (organization_id, app_id, membership_id, wanted, waits, waits_since)
+                    SELECT $1, $9, membership_id, 1, CASE WHEN is_covered
+                        THEN jsonb_build_object('agreed', jsonb_build_object('step', step, 'until', $10::bigint))
+                        ELSE jsonb_build_object('step', step) END, $8
+                    FROM some ORDER BY membership_id
+                    ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
+                        wanted = k.wanted + 1, waits = excluded.waits, waits_since = excluded.waits_since)
+                SELECT membership_id FROM some ORDER BY membership_id DESC LIMIT 1",
+            )
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .bind(after)
+            .bind(covered)
+            .bind(waiting)
+            .bind(i64::try_from(ROWS_AT_ONCE).unwrap_or(i64::MAX))
+            .bind(by)
+            .bind(now)
+            .bind(app.as_uuid())
+            .bind((now + AGREED_FOR).unix_timestamp())
+            .fetch_optional(self.connection())
+            .await?;
+        }
+        Ok(())
+    }
+}
+
+fn preview(row: &PgRow) -> Result<Preview> {
+    let by: Option<Uuid> = row.try_get("agreed_by")?;
+    let at: Option<OffsetDateTime> = row.try_get("agreed_at")?;
+    let Json(counts): Json<BTreeMap<Kind, u32>> = row.try_get("counts")?;
+    let unread: i32 = row.try_get("unread")?;
+    let left_out: i32 = row.try_get("left_out")?;
+    Ok(Preview {
+        id: PreviewId::from_uuid(row.try_get("id")?),
+        asked_by: row.try_get("asked_by")?,
+        made_at: row.try_get("made_at")?,
+        counts,
+        unread: number(unread.into()),
+        left_out: number(left_out.into()),
+        agreed: by.zip(at),
+    })
+}
+
+impl Store {
+    /// Has the app's list read, for somebody who wants to see what would be done. One that is asked for already does
+    /// for them too. It changes nothing, so it is in no log; who asked stands in the preview.
+    pub async fn ask_for_preview(&self, by: &Acting, app: &Ref<AppId>) -> Result<()> {
+        self.in_organization(by.organization(), |mut tx| async move {
+            let app = tx.own_app(app).await?.id;
+            tx.may_about(by, Permission::ManageApps, app).await?;
+            let with = tx.own_connection(app).await?;
+            match with.ok_or(ProvisioningFailure::NotConnected)?.state {
+                State::Stopped(why) => return Err(ProvisioningFailure::HasStopped(why).into()),
+                State::SettingUp | State::On | State::NewToken => {}
+            }
+            sqlx::query(
+                "INSERT INTO jobs (id, organization_id, kind, app_id, data, key)
+                VALUES (gen_random_uuid(), $1, 'read_accounts', $2, jsonb_build_object('asked_by', $3::uuid),
+                    concat_ws(' ', 'read_accounts', $2::uuid))
+                ON CONFLICT DO NOTHING",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(asker(by.actor()))
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// The last preview of an app, and whether another one is on its way.
+    pub async fn last_look(&self, by: &Acting, app: &Ref<AppId>) -> Result<Look> {
+        self.read(by, |mut tx| async move {
+            let app = tx.own_app(app).await?.id;
+            let last = sqlx::query(
+                "SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
+                    agreed_by, agreed_at
+                FROM provisioning_previews
+                WHERE organization_id = $1 AND app_id = $2 AND expires_at > now()
+                ORDER BY made_at DESC, id DESC LIMIT 1",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let under_way: Option<(OffsetDateTime, Option<String>)> = sqlx::query_as(
+                "SELECT created_at, last_error FROM jobs
+                WHERE organization_id = $1 AND line = 'read_accounts ' || $2::uuid AND done_at IS NULL
+                    AND data ->> 'asked_by' IS NOT NULL",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let look = Look {
+                last: last.as_ref().map(preview).transpose()?,
+                under_way: under_way.map(|(since, trouble)| UnderWay { since, trouble }),
+            };
+            Ok((tx, look))
+        })
+        .await
+    }
+
+    /// The lines of a preview from this place on. An agent gets those of the people here, without what the app has of
+    /// them, and of all other accounts no more than how many there are.
+    pub async fn preview_lines(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: PreviewId,
+        from: u32,
+        limit: u16,
+    ) -> Result<Vec<ShownLine>> {
+        let is_agent = matches!(by.actor(), Actor::Agent(_));
+        self.read(by, |mut tx| async move {
+            let app = tx.own_app(app).await?.id;
+            let rows = sqlx::query(
+                "SELECT s.place, s.membership_id, m.name::text AS name, s.step ->> 'kind' AS kind,
+                    CASE WHEN NOT $6 THEN nullif(s.step -> 'step', 'null')::text END AS step
+                FROM provisioning_steps s
+                JOIN provisioning_previews v ON v.organization_id = s.organization_id AND v.id = s.preview_id
+                LEFT JOIN memberships m ON m.organization_id = s.organization_id AND m.id = s.membership_id
+                WHERE s.organization_id = $1 AND v.app_id = $2 AND s.preview_id = $3 AND s.place >= $4
+                    AND v.expires_at > now() AND NOT ($6 AND s.membership_id IS NULL)
+                ORDER BY s.place LIMIT $5",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(id.as_uuid())
+            .bind(i64::from(from))
+            .bind(i64::from(limit))
+            .bind(is_agent)
+            .fetch_all(tx.connection())
+            .await?;
+            let read = |row: &PgRow| -> Result<ShownLine> {
+                let place: i32 = row.try_get("place")?;
+                let member: Option<Uuid> = row.try_get("membership_id")?;
+                let member = member.map(MembershipId::from_uuid);
+                let member = member.zip(if_name_in(row, "name")?);
+                let kind = Kind::from_word(row.try_get("kind")?);
+                Ok(ShownLine {
+                    place: number(place.into()),
+                    member: member.map(|(id, name)| Named { id, name }),
+                    // A later version has others. Whoever does not know what it is has to look.
+                    kind: kind.unwrap_or(Kind::Asks),
+                    step: row.try_get("step")?,
+                })
+            };
+            let lines = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, lines))
+        })
+        .await
+    }
+
+    /// Somebody's yes to a part of what was shown. After the first one the accounts are looked after. Each step that
+    /// it covers is done once if it is still right by then, within [`AGREED_FOR`].
+    ///
+    /// Nothing is agreed to when the preview is not how it is any more: [`ProvisioningFailure::PreviewOld`].
+    pub async fn agree_to_preview(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: PreviewId,
+        part: Part,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+            let app = tx.hold_app(app).await?;
+            tx.hold_connection(app).await?;
+            let is = tx.provisioned(app).await?;
+            let is = is.ok_or(ProvisioningFailure::NotConnected)?;
+            if let State::Stopped(why) = is.state {
+                return Err(ProvisioningFailure::HasStopped(why).into());
+            }
+            let old = || Error::from(ProvisioningFailure::PreviewOld);
+            let shown = sqlx::query(
+                "SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
+                    agreed_by, agreed_at
+                FROM provisioning_previews v
+                WHERE organization_id = $1 AND app_id = $2 AND id = $3 AND made_at > $4
+                    AND NOT EXISTS (SELECT FROM provisioning_steps s WHERE s.organization_id = $1
+                        AND s.preview_id = $3 AND s.agreed_at IS NOT NULL AND s.step ->> 'kind' = ANY ($5))",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(id.as_uuid())
+            .bind(now - SHOWN_FOR)
+            .bind(words(|kind| part.covers(kind)))
+            .fetch_optional(tx.connection())
+            .await?;
+            let shown = preview(&shown.ok_or_else(old)?)?;
+            let mut counts = shown.counts;
+            counts.retain(|kind, _| part.covers(*kind));
+            let (is_right, waiting) = match part {
+                Part::Usual => {
+                    let is_first = shown.agreed.is_none() && is.state != State::NewToken;
+                    let is_right = is_first && tx.is_of_those_there(app, id).await?;
+                    (is_right, words(|kind| matches!(kind, Kind::Asks | Kind::Delete)))
+                }
+                // Whoever came back since has an account that stays, which is seen when it is their turn.
+                Part::Deletions => {
+                    let is_right = shown.agreed.is_some() && is.state == State::On;
+                    (is_right && !counts.is_empty(), Vec::new())
+                }
+            };
+            if !is_right {
+                return Err(old());
+            }
+            let whose = asker(by.actor()).ok_or(NotAllowed::Permission)?;
+            if part == Part::Usual {
+                sqlx::query(
+                    "UPDATE provisioning_previews SET agreed_by = $3, agreed_at = $4
+                    WHERE organization_id = $1 AND id = $2",
+                )
+                .bind(tx.organization())
+                .bind(id.as_uuid())
+                .bind(whose)
+                .bind(now)
+                .execute(tx.connection())
+                .await?;
+                sqlx::query(
+                    "UPDATE provisioning SET agreed_at = coalesce(agreed_at, $3)
+                    WHERE organization_id = $1 AND app_id = $2",
+                )
+                .bind(tx.organization())
+                .bind(app.as_uuid())
+                .bind(now)
+                .execute(tx.connection())
+                .await?;
+            }
+            let covered = words(|kind| part.covers(kind));
+            tx.agree_for_each(app, id, [&covered, &waiting], whose, now)
+                .await?;
+            tx.begin_finds(tx.organization(), Some(app), None).await?;
+            let event = Event::AccountsAgreed {
+                app: is.app,
+                preview: id,
+                part,
+                counts,
+            };
+            tx.record(by.actor(), &event).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// Who is looked for in an app's list. What it is read for is of this moment, so this comes after the list.
+    pub async fn who_is_to_read(&self, owner: OrganizationId, app: AppId) -> Result<Vec<ToRead>> {
+        self.in_organization(owner, |mut tx| async move {
+            let found = tx.to_read(app).await?;
+            Ok((tx, found))
+        })
+        .await
+    }
+
+    /// Whether a look that nobody asked for has to wait, since accounts are still being made by a list that was read
+    /// before. Then the job is as if it had not been taken, until later.
+    pub async fn look_comes_too_early(
+        &self,
+        job: &Job,
+        owner: OrganizationId,
+        app: AppId,
+    ) -> Result<bool> {
+        self.in_organization(owner, |mut tx| async move {
+            let waits = sqlx::query(
+                "UPDATE jobs SET attempts = 0, next_at = now() + interval '10 minutes'
+                WHERE organization_id = $1 AND id = $3 AND attempts = $4 AND done_at IS NULL
+                    AND EXISTS (SELECT FROM jobs WHERE organization_id = $1
+                        AND line = 'settle_account ' || $2::uuid AND done_at IS NULL AND attempts <= 1)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(job.id.as_uuid())
+            .bind(attempts(job))
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, waits.rows_affected() == 1))
+        })
+        .await
+    }
+
+    /// Queues one more look at the app's list, for when those have their accounts who are made one by a list that is
+    /// read now. Whatever somebody made by hand meanwhile is found by it.
+    pub async fn look_again_later(&self, owner: OrganizationId, app: AppId) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            sqlx::query(
+                "INSERT INTO jobs (id, organization_id, kind, app_id, key, next_at)
+                VALUES (gen_random_uuid(), $1, 'read_accounts', $2,
+                    concat_ws(' ', 'read_accounts', $2::uuid, 'by itself'), now() + interval '10 minutes')
+                ON CONFLICT DO NOTHING",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// Keeps what was worked out, in the place of what nobody said yes to before. The answer is no when the app is
+    /// connected otherwise by now, so that it has to be read anew.
+    pub async fn keep_preview(
+        &self,
+        (owner, app): (OrganizationId, AppId),
+        with: &OwnConnection,
+        new: &NewPreview,
+    ) -> Result<bool> {
+        let mut counts: BTreeMap<Kind, u32> = BTreeMap::new();
+        for line in &new.lines {
+            *counts.entry(line.kind).or_default() += 1;
+        }
+        let counts = &counts;
+        self.in_organization(owner, |mut tx| async move {
+            let held = tx.hold_as_found(app, with).await?;
+            let is = tx.own_connection(app).await?;
+            let is_as_read = is.is_some_and(|is| {
+                (is.connection.closing, is.needs_full_name)
+                    == (with.connection.closing, with.needs_full_name)
+            });
+            if !matches!(held, Some(State::SettingUp | State::On)) || !is_as_read {
+                return Ok((tx, false));
+            }
+            // One that is read by itself takes none away that somebody may be looking at.
+            sqlx::query(
+                "DELETE FROM provisioning_previews WHERE organization_id = $1 AND app_id = $2
+                    AND agreed_at IS NULL AND (asked_by IS NULL OR $3)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(new.asked_by.is_some())
+            .execute(tx.connection())
+            .await?;
+            let id = PreviewId::new();
+            sqlx::query(
+                "INSERT INTO provisioning_previews
+                    (organization_id, app_id, id, print, asked_by, counts, unread, left_out)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(id.as_uuid())
+            .bind(new.print.as_slice())
+            .bind(new.asked_by)
+            .bind(Json(counts))
+            .bind(i32::try_from(new.unread).unwrap_or(i32::MAX))
+            .bind(&new.left_out)
+            .execute(tx.connection())
+            .await?;
+            tx.keep_lines(id, new).await?;
+            Ok((tx, true))
+        })
+        .await
+    }
+}
+
+/// None for whoever runs the machine, who is nobody of the organization.
+fn asker(by: Actor) -> Option<Uuid> {
+    match by {
+        Actor::Person(id) => Some(id.as_uuid()),
+        Actor::Agent(id) => Some(id.as_uuid()),
+        Actor::Operator | Actor::System => None,
+    }
+}
+
+fn words(which: impl Fn(Kind) -> bool) -> Vec<&'static str> {
+    let kinds = Kind::ALL.iter().copied().filter(|kind| which(*kind));
+    kinds.map(Kind::as_str).collect()
+}
+
+#[cfg(test)]
+pub(crate) use tests::every_change;
+
+#[cfg(test)]
+mod tests;

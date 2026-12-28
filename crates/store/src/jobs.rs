@@ -31,7 +31,7 @@ const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`], but for the letters that anybody can ask for ([`WAITING_LETTER`]). What a later
 /// version queued is left to it.
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
@@ -43,6 +43,7 @@ const KINDS: [&str; 11] = [
     "find_accounts",
     "settle_account",
     "close_account",
+    "read_accounts",
 ];
 
 /// A letter that anybody can ask for, as the indexes have it that they are found by.

@@ -17,9 +17,13 @@ use crate::saml::words;
 use crate::{Acting, AppId, Change, MembershipId, Mention, OrganizationId, Ref, Storage};
 
 mod everybody;
+mod previews;
 mod settling;
 
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
+pub use previews::{
+    AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,
+};
 pub use settling::{Found, Settled, ShouldBe, Side, ToSettle};
 
 /// How an app does what the standard leaves open. What is left out is as most apps have it.
@@ -134,7 +138,7 @@ words!(
         AddressRefused = "address_refused",
         Redirect = "redirect",
         NotScim = "not_scim",
-        /// Its list takes longer to read than there is time for.
+        /// Its list takes longer to read than there is time for, or never ends.
         TooSlow = "too_slow",
     }
 );
@@ -430,6 +434,11 @@ pub enum ProvisioningFailure {
     TokenAgain,
     /// Nothing can be asked there.
     AddressUnfit,
+    /// Nothing is asked of the app until its connection was changed.
+    HasStopped(Stopped),
+    /// What somebody says yes to is not what would be done by now: it is older than [`SHOWN_FOR`], got a yes before,
+    /// or the connection or who can open the app has changed. It has to be read anew.
+    PreviewOld,
 }
 
 /// The apps in which Hallkeep looks after accounts, as the store keeps them.

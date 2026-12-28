@@ -353,7 +353,7 @@ impl Tx<InOrganization> {
         Ok(version)
     }
 
-    async fn provisioned(&mut self, app: AppId) -> Result<Option<ProvisionedApp>> {
+    pub(crate) async fn provisioned(&mut self, app: AppId) -> Result<Option<ProvisionedApp>> {
         let row = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, a.version, c.address, c.ways, c.closing,
                 c.puts_right, c.agreed_at, c.stopped,
@@ -384,7 +384,7 @@ impl Tx<InOrganization> {
 
     /// Whoever keeps something of an account does it one after the other, and the connection stays until then.
     /// Gives back at which place it is.
-    async fn hold_connection(&mut self, app: AppId) -> Result<Uuid> {
+    pub(crate) async fn hold_connection(&mut self, app: AppId) -> Result<Uuid> {
         let held = sqlx::query_scalar(
             "SELECT place FROM provisioning WHERE organization_id = $1 AND app_id = $2
             FOR NO KEY UPDATE",
@@ -451,6 +451,15 @@ impl Tx<InOrganization> {
         .bind(ways(is)?)
         .bind(is.closing.as_str())
         .bind(is.puts_right)
+        .execute(self.connection())
+        .await?;
+        // What was shown was worked out with the connection as it was.
+        sqlx::query(
+            "DELETE FROM provisioning_previews
+            WHERE organization_id = $1 AND app_id = $2 AND agreed_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
         .execute(self.connection())
         .await?;
         Ok(())

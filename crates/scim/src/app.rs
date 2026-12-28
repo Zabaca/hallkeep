@@ -2,15 +2,16 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
 
 use aws_lc_rs::digest::{Context, SHA256};
 use hallkeep_core::MembershipId;
-use hallkeep_core::provisioning::{Everybody, compared};
+use hallkeep_core::provisioning::{Everybody, Who, compared};
 use serde::Serialize;
 use time::OffsetDateTime;
 use url::{Host, Url};
 
-use crate::matching::{Other, Whose};
+use crate::matching::{Other, Places, Whose};
 use crate::reading::{self, Asked, Read};
 use crate::{
     AccountId, Answer, AppAccount, By, Closing, ExternalIds, Fault, FindsByAddress, LONGEST_ANSWER,
@@ -35,6 +36,8 @@ pub struct App {
     ways: Ways,
     closing: Closing,
     needs_full_name: bool,
+    /// What answers a question about the whole list, instead of the app.
+    list: Option<Arc<List>>,
 }
 
 /// What was found for one person.
@@ -143,6 +146,39 @@ impl Listing {
     }
 }
 
+/// A list that came to its end, for many people. Whatever leads to an account in it is looked up, and not each
+/// account held against each person.
+pub struct List {
+    accounts: Vec<AppAccount>,
+    places: Places,
+    is_whole: bool,
+}
+
+impl fmt::Debug for List {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "List({}, whole: {})", self.accounts.len(), self.is_whole)
+    }
+}
+
+impl List {
+    /// None for a part of one.
+    pub fn of(listing: Listing) -> Option<Self> {
+        let is_whole = listing.is_whole();
+        let is_over = listing.is_over && listing.filter.is_none();
+        is_over.then(|| Self {
+            places: Places::of(&listing.accounts),
+            accounts: listing.accounts,
+            is_whole,
+        })
+    }
+
+    fn led_to(&self, person: &Person) -> Vec<AppAccount> {
+        let all = self.places.led_to(person).into_iter();
+        all.filter_map(|at| self.accounts.get(at).cloned())
+            .collect()
+    }
+}
+
 impl Default for Listing {
     fn default() -> Self {
         Self::new()
@@ -188,7 +224,32 @@ impl App {
             ways,
             closing,
             needs_full_name,
+            list: None,
         })
+    }
+
+    /// Whether somebody's account is looked for in its whole list, since it cannot be asked for one id or address.
+    pub fn asks_for_whole_list(&self) -> bool {
+        let by_id =
+            self.ways.external_ids == ExternalIds::NotKept || self.ways.finds_by_external_id;
+        !by_id || self.ways.finds_by_address == FindsByAddress::Never
+    }
+
+    /// The same app, which is not asked for its whole list to find somebody's account, since this was read a while
+    /// ago. An account that came since is not in it. So it is for whoever is to get a first one, and what became of
+    /// making that is always asked of the app itself.
+    pub fn with_list(self, list: Arc<List>) -> Self {
+        Self {
+            list: Some(list),
+            ..self
+        }
+    }
+
+    pub(crate) fn without_list(&self) -> Self {
+        Self {
+            list: None,
+            ..self.clone()
+        }
     }
 
     pub fn ways(&self) -> &Ways {
@@ -464,9 +525,18 @@ impl App {
         now: OffsetDateTime,
     ) -> Result<(), Fault> {
         found.is_part &= filter.is_some();
-        let listing = self.search(sends, filter, now).await?;
-        found.is_short |= !listing.is_whole();
-        for account in listing.accounts {
+        let accounts = match &self.list {
+            Some(list) if filter.is_none() => {
+                found.is_short |= !list.is_whole;
+                list.led_to(person)
+            }
+            _ => {
+                let listing = self.search(sends, filter, now).await?;
+                found.is_short |= !listing.is_whole();
+                listing.accounts
+            }
+        };
+        for account in accounts {
             // Some apps know no such filter and send everybody.
             let is_led_to = matching::whose(person, &account, &self.ways) != Whose::NotTheirs;
             if is_led_to && !found.accounts.iter().any(|one| one.id == account.id) {
@@ -496,6 +566,31 @@ impl App {
             Step::Make(_) | Step::Nothing => step.clone(),
             among => among,
         }
+    }
+
+    /// Whether a yes to one step for this person is good for what was found just now: it is the same account, and
+    /// it would still be this step beside everybody as they are now. So nobody is named whom the yes did not name.
+    /// Whether the account itself has changed, [`App::take`] sees.
+    pub fn is_agreed(
+        &self,
+        person: &Person,
+        agreed: &Step,
+        found: &Step,
+        everybody: &Everybody,
+    ) -> bool {
+        let is_the_same = found.account().map(|one| &one.id) == agreed.account().map(|one| &one.id);
+        found.account().is_some()
+            && is_the_same
+            && self.beside(person, agreed, everybody) == *agreed
+    }
+
+    /// Who here has to do with an account that is in no step: it is known as theirs, or has their address or their
+    /// id. Nobody, for one that Hallkeep knows nothing of.
+    pub fn of_whom(account: &AppAccount, everybody: &Everybody) -> Vec<Who> {
+        let others = matching::others(everybody, &[], std::slice::from_ref(account));
+        let mut all: Vec<_> = others.iter().map(Other::who).collect();
+        all.sort_unstable();
+        all
     }
 
     /// The step for this person if these are all the accounts there are.

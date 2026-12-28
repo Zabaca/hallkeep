@@ -23,6 +23,8 @@ pub struct ToSettle {
     pub known: KnownAccount,
     /// An account was to be made for them, and nobody heard whether it was.
     pub is_unsure: bool,
+    /// What a person has to do first, or has said yes to: [`Settled::waits`] of the last time.
+    pub waits: Option<String>,
     /// How many things have happened that the account may have to follow. When it is another number in the end,
     /// what was read here is not how it is any more.
     pub wanted: i64,
@@ -73,6 +75,8 @@ pub enum Found<'a> {
     Made(&'a str),
     /// It was there. When it is known as somebody else's, it stays theirs.
     There(&'a str),
+    /// The same, and a person has said that it is theirs, with these addresses and names in it as they saw it.
+    Agreed(&'a str, &'a [String]),
     /// It is there no more.
     Gone,
 }

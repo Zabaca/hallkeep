@@ -1,4 +1,4 @@
-//! What tickets 31 and 32b to 32d write to the log. Their routes come with 32e and 36d.
+//! What tickets 31, 32b to 32d and 33d write to the log. Their routes come with 32e, 36d and 33e.
 
 use super::Part;
 
@@ -50,6 +50,11 @@ pub const PART: Part = Part {
                 "others": [{ "id": "{id}", "name": "wiki-2", "title": "Second wiki", "now": "there",
                     "people": 2, "attributes": [], "addresses": ["https://wiki.example.com/2"],
                     "account": "same", "saml_id": "https://wiki.example.com" }] }"#,
+        ),
+        (
+            "accounts_agreed",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "preview": "{id}",
+                "part": "usual", "counts": { "make": 40, "turn_off": 2 } }"#,
         ),
     ],
     ..Part::NONE

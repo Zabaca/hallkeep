@@ -141,6 +141,10 @@ shown_id!(
     /// What would come from another login server, as an owner is asked about it.
     MoveId
 );
+shown_id!(
+    /// What would be done with the accounts in an app, as somebody is asked about it.
+    PreviewId
+);
 
 #[cfg(test)]
 mod tests {

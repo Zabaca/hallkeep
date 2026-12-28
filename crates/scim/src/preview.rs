@@ -3,8 +3,9 @@
 use std::fmt;
 
 use hallkeep_core::MembershipId;
-use hallkeep_core::provisioning::Who;
+use hallkeep_core::provisioning::{Kind, Who};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::{AccountId, AppAccount, Closing, Profile};
 
@@ -27,6 +28,12 @@ pub struct Preview {
 /// What a preview says, as SHA-256. Whoever says yes says it to this.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Print(pub(crate) [u8; 32]);
+
+impl Print {
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
 
 impl fmt::Display for Print {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -118,6 +125,22 @@ impl Step {
             Self::Make(_) | Self::Nothing | Self::Unclear(_) => false,
         }
     }
+
+    /// Under what it is shown, which says whether the yes to a whole preview is one to this.
+    pub fn kind(&self) -> Kind {
+        if self.waits_for_a_person() && !self.strange().is_empty() {
+            return Kind::Asks;
+        }
+        match self {
+            Self::Unclear(_) => Kind::Asks,
+            Self::Make(_) => Kind::Make,
+            Self::Matched { by, .. } | Self::Change { by, .. } if *by == By::Address => Kind::Match,
+            Self::Change { .. } => Kind::Change,
+            Self::Matched { .. } | Self::Nothing => Kind::Fits,
+            Self::Close { how, .. } if *how == Closing::Delete => Kind::Delete,
+            Self::Close { .. } => Kind::TurnOff,
+        }
+    }
 }
 
 /// What a person has to do before anything more is done about somebody's account. It is kept with the account.
@@ -133,6 +156,28 @@ pub enum Waits {
     Refused(String),
     /// It could not be done for a day.
     GivenUp(String),
+    /// Nothing: a person has said yes to this step. It counts until then, in seconds since 1970, and for as long as
+    /// the step is still the one to do ([`App::is_agreed`](crate::App)).
+    Agreed { step: Step, until: i64 },
+}
+
+impl Waits {
+    /// The step that a yes is for which counts at this moment.
+    pub fn agreed(&self, now: OffsetDateTime) -> Option<&Step> {
+        match self {
+            Self::Agreed { step, until } if now.unix_timestamp() < *until => Some(step),
+            _ => None,
+        }
+    }
+
+    /// Whether a person was to look at somebody's account, or has looked. What is deleted then is what they said yes
+    /// to. That the step waits for nobody by now is no such word, since nothing brings an account back.
+    pub fn is_for_a_person(&self) -> bool {
+        matches!(
+            self,
+            Self::Step(_) | Self::MayBeThere(_) | Self::Agreed { .. }
+        )
+    }
 }
 
 /// An address in an account that is not known as the person's whose step this is: the app was never told it

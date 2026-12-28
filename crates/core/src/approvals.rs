@@ -65,7 +65,8 @@ pub enum Risk {
     /// rights. Everybody there becomes somebody else, or somebody can do more.
     ChangesWhoIsWho,
     /// What becomes of people's accounts in an app is said anew: they are looked after at another host, deleted
-    /// and not closed, put right with nobody looking, or told apart by something else.
+    /// and not closed, put right with nobody looking, or told apart by something else. Or somebody says yes to what
+    /// would be done with them.
     ChangesAppAccounts,
     /// Another address is shown for someone, or a recovery begins: by the two together somebody else gets
     /// in as them.
@@ -187,6 +188,8 @@ impl Event {
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
+            // Accounts that are there become the people's whose address is in them.
+            Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             // Whoever the real app knew by the others, it knows by this one.
             Self::SamlIdShared { .. } => Some(Risk::ChangesWhoIsWho),
             Self::OrganizationChanged { changes } => {
@@ -317,7 +320,8 @@ impl Event {
     pub fn takes_over(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
-            Self::SamlIdShared { .. } => true,
+            // It is the first and only look at whose account is whose in the app, or at what is deleted.
+            Self::SamlIdShared { .. } | Self::AccountsAgreed { .. } => true,
             _ => false,
         }
     }
@@ -514,6 +518,7 @@ impl Event {
             | Self::SamlNameRefused { app, .. }
             | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
+            | Self::AccountsAgreed { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
         }
@@ -1860,6 +1865,19 @@ mod tests {
         let known = |many: &str| of(vec![change("provisioning.known", many, "0")]);
         assert_eq!(known("3").without_counts(), known("4").without_counts());
         assert_ne!(known("3").without_counts(), of(Vec::new()));
+        // Whose each account there is, a person says, also where agents do everything else at once.
+        let agreed = Event::AccountsAgreed {
+            app: app.clone(),
+            preview: crate::PreviewId::new(),
+            part: provisioning::Part::Usual,
+            counts: BTreeMap::new(),
+        };
+        let new = Did {
+            events: vec![Event::AppAdded { app: app.clone() }, agreed.clone()],
+            ..Did::default()
+        };
+        assert_eq!(new.risks(), waits.into_iter().collect());
+        assert!(agreed.takes_over());
         // None hides behind another.
         let both = of(vec![
             change("launch_address", "", there),
