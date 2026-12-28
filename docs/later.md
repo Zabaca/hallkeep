@@ -285,3 +285,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | At an app with SAML the owner's title is asked for after the opening is written (`open` in `saml-sign-in/src/visit.rs`), so when that fails somebody sees a 500 and their session and its entry are there | Ask before | PR 190 |
 | No test is red when the line that says whose sign-in it is loses its app after a wrong password or at the second step | One journey | PR 190 |
 | Titles of 200 of the very widest letters (U+FDFD) push the passkey button to 2,400 px on a phone | Cut titles by height too | PR 190 |
+| The limit of memory is read once, at the start: a container whose limit is made smaller while it runs goes on with the old number of connections | Read it again each minute, or say it in the README | PR 185 |
