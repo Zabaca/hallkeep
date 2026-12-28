@@ -112,6 +112,8 @@ pub enum SignInRefusal {
     /// They came through the outside login of an organization that they are no member of, or not
     /// any more.
     NotAMember,
+    /// The outside login that they came through was removed, turned off or changed meanwhile.
+    OutsideLoginChanged,
 }
 
 pub trait SignIns: Storage {

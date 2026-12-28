@@ -42,6 +42,8 @@ mod manage;
 mod means;
 mod oidc;
 mod organization;
+#[cfg(test)]
+mod outside_logins;
 mod people;
 mod plans;
 mod roles;

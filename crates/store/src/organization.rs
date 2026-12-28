@@ -807,8 +807,10 @@ impl Tx<InOrganization> {
                 .map_err(OrganizationFailure::RulesShutOutMaker)?;
             // What they showed of their own may be gone, or be a code by mail where none is sent any more,
             // so an owner is looked at below like the others. An outside login is not theirs to lose.
-            let outside = Proven::SignIn(SignedInBy::OutsideLogin(by.organization()));
-            let came_from_outside = row.proofs.iter().any(|proof| proof.proven == outside);
+            let came_from_outside = row.proofs.iter().any(|proof| {
+                matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(login))
+                    if login.organization() == by.organization())
+            });
             let takes_outside = rules.methods.contains(&Method::OutsideLogin);
             if role == Role::Owner && came_from_outside && takes_outside {
                 return Ok(self);
@@ -2126,7 +2128,7 @@ pub(crate) mod tests {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         break_rules(&fixture, a, r#"{"methods": ["passkey", "outside_login"]}"#).await;
-        let outside = SignedInBy::OutsideLogin(a.organization);
+        let outside = SignedInBy::OutsideLogin(a.outside);
         let only_outside = methods(&[OutsideLogin]);
         for (role, by, may) in [
             (Role::Admin, outside, false),
@@ -3336,11 +3338,13 @@ pub(crate) mod tests {
             INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
                 SELECT session, id, sha256(convert_to(session::text, 'UTF8')), now() + interval '1 day'
                 FROM new_people;
-            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
-                SELECT gen_random_uuid(), session, p.id, m.method, m.organization::uuid, now()
-                FROM new_people p, (VALUES ('passkey', NULL), ('password', NULL), ('email_code', NULL),
-                    ('totp', NULL), ('outside_login', '{a}'), ('outside_login', '{b}'))
-                    m (method, organization);
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                    outside_login_id, outside_edition)
+                SELECT gen_random_uuid(), session, p.id, m.method, m.organization, now(), m.login, m.edition
+                FROM new_people p, (
+                    SELECT unnest(ARRAY['passkey', 'password', 'email_code', 'totp']) AS method,
+                        NULL::uuid AS organization, NULL::uuid AS login, NULL::uuid AS edition
+                    UNION ALL SELECT 'outside_login', organization_id, id, edition FROM outside_logins) m;
             INSERT INTO memberships (id, organization_id, person_id, name, address)
                 SELECT gen_random_uuid(), o::uuid, p.id, 'Person ' || n, 'p' || n || '@example.com'
                 FROM new_people p, unnest(ARRAY['{a}', '{b}']) o WHERE random() < 0.8;

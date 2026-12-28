@@ -1,6 +1,6 @@
 use hallkeep_core::{
     AgentId, AppId, AppSessionId, GroupId, IssuerId, JustShown, Means, MeansVersion, MembershipId,
-    OrganizationId, PersonId, RoleId, SessionId, Work,
+    OrganizationId, OutsideLogin, OutsideLoginId, PersonId, RoleId, SessionId, Work,
 };
 use serde_json::Value;
 use sqlx::postgres::PgArguments;
@@ -45,6 +45,8 @@ pub struct Side {
     pub app_role: RoleId,
     /// Has the role admin, and one key.
     pub agent: AgentId,
+    /// By which `shared` came in once.
+    pub outside: OutsideLogin,
 }
 
 /// The roles inside Hallkeep.
@@ -632,13 +634,25 @@ async fn side(
     }
 
     // Proven by a login of this organization's own, which counts nowhere else.
+    let login = OutsideLoginId::new();
+    let edition = sqlx::query_scalar(
+        "INSERT INTO outside_logins (id, organization_id) VALUES ($1, $2) RETURNING edition",
+    )
+    .bind(login.as_uuid())
+    .bind(id)
+    .fetch_one(&mut *db)
+    .await
+    .expect("the login is made");
+    let outside = OutsideLogin::of(organization, login, edition);
     insert(
         db,
-        sqlx::query("INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at) VALUES ($1, $2, $3, 'outside_login', $4, now())")
+        sqlx::query("INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at, outside_login_id, outside_edition) VALUES ($1, $2, $3, 'outside_login', $4, now(), $5, $6)")
             .bind(Uuid::now_v7())
             .bind(shared_session.as_uuid())
             .bind(shared.person.as_uuid())
-            .bind(id),
+            .bind(id)
+            .bind(login.as_uuid())
+            .bind(edition),
     )
     .await;
     // Seen in an app of this organization.
@@ -770,6 +784,7 @@ async fn side(
         app,
         app_role,
         agent,
+        outside,
     }
 }
 

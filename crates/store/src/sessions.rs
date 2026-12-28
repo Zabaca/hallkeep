@@ -1,8 +1,8 @@
 use hallkeep_core::{
     AppId, AppSessionId, AppSessionRow, Changed, Event, FullySignedIn, Granted, JustShown, Method,
-    OrganizationId, OwnSession, OwnSessions, PersonId, ProofRow, Proven, RulesRow, SecondStep,
-    SeenRow, Session, SessionId, SessionRow, Sessions, SignInRefusal, SignedInApp, SignedInBy,
-    ToSignOut, session_ends_at,
+    OrganizationId, OutsideLogin, OutsideLoginId, OwnSession, OwnSessions, PersonId, ProofRow,
+    Proven, RulesRow, SecondStep, SeenRow, Session, SessionId, SessionRow, Sessions, SignInRefusal,
+    SignedInApp, SignedInBy, ToSignOut, session_ends_at,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Error as SqlError, PgConnection, Row};
@@ -22,18 +22,21 @@ async fn session_row(
     id: Uuid,
 ) -> Result<Option<SessionRow>> {
     // Each request to an app behind a front check asks this, so it is one question: a row for each
-    // proof, and one if there is none.
+    // proof, and one if there is none. What an outside login proved is not there once the login is not,
+    // or not as it was.
     let rows = sqlx::query(
         "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at,
             s.idle_seconds AS session_idle, n.organizations, n.last_seen, n.idle,
-            f.method, f.organization_id, f.passkey_id, f.proven_at, f.idle_seconds, f.idle_by,
-            f.idle_by_seconds
+            f.method, f.organization_id, f.outside_login_id, f.outside_edition, f.passkey_id, f.proven_at,
+            f.idle_seconds, f.idle_by, f.idle_by_seconds
         FROM sessions s JOIN people p ON p.id = s.person_id
         CROSS JOIN LATERAL (
             SELECT array_agg(organization_id) AS organizations,
                 array_agg(last_seen_at) AS last_seen, array_agg(idle_seconds) AS idle
             FROM session_presence WHERE person_id = $1 AND session_id = s.id) n
         LEFT JOIN session_proofs f ON f.person_id = $1 AND f.session_id = s.id
+            AND (f.method <> 'outside_login'
+                OR outside_login_stands(f.outside_login_id, f.outside_edition, f.organization_id))
         WHERE s.person_id = $1 AND s.id = $2 ORDER BY f.id",
     )
     .bind(person)
@@ -102,6 +105,9 @@ impl Sessions for Store {
             if !proven.counts_in(&belongs_to) {
                 return Ok((tx, Err(SignInRefusal::NotAMember)));
             }
+            if !tx.login_stands(proven).await? {
+                return Ok((tx, Err(SignInRefusal::OutsideLoginChanged)));
+            }
             let new = New {
                 opened: Some((by, now)),
                 proofs: vec![tx.new_proof(proven, passkey, now).await?],
@@ -155,6 +161,9 @@ impl Sessions for Store {
             if !proven.counts_in(&belongs_to) {
                 return Ok((tx, Err(SignInRefusal::NotAMember)));
             }
+            if !tx.login_stands(proven).await? {
+                return Ok((tx, Err(SignInRefusal::OutsideLoginChanged)));
+            }
             // In another tab it may have been replaced already, and then that one is.
             let last = tx.last_session(before).await?;
             let new = New {
@@ -189,7 +198,7 @@ impl Sessions for Store {
             // Nobody who opens an app with the old session is caught halfway: they are done, or they wait
             // for the new one.
             hold(person).fetch_optional(tx.connection()).await?;
-            if !tx.still_counts(version).await? {
+            if !tx.still_counts(version).await? || !tx.login_stands(proven).await? {
                 return Ok((tx, None));
             }
             // Of several at once, the others waited there, and now find it revoked.
@@ -383,7 +392,7 @@ fn is_gone(by: SignedInBy) -> SignInRefusal {
         SignedInBy::Passkey => SignInRefusal::PasskeyUnknown,
         SignedInBy::Password => SignInRefusal::PasswordWrong,
         SignedInBy::EmailCode => SignInRefusal::EmailCodeWrong,
-        SignedInBy::OutsideLogin(_) => SignInRefusal::NotAMember,
+        SignedInBy::OutsideLogin(_) => SignInRefusal::OutsideLoginChanged,
     }
 }
 
@@ -507,12 +516,14 @@ impl Tx<AsPerson> {
         let begun = Open::Begun;
         self.keep_newest(begun, begun.at_most() - 1, session, granted.app().id)
             .await?;
-        let methods = granted.proofs().iter().map(|proof| method(proof.proven).0);
+        let proven = granted.proofs().iter().map(|proof| method(proof.proven));
+        let (methods, outside): (Vec<_>, Vec<_>) = proven.unzip();
+        let editions = outside.into_iter().flatten().map(|login| login.edition);
         let id = AppSessionId::new();
         let sid = sqlx::query_scalar(
             "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
-                session_id, issuer_id, auth_time, methods, asked_userinfo)
-            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8, false FROM apps WHERE id = $3
+                session_id, issuer_id, auth_time, methods, outside_editions, asked_userinfo)
+            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8, $9, false FROM apps WHERE id = $3
             RETURNING sid",
         )
         .bind(id.as_uuid())
@@ -522,7 +533,8 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .bind(session.as_uuid())
         .bind(granted.auth_time())
-        .bind(methods.collect::<Vec<_>>())
+        .bind(methods)
+        .bind(editions.collect::<Vec<_>>())
         .fetch_optional(self.connection())
         .await
         .map_err(Error::of_a_sign_in)?;
@@ -638,6 +650,19 @@ impl Tx<AsPerson> {
         Ok(enabled.unwrap_or(false))
     }
 
+    /// Whether the outside login that proved this is still there, turned on, and set up as it was then.
+    /// Whatever else was proven names none.
+    async fn login_stands(&mut self, proven: Proven) -> Result<bool> {
+        let Proven::SignIn(SignedInBy::OutsideLogin(login)) = proven else {
+            return Ok(true);
+        };
+        let stands = sqlx::query_scalar("SELECT outside_login_stands($1, $2, $3)")
+            .bind(login.id.as_uuid())
+            .bind(login.edition)
+            .bind(login.organization().as_uuid());
+        Ok(stands.fetch_one(self.connection()).await?)
+    }
+
     /// What they have just shown. `passkey` is the id by which their device knows it, if it was one.
     async fn new_proof(
         &mut self,
@@ -746,8 +771,13 @@ impl Tx<AsPerson> {
         let row = sqlx::query(
             "SELECT s.app_id, s.organization_id, s.session_id, p.disabled_at,
                 CASE WHEN sign_in_is_over(s) THEN coalesce(s.ended_at, now()) END AS ended_at,
-                s.auth_time, s.methods
+                s.auth_time, array_remove(s.methods, 'outside_login') AS methods, o.logins, o.editions
             FROM app_sessions s JOIN people p ON p.id = s.person_id
+            CROSS JOIN LATERAL (
+                SELECT coalesce(array_agg(l.id), '{}') AS logins,
+                    coalesce(array_agg(l.edition), '{}') AS editions
+                FROM outside_logins l WHERE l.edition = ANY (s.outside_editions)
+                    AND outside_login_stands(l.id, l.edition, s.organization_id)) o
             WHERE s.person_id = $1 AND s.id = $2",
         )
         .bind(self.person())
@@ -759,17 +789,21 @@ impl Tx<AsPerson> {
         let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
         let session: Option<Uuid> = row.try_get("session_id")?;
         let methods: Vec<String> = row.try_get("methods")?;
-        let read = |name: &String| {
-            // Only an outside login of this organization counted for the sign-in.
-            proven(name, (name == "outside_login").then_some(organization))
-        };
+        let own = methods.iter().map(|name| proven(name, None));
+        // Those that let them in, all of this organization, as far as they still say anything.
+        let logins: Vec<Uuid> = row.try_get("logins")?;
+        let editions: Vec<Uuid> = row.try_get("editions")?;
+        let outside = logins.into_iter().zip(editions).map(|(id, edition)| {
+            let login = OutsideLogin::of(organization, OutsideLoginId::from_uuid(id), edition);
+            Ok(Proven::SignIn(SignedInBy::OutsideLogin(login)))
+        });
         let row = AppSessionRow {
             organization,
             session: session.map(SessionId::from_uuid),
             person_disabled_at: row.try_get("disabled_at")?,
             ended_at: row.try_get("ended_at")?,
             auth_time: row.try_get("auth_time")?,
-            methods: methods.iter().map(read).collect::<Result<_, _>>()?,
+            methods: own.chain(outside).collect::<Result<_, _>>()?,
         };
         Ok(Some((AppId::from_uuid(app), row)))
     }
@@ -813,27 +847,31 @@ impl Tx<AsPerson> {
         .execute(self.connection())
         .await?;
         for proof in &new.proofs {
-            let (method, organization) = method(proof.proven);
+            let (method, outside) = method(proof.proven);
             let idle_by = proof.idle_by.iter();
             let (idle_by, idle_by_seconds): (Vec<Uuid>, Vec<i32>) = idle_by
                 .map(|(by, idle)| (by.as_uuid(), whole_seconds(*idle)))
                 .unzip();
+            // A login that changes at this very moment leaves no proof, and the wall is not in the way.
             sqlx::query(
                 "INSERT INTO session_proofs
                     (id, session_id, person_id, method, organization_id, proven_at, idle_seconds,
-                        idle_by, idle_by_seconds, passkey_id)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                        idle_by, idle_by_seconds, passkey_id, outside_login_id, outside_edition)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+                WHERE $4 <> 'outside_login' OR outside_login_stands($11, $12, $5)",
             )
             .bind(Uuid::now_v7())
             .bind(id.as_uuid())
             .bind(self.person())
             .bind(method)
-            .bind(organization.map(OrganizationId::as_uuid))
+            .bind(outside.map(|login| login.organization().as_uuid()))
             .bind(proof.at)
             .bind(whole_seconds(proof.idle))
             .bind(idle_by)
             .bind(idle_by_seconds)
             .bind(proof.passkey)
+            .bind(outside.map(|login| login.id.as_uuid()))
+            .bind(outside.map(|login| login.edition))
             .execute(self.connection())
             .await?;
         }
@@ -1039,13 +1077,13 @@ fn seen_in(row: &PgRow) -> Result<Vec<SeenRow>, SqlError> {
     Ok(seen.collect())
 }
 
-/// How a proof is stored: its method, and for an outside login the organization it belongs to.
-fn method(proven: Proven) -> (&'static str, Option<OrganizationId>) {
+/// How a proof is stored: its method, and which outside login it was.
+fn method(proven: Proven) -> (&'static str, Option<OutsideLogin>) {
     match proven {
         Proven::SignIn(SignedInBy::Passkey) => ("passkey", None),
         Proven::SignIn(SignedInBy::Password) => ("password", None),
         Proven::SignIn(SignedInBy::EmailCode) => ("email_code", None),
-        Proven::SignIn(SignedInBy::OutsideLogin(of)) => ("outside_login", Some(of)),
+        Proven::SignIn(SignedInBy::OutsideLogin(login)) => ("outside_login", Some(login)),
         Proven::SecondStep(SecondStep::Totp) => ("totp", None),
         Proven::SecondStep(SecondStep::RecoveryCode) => ("recovery_code", None),
     }
@@ -1053,12 +1091,19 @@ fn method(proven: Proven) -> (&'static str, Option<OrganizationId>) {
 
 fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
     let name: String = row.try_get("method")?;
-    let organization: Option<Uuid> = row.try_get("organization_id")?;
+    let outside = if name == "outside_login" {
+        let id = OutsideLoginId::from_uuid(row.try_get("outside_login_id")?);
+        let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
+        let edition = row.try_get("outside_edition")?;
+        Some(OutsideLogin::of(organization, id, edition))
+    } else {
+        None
+    };
     let idle_by: Vec<Uuid> = row.try_get("idle_by")?;
     let idle_by_seconds: Vec<i32> = row.try_get("idle_by_seconds")?;
     let idle_by = idle_by.into_iter().map(OrganizationId::from_uuid);
     Ok(ProofRow {
-        proven: proven(&name, organization.map(OrganizationId::from_uuid))?,
+        proven: proven(&name, outside)?,
         passkey: row.try_get("passkey_id")?,
         at: row.try_get("proven_at")?,
         idle: seconds(row.try_get("idle_seconds")?),
@@ -1069,12 +1114,12 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
 }
 
 /// The reverse of [`method`].
-fn proven(name: &str, organization: Option<OrganizationId>) -> Result<Proven, SqlError> {
-    Ok(match (name, organization) {
+fn proven(name: &str, outside: Option<OutsideLogin>) -> Result<Proven, SqlError> {
+    Ok(match (name, outside) {
         ("passkey", None) => Proven::SignIn(SignedInBy::Passkey),
         ("password", None) => Proven::SignIn(SignedInBy::Password),
         ("email_code", None) => Proven::SignIn(SignedInBy::EmailCode),
-        ("outside_login", Some(of)) => Proven::SignIn(SignedInBy::OutsideLogin(of)),
+        ("outside_login", Some(login)) => Proven::SignIn(SignedInBy::OutsideLogin(login)),
         ("totp", None) => Proven::SecondStep(SecondStep::Totp),
         ("recovery_code", None) => Proven::SecondStep(SecondStep::RecoveryCode),
         _ => return Err(SqlError::Decode("a proof that is not known".into())),
@@ -1103,7 +1148,7 @@ mod tests {
 
     use super::*;
     use crate::scope::Mode;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, nobodys_login};
 
     const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
     const PASSWORD: Proven = Proven::SignIn(SignedInBy::Password);
@@ -1331,7 +1376,7 @@ mod tests {
             start.await.unwrap().unwrap()
         };
         let here = start(person, SignedInBy::Passkey, 1).await;
-        let elsewhere = start(person, SignedInBy::OutsideLogin(b.organization), 2).await;
+        let elsewhere = start(person, SignedInBy::OutsideLogin(b.outside), 2).await;
         let theirs = start(other, SignedInBy::Passkey, 3).await;
         let all = listed(store, person, now).await;
         assert_eq!(all[..2], [elsewhere, here]);
@@ -1778,12 +1823,12 @@ mod tests {
         let (store, a, b, now) = (&fixture.store, &fixture.a, &fixture.b, now());
         let count = "SELECT count(*) || ' ' || (SELECT count(*) FROM audit_log) FROM sessions";
         let before = fixture.database.value(count).await;
-        for (person, organization) in [
-            (a.ended.person, a.organization),
-            (a.member.person, b.organization),
-            (a.member.person, OrganizationId::new()),
+        for (person, login) in [
+            (a.ended.person, a.outside),
+            (a.member.person, b.outside),
+            (a.member.person, nobodys_login()),
         ] {
-            let by = SignedInBy::OutsideLogin(organization);
+            let by = SignedInBy::OutsideLogin(login);
             let start = store.start_session(person, by, [1; 32], now).await;
             assert_eq!(start.unwrap(), Err(SignInRefusal::NotAMember));
         }
@@ -1791,7 +1836,7 @@ mod tests {
 
         // Nor is it added to a session, which stays as it is.
         let (person, session) = (a.member.person, a.member.session);
-        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(b.organization));
+        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(b.outside));
         let step_up = store.step_up(person, session, theirs, [2; 32], now);
         assert_eq!(step_up.await.unwrap(), None);
         assert_eq!(fixture.database.value(count).await, before);
@@ -1806,7 +1851,7 @@ mod tests {
     async fn every_kind_of_proof_is_read_back() {
         let fixture = Fixture::create().await;
         let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
-        let here = fixture.a.organization;
+        let here = fixture.a.outside;
         let start = store.start_session(person, SignedInBy::Passkey, [0; 32], now);
         let mut session = start.await.unwrap().unwrap();
         let more = [
@@ -1869,7 +1914,7 @@ mod tests {
         // Nor does proving something else: a second step, or the login of the other organization.
         let step_up = store.step_up(person, session, TOTP, [2; 32], back);
         let session = step_up.await.unwrap().unwrap();
-        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(b.organization));
+        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(b.outside));
         let step_up = store.step_up(person, session, theirs, [3; 32], back);
         let session = step_up.await.unwrap().unwrap();
         assert!(!opens(b.app, session, hours(30)).await);

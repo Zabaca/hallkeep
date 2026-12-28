@@ -631,6 +631,8 @@ pub fn did(event: &Event) -> String {
                 SignInRefusal::PersonDisabled => "their sign-in is turned off",
                 SignInRefusal::NotAMember =>
                     "they are no member of the organization whose login it was",
+                SignInRefusal::OutsideLoginChanged =>
+                    "the outside login was removed, turned off or changed while they signed in",
             }
         ),
         Event::PasskeyAdded => "added a passkey".to_owned(),

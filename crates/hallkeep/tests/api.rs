@@ -2619,7 +2619,7 @@ async fn an_outside_login_opens_nothing_of_other_organizations() {
         .run(r#"UPDATE organizations SET rules = '{"methods":["outside_login","passkey"]}'"#)
         .await;
     let token = RandomToken::new(TokenKind::Session).unwrap();
-    let by = SignedInBy::OutsideLogin(a.organization);
+    let by = SignedInBy::OutsideLogin(a.outside);
     let hash = *token.hash().as_bytes();
     let started = api
         .fixture

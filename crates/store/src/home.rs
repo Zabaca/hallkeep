@@ -117,7 +117,7 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, nobodys_login};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
@@ -202,8 +202,8 @@ mod tests {
         fixture.database.run(title).await;
         for (by, places, apps) in [
             (SignedInBy::Passkey, 2, 2),
-            (SignedInBy::OutsideLogin(a.organization), 1, 1),
-            (SignedInBy::OutsideLogin(OrganizationId::new()), 0, 0),
+            (SignedInBy::OutsideLogin(a.outside), 1, 1),
+            (SignedInBy::OutsideLogin(nobodys_login()), 0, 0),
         ] {
             let home = store.home(&session(fixture.shared, by)).await.unwrap();
             assert_eq!((home.places.len(), home.apps.len()), (places, apps));

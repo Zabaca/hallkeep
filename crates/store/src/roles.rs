@@ -709,7 +709,7 @@ mod tests {
             .run(r#"UPDATE organizations SET rules = '{"methods":["outside_login"]}'"#)
             .await;
         let (person, now) = (fixture.shared, OffsetDateTime::now_utc());
-        let theirs = |side: &crate::testing::Side| SignedInBy::OutsideLogin(side.organization);
+        let theirs = |side: &crate::testing::Side| SignedInBy::OutsideLogin(side.outside);
         let start = store.start_session(person, theirs(a), [1; 32], now);
         let first = start.await.unwrap().unwrap();
         let more = Proven::SignIn(theirs(b));

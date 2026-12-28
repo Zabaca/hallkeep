@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::means::asked_of_own;
 use crate::{
-    Changed, FullySignedIn, Has, Missing, OrganizationId, PersonId, Rules, SessionId,
+    Changed, FullySignedIn, Has, Missing, OrganizationId, OutsideLogin, PersonId, Rules, SessionId,
     SignInRefusal, Storage,
 };
 
@@ -33,8 +33,8 @@ pub enum SignedInBy {
     Passkey,
     Password,
     EmailCode,
-    /// The outside login of this organization. It proves nothing to any other.
-    OutsideLogin(OrganizationId),
+    /// It proves nothing but to the organization that the login counts for.
+    OutsideLogin(OutsideLogin),
 }
 
 /// A second step that was completed.
@@ -408,7 +408,7 @@ impl Proven {
 
     fn counts_for(self, organization: OrganizationId) -> bool {
         match self {
-            Self::SignIn(SignedInBy::OutsideLogin(of)) => of == organization,
+            Self::SignIn(SignedInBy::OutsideLogin(by)) => by.organization() == organization,
             _ => true,
         }
     }
@@ -422,8 +422,9 @@ impl Proven {
     /// with the membership.
     pub fn counts_in(self, belongs_to: &[RulesRow]) -> bool {
         match self {
-            Self::SignIn(SignedInBy::OutsideLogin(of)) => {
-                belongs_to.iter().any(|row| row.organization == of)
+            Self::SignIn(SignedInBy::OutsideLogin(by)) => {
+                let mut belongs_to = belongs_to.iter();
+                belongs_to.any(|row| row.organization == by.organization())
             }
             _ => true,
         }
@@ -802,7 +803,7 @@ mod tests {
     #[test]
     fn rules_take_the_same_again_only_while_it_is_enough() {
         let (here, elsewhere) = (OrganizationId::new(), OrganizationId::new());
-        let outside = |of| Proven::SignIn(SignedInBy::OutsideLogin(of));
+        let outside = |of| Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(of)));
         let method = |methods: &[Method]| Err(Missing::Method(methods.iter().copied().collect()));
         let (passkey, password) = (Method::Passkey, Method::Password);
         for (methods, second_step, proven, taken) in [
@@ -840,7 +841,7 @@ mod tests {
     fn what_was_proven_is_held_against_the_rules() {
         use Method::*;
         let here = OrganizationId::new();
-        let outside = Proven::SignIn(SignedInBy::OutsideLogin(here));
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(here)));
         let recovery = Proven::SecondStep(SecondStep::RecoveryCode);
         let usual = Rules::default();
         let open = rules(&[Passkey, Password, EmailCode], false);
@@ -886,7 +887,7 @@ mod tests {
     #[test]
     fn an_outside_login_proves_nothing_to_another_organization() {
         let (here, there) = (OrganizationId::new(), OrganizationId::new());
-        let outside = Proven::SignIn(SignedInBy::OutsideLogin(there));
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(there)));
         let any = rules(
             &[Method::Passkey, Method::Password, Method::OutsideLogin],
             true,
@@ -962,7 +963,7 @@ mod tests {
     #[test]
     fn a_sign_in_to_an_app_is_held_against_the_rules_of_today() {
         let here = OrganizationId::new();
-        let outside = Proven::SignIn(SignedInBy::OutsideLogin(here));
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(here)));
         let app_session = |methods: &[Proven]| AppSessionRow {
             organization: here,
             session: None,
@@ -1127,7 +1128,9 @@ mod tests {
     #[test]
     fn an_outside_login_goes_with_the_membership() {
         let (left, stayed) = (belongs_to(Rules::default()), belongs_to(Rules::default()));
-        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(left.organization));
+        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(
+            left.organization,
+        )));
         let session = session(&[theirs]);
         let stayed_only = std::slice::from_ref(&stayed);
         let both = [stayed.clone(), left];
@@ -1206,7 +1209,9 @@ mod tests {
             })
         };
         let (strict, patient) = (hours(2), hours(9));
-        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(strict.organization));
+        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(
+            strict.organization,
+        )));
         let both = [strict.clone(), patient];
         let mut here = session(&[theirs, TOTP]);
         for (age, open) in [(2 * HOUR - SECOND, true), (2 * HOUR, false)] {
@@ -1228,7 +1233,7 @@ mod tests {
     fn a_full_sign_in_takes_what_every_organization_asks() {
         use Method::*;
         let of = OrganizationId::new();
-        let outside = Proven::SignIn(SignedInBy::OutsideLogin(of));
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(of)));
         let usual = Rules::default;
         let ask = |methods: &[Method]| Some(Missing::Method(methods.iter().copied().collect()));
         let alone = || rules(&[Password], false);

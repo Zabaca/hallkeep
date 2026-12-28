@@ -640,7 +640,11 @@ async fn an_outside_login_does_not_tell_whether_an_address_that_was_written_is_t
     let rules = r#"UPDATE organizations SET rules = '{"methods":["outside_login","passkey"]}'"#;
     server.database.run(rules).await;
     let token = RandomToken::new(TokenKind::Session).unwrap();
-    let by = SignedInBy::OutsideLogin(organization.parse().unwrap());
+    let login = server
+        .database
+        .outside_login(organization.parse().unwrap())
+        .await;
+    let by = SignedInBy::OutsideLogin(login);
     let person = PersonId::from_uuid(person.parse().unwrap());
     let started = server.store.start_session(
         person,

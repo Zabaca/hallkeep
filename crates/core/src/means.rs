@@ -955,6 +955,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+    use crate::OutsideLogin;
 
     const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -1354,7 +1355,9 @@ mod tests {
         let passkey = Proven::SignIn(SignedInBy::Passkey);
         let typed = Proven::SignIn(SignedInBy::Password);
         let mailed = Proven::SignIn(SignedInBy::EmailCode);
-        let outside = Proven::SignIn(SignedInBy::OutsideLogin(OrganizationId::new()));
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(OutsideLogin::only(
+            OrganizationId::new(),
+        )));
         let digits = Proven::SecondStep(SecondStep::Totp);
         let set = |minutes| Has {
             password_since: Some(NOW - Duration::minutes(minutes)),

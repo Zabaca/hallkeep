@@ -1,0 +1,367 @@
+//! Tests that what an outside login proved goes with the login (refusal R51). They change it as somebody at
+//! the organization would, and look at who is still in, here and in an app.
+
+use hallkeep_core::{
+    AccessStorage, AppId, AppSessionId, Decision, Missing, OrganizationId, OutsideLogin, PersonId,
+    Proven, Reason, SessionId, Sessions, SignInRefusal, SignedInBy, decide_access, decide_again,
+    decide_inside,
+};
+use sqlx::{AssertSqlSafe, Executor};
+use time::OffsetDateTime;
+
+use crate::testing::{Fixture, Member};
+
+const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
+
+/// Everything that an organization can do to a login that takes what it proved with it.
+const TAKES_IT_ALONG: &[(&str, &str)] = &[
+    ("removed", "DELETE FROM outside_logins WHERE id = 'ID'"),
+    (
+        "turned off",
+        "UPDATE outside_logins SET disabled_at = now() WHERE id = 'ID'",
+    ),
+    (
+        "turned off and on again",
+        "UPDATE outside_logins SET disabled_at = now() WHERE id = 'ID';
+        UPDATE outside_logins SET disabled_at = NULL WHERE id = 'ID'",
+    ),
+    (
+        "changed",
+        "UPDATE outside_logins SET created_at = now() + interval '1 second' WHERE id = 'ID'",
+    ),
+    (
+        "changed, and changed back",
+        "UPDATE outside_logins SET created_at = created_at + interval '1 second' WHERE id = 'ID';
+        UPDATE outside_logins SET created_at = created_at - interval '1 second' WHERE id = 'ID'",
+    ),
+    (
+        "made again with the same id",
+        "WITH gone AS (DELETE FROM outside_logins WHERE id = 'ID' RETURNING *) SELECT FROM gone;
+        INSERT INTO outside_logins (id, organization_id, edition) VALUES ('ID', 'OWNER', 'EDITION')",
+    ),
+];
+
+fn by(login: OutsideLogin) -> Proven {
+    Proven::SignIn(SignedInBy::OutsideLogin(login))
+}
+
+/// Does this to a login as its organization, whose wall lets through nothing else.
+async fn does(fixture: &Fixture, login: OutsideLogin, what: &str) {
+    let organization = login.organization();
+    let sql = what
+        .replace("ID", &login.id.to_string())
+        .replace("OWNER", &organization.to_string())
+        .replace("EDITION", &login.edition.to_string());
+    let sql = &sql;
+    let done = fixture
+        .store
+        .in_organization(organization, |mut tx| async move {
+            tx.connection().execute(AssertSqlSafe(sql.clone())).await?;
+            Ok((tx, ()))
+        });
+    done.await.unwrap();
+}
+
+/// Both organizations take an outside login and a passkey.
+async fn take_both(fixture: &Fixture) {
+    let rules = r#"UPDATE organizations SET rules = '{"methods":["outside_login","passkey"]}'"#;
+    fixture.database.run(rules).await;
+}
+
+/// Somebody signs in by each of these, one after the other, in a session with this cookie.
+async fn comes(fixture: &Fixture, person: PersonId, shows: &[Proven], cookie: u8) -> SessionId {
+    let (store, now) = (&fixture.store, OffsetDateTime::now_utc());
+    let [Proven::SignIn(first), more @ ..] = shows else {
+        panic!("nobody comes in by {shows:?}")
+    };
+    // The last of the sessions that take each other's place has the cookie.
+    let hash = |after: usize| [cookie + 50 * u8::try_from(more.len() - after).unwrap(); 32];
+    let started = store.start_session(person, *first, hash(0), now).await;
+    let mut session = started.unwrap().unwrap();
+    for (after, proven) in (1..).zip(more) {
+        let step_up = store.step_up(person, session, *proven, hash(after), now);
+        session = step_up.await.unwrap().unwrap();
+    }
+    session
+}
+
+async fn opens(
+    fixture: &Fixture,
+    app: AppId,
+    person: PersonId,
+    session: SessionId,
+) -> AppSessionId {
+    let (store, now) = (&fixture.store, OffsetDateTime::now_utc());
+    let decision = decide_access(store, person, app, None, session, now).await;
+    let Decision::Granted(granted) = &decision.unwrap() else {
+        panic!("they may not open it");
+    };
+    let started = store.as_person(person, |mut tx| async move {
+        let started = tx.start_app_session(granted).await?;
+        Ok((tx, started))
+    });
+    started.await.unwrap().unwrap().0
+}
+
+/// What is left of them: how many proofs their cookie still brings, whether it opens the app, whether they get
+/// into the organization, and whether the app gets a new token. The last three with why not.
+type Left = (
+    Option<usize>,
+    Result<(), Reason>,
+    Result<(), Reason>,
+    Result<(), Reason>,
+);
+
+async fn left(
+    fixture: &Fixture,
+    person: PersonId,
+    session: SessionId,
+    cookie: u8,
+    app: AppSessionId,
+) -> Left {
+    let (store, now) = (&fixture.store, OffsetDateTime::now_utc());
+    let found = store.session([cookie; 32], now).await.unwrap();
+    let opens = decide_access(store, person, fixture.a.app, None, session, now).await;
+    let opens = match opens.unwrap() {
+        Decision::Granted(_) => Ok(()),
+        Decision::Refused(refused) => Err(refused.reason),
+        other => panic!("{other:?}"),
+    };
+    let inside = decide_inside(store, person, fixture.a.organization, session, now).await;
+    let again = decide_again(store, person, app, now).await;
+    (
+        found.map(|session| session.proofs.len()),
+        opens,
+        inside.unwrap().map(drop).map_err(|refused| refused.reason),
+        again.unwrap().map(drop).map_err(|refused| refused.reason),
+    )
+}
+
+/// Refusal R51: what somebody proved by an outside login of an organization ends with that login, in the
+/// session and in the app that they opened, whichever way it ends. What another login proved stays, and so
+/// does what they showed of their own.
+#[tokio::test]
+async fn what_a_login_proved_goes_with_the_login() {
+    let sign_in = || Err(Reason::ProofMissing(Missing::SignIn));
+    let all = |proofs| (Some(proofs), Ok(()), Ok(()), Ok(()));
+    for (how, what) in TAKES_IT_ALONG {
+        let fixture = Fixture::create().await;
+        take_both(&fixture).await;
+        let (a, b) = (&fixture.a, &fixture.b);
+        let other = fixture.database.outside_login(a.organization).await;
+        let everybody: [(&Member, Vec<Proven>, Left); 5] = [
+            (
+                &a.member,
+                vec![by(a.outside)],
+                (None, sign_in(), sign_in(), sign_in()),
+            ),
+            (&a.admin, vec![by(other)], all(1)),
+            (&a.shared, vec![by(a.outside), by(other)], all(1)),
+            (&a.member, vec![by(a.outside), PASSKEY], all(1)),
+            // One of another organization says nothing here, and here nothing is left.
+            (
+                &a.shared,
+                vec![by(b.outside), by(a.outside)],
+                (
+                    Some(1),
+                    Err(Reason::ProofMissing(Missing::AnotherWay)),
+                    Err(Reason::ProofMissing(Missing::AnotherWay)),
+                    sign_in(),
+                ),
+            ),
+        ];
+        let mut came = Vec::new();
+        for (cookie, (member, shows, _)) in (1..).zip(&everybody) {
+            let session = comes(&fixture, member.person, shows, cookie).await;
+            let app = opens(&fixture, a.app, member.person, session).await;
+            let before = left(&fixture, member.person, session, cookie, app).await;
+            assert_eq!(before, all(shows.len()), "{how}: {shows:?}");
+            came.push((session, app));
+        }
+        does(&fixture, a.outside, what).await;
+        for ((cookie, (member, shows, expected)), (session, app)) in (1..).zip(&everybody).zip(came)
+        {
+            let after = left(&fixture, member.person, session, cookie, app).await;
+            assert_eq!(after, *expected, "{how}: {shows:?}");
+        }
+    }
+}
+
+/// Refusal R51: they came back from the other server just as the login was changed, so what it said was held
+/// against what it is no more. They are refused, and a session that they have goes on as it is.
+#[tokio::test]
+async fn a_login_that_changed_meanwhile_lets_nobody_in() {
+    for (how, what) in TAKES_IT_ALONG {
+        let fixture = Fixture::create().await;
+        let (store, a, now) = (&fixture.store, &fixture.a, OffsetDateTime::now_utc());
+        let person = a.member.person;
+        does(&fixture, a.outside, what).await;
+        let came = SignedInBy::OutsideLogin(a.outside);
+        let refused = Err(SignInRefusal::OutsideLoginChanged);
+        let started = store.start_session(person, came, [1; 32], now).await;
+        assert_eq!(started.unwrap(), refused, "{how}");
+
+        let own = comes(&fixture, person, &[PASSKEY], 2).await;
+        let instead = store.start_session_after([2; 32], person, came, [3; 32], now);
+        assert_eq!(instead.await.unwrap(), refused, "{how}");
+        let more = store
+            .step_up(person, own, by(a.outside), [4; 32], now)
+            .await;
+        assert_eq!(more.unwrap(), None, "{how}");
+        let found = store.session([2; 32], now).await.unwrap().unwrap();
+        assert_eq!((found.id, found.proofs.len()), (own, 1), "{how}");
+    }
+}
+
+/// Refusal R51: the same, when the login changes after it was looked at and before the session is written.
+#[tokio::test]
+async fn a_login_that_changes_at_that_very_moment_leaves_no_proof() {
+    for (how, what) in TAKES_IT_ALONG {
+        let fixture = Fixture::create().await;
+        take_both(&fixture).await;
+        let (store, a, now) = (&fixture.store, &fixture.a, OffsetDateTime::now_utc());
+        let person = a.member.person;
+        let mut holds = fixture.database.superuser().await;
+        let lock = "BEGIN; LOCK TABLE sessions IN SHARE MODE";
+        holds.execute(lock).await.unwrap();
+        let came = SignedInBy::OutsideLogin(a.outside);
+        let changes = async {
+            fixture.database.until_one_waits().await;
+            does(&fixture, a.outside, what).await;
+            holds.execute("COMMIT").await.unwrap();
+        };
+        let started = store.start_session(person, came, [1; 32], now);
+        let (started, ()) = tokio::join!(started, changes);
+        let session = started.unwrap().unwrap();
+        assert_eq!(store.session([1; 32], now).await.unwrap(), None, "{how}");
+        let entered = decide_access(store, person, a.app, None, session, now).await;
+        let Decision::Refused(refused) = entered.unwrap() else {
+            panic!("{how}: they are in");
+        };
+        assert_eq!(refused.reason, Reason::ProofMissing(Missing::SignIn));
+    }
+}
+
+/// Refusal R51: a login says something for its own organization alone, whatever is written beside its id, to
+/// somebody who belongs to both. That goes for the program's own words and for a row that is written past it.
+#[tokio::test]
+async fn a_login_of_another_organization_proves_nothing_here() {
+    let fixture = Fixture::create().await;
+    let (a, b, now) = (&fixture.a, &fixture.b, OffsetDateTime::now_utc());
+    let (store, database, person) = (&fixture.store, &fixture.database, fixture.shared);
+    let rules = r#"UPDATE organizations SET rules = '{"methods":["outside_login"]}'"#;
+    database.run(rules).await;
+    let passed_off = |of: OrganizationId, login: OutsideLogin| {
+        SignedInBy::OutsideLogin(OutsideLogin::of(of, login.id, login.edition))
+    };
+    let start = store.start_session(person, passed_off(a.organization, b.outside), [1; 32], now);
+    let refused = Err(SignInRefusal::OutsideLoginChanged);
+    assert_eq!(start.await.unwrap(), refused);
+
+    let session = comes(&fixture, person, &[by(b.outside)], 2).await;
+    let app = opens(&fixture, b.app, person, session).await;
+    let as_of_a = format!(
+        "SET session_replication_role = replica;
+        UPDATE session_proofs SET organization_id = '{0}' WHERE session_id = '{1}';
+        UPDATE app_sessions SET organization_id = '{0}' WHERE id = '{app}'",
+        a.organization,
+        session.as_uuid()
+    );
+    database.run(as_of_a).await;
+    let rows = store.access_rows(person, session, None).await.unwrap();
+    assert_eq!(rows.session.unwrap().proofs, []);
+    let kept = store.as_person(person, |mut tx| async move {
+        let row = tx.app_session_row(app).await?;
+        Ok((tx, row))
+    });
+    assert_eq!(kept.await.unwrap().unwrap().1.methods, []);
+}
+
+/// Refusal R51: a proof that names no login, as nobody could write one but by hand, counts for nothing. Nor does
+/// a sign-in to an app that says an outside login was there and not which.
+#[tokio::test]
+async fn a_proof_that_names_no_login_counts_for_nothing() {
+    let fixture = Fixture::create().await;
+    take_both(&fixture).await;
+    let person = fixture.a.member.person;
+    let session = comes(&fixture, person, &[by(fixture.a.outside)], 1).await;
+    let app = opens(&fixture, fixture.a.app, person, session).await;
+    let nameless = "SET session_replication_role = replica;
+        UPDATE session_proofs SET outside_login_id = NULL, outside_edition = NULL;
+        UPDATE app_sessions SET outside_editions = '{}'";
+    fixture.database.run(nameless).await;
+    let nothing = || Err(Reason::ProofMissing(Missing::SignIn));
+    let after = left(&fixture, person, session, 1, app).await;
+    assert_eq!(after, (None, nothing(), nothing(), nothing()));
+}
+
+/// The migration of a later ticket adds columns. Each is a change that ends what was proven, unless the one who
+/// adds it says that it is not. And nobody writes an edition.
+#[tokio::test]
+async fn a_column_that_comes_later_counts_as_well() {
+    let fixture = Fixture::create().await;
+    let (database, login) = (&fixture.database, fixture.a.outside);
+    let edition = async || {
+        let now = database.outside_login_now(login.organization(), login.id);
+        now.await.edition
+    };
+    does(&fixture, login, "UPDATE outside_logins SET id = id").await;
+    assert_eq!(edition().await, login.edition, "nothing is changed");
+
+    database
+        .run("ALTER TABLE outside_logins ADD COLUMN address text")
+        .await;
+    assert_eq!(edition().await, login.edition);
+    does(
+        &fixture,
+        login,
+        "UPDATE outside_logins SET address = 'https://a.example.com'",
+    )
+    .await;
+    let changed = edition().await;
+    assert_ne!(changed, login.edition);
+    let back = "UPDATE outside_logins SET edition = 'EDITION' WHERE id = 'ID'";
+    does(&fixture, login, back).await;
+    assert_eq!(edition().await, changed);
+}
+
+/// Of several logins that let somebody in, each is written down with the sign-in to the app, which goes on
+/// while one is left.
+#[tokio::test]
+async fn a_sign_in_to_an_app_rests_on_every_login_that_let_them_in() {
+    let fixture = Fixture::create().await;
+    take_both(&fixture).await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (person, now) = (a.member.person, OffsetDateTime::now_utc());
+    let other = fixture.database.outside_login(a.organization).await;
+    let session = comes(&fixture, person, &[by(a.outside), by(other)], 1).await;
+    // At the same moment, or the later one alone would count.
+    let at_once = "SET session_replication_role = replica;
+        UPDATE session_proofs SET proven_at = date_trunc('second', now())";
+    fixture.database.run(at_once).await;
+    let app = opens(&fixture, fixture.a.app, person, session).await;
+    let still = async || {
+        let again = decide_again(store, person, app, now).await.unwrap();
+        again.map(|granted| {
+            let proofs = granted.proofs().iter().map(|proof| proof.proven);
+            proofs.collect::<Vec<_>>()
+        })
+    };
+    let both = still().await.unwrap();
+    assert!(both.len() == 2 && both.contains(&by(a.outside)) && both.contains(&by(other)));
+    does(
+        &fixture,
+        a.outside,
+        "DELETE FROM outside_logins WHERE id = 'ID'",
+    )
+    .await;
+    assert_eq!(still().await.unwrap(), [by(other)]);
+    does(
+        &fixture,
+        other,
+        "DELETE FROM outside_logins WHERE id = 'ID'",
+    )
+    .await;
+    let refused = still().await.unwrap_err();
+    assert_eq!(refused.reason, Reason::ProofMissing(Missing::SignIn));
+}
