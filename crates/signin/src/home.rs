@@ -356,10 +356,7 @@ pub async fn no_access<S: Storage>(
         }
     };
     let is_not_given = why == NoAccess::NotGiven;
-    let takes_new = is_not_given && {
-        let takes = app.storage.takes_people(wanted.id).await;
-        takes.map_err(Problem::stored::<S>)?.is_some()
-    };
+    let takes_new = is_not_given && app.takes_new(wanted.id, &asked).await?;
     // The app names the organization. That it is open to them through another is then neither a yes to say
     // here nor a way on.
     let said_yes = said_yes && !(is_not_given && asked.named().is_some());
