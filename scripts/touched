@@ -4,7 +4,7 @@
 #
 #   scripts/touched [<base>]          what changed since it left origin/main, or another commit, also what is
 #                                     not committed yet: says what that needs, and runs it
-#   scripts/touched --quick [<base>]  only what needs no database: for each edit
+#   scripts/touched --quick [<base>]  only the plain logic, which needs no database: for each edit
 #   scripts/touched --say [<base>]    says it, and runs nothing
 #   scripts/touched --plan <base>     the same as JSON for CI, shared between machines
 #   scripts/touched --plan --all      everything there is, as JSON, each part whole
@@ -411,43 +411,40 @@ changed() {
   git ls-files --others --exclude-standard
 }
 
-# Plain logic: the tests of the crates that need no database, and those of the store that say so by being
-# no `tokio::test`.
+# Plain logic of the crates that changed themselves; those above them come before the merge. The program's
+# tests all need a database, and of the store's those do not that are no `tokio::test`.
 quick() {
-  local list filter='' names one
-  step() {
-    printf '\n== %s\n' "$*"
-    "$@"
-  }
+  local list crates=() one names
+  command -v cargo-nextest >/dev/null || fail "install nextest first: cargo install --locked cargo-nextest"
   if have everything; then list="$(cut -f1 <<<"$workspace")"; else
     list="$({
       which_of crate
-      for one in $(which_of above); do above "$one"; done
+      which_of above
     } | sort -u)"
   fi
-  step cargo fmt --all --check
+  printf '\n== cargo fmt --all --check\n'
+  cargo fmt --all --check
   for one in $list; do
     case "$one" in
       hallkeep | hallkeep-store) ;;
-      *) filter="$filter|package(=$one)" ;;
+      *) crates+=(--package "$one") ;;
     esac
   done
-  command -v cargo-nextest >/dev/null || fail "install nextest first: cargo install --locked cargo-nextest"
-  if [ -n "$filter" ]; then
-    step cargo nextest run --locked --workspace --exclude hallkeep --exclude hallkeep-store \
-      --status-level fail --filterset "${filter#|}"
+  if [ "${#crates[@]}" -gt 0 ]; then
+    printf '\n== the tests of %s\n' "${crates[*]}"
+    cargo nextest run --locked "${crates[@]}" --status-level fail
   fi
   if grep -qx hallkeep-store <<<"$list"; then
+    printf '\n== the tests of the store that need no database\n'
     names="$(git grep -hA4 '#\[test\]' -- 'crates/store/src/*.rs' | grep -oE 'fn [a-z0-9_]+\(\)' | sed -E 's/^fn (.*)\(\)$/\1/' | sort -u | paste -sd '|' -)"
-    step cargo nextest run --locked --package hallkeep-store --lib --status-level fail --filterset "test(/::($names)\$/)"
+    cargo nextest run --locked --package hallkeep-store --lib --status-level fail --filterset "test(/::($names)\$/)"
   fi
   if have console || have everything; then
     (
+      printf '\n== the types, the lints and the plain tests of console/\n'
       cd console
-      step bun install --frozen-lockfile --silent
-      step bun run types
-      step bun run lint
-      step bun run test
+      bun install --frozen-lockfile --silent
+      bun run types && bun run lint && bun run test
     )
   fi
 }
