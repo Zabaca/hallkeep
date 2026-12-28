@@ -1926,6 +1926,7 @@ mod tests {
             saml_id: "https://wiki.example.com".to_owned(),
             answers_to: Vec::new(),
             attributes: Vec::new(),
+            set_up: None,
             others: vec![crate::SamlAppBefore {
                 app: app.clone(),
                 now: crate::SamlAppNow::Removed,

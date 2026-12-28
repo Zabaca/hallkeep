@@ -3,8 +3,8 @@
 //! there before says what the first one is told, and an agent waits for a person with that (ticket 32d).
 
 use hallkeep_core::{
-    Acting, AppId, Event, Mention, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow,
-    SamlAttribute, SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove, SamlNaming,
+    Acting, AppId, Mention, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow,
+    SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove, SamlNaming, SamlSetUp,
     saml_server,
 };
 use sqlx::Row;
@@ -328,6 +328,7 @@ impl Tx<InOrganization> {
         is: &SamlConnection,
         had: Option<&str>,
         over: &[AppId],
+        set_up: Option<SamlSetUp>,
     ) -> Result<()> {
         let addresses = each(&is.addresses, |one| one.address.clone());
         let same = self.at_the_same_server(app.id, &addresses).await?;
@@ -362,13 +363,7 @@ impl Tx<InOrganization> {
         }
         let others = rows.iter().map(|row| before(row, &is.id, over));
         let others = others.collect::<Result<_>>()?;
-        let event = Event::SamlIdShared {
-            app,
-            saml_id: is.id.clone(),
-            answers_to: addresses,
-            attributes: each(&is.attributes, SamlAttribute::shown),
-            others,
-        };
+        let event = is.shares_id(app, others, set_up);
         self.record(by.actor(), &event).await
     }
 
@@ -431,7 +426,7 @@ mod tests {
     use std::sync::atomic::Ordering::SeqCst;
 
     use hallkeep_core::{
-        AppChange, Approvals, Asked, Decision, Failure, GrantFilter, Holder, Management,
+        AppChange, Approvals, Asked, Decision, Event, Failure, GrantFilter, Holder, Management,
         MembershipId, Organizations, Page, Permission, Ref, Risk, SamlAddress, SamlApp, SamlApps,
         SamlChange, SamlFailure, SamlOpened, SamlSource, Thing, Yes, decide_access,
     };

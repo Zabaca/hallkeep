@@ -213,7 +213,7 @@ pub fn attribute(one: &str) -> String {
 }
 
 /// What of a person an app that uses SAML is told.
-fn source(word: &str) -> String {
+pub(crate) fn source(word: &str) -> String {
     match word {
         "permanent_id" => "an id that never changes".to_owned(),
         "address" => "their address".to_owned(),
@@ -254,7 +254,7 @@ fn tells(word: &str) -> String {
     }
 }
 
-fn signed(word: &str) -> String {
+pub(crate) fn signed(word: &str) -> String {
     match word {
         "both" => "the answer and what it says of the person".to_owned(),
         "answer" => "the answer".to_owned(),
