@@ -1449,6 +1449,37 @@ fn what_is_signed_by_saml_is_signed_aside_and_last() {
     });
 }
 
+/// Refusal: an app's quiet question about nobody is counted before it is signed, and one about somebody who is signed in
+/// is not held back by what strangers asked from there.
+#[tokio::test]
+async fn a_quiet_question_about_nobody_is_counted() {
+    let all = Everything::start().await;
+    let person = signed_in(&all, 1).await.remove(0);
+    let ask = |cookie: Option<&str>| {
+        let mut request = all.they.sent_by_saml(WIKI, WIKI_AT, "IsPassive=\"true\"");
+        if let Some(cookie) = cookie {
+            let cookie = cookie.parse().unwrap();
+            request.headers_mut().insert("cookie", cookie);
+        }
+        all.routes.call(request)
+    };
+    assert_eq!(ask(None).await.unwrap().status().as_u16(), 200);
+    use_up(&all.fixture.store, all.they.from).await;
+    // One more is let through for each moment that passed since.
+    let mut told = Vec::new();
+    while told.last() != Some(&429) {
+        assert!(told.len() < 1000, "it is not counted");
+        let mut some = JoinSet::new();
+        for _ in 0..20 {
+            some.spawn(ask(None));
+        }
+        let some = some.join_all().await;
+        told.extend(some.into_iter().map(|one| one.unwrap().status().as_u16()));
+        told.sort_unstable();
+    }
+    assert_eq!(ask(Some(&person)).await.unwrap().status().as_u16(), 200);
+}
+
 /// Refusal: whoever finds no place to be signed for is not told that the database is away, nothing was saved for them,
 /// and the very same request gets them in afterwards.
 #[test]
