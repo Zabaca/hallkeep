@@ -446,6 +446,7 @@ impl Tx<InOrganization> {
         apps: &[AppId],
         at: Option<OrganizationId>,
     ) -> Result<Ended> {
+        self.hold_saml_sign_ins(apps).await?;
         if at.is_none_or(|at| at.as_uuid() == self.organization()) {
             self.watch_apps(apps).await?;
         }

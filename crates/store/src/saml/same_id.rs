@@ -22,9 +22,13 @@ impl Tx<InOrganization> {
     /// to have it alone. Somebody could open the app over and over, and nobody would get to change it. In the
     /// queue, who comes after [`Tx::hold_saml_sign_ins`] waits behind it.
     pub(super) async fn hold_saml_connection(&mut self, app: AppId) -> Result<()> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended('saml app ' || $1::uuid::text, 0))",
+        )
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
         for held in [
-            "SELECT pg_advisory_xact_lock_shared(hashtextextended(
-                concat_ws(' ', 'saml app', $1::uuid::text, $2::uuid::text), 0))",
             "SELECT FROM apps WHERE organization_id = $1 AND id = $2 FOR KEY SHARE",
             "SELECT FROM saml_connections WHERE organization_id = $1 AND app_id = $2 FOR SHARE",
         ] {
@@ -38,14 +42,13 @@ impl Tx<InOrganization> {
     }
 
     /// Waits for whoever is on their way in to one of these apps by SAML. Whoever comes later waits until this
-    /// transaction ends. It is asked for before anything of the app that they hold.
+    /// transaction ends. It is asked for before anything of the app that they hold. The app can be another
+    /// organization's, when it is given up here.
     pub(crate) async fn hold_saml_sign_ins(&mut self, apps: &[AppId]) -> Result<()> {
         sqlx::query(
-            "SELECT pg_advisory_xact_lock(hashtextextended(
-                concat_ws(' ', 'saml app', $1::uuid::text, app::text), 0))
-            FROM (SELECT app FROM unnest($2::uuid[]) AS app ORDER BY app OFFSET 0) AS apps",
+            "SELECT pg_advisory_xact_lock(hashtextextended('saml app ' || app::text, 0))
+            FROM (SELECT app FROM unnest($1::uuid[]) AS app ORDER BY app OFFSET 0) AS apps",
         )
-        .bind(self.organization())
         .bind(each(apps, |app| app.as_uuid()))
         .execute(self.connection())
         .await?;
@@ -93,7 +96,6 @@ impl Tx<InOrganization> {
     /// whether that is news.
     pub(super) async fn say_another_account(&mut self, app: AppId) -> Result<bool> {
         // Whoever comes to the app at this moment comes before it was said.
-        self.hold_saml_sign_ins(&[app]).await?;
         sqlx::query(
             "SELECT FROM saml_connections WHERE organization_id = $1 AND app_id = $2 FOR UPDATE",
         )
@@ -203,10 +205,12 @@ fn before(row: &PgRow, is: &str, over: &[AppId]) -> Result<SamlAppBefore> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::sync::atomic::Ordering::SeqCst;
 
     use hallkeep_core::{
-        Approvals, Asked, Holder, Management, MembershipId, Permission, Ref, Risk, SamlAddress,
-        SamlApp, SamlApps, SamlChange, SamlFailure, SamlOpened, SamlSource, Yes,
+        AppChange, Approvals, Asked, Decision, GrantFilter, Holder, Management, MembershipId,
+        Organizations, Page, Permission, Ref, Risk, SamlAddress, SamlApp, SamlApps, SamlChange,
+        SamlFailure, SamlOpened, SamlSource, Yes, decide_access,
     };
     use sqlx::{AssertSqlSafe, Connection, Executor};
     use std::time::Duration;
@@ -221,7 +225,7 @@ mod tests {
     use crate::approvals::to_ask;
     use crate::error::Error;
     use crate::manage::tests::agent;
-    use crate::testing::{Fixture, Member, Side, open, patient};
+    use crate::testing::{Fixture, Member, Side, open, patient, within_a_minute};
 
     const ID: &str = "https://notes.example.com";
 
@@ -678,10 +682,25 @@ mod tests {
     /// and over would keep an admin from changing it, or from removing it, for as long as they like.
     #[tokio::test]
     async fn whoever_keeps_opening_an_app_keeps_nobody_from_changing_it() {
-        for what in ["change", "another account", "removal"] {
+        for what in [
+            "change",
+            "another name",
+            "another account",
+            "removal",
+            "closing",
+            "giving up",
+        ] {
             let fixture = shown().await;
             let (a, store) = (&fixture.a, &patient(&fixture.store));
             let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
+            let there = admin(&fixture, &fixture.b).await;
+            // Open to the other organization as well, which gives it up.
+            let opened = format!(
+                "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{}', '{}', '{}')",
+                a.organization, a.app, fixture.b.organization
+            );
+            fixture.database.run(opened).await;
             // Both can come, and each stops at their own name until the test lets them go on.
             let hold = |member: &Member| {
                 format!(
@@ -716,6 +735,21 @@ mod tests {
                             });
                         removed.await.unwrap();
                     }
+                    "another name" => {
+                        let renamed = AppChange {
+                            name: Some("another-name".to_owned()),
+                            ..AppChange::default()
+                        };
+                        let renamed = store.change_app(&by, &app, None, &renamed, now()).await;
+                        renamed.unwrap();
+                    }
+                    "closing" => {
+                        let closed = store.close_app(&by, &app, a.organization).await;
+                        closed.unwrap();
+                    }
+                    "giving up" => {
+                        store.give_up_app(&there, a.app).await.unwrap();
+                    }
                     _ => {
                         let change = SamlChange {
                             another_account: what == "another account",
@@ -743,8 +777,116 @@ mod tests {
             };
             let (first, (), second, ()) = tokio::join!(first, changes, second, lets_go);
             assert!(matches!(first, Ok(SamlOpened::Opened(_))), "{what}");
-            assert_eq!(matches!(second, SamlOpened::AddressGone), what == "removal");
+            let is_told = match what {
+                "removal" => matches!(second, SamlOpened::AddressGone),
+                "closing" => matches!(second, SamlOpened::Changed),
+                _ => !matches!(second, SamlOpened::AddressGone | SamlOpened::Changed),
+            };
+            assert!(is_told, "{what}: {second:?}");
         }
+    }
+
+    /// The same as it comes in life: ten connections of one person, without a pause, and an admin who does all
+    /// that there is to do with the app. Nothing of it may wait until Postgres gives up.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_admin_gets_their_way_while_somebody_opens_the_app_without_a_pause() {
+        let fixture = shown().await;
+        let a = &fixture.a;
+        let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
+        // One copy of the program lets fewer of one person in at once.
+        let mut copies = Vec::new();
+        for _ in 0..5 {
+            copies.push(open(&fixture.database.url()).await);
+        }
+        let is_over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let came = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut all = tokio::task::JoinSet::new();
+        for at in 0..10 {
+            let (store, is_over, came) = (copies[at / 2].clone(), is_over.clone(), came.clone());
+            let (id, person, session) = (a.app, a.member.person, a.member.session);
+            all.spawn(async move {
+                while !is_over.load(SeqCst) {
+                    let decided = decide_access(&store, person, id, None, session, now()).await;
+                    // While they have no access, and while the program says that it is busy.
+                    let Ok(Decision::Granted(granted)) = decided else {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        continue;
+                    };
+                    if let Ok(SamlOpened::Opened(_)) =
+                        store.open_by_saml(granted, BEGUN_HERE, now()).await
+                    {
+                        came.fetch_add(1, SeqCst);
+                    }
+                }
+            });
+        }
+        let store = &open(&fixture.database.url()).await;
+        // Only once they come, before each of the steps.
+        let come = async |step: &str| {
+            let before = came.load(SeqCst);
+            let more = async || came.load(SeqCst) >= before + 10;
+            crate::testing::until(step, more).await;
+        };
+        let switch = |enabled| AppChange {
+            enabled: Some(enabled),
+            ..AppChange::default()
+        };
+        for turn in 0..8 {
+            come("they come").await;
+            let change = answers_at(&format!("https://notes.example.com/{turn}"));
+            let changed = store.change_saml_app(&by, &app, None, &change).await;
+            changed.unwrap_or_else(|why| panic!("change {turn}: {why:?}"));
+
+            come("they come after a change").await;
+            let renamed = AppChange {
+                name: Some(format!("notes-{turn}")),
+                ..AppChange::default()
+            };
+            let renamed = store.change_app(&by, &app, None, &renamed, now()).await;
+            renamed.unwrap_or_else(|why| panic!("name {turn}: {why:?}"));
+
+            come("they come under another name").await;
+            for enabled in [false, true] {
+                let switch = switch(enabled);
+                let switched = store.change_app(&by, &app, None, &switch, now()).await;
+                switched.unwrap_or_else(|why| panic!("{enabled} {turn}: {why:?}"));
+            }
+        }
+        come("they come before their access ends").await;
+        let page = Page {
+            after: None,
+            limit: 50,
+        };
+        let filter = GrantFilter {
+            app: Some(a.app),
+            ..GrantFilter::default()
+        };
+        let grants = store.grants(&by, &filter, page).await.unwrap().items;
+        for grant in grants {
+            store.remove_grant(&by, grant.id).await.unwrap();
+        }
+        let decided = decide_access(store, a.member.person, a.app, None, a.member.session, now());
+        assert!(matches!(decided.await, Ok(Decision::Refused(_))));
+
+        let member = Holder::Person(a.member.membership);
+        let granted = store.grant(&by, &app, &member, None, None, now()).await;
+        granted.unwrap();
+        come("they come before it is closed to them").await;
+        let closed = store.close_app(&by, &app, a.organization).await;
+        closed.unwrap_or_else(|why| panic!("closing: {why:?}"));
+        let opened = format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            VALUES ('{0}', '{1}', '{0}')",
+            a.organization, a.app
+        );
+        fixture.database.run(opened).await;
+        let granted = store.grant(&by, &app, &member, None, None, now()).await;
+        granted.unwrap();
+        come("they come before it is removed").await;
+        let removed = store.remove_app(&by, &app, None).await;
+        removed.unwrap_or_else(|why| panic!("removal: {why:?}"));
+        is_over.store(true, SeqCst);
+        within_a_minute("whoever opened it", all.join_all()).await;
     }
 
     /// Neither has seen the other when they begin. Changes of one organization wait for each other.

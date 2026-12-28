@@ -278,6 +278,8 @@ impl SamlApps for Store {
     ) -> Result<SamlApp> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let id = tx.hold_app(app).await?;
+            // Before it is read: nobody who signs in fixes its id between the look and the change.
+            tx.hold_saml_sign_ins(&[id]).await?;
             let was = tx.saml_app(&Ref::Id(id)).await?;
             expected(version, was.version)?;
             let (becomes, changes) = was.connection.changed(change);
@@ -475,7 +477,6 @@ impl Tx<InOrganization> {
         app: AppId,
         is: &SamlConnection,
     ) -> Result<Vec<AppId>> {
-        self.hold_saml_sign_ins(&[app]).await?;
         let addresses = each(&is.addresses, |one| one.address.clone());
         let over = self.end_other_accounts(app, &addresses).await?;
         sqlx::query("DELETE FROM saml_addresses WHERE organization_id = $1 AND app_id = $2")
