@@ -220,8 +220,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Accounts at an app: asking for a look again while it is being tried does not bring the next try forward, which can be 2 hours away | A person who asks is looked after at once | PR 172 |
 | Approval to turn `answers_anyway` off: "until the same is changed at the app". What has to change there is what the app asks for | Words, in `approvals/words.rs` | PR 177 |
 | An approval says "is open to nobody here yet" of an app that people had and lost | Words | found with PR 177 |
-| `hallkeep saml read` prints `--name-from permanent_id` without saying what it means: an app that already has people from another login server may take each of them for somebody new | One sentence beside the command, with the way by ids from before. For 32e-4's second part, which touches it | PR 177 |
-| Its note says to have the app ask for `emailAddress` or `persistent`, but not to run `read` again afterwards; the command printed below is for the old kind | Words, likewise | PR 177 |
 | For an app that is here already at the same address `saml read` prints an `add` that is refused (`saml_address_taken`), where `saml change` is what helps | Older than PR 177 | PR 177 |
 | The example for `saml/metadata` in `openapi.json` shows the note `nobody_has_access`, which that call never gives | The example | PR 177 |
 | An agent can add an app with `answers_anyway` on without a person's word, since nobody has it yet; whether whoever then gives access is told of it was not tried | The organization's own rules hold with it on or off | PR 177 |
@@ -294,3 +292,11 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Words of the SAML templates: Zoom's "Service Provider (SP) Entity ID" is not mentioned, Notion's Enterprise has three steps where the text has one, a capital in mid-sentence ("like Your workspace's name"), and the refusal of Microsoft 365 ends in advice that leads nowhere | With 54, or when one of them is tried | PR 189 |
 | `asking::tests::what_happens_while_it_is_passed_on_leaves_nobody_waiting` was red once on a busy Mac ("never so many" after 60 s). From reading: its two waiters look at the same lock, and one lets go after a second whether or not the other has seen it | Let the first hold until the second says so | PR 186 |
 | Trying a connection says "What mends it: hallkeep explain" and does not mention the organization that the app named | Name it in the command | PR 186 |
+| Somebody with 200 groups or fewer that an app is told under 50 attributes gets a 500 in place of the page that says it is too much: so few are never measured | Measure by letters and not by groups | PR 192 |
+| When a key for SAML goes over, an app that is turned off is among those to "open once"; and "Nothing left to do here" stands also when the same request has a second fault | Leave it out; say "the next try tells" | PR 192 |
+| An app that shows what a refusal by SAML says (mod_auth_mellon) has no reference to show: our status has no `StatusMessage` | The number that somebody can quote, in `StatusMessage` | PR 193 |
+| No test is red when the apps of which it is not clear whether they are told sign-in names drop out of `told_logins()`; what it does is right | One test on the page with such an app | PR 180 |
+| When an app asks by SAML for a way to sign in that does not exist here, the log of an app's other organization says "a stronger way than Kim had used" | Say that there is no such way | PR 192 |
+| "My apps" can show two lines for one app that somebody asked for at two organizations, without saying which is which | The organization's name in the line, with 42f | PR 186 |
+| No test holds that somebody who asked at two organizations gets a letter for each yes (tried by hand: one from each) | hk-b22's store test, with 42c | PR 186 |
+| The line that says whose sign-in it is has the app's title in the middle, and somebody who hears the page is told no edge of it | The owner before the app ("an app of Southwind, called Notes"), so that a title comes last; with 54's words | PR 190 |

@@ -18,6 +18,8 @@ const WIDEST: u8 = 8;
 pub const MOST_ADDRESSES: usize = 50;
 /// How many networks a proxy can ask from.
 pub const MOST_NETWORKS: usize = 50;
+/// The same for where an app that uses SAML takes answers.
+pub const MOST_ANSWER_ADDRESSES: usize = 100;
 
 /// What to do when there are more than [`MOST_ADDRESSES`].
 pub const FEWER_ADDRESSES: &str = "Leave out those that are not used. Different installations of an app are best added as apps of their own.";

@@ -26,6 +26,8 @@ use crate::tries::ToNote;
 
 #[cfg(test)]
 mod by_chance;
+#[cfg(test)]
+mod in_a_plan;
 mod names;
 mod same_id;
 
@@ -258,25 +260,8 @@ impl SamlApps for Store {
                 let app = tx.saml_app(&Ref::Id(AppId::from_uuid(id))).await;
                 return Ok((tx, before(app)?));
             }
-            let app = Mention {
-                id,
-                name: new.name.clone(),
-                title: new.title.clone(),
-            };
-            let address = new.launch_address.clone();
-            tx.create_app_rows(&[(app.clone(), address)]).await?;
-            if new.needs_full_name {
-                tx.need_full_names(&[id]).await?;
-            }
-            tx.save_saml_connection(id, &new.connection).await?;
-            tx.record(by.actor(), &Event::AppAdded { app: app.clone() })
-                .await?;
-            if new.another_account {
-                tx.say_another_account(id).await?;
-            }
-            let set_up = Some(SamlSetUp::of(new));
-            tx.tell_shared_id(by, app, &new.connection, None, &[], set_up)
-                .await?;
+            let shares = tx.add_saml(by, id, new).await?;
+            tx.tell_shared_ids(by, &[shares]).await?;
             tx.begin_saml(by, key, now).await?;
             let app = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, Made::Now(app)))
@@ -292,33 +277,8 @@ impl SamlApps for Store {
         change: &SamlChange,
     ) -> Result<SamlApp> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
-            let id = tx.hold_app(app).await?;
-            // Before it is read: nobody who signs in fixes its id between the look and the change.
-            tx.hold_saml_sign_ins(&[id]).await?;
-            let was = tx.saml_app(&Ref::Id(id)).await?;
-            expected(version, was.version)?;
-            let (becomes, changes) = was.connection.changed(change);
-            let mut over = Vec::new();
-            if !changes.is_empty() {
-                tx.may_become(id, &was.connection, &becomes).await?;
-                over = tx.save_saml_connection(id, &becomes).await?;
-                let app = was.app.clone();
-                tx.record(by.actor(), &Event::AppChanged { app, changes })
-                    .await?;
-            } else if !change.another_account {
-                return Ok((tx, was));
-            }
-            if change.another_account
-                && !tx.say_another_account(id).await?
-                && becomes == was.connection
-            {
-                return Ok((tx, was));
-            }
-            tx.count_app_change(id).await?;
-            let had = Some(was.connection.id.as_str());
-            tx.tell_shared_id(by, was.app, &becomes, had, &over, None)
-                .await?;
-            let is = tx.saml_app(&Ref::Id(id)).await?;
+            let (is, shares) = tx.change_saml(by, app, version, change).await?;
+            tx.tell_shared_ids(by, shares.as_slice()).await?;
             Ok((tx, is))
         })
         .await
@@ -331,8 +291,7 @@ impl SamlApps for Store {
         change: &SamlChange,
     ) -> Result<SamlDoes> {
         self.read(by, |mut tx| async move {
-            let was = tx.saml_app(app).await?;
-            let does = tx.saml_would(&was, change).await?;
+            let does = tx.saml_change_would(app, change, &[]).await?;
             Ok((tx, does))
         })
         .await
@@ -478,6 +437,19 @@ impl SamlApps for Store {
     }
 }
 
+/// An app that was added or changed, for whoever says which others have its id: see [`Tx::tell_shared_ids`].
+pub(crate) struct SamlShares {
+    app: Mention<AppId>,
+    is: SamlConnection,
+    /// The id that it had, if it was there.
+    had: Option<String>,
+    /// Those of which it was said until now that they are other accounts.
+    over: Vec<AppId>,
+    another_account: bool,
+    /// Of one that is added: all else that it is set up as.
+    set_up: Option<SamlSetUp>,
+}
+
 impl Tx<InOrganization> {
     async fn saml_app(&mut self, app: &Ref<AppId>) -> Result<SamlApp> {
         let (id, name) = id_and_name(app, AppId::as_uuid);
@@ -495,6 +467,93 @@ impl Tx<InOrganization> {
         // An app that is not there is told as that.
         self.own_app(app).await?;
         Err(SamlFailure::AnotherWay.into())
+    }
+
+    /// The app alone, without the key that signs what it is told and without a word of who else has its id.
+    pub(crate) async fn add_saml(
+        &mut self,
+        by: &Acting,
+        id: AppId,
+        new: &NewSamlApp,
+    ) -> Result<SamlShares> {
+        let app = Mention {
+            id,
+            name: new.name.clone(),
+            title: new.title.clone(),
+        };
+        let address = new.launch_address.clone();
+        self.create_app_rows(&[(app.clone(), address)]).await?;
+        if new.needs_full_name {
+            self.need_full_names(&[id]).await?;
+        }
+        self.save_saml_connection(id, &new.connection).await?;
+        let event = Event::AppAdded { app: app.clone() };
+        self.record(by.actor(), &event).await?;
+        if new.another_account {
+            self.say_another_account(id).await?;
+        }
+        Ok(SamlShares {
+            app,
+            is: new.connection.clone(),
+            had: None,
+            over: Vec::new(),
+            another_account: new.another_account,
+            set_up: Some(SamlSetUp::of(new)),
+        })
+    }
+
+    /// The same for one that is there. Nothing is shared by a change of nothing.
+    pub(crate) async fn change_saml(
+        &mut self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        change: &SamlChange,
+    ) -> Result<(SamlApp, Option<SamlShares>)> {
+        let id = self.hold_app(app).await?;
+        // Before it is read: nobody who signs in fixes its id between the look and the change.
+        self.hold_saml_sign_ins(&[id]).await?;
+        let was = self.saml_app(&Ref::Id(id)).await?;
+        expected(version, was.version)?;
+        let (becomes, changes) = was.connection.changed(change);
+        let mut over = Vec::new();
+        if !changes.is_empty() {
+            self.may_become(id, &was.connection, &becomes).await?;
+            over = self.save_saml_connection(id, &becomes).await?;
+            let app = was.app.clone();
+            self.record(by.actor(), &Event::AppChanged { app, changes })
+                .await?;
+        } else if !change.another_account {
+            return Ok((was, None));
+        }
+        if change.another_account
+            && !self.say_another_account(id).await?
+            && becomes == was.connection
+        {
+            return Ok((was, None));
+        }
+        self.count_app_change(id).await?;
+        let shares = SamlShares {
+            app: was.app,
+            is: becomes,
+            had: Some(was.connection.id),
+            over,
+            another_account: change.another_account,
+            set_up: None,
+        };
+        Ok((self.saml_app(&Ref::Id(id)).await?, Some(shares)))
+    }
+
+    /// What a change would bring with it: see [`SamlApps::saml_would`]. Those in `apart` say in the same plan
+    /// that they are other accounts, so that goes on.
+    pub(crate) async fn saml_change_would(
+        &mut self,
+        app: &Ref<AppId>,
+        change: &SamlChange,
+        apart: &[AppId],
+    ) -> Result<SamlDoes> {
+        let was = self.saml_app(app).await?;
+        self.saml_would(&was, change, apart).await
     }
 
     /// The connection as it becomes. Its addresses go first, or those that it had would meet those of an app
@@ -842,7 +901,7 @@ impl Tx<AsPerson> {
 }
 
 #[cfg(test)]
-pub(crate) use tests::every_change;
+pub(crate) use tests::{every_change, key as key_of};
 
 #[cfg(test)]
 mod tests {
@@ -916,7 +975,7 @@ mod tests {
         }
     }
 
-    fn key(organization: OrganizationId) -> NewSamlKey {
+    pub(crate) fn key(organization: OrganizationId) -> NewSamlKey {
         NewSamlKey {
             organization,
             id: SamlKeyId::new(),

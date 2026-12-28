@@ -23,7 +23,7 @@ fn effort(was: &Setup, text: &str) -> (Effort, Result<Tells, PlanFailure>) {
     let hash = |_: &SecretRef| Some([1; 32]);
     let wanted = Wanted {
         allow_remove: true,
-        ..file.with_hashes(hash, |_| [2; 32])
+        ..file.with_hashes(hash, |_| [2; 32], |_| None)
     };
     let planned = work_out(was, &wanted, NOW, &mut effort);
     (effort, planned.map(|planned| planned.tells))
@@ -92,6 +92,26 @@ fn each_app_with_a_host_is_looked_at_a_few_times() {
     let faults = misfits(done);
     assert!(steps < 20 * apps, "{steps}");
     assert_eq!((faults.first.len(), faults.count), (100, apps));
+}
+
+/// Each of them would name all the others, and each address is held against all that there are.
+#[test]
+fn many_apps_with_one_id_are_looked_at_a_few_times() {
+    let app = |number: usize, addresses: std::ops::Range<usize>| {
+        let addresses = addresses.map(|one| format!("{{address=\"https://{one}.example\"}}"));
+        let addresses = addresses.collect::<Vec<_>>().join(",");
+        format!("[apps.a{number}.saml]\nid=\"urn:a\"\naddresses=[{addresses}]\n")
+    };
+    let (text, apps) = until_full(String::new(), "", |number| app(number, number..number + 1));
+    assert!(apps > 8_000);
+    let (steps, done) = work(&nothing(), &text);
+    assert!(steps < 30 * apps, "{steps}");
+    assert_eq!(done, Err(PlanFailure::TooMuch));
+    // All at the same.
+    let (text, apps) = until_full(String::new(), "", |number| app(number, 0..100));
+    let (steps, done) = work(&nothing(), &text);
+    assert!(steps < 1000 * apps, "{steps}");
+    assert_eq!(misfits(done).count, apps);
 }
 
 /// Hosts that go from one app to the next are put in their turn, however long the row is.
