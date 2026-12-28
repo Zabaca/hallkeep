@@ -82,6 +82,23 @@ Two reviewers for each. Every ticket after it brings its own tables, so nothing 
 
 Not here any more, since others did it: the large database and its numbers (40a, 40c), throwaway domains (41a), pictures and shades (43a). "Build" below is older than this table; where they differ, the table is right.
 
+### Result of 40-1 (2026-12-28)
+
+A proof names its outside login and that login's **edition**, which is the login as it was set up then. Both are held against the login each time that a proof is read, so one that is removed, turned off or changed takes along what it proved, at that moment and for everybody. Refusal R51, and [ADR 0007](../adr/0007-one-issuer-and-one-access-decision.md) says why.
+
+**What happens to a session whose only proof was that login:** it holds no sign-in any more. The next page asks the person to sign in, and what they showed of their own, or by another login, stays when there is any. An app is refused when it asks for its next token, or at the next request behind a front check, and the person signs in from the start. An app that checks tokens by itself goes on until the one it has runs out, five minutes at most. Apps are not told, as with changed rules. Turning the login on again, or undoing the change, brings nothing back.
+
+**`outside_logins` is made here and not by 44.** A proof has to be held against a row, or whoever touches a login would have to clean up in the sessions of people whose scope they may not enter. It has only the id, the organization, when it was turned off, and the edition. Nothing in the program writes it yet.
+
+**What 44 and 45 have to know**
+
+- **Whatever they add to `outside_logins` counts as a change** and ends what the login proved. A column that says nothing about whom the login lets in, like its title, goes into `harmless` in the function `outside_login_edition`.
+- **A secret does not go into that table,** sealed or not: the people of the organization read its rows, since their proofs are held against them. In a table of its own a new secret also ends nothing, which is right, because the server behind the login is the same.
+- **The edition is read before the browser is sent off, or together with the settings that the answer is judged by,** and kept with what was begun. `start_session` and `step_up` refuse when it is another one by then (`SignInRefusal::OutsideLoginChanged`). An edition that is read afterwards would vouch for a login that nobody asked.
+- **`JustShown` with the person's `MeansVersion` is needed here too.** Made from a plain `SignedInBy` it turns away everybody who ever took a passkey away.
+- **Whoever turns off, changes or removes a login can shut out an organization that takes nothing else,** its owners too. R19 looks at the rules when they change, and not at this.
+- **`Taken` gets its value from 44**, which then takes `NobodyYet` away. `outside_login_stands` has to learn of it as well: it lets a login count for its own organization alone.
+
 ## Build
 
 - **One migration:** sign-up settings of an app, tries and scores against fake sign-ups, look of an organization and of an app, outside logins with their sealed settings, outside identities (unique on login and their subject), the state of a sign-in that is away at another server, domains an organization has proven. Walls, policies, rows in the walking tests.

@@ -144,7 +144,7 @@ Another login server whose word Hallkeep takes for who a person is, such as a cu
 _Avoid_: Identity provider or IdP, upstream, source, social login
 
 **Proof**:
-What a session holds for each sign-in method that was completed in it: which one, when, and for which organization.
+What a session holds for each sign-in method that was completed in it: which one, when, and for which organization. What an outside login proved also names that login, and is worth nothing once the login is removed, turned off or changed.
 _Avoid_: Factor, assurance level
 
 **Rules**:
