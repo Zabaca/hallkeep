@@ -5,7 +5,8 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use hallkeep_core::Outage;
 use hallkeep_oidc::{PageProblem, Pages, SignedOut, Trial};
-use hallkeep_signin::{ChoosePage, Problem, SignedOutPage, TrialFault, TrialPage};
+use hallkeep_saml_sign_in::Posting;
+use hallkeep_signin::{AnswerPage, ChoosePage, Problem, SignedOutPage, TrialFault, TrialPage};
 use hallkeep_visits::Choosing;
 use time::Duration;
 
@@ -67,6 +68,50 @@ impl Pages for Drawn {
             is_its_own: trial.is_its_own,
         };
         page.answer()
+    }
+}
+
+impl hallkeep_saml_sign_in::Pages for Drawn {
+    fn problem(&self, problem: hallkeep_saml_sign_in::PageProblem, asked: &HeaderMap) -> Response {
+        use hallkeep_saml_sign_in::PageProblem;
+        let problem = match problem {
+            PageProblem::NotFound => Problem::NotFound,
+            PageProblem::AppUnknown { reference } => Problem::AppUnknown { reference },
+            PageProblem::Address {
+                app: Some(app),
+                reference,
+            } => Problem::AppAddress { app, reference },
+            PageProblem::Address {
+                app: None,
+                reference,
+            } => Problem::some_app_address(reference),
+            PageProblem::Request { reference } => Problem::app_request_refused(reference),
+            PageProblem::RequestOver => Problem::RequestOver,
+            PageProblem::NoAddress => Problem::app_needs_address(),
+            PageProblem::AnothersName { reference } => Problem::app_knows_someone_else(reference),
+            PageProblem::TooMuchToSay { reference } => Problem::app_told_too_much(reference),
+            PageProblem::TooManyTries { wait } => Problem::TooManyTries { wait },
+            PageProblem::NotSetUp => Problem::NotSetUp,
+            PageProblem::Failed {
+                outage: Some(outage),
+                reference,
+            } => Problem::Outage { outage, reference },
+            PageProblem::Failed {
+                outage: None,
+                reference,
+            } => Problem::Failed { reference },
+        };
+        problem.answer(asked)
+    }
+
+    fn choose(&self, choosing: Choosing) -> Response {
+        Pages::choose(self, choosing)
+    }
+
+    fn post(&self, posting: Posting) -> Response {
+        let mut fields = vec![("SAMLResponse", posting.answer)];
+        fields.extend(posting.relay_state.map(|state| ("RelayState", state)));
+        AnswerPage::answer(posting.app, posting.address, fields)
     }
 }
 

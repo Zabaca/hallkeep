@@ -28,7 +28,8 @@ pub use hashes::{code_challenge, text_hash, token_half_hash};
 pub use letters::{letter, mail_password_place, open_letter, own_letter};
 pub use passwords::{Checked, LONGEST, Password, SHORTEST, Unfit, is_from_elsewhere};
 pub use random::{
-    RandomToken, TokenHash, TokenKind, WrongToken, new_reference, new_salt, reference_of,
+    RandomToken, TokenHash, TokenKind, WrongToken, new_answer_id, new_reference, new_salt,
+    reference_of,
 };
 pub use ring::{
     KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,

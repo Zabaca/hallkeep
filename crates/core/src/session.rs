@@ -971,7 +971,7 @@ mod tests {
         }
     }
 
-    /// An app is told of a way to sign in only what the organization itself takes (refusal R46).
+    /// An app is told of a way to sign in only what the organization itself takes (refusal R48).
     #[test]
     fn a_way_that_the_rules_do_not_take_is_not_said_to_be_taken() {
         let code = Proven::SignIn(SignedInBy::EmailCode);

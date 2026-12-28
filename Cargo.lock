@@ -1600,14 +1600,18 @@ dependencies = [
 name = "hallkeep-saml-sign-in"
 version = "0.0.0"
 dependencies = [
+ "axum",
  "base64 0.23.1",
  "hallkeep-core",
  "hallkeep-keys",
  "hallkeep-saml",
+ "hallkeep-visits",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "time",
+ "tracing",
+ "url",
 ]
 
 [[package]]

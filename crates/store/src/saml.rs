@@ -163,6 +163,25 @@ impl Store {
         .await
     }
 
+    /// Which of these apps have a connection for SAML, and whose they are.
+    pub(crate) async fn owners_of_saml_apps(
+        &self,
+        apps: Vec<Uuid>,
+    ) -> Result<HashMap<Uuid, OrganizationId>> {
+        let apps = &apps;
+        self.system(System::FindApp, |mut tx| async move {
+            let owners =
+                "SELECT app_id, organization_id FROM saml_connections WHERE app_id = ANY ($1)";
+            let owners: Vec<(Uuid, Uuid)> = sqlx::query_as(owners)
+                .bind(apps)
+                .fetch_all(tx.connection())
+                .await?;
+            let owner = |(app, owner)| (app, OrganizationId::from_uuid(owner));
+            Ok((tx, owners.into_iter().map(owner).collect()))
+        })
+        .await
+    }
+
     async fn saml_apps_by_id(
         self,
         asked: Vec<(Uuid, Uuid)>,

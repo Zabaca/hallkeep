@@ -78,13 +78,15 @@ async fn somebody_who_had_to_sign_in_first_comes_to_the_app_that_sent_them() {
     let kept = KeptRequest {
         owner: made.owner,
         app: made.app.id,
-        id: "_1".to_owned(),
-        address: "https://one.example.com/saml".to_owned(),
+        id: Some("_1".to_owned()),
+        address: Some("https://one.example.com/saml".to_owned()),
         relay_state: Some("/channel?a=\"1\"".to_owned()),
         again: false,
         quietly: false,
         proven: true,
         wants: Default::default(),
+        // As it is kept, which is to the microsecond.
+        at: now.replace_microsecond(now.microsecond()).unwrap(),
     };
     let waits = async || {
         let request = PendingRequest {
@@ -111,9 +113,11 @@ async fn somebody_who_had_to_sign_in_first_comes_to_the_app_that_sent_them() {
         };
         let opening = SamlOpening {
             answers: Some((id, BROWSER)),
-            request: Some(&back.id),
-            address: Some(&back.address),
+            request: back.id.as_deref(),
+            address: back.address.as_deref(),
             reference: "r-1",
+            may_ask: true,
+            not_kept: &[],
         };
         store.open_by_saml(granted, opening, now).await.unwrap()
     };
@@ -124,7 +128,8 @@ async fn somebody_who_had_to_sign_in_first_comes_to_the_app_that_sent_them() {
     assert_eq!(sign_in.app, made);
     assert_eq!(Some(&sign_in.name), sign_in.profile.address.as_ref());
     let set_up = app(&sign_in.app.connection).unwrap();
-    assert_eq!(kept.to(&set_up).unwrap().address(), kept.address);
+    let to = kept.to(&set_up).unwrap();
+    assert_eq!(Some(to.address()), kept.address.as_deref());
     // Refusal R35. Sent twice, and both waited.
     assert_eq!(come_back(second).await, SamlOpened::SentAgain);
 

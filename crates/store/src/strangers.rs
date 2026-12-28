@@ -364,6 +364,10 @@ const HELD: &[(&str, Held)] = &[
     ("oidc::origins", Together(&[ORIGIN])),
     ("saml::saml_apps", Together(&[SAML_APP])),
     ("saml::saml_apps_by_id", Together(&[SAML_APP_TO_OPEN])),
+    (
+        "saml::owners_of_saml_apps",
+        Not("somebody's own page of apps"),
+    ),
     ("saml_keys::keys_of", Together(&[SAML_KEYS])),
     ("saml::open_by_saml", Not("someone who was let in, in turn")),
     ("oidc::codes", Together(&[CODE, CODE_OF])),

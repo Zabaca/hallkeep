@@ -128,7 +128,7 @@ const PASSWORD: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:Password";
 const PROTECTED: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport";
 const MFA: &str = "https://refeds.org/profile/mfa";
 
-/// What the app asked for is in the answer or there is none. Refusal R46.
+/// What the app asked for is in the answer or there is none. Refusal R48.
 #[test]
 fn an_answer_names_the_way_that_was_asked_for_or_there_is_none() {
     use Comparison::{Better, Exact, Maximum, Minimum};
