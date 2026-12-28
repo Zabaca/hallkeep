@@ -1172,6 +1172,14 @@ pub fn did(event: &Event) -> String {
         Event::AppOffered { app: one, to } => {
             format!("offered {} to the organization {}", app(one), to.title)
         }
+        Event::SignUpTurnedOn { app: one, into } => format!(
+            "let people sign up to {}, who then belong to the organization {}",
+            app(one),
+            into.title
+        ),
+        Event::SignUpTurnedOff { app: one } => {
+            format!("let nobody new sign up to {}", app(one))
+        }
         Event::AppOfferAnswered {
             app: one,
             by,

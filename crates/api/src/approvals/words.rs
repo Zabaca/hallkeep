@@ -84,6 +84,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppOfferAnswered { app, .. } => {
             format!("Take in {} from another organization", short(&app.title))
         }
+        Event::SignUpTurnedOn { app, .. } => {
+            format!("Let anybody sign up to {}", short(&app.title))
+        }
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
@@ -860,6 +863,12 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app),
             other_one(to)
         ),
+        Event::SignUpTurnedOn { app, into } => format!(
+            "Let anybody who has an email address sign up to the app {}, whom nobody here has invited. They become members of the organization {} and can open the app at once.",
+            of(app),
+            quoted(&into.title)
+        ),
+        Event::SignUpTurnedOff { app } => format!("Let nobody new sign up to the app {}.", of(app)),
         Event::OrganizationMade {
             organization,
             for_app: Some(app),

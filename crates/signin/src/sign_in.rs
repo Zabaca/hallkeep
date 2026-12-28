@@ -392,10 +392,19 @@ async fn shown<S: Storage>(
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
     };
-    let app_title = request.and_then(|(_, request)| request.app);
+    let on_the_way_to = request.and_then(|(_, request)| request.app);
+    // Whoever is signed in is not new. They sign up as somebody else once they have signed out.
+    let takes_new = match &on_the_way_to {
+        Some(to) if session.is_none() && app.sends_mail => {
+            let takes = app.storage.takes_people(to.id).await;
+            takes.map_err(Problem::stored::<S>)?.is_some()
+        }
+        _ => false,
+    };
     show(&SignInPage {
         frame,
-        app: app_title.map(|app| app.title),
+        app: on_the_way_to.map(|app| app.title),
+        takes_new,
         signed_out: asked.signed_out.is_some(),
         name,
         has_passkey: offered.has_passkey,

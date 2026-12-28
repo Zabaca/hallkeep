@@ -18,6 +18,14 @@ impl Here {
             session: self.session_shown(),
         }
     }
+
+    /// The same for what counts alike whoever is signed in there.
+    pub fn attempt_of_nobody<'a>(&self, what: Try, about: Option<&'a [u8]>) -> Attempt<'a> {
+        Attempt {
+            session: None,
+            ..self.attempt(what, about)
+        }
+    }
 }
 
 impl<S: Tries> App<S> {

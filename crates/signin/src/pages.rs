@@ -7,8 +7,8 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, Has, Home, Method, Next, OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions,
-    RecoveryNeeds, SessionId, SetUp, Show, ToShow,
+    AskedState, CodeFor, Has, Home, Method, Next, OwnAddress, OwnKey, OwnMeans, OwnSession,
+    OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -206,6 +206,8 @@ pub struct SignInPage {
     pub new_passkey: Option<String>,
     pub takes_password: bool,
     pub takes_code: bool,
+    /// The app takes people whom nobody invited.
+    pub takes_new: bool,
 }
 
 const BY_PASSWORD: &str = "Use your password";
@@ -266,8 +268,11 @@ pub struct CodePage {
     pub frame: Frame,
     pub asked: Asked,
     pub send_to: String,
-    /// Where another code is asked for. None on the way to showing that an address is theirs.
-    pub again: Option<String>,
+    pub purpose: CodeFor,
+    /// What this browser typed on the page before, where the letter goes out in any case.
+    pub to: Option<String>,
+    /// Where another code is asked for.
+    pub again: String,
     pub wrong: Option<Wrong>,
 }
 
@@ -519,6 +524,8 @@ pub struct NoAccessPage {
     pub name: String,
     pub app: String,
     pub why: NoAccess,
+    /// The app takes people whom nobody invited, and does not know them.
+    pub takes_new: bool,
     /// Whether they asked for it and were given access, so that it is something else that is missing.
     pub said_yes: bool,
     /// What the app will not be told, once it opens.

@@ -41,6 +41,54 @@ impl From<&'static Told> for Problem {
     }
 }
 
+/// What has had as many letters to people who sign up as it gets. None of them says whether an address is known,
+/// since each counts for every address alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    Address,
+    Network,
+    App,
+}
+
+impl Held {
+    fn words(self, wait: &str) -> (&'static str, &'static str, String) {
+        match self {
+            Self::Address => (
+                "sign_up_address_held",
+                "Letters enough went to this address today",
+                format!(
+                    "Look at the newest one, also in the spam folder. The next can go out {wait}. Whoever has been here before signs in as always."
+                ),
+            ),
+            Self::Network => (
+                "sign_up_network_held",
+                "Many are signing up from where you are",
+                format!(
+                    "Nothing is wrong with your address. Try again {wait}, or from another network, such as your phone's."
+                ),
+            ),
+            Self::App => (
+                "sign_up_app_held",
+                "Many are signing up to this app",
+                format!(
+                    "Nothing is wrong with your address, and no letter was sent. Try again {wait}. Whoever has been here before signs in as always."
+                ),
+            ),
+        }
+    }
+}
+
+/// How long something takes, as one says it, and never less than it is.
+fn in_about(wait: Duration) -> String {
+    let minutes = wait.whole_seconds().max(1).unsigned_abs().div_ceil(60);
+    match minutes {
+        1 => "in a minute".to_owned(),
+        2..60 => format!("in {minutes} minutes"),
+        60 => "in an hour".to_owned(),
+        _ => format!("in {} hours", minutes.div_ceil(60)),
+    }
+}
+
 /// Everything that can be wrong, with the words for it. None of them says whether a person exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -94,6 +142,11 @@ pub enum Problem {
     ProgramAnswered,
     /// Too much was tried from one place, or about one thing.
     TooManyTries {
+        wait: Duration,
+    },
+    /// No more letters go out to people who sign up, for a while.
+    SignUpHeld {
+        by: Held,
         wait: Duration,
     },
     /// The words are the module's whose page it is.
@@ -177,7 +230,7 @@ impl Problem {
             | Self::AppSignOut { .. } => StatusCode::BAD_REQUEST,
             Self::RequestOver | Self::ProgramAnswered => StatusCode::GONE,
             Self::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::TooManyTries { .. } => StatusCode::TOO_MANY_REQUESTS,
+            Self::TooManyTries { .. } | Self::SignUpHeld { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Told { told, .. } => told.status,
             Self::Fields(_) | Self::PasskeyNotMade => StatusCode::UNPROCESSABLE_ENTITY,
             Self::StepOver => StatusCode::CONFLICT,
@@ -304,6 +357,16 @@ impl Problem {
                 "That was tried too often",
                 "Nothing was done with this try. Wait a few minutes, then try again. If you have a passkey, that can get you in meanwhile.",
             ),
+            Self::SignUpHeld { by, wait } => {
+                let (code, title, detail) = by.words(&in_about(*wait));
+                return Shown {
+                    code,
+                    title,
+                    detail,
+                    fields: &[],
+                    reference: None,
+                };
+            }
             Self::Told { told, .. } => (told.code, told.title, told.detail),
             Self::TookTooLong => (
                 "took_too_long",
@@ -389,7 +452,7 @@ impl Problem {
                 }
             }
         };
-        if let Self::TooManyTries { wait } = self {
+        if let Self::TooManyTries { wait } | Self::SignUpHeld { wait, .. } = self {
             let wait = wait.whole_seconds().max(1).into();
             response.headers_mut().insert(header::RETRY_AFTER, wait);
         }

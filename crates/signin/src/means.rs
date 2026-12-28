@@ -15,7 +15,7 @@ use crate::sign_in::Own;
 use crate::site::Here;
 use crate::{App, Storage};
 
-mod code;
+pub mod code;
 mod own;
 mod password;
 mod said;
@@ -80,7 +80,7 @@ const TAKEN: Told = Told {
     detail: "Your code was right, but somebody has shown before that this address is theirs. Was that you? Then sign in as you did that time. If not, ask an admin of your organization to show another address of yours.",
 };
 
-const NO_MAIL: Told = Told {
+pub const NO_MAIL: Told = Told {
     status: StatusCode::NOT_FOUND,
     code: "mail_not_sent_here",
     title: "This Hallkeep sends no mail",

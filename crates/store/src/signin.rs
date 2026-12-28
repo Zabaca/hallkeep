@@ -378,7 +378,7 @@ const EXPIRED: [&str; 29] = [
     // 10b
     "DELETE FROM tries WHERE kept_until < now()",
     // 12
-    "DELETE FROM email_codes WHERE expires_at < now()",
+    "DELETE FROM email_codes WHERE expires_at < now() AND (shown_until < now() OR shown_until IS NULL)",
     "DELETE FROM first_steps WHERE expires_at < now()",
     // 31
     "DELETE FROM moves WHERE expires_at < now()",

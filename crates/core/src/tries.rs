@@ -61,6 +61,14 @@ pub enum Try {
     // 25b
     /// Asking for access to an app. Whatever comes of it, they get the same page.
     AccessAsked,
+
+    // 41. A letter to somebody who signs up counts under each of the three.
+    /// To this address. Digits that were right give it back.
+    SignUpLetter,
+    /// From this network, whatever becomes of it: a script that reads its own mail types every code.
+    SignUpFrom,
+    /// For this app. Digits that were right give it back.
+    SignUpOfApp,
 }
 
 impl Try {
@@ -83,6 +91,9 @@ impl Try {
             Self::PasswordSet => "password_set",
             Self::ProxyKey => "proxy_key",
             Self::AccessAsked => "access_asked",
+            Self::SignUpLetter => "sign_up_letter",
+            Self::SignUpFrom => "sign_up_from",
+            Self::SignUpOfApp => "sign_up_of_app",
         }
     }
 }
@@ -193,6 +204,26 @@ impl Try {
             // would shut out the person. A password is long, so is a recovery code, and of a code by
             // email each has its own few tries.
             Self::Password | Self::EmailCode | Self::RecoveryCode => guessed,
+            // To whoever a stranger names, of whom Hallkeep knows nothing. Codes to sign in with are counted apart,
+            // so whoever is known loses no way in by it.
+            Self::SignUpLetter => TryLimits {
+                of_one: Some(Growing {
+                    free: 5,
+                    first: Duration::MINUTE,
+                    longest: Duration::minutes(15),
+                    forgotten: Duration::HOUR,
+                }),
+                of_person: Some(rate(6, Duration::hours(4))),
+                ..network(500, Duration::seconds(5))
+            },
+            // A hall of 300 people who sign up at once. After that a script gets 360 an hour.
+            Self::SignUpFrom => network(300, Duration::seconds(10)),
+            // It spares the operator's mail server, whose letters would land in spam for everybody. Whoever uses it
+            // up keeps everybody new out of this app, and nobody who is here.
+            Self::SignUpOfApp => TryLimits {
+                of_person: Some(rate(1000, Duration::seconds(90))),
+                ..network(500, Duration::seconds(5))
+            },
             // As many for whoever changes theirs as for whoever guesses it.
             Self::PasswordSet => guessed,
         }
@@ -209,6 +240,7 @@ impl Try {
                 | Self::RecoveryCode
                 | Self::RecoveryAsked
                 | Self::PasswordSet
+                | Self::SignUpLetter
         )
     }
 }
@@ -285,6 +317,9 @@ mod tests {
             Try::PasswordSet,
             Try::ProxyKey,
             Try::AccessAsked,
+            Try::SignUpLetter,
+            Try::SignUpFrom,
+            Try::SignUpOfApp,
         ];
         let mut names = all.map(Try::as_str);
         names.sort_unstable();
@@ -312,6 +347,38 @@ mod tests {
             let (of_one, of_person) = (limits.of_one.unwrap(), limits.of_person.unwrap());
             assert!(of_one.free * 4 <= of_person.at_once);
             assert!(of_one.longest > of_person.every);
+        }
+        // What one letter costs is written down in ticket 41, with whom each number hits by mistake.
+        let letter = Try::SignUpLetter.limits();
+        assert_eq!(
+            letter.of_person,
+            Some(Rate {
+                at_once: 6,
+                every: Duration::hours(4)
+            })
+        );
+        assert_eq!(letter.of_one.unwrap().free, 5);
+        let from = Try::SignUpFrom.limits();
+        assert_eq!(
+            from.of_network,
+            Rate {
+                at_once: 300,
+                every: Duration::seconds(10)
+            }
+        );
+        assert_eq!((from.of_one, from.of_person), (None, None));
+        let app = Try::SignUpOfApp.limits();
+        assert_eq!(
+            app.of_person,
+            Some(Rate {
+                at_once: 1000,
+                every: Duration::seconds(90)
+            })
+        );
+        // Neither is held back by the network before what is meant to hold it back.
+        for what in [letter, app] {
+            assert!(what.of_network.at_once > from.of_network.at_once);
+            assert!(what.of_network.every < from.of_network.every);
         }
         for what in [Try::PasskeyAsked, Try::PasskeyAnswered, Try::UnknownKey] {
             assert!(!what.is_about_a_person());

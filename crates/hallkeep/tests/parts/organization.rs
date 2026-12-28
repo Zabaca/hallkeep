@@ -113,6 +113,14 @@ DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "to": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
         ),
         (
+            "sign_up_turned_on",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "into": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
+        ),
+        (
+            "sign_up_turned_off",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
+        ),
+        (
             "app_offer_answered",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "by": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "accepted": true }"#,
         ),
