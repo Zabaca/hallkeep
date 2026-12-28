@@ -1,7 +1,7 @@
 // The page of an app with SAML: how it stands, and changing how it is connected.
 
 import type { Page } from "@playwright/test";
-import { addPeople, ask, beside, held, northwind, title } from "./console.ts";
+import { ask, beside, held, northwind } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 import { byKeyboard } from "./keyboard.ts";
 import { SamlApp } from "./saml-app.ts";
@@ -38,7 +38,8 @@ const look = (page: Page) => page.getByRole("button", { name: "See what this doe
 const does = (page: Page) => page.getByRole("region", { name: "What this does" });
 const yes = (page: Page, what: string | RegExp) => does(page).getByRole("button", { name: what });
 const itsId = (page: Page) => page.getByLabel("What the app calls itself", { exact: true });
-const answers = (page: Page, nth = 1) => page.getByLabel(`Where it takes answers, ${nth}`, { exact: true });
+const answers = (page: Page, nth = 1) =>
+  page.getByLabel(`Where it takes answers, ${nth}`, { exact: true });
 const saved = (page: Page, app = "Notes") => page.getByText(`How ${app} is connected is changed.`);
 
 /** As if so many people had been sent there. */
@@ -47,15 +48,25 @@ const wereThere = (hallkeep: Hallkeep, app: string, people: string[]) =>
     SELECT m.organization_id, ${app}::uuid, ${ID}, saml_name(${app}::uuid, ${ID}, m.address_key::text), 1, m.person_id
     FROM memberships m WHERE m.id = ANY (${people}::uuid[])`;
 
-test("nothing is changed before somebody saw what it does", async ({ hallkeep, device: _, page }) => {
+test("nothing is changed before somebody saw what it does", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
   const { home } = await northwind(hallkeep, page);
   const naming = { from: "address", format: "unspecified", within: "north" };
-  const notes = await add(page, hallkeep, "notes", { naming });
+  const attributes = [
+    { name: "email", from: "address" },
+    { name: "name", from: "name" },
+  ];
+  const notes = await add(page, hallkeep, "notes", { naming, attributes });
   const before = await connection(page, hallkeep, "notes");
   await open(page, home, notes);
   await expect(page.locator("details.advanced")).toContainText("12 settings");
   // Few apps ask for these, and the command changes them.
-  await expect(beside(page)).toContainText("Names are within north. Not changed here: hallkeep saml change notes --name-within");
+  await expect(beside(page)).toContainText(
+    "Names are within north. Not changed here: hallkeep saml change notes --name-within",
+  );
   await expect(beside(page)).toContainText("The kind of name is unspecified.");
 
   await look(page).click();
@@ -65,7 +76,9 @@ test("nothing is changed before somebody saw what it does", async ({ hallkeep, d
   await look(page).click();
   await expect(does(page)).toBeFocused();
   await expect(does(page).getByRole("listitem")).toHaveCount(2);
-  await expect(does(page)).toContainText("The answer and what it says of the person will be The answer");
+  await expect(does(page)).toContainText(
+    "The answer and what it says of the person will be The answer",
+  );
   await expect(does(page)).toContainText("This counts from the next sign-in on.");
   expect(await connection(page, hallkeep, "notes")).toEqual(before);
   // What was looked at is what is saved, and nothing that is typed after.
@@ -80,10 +93,14 @@ test("nothing is changed before somebody saw what it does", async ({ hallkeep, d
   await page.getByRole("radio", { name: "The answer alone" }).check();
   await page.getByLabel("People get in also where it asks for more than they have").check();
   await look(page).click();
-  await expect(does(page)).toContainText("If \"Notes\" asks for a second step");
+  await expect(does(page)).toContainText('If "Notes" asks for a second step');
   await yes(page, "Yes, change how Notes is connected").click();
   await expect(saved(page)).toBeVisible();
-  expect(await connection(page, hallkeep, "notes")).toEqual({ ...before, signed: "answer", answers_anyway: true });
+  expect(await connection(page, hallkeep, "notes")).toEqual({
+    ...before,
+    signed: "answer",
+    answers_anyway: true,
+  });
 });
 
 test("people who would be somebody else there are counted, and somebody has to say that they saw it", async ({
@@ -93,20 +110,26 @@ test("people who would be somebody else there are counted, and somebody has to s
 }) => {
   const { home, people } = await northwind(hallkeep, page);
   const notes = await add(page, hallkeep, "notes");
-  await wereThere(hallkeep, notes.id, [people.get("Ana Duarte") ?? "", people.get("Sam Whitlock") ?? ""]);
+  await wereThere(hallkeep, notes.id, [
+    people.get("Ana Duarte") ?? "",
+    people.get("Sam Whitlock") ?? "",
+  ]);
   await open(page, home, notes);
   await page.getByRole("radio", { name: /^An ID that never changes/ }).check();
   await look(page).click();
   const press = yes(page, "Yes, call people by an ID that never changes");
   await expect(does(page)).toContainText("Look in Notes at its own list of people first.");
-  await press.click();
-  expect((await connection(page, hallkeep, "notes")).naming.from).toBe("address");
+  await expect(press).toBeDisabled();
   await does(page)
-    .getByLabel(/^I have seen that 2 people whom the app knows would be called something else there/)
+    .getByLabel(
+      /^I have seen that 2 people whom the app knows would be called something else there/,
+    )
     .check();
   await press.click();
   // It says so once more, with what is so now.
-  await expect(beside(page)).toContainText("2 people whom the app knows are called something else there");
+  await expect(beside(page)).toContainText(
+    "2 people whom the app knows are called something else there",
+  );
   expect((await connection(page, hallkeep, "notes")).naming).toMatchObject({
     from: "permanent_id",
     format: "persistent",
@@ -135,7 +158,9 @@ test("a new address ends the word of another account, unless it is said again", 
   await open(page, home, labs);
   await answers(page).fill(`${ID}/moved`);
   await look(page).click();
-  await expect(does(page)).toContainText("With this address the word ends that 1 other app is another account.");
+  await expect(does(page)).toContainText(
+    "With this address the word ends that 1 other app is another account.",
+  );
   await does(page).getByLabel("It is another account there").check();
   await expect(does(page)).not.toContainText("the word ends");
   await yes(page, "Yes, send people there").click();
@@ -144,7 +169,9 @@ test("a new address ends the word of another account, unless it is said again", 
   await answers(page).fill(`${ID}/again`);
   await look(page).click();
   await yes(page, "Yes, send people there").click();
-  await expect(app).toContainText("With this address the word ended that 1 other app is another account.");
+  await expect(app).toContainText(
+    "With this address the word ended that 1 other app is another account.",
+  );
   await expect(app).toContainText("so the two count as one:");
 
   // What was said of the app was said of this id.
@@ -156,7 +183,11 @@ test("a new address ends the word of another account, unless it is said again", 
   await expect(app.getByRole("alert")).toContainText("Take those ids from the people first.");
 });
 
-test("a change that somebody else made meanwhile is looked at again", async ({ hallkeep, device: _, page }) => {
+test("a change that somebody else made meanwhile is looked at again", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
   const { home } = await northwind(hallkeep, page);
   const notes = await add(page, hallkeep, "notes");
   await open(page, home, notes);
@@ -165,12 +196,15 @@ test("a change that somebody else made meanwhile is looked at again", async ({ h
   await expect(does(page)).toBeVisible();
   await ask(page, hallkeep, "PATCH", "/apps/notes", { saml: { answers_anyway: true } });
   await yes(page, "Yes, change how Notes is connected").click();
-  await expect(page.getByText("Somebody changed the app meanwhile.")).toBeVisible();
+  await expect(page.getByText("The app was changed meanwhile.")).toBeVisible();
   expect((await connection(page, hallkeep, "notes")).signed).toBe("both");
   await look(page).click();
   await yes(page, "Yes, change how Notes is connected").click();
   await expect(saved(page)).toBeVisible();
-  expect(await connection(page, hallkeep, "notes")).toMatchObject({ signed: "answer", answers_anyway: true });
+  expect(await connection(page, hallkeep, "notes")).toMatchObject({
+    signed: "answer",
+    answers_anyway: true,
+  });
 });
 
 test("reading its metadata again fills in what is new, and its certificates are its own", async ({
@@ -182,18 +216,18 @@ test("reading its metadata again fills in what is new, and its certificates are 
   // Any certificate does: here one of ours.
   const certificate = async () => {
     await ask(page, hallkeep, "POST", "/saml/keys");
-    const { keys } = await ask<{ keys: { id: string; active?: boolean; certificate: { pem: string; fingerprint: string } }[] }>(
-      page,
-      hallkeep,
-      "GET",
-      "/saml",
-    );
+    const { keys } = await ask<{
+      keys: { id: string; active?: boolean; certificate: { pem: string; fingerprint: string } }[];
+    }>(page, hallkeep, "GET", "/saml");
     return keys.map((one) => one.certificate);
   };
   await certificate();
   const [one, two] = await certificate();
   if (one === undefined || two === undefined) throw new Error("there are not two certificates");
-  const notes = await add(page, hallkeep, "notes", { certificates: [one.pem], checks_requests: true });
+  const notes = await add(page, hallkeep, "notes", {
+    certificates: [one.pem],
+    checks_requests: true,
+  });
   await open(page, home, notes);
   await expect(beside(page)).toContainText(one.fingerprint);
   const pem = two.pem.replace(/-----[^-]+-----|\s/g, "");
@@ -224,10 +258,17 @@ test("reading its metadata again fills in what is new, and its certificates are 
   await look(page).click();
   await yes(page, "Yes, change how Notes is connected").click();
   await expect(saved(page)).toBeVisible();
-  expect(await connection(page, hallkeep, "notes")).toMatchObject({ certificates: [], checks_requests: false });
+  expect(await connection(page, hallkeep, "notes")).toMatchObject({
+    certificates: [],
+    checks_requests: false,
+  });
 });
 
-test("the page says who was last sent there, and never that they got in", async ({ hallkeep, device: _, page }) => {
+test("the page says who was last sent there, and never that they got in", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
   const { home } = await northwind(hallkeep, page);
   await ask(page, hallkeep, "DELETE", "/apps/wiki");
   const wiki = await SamlApp.add(hallkeep);
@@ -242,24 +283,25 @@ test("the page says who was last sent there, and never that they got in", async 
   await expect(beside(page)).toContainText("The last sign-in to Wiki stopped here, today at");
   hallkeep.run("vouch", "robin@example.com", "--yes");
   await beside(page).getByRole("button", { name: "Give yourself access" }).click();
-  const link = page.getByRole("link", { name: "Open Wiki" });
-  const tab = page.waitForEvent("popup");
-  await link.click();
+  const link = await page.getByRole("link", { name: "Open Wiki" }).getAttribute("href");
+  await page.goto(`${hallkeep.address}${new URL(link ?? "").pathname}`);
   await expect.poll(() => wiki.answers).toBe(1);
-  await (await tab).close();
-  await page.reload();
+  await page.goto(`${home}/apps?open=app.${app.id}`);
   await expect(beside(page)).toContainText("You were the last who was sent to Wiki, today at");
   await expect(beside(page)).toContainText("Only Wiki knows whether it let them in.");
 
   // What anybody can send in its name says nothing against it.
-  await page.goto(`${await signIn(page, hallkeep)}?SAMLRequest=nothing`);
+  const { sign_in_address } = await ask<{ sign_in_address: string }>(
+    page,
+    hallkeep,
+    "GET",
+    "/saml",
+  );
+  await page.goto(`${hallkeep.address}${new URL(sign_in_address).pathname}?SAMLRequest=nothing`);
   await page.goto(`${home}/apps?open=app.${app.id}`);
   await expect(beside(page)).toContainText("You were the last who was sent to Wiki");
   wiki.stop();
 });
-
-const signIn = async (page: Page, hallkeep: Hallkeep) =>
-  (await ask<{ sign_in_address: string }>(page, hallkeep, "GET", "/saml")).sign_in_address;
 
 test("who was there before is named, and whoever may only look is offered no change", async ({
   hallkeep,
@@ -271,18 +313,42 @@ test("who was there before is named, and whoever may only look is offered no cha
   await page.goto(`${home}/apps?open=app.${notes.id}`);
   await page.getByText("Was somebody in Notes before?").click();
   await expect(beside(page)).toContainText("Nobody was given one yet");
-  await ask(page, hallkeep, "POST", "/apps/notes/saml/people", { person: people.get("Ana Duarte"), id_there: "ana.d" });
+  await ask(page, hallkeep, "POST", "/apps/notes/saml/people", {
+    person: people.get("Ana Duarte"),
+    id_there: "ana.d",
+  });
   await page.reload();
   await page.getByText("Was somebody in Notes before?").click();
-  await expect(page.getByRole("list", { name: "Who has the ID that they had before" })).toContainText(/Ana Duarte\s+ana\.d/);
-  await expect(beside(page)).toContainText("hallkeep saml give-id notes --person ADDRESS --id-there ID");
+  await expect(
+    page.getByRole("list", { name: "Who has the ID that they had before" }),
+  ).toContainText(/Ana Duarte\s+ana\.d/);
+  await expect(beside(page)).toContainText(
+    "hallkeep saml give-id notes --person ADDRESS --id-there ID",
+  );
 
-  await hallkeep.database`UPDATE memberships SET role = 'auditor' WHERE address = 'robin@example.com'`.catch(() => {});
+  await page.route("**/api/v1/me", async (route) => {
+    const answer = await route.fetch();
+    const me = await answer.json();
+    for (const one of me.organizations) {
+      one.permissions = one.permissions.filter((may: string) => may !== "manage_apps");
+    }
+    await route.fulfill({ response: answer, json: me });
+  });
+  await open(page, home, notes);
+  await expect(page.getByLabel("How it is connected")).toContainText(`${ID}/notes`);
+  await expect(look(page)).toHaveCount(0);
+  await expect(itsId(page)).toHaveCount(0);
 });
 
-test("changing it fits a phone and a desk, light and dark, by keyboard", async ({ hallkeep, device: _, page }) => {
+test("changing it fits a phone and a desk, light and dark, by keyboard", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
   const { home, people } = await northwind(hallkeep, page);
-  const notes = await add(page, hallkeep, "notes", { naming: { from: "address", within: "north" } });
+  const notes = await add(page, hallkeep, "notes", {
+    naming: { from: "address", within: "north" },
+  });
   await add(page, hallkeep, "labs");
   await wereThere(hallkeep, notes.id, [people.get("Ana Duarte") ?? ""]);
   await open(page, home, notes);

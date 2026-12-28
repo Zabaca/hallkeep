@@ -37,9 +37,11 @@ export const heldOf = (saml: Saml): Held => ({
 
 /** What of a connection is sent. What was not changed is left out, and so are the rare parts of a name. */
 export const changeOf = (saml: Saml, changes: Partial<Held>) => {
-  const all = { ...heldOf(saml), ...changes };
+  const held = heldOf(saml);
+  const all = { ...held, ...changes };
   const whole = toSend(all);
-  const has = (...names: (keyof Held)[]) => names.some((name) => name in changes);
+  const has = (...names: (keyof Held)[]) =>
+    names.some((name) => JSON.stringify(held[name]) !== JSON.stringify(all[name]));
   return {
     ...(has("id") ? { id: whole.id } : {}),
     ...(has("addresses", "numbers") ? { addresses: whole.addresses } : {}),

@@ -56,6 +56,6 @@ export const words = {
   },
   saving: "Changing…",
   leave: "Leave it as it is",
-  moved: "Somebody changed the app meanwhile. Look again at what this does.",
+  moved: "The app was changed meanwhile. Look again at what this does.",
   done: (app: string) => `How ${app} is connected is changed.`,
 } as const;

@@ -13,15 +13,7 @@ import { SavingForm } from "../../save/SavingForm.tsx";
 import { type FieldOf, useSaving } from "../../save/use-saving.ts";
 import { Tick } from "../Tick.tsx";
 import { words } from "./Change.words.ts";
-import {
-  changeOf,
-  type Differs,
-  differs,
-  type Held,
-  heldOf,
-  readOver,
-  type Saml,
-} from "./changing.ts";
+import { changeOf, type Differs, differs, heldOf, readOver, type Saml } from "./changing.ts";
 import { Basics, Rarer } from "./Fields.tsx";
 import { Found } from "./Found.tsx";
 
@@ -93,12 +85,7 @@ export const Change = ({
 
   const look = async (apart: boolean) => {
     setDone(undefined);
-    const held = heldOf(saml);
-    const names = (Object.keys(held) as (keyof Held)[]).filter(
-      (name) => JSON.stringify(held[name]) !== JSON.stringify(values[name]),
-    );
-    const changes = Object.fromEntries(names.map((name) => [name, values[name]]));
-    const change = changeOf(saml, changes as Partial<Held>);
+    const change = changeOf(saml, values);
     if (Object.keys(change).length === 0) {
       throw new ProblemError({ code: "value_missing", title: words.nothing, detail: "" });
     }
@@ -107,9 +94,9 @@ export const Change = ({
     setSeen({ values: typed, version: read.version, apart, was: saml, does: value });
   };
 
-  const isSeen = seen !== undefined && seen.values === typed;
-  const moved = isSeen && seen.version !== read.version;
-  const shown = isSeen && !moved;
+  // What somebody else changed is in the fields as well, so this is asked first.
+  const moved = seen !== undefined && seen.version !== read.version;
+  const shown = seen !== undefined && !moved && seen.values === typed;
   useEffect(() => {
     if (shown) moveFocus(box.current);
   }, [shown]);
@@ -179,7 +166,8 @@ export const Change = ({
           {(seen.apart || seen.does.notes.some((one) => OF_ACCOUNTS.includes(one.code))) && (
             <Tick
               name="apart"
-              value={seen.apart}
+              // Until the answer is there, what was pressed.
+              value={asking.busy ? !seen.apart : seen.apart}
               onChange={(apart) => asking.run(() => look(apart))}
               label={words.apart}
               note={words.apartNote}
