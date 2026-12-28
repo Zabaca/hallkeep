@@ -15,9 +15,9 @@ use uuid::Uuid;
 use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
     FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
-    MembershipId, Mention, Named, NewApp, NewAppRole, NewFrontCheck, NewGroup, OrganizationId,
-    Permission, PlanId, Role, RoleId, Rules, RulesChange, RulesFault, Settings, SettingsChange,
-    Storage,
+    MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole, NewFrontCheck, NewGroup,
+    OrganizationId, Permission, PlanId, Role, RoleId, Rules, RulesChange, RulesFault, Settings,
+    SettingsChange, Storage,
 };
 
 mod effort;
@@ -90,6 +90,20 @@ pub struct Wanted {
     pub apps: Vec<WantedApp>,
     /// Apps of other organizations that are open to this one.
     pub opened_apps: Vec<WantedOpenedApp>,
+    /// The first and last names of people who belong here.
+    #[serde(default)]
+    pub people: Vec<WantedPerson>,
+}
+
+/// What a file says of one person. It says their first and last name and nothing else of them, and makes
+/// nobody.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedPerson {
+    pub spot: Spot,
+    pub who: Who,
+    /// Empty text takes it away.
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +155,8 @@ pub struct WantedApp {
     pub offline_access: Option<bool>,
     pub outlasts_sign_out: Option<bool>,
     pub tell_sign_out_address: Option<String>,
+    #[serde(default)]
+    pub needs_full_name: Option<bool>,
     /// The hash of the secret that the file refers to.
     pub secret: Option<At<[u8; 32]>>,
     /// The hash of a secret that nobody was shown, for an app that is new and has to have one while the
@@ -217,6 +233,8 @@ pub struct KeyThere {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersonThere {
     pub name: String,
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
     pub address: String,
     pub roles: BTreeSet<Role>,
     /// When they left, for somebody who came back after that. Their id is the one from before.
@@ -280,6 +298,8 @@ pub enum Mark {
     FrontCheck(AppId),
     /// Who has access here to an app of another organization.
     OpenedApp(AppId),
+    /// The first and last name of one person.
+    Person(MembershipId),
 }
 
 impl Mark {
@@ -295,6 +315,7 @@ impl Mark {
             Self::App(id) => ("app", id.as_uuid()),
             Self::FrontCheck(id) => ("front_check", id.as_uuid()),
             Self::OpenedApp(id) => ("opened_app", id.as_uuid()),
+            Self::Person(id) => ("person", id.as_uuid()),
         };
         (kind.to_owned(), id)
     }
@@ -308,6 +329,7 @@ impl Mark {
             "app" => Self::App(AppId::from_uuid(id)),
             "front_check" => Self::FrontCheck(AppId::from_uuid(id)),
             "opened_app" => Self::OpenedApp(AppId::from_uuid(id)),
+            "person" => Self::Person(MembershipId::from_uuid(id)),
             other => Self::Role(Role::from_name(other.strip_prefix("role_")?)?),
         })
     }
@@ -345,6 +367,8 @@ pub enum Step {
     /// owners that there are in the end.
     ChangeRules(RulesChange),
     TakeRole(MembershipId, Role),
+    /// Somebody's first and last name, and nothing else of them.
+    ChangePerson(MembershipId, MemberChange),
 }
 
 impl Step {
@@ -372,7 +396,9 @@ impl Step {
             | Self::NewProxyKey(..)
             | Self::RemoveAppRole(..) => Permission::ManageApps,
             Self::GiveAccess(..) | Self::TakeAccess(..) => Permission::ManageAccess,
-            Self::GiveRole(..) | Self::TakeRole(..) => Permission::ManagePeople,
+            Self::GiveRole(..) | Self::TakeRole(..) | Self::ChangePerson(..) => {
+                Permission::ManagePeople
+            }
         }
     }
 
@@ -406,7 +432,8 @@ impl Step {
             | Self::AddFrontCheck(..)
             | Self::AddMembers(..)
             | Self::GiveAccess(..)
-            | Self::GiveRole(..) => false,
+            | Self::GiveRole(..)
+            | Self::ChangePerson(..) => false,
         }
     }
 
@@ -450,6 +477,7 @@ impl Step {
             Self::TakeMembers(..) => 20,
             Self::ChangeRules(_) => 21,
             Self::TakeRole(..) => 22,
+            Self::ChangePerson(..) => 23,
         }
     }
 }
@@ -479,6 +507,8 @@ pub enum Kind {
     Access,
     FrontCheck,
     ProxyKey,
+    /// Somebody's first and last name.
+    Person,
 }
 
 /// A person or a group that an entry of a plan is about.
@@ -743,6 +773,8 @@ pub enum Misfit {
     TooManyAppRoles(usize),
     /// Another file sets it.
     SetByFile(String),
+    /// The file says the names of this person before, by the same or another way of naming them.
+    PersonTwice(String),
     /// It would be changed for once, and the next plan of the file that sets it would change it back.
     KeptByFile(String),
     /// There is nothing with the name before.
@@ -847,6 +879,8 @@ pub enum Pointed {
     FrontCheck(crate::Ref<AppId>),
     /// The app that this access is to.
     AppOfAccess(AccessId),
+    /// Somebody's first and last name.
+    Person(MembershipId),
 }
 
 #[cfg(test)]

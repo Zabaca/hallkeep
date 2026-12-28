@@ -193,7 +193,16 @@ const All = ({ read, app, front }: Parts) => {
     </Connection>
   );
   const parts: Record<string, React.ReactNode> = {
-    who: <Who key="who" app={app.id} title={app.title} step={stepOf("who")} calm={unsaved} />,
+    who: (
+      <Who
+        key="who"
+        app={app.id}
+        title={app.title}
+        lacking={app.lacking_names}
+        step={stepOf("who")}
+        calm={unsaved}
+      />
+    ),
     connect: connection,
     try: (
       <Section key="try" title={numbered("try", tryWords.title)}>

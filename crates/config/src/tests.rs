@@ -55,7 +55,7 @@ fn the_example_is_good_and_has_every_setting() {
     let mut has = std::collections::BTreeSet::new();
     fn walk(table: &DeTable<'_>, at: &str, has: &mut std::collections::BTreeSet<String>) {
         for (name, value) in table {
-            let own = matches!(at, "groups" | "apps" | "opened_apps");
+            let own = matches!(at, "groups" | "apps" | "opened_apps" | "people");
             let name = if own { "*" } else { name.get_ref().as_ref() };
             let at = if at.is_empty() {
                 name.to_owned()
@@ -524,7 +524,8 @@ fn unknown(value: &Value, schema: &Value) -> Vec<String> {
     for (name, value) in fields {
         let own = schema["patternProperties"].as_object();
         let own = own.and_then(|own| own.values().next());
-        let own = own.filter(|_| values::is_name(name));
+        // A person is named by their address.
+        let own = own.filter(|_| values::is_name(name) || name.contains('@'));
         match schema["properties"].get(name).or(own) {
             Some(schema) => names.extend(unknown(value, schema)),
             None => names.push(name.clone()),

@@ -4,11 +4,11 @@
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, ByName, Entry, EntryFilter, EntryId,
-    Event, Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown, MembershipId, Mention,
-    Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationFailure,
-    OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId, Session, Sorted, Thing,
-    Through, Whoami, Words,
+    Event, Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Lacking, Listed,
+    MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown,
+    MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once,
+    OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId, Session,
+    Sorted, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -567,6 +567,14 @@ impl Management for Store {
         .await
     }
 
+    async fn lacking_names(&self, by: &Acting, app: AppId) -> Result<Option<Lacking>> {
+        self.read(by, |mut tx| async move {
+            let lacking = tx.lacking_names(app).await?;
+            Ok((tx, lacking))
+        })
+        .await
+    }
+
     async fn person_known(
         &self,
         by: &Acting,
@@ -1046,6 +1054,7 @@ pub(crate) mod tests {
             offline_access: false,
             outlasts_sign_out: false,
             tell_sign_out_address: None,
+            needs_full_name: false,
         }
     }
 
@@ -1733,5 +1742,107 @@ pub(crate) mod tests {
         ] {
             assert_eq!(Failure::from(error), failure);
         }
+    }
+}
+
+#[cfg(test)]
+mod lacking {
+    use hallkeep_core::Organizations;
+    use time::OffsetDateTime;
+
+    use super::*;
+    use crate::testing::Fixture;
+
+    fn app() -> NewApp {
+        NewApp {
+            name: "crm".to_owned(),
+            title: "CRM".to_owned(),
+            secret: Some([7; 32]),
+            pkce_required: true,
+            redirect_addresses: vec!["https://crm.example.com/back".to_owned()],
+            logout_addresses: Vec::new(),
+            groups_in_id_token: false,
+            profile_in_id_token: false,
+            launch_address: None,
+            offline_access: false,
+            outlasts_sign_out: false,
+            tell_sign_out_address: None,
+            needs_full_name: true,
+        }
+    }
+
+    /// Who lacks a first or a last name is told of this organization's own people who were given access,
+    /// and of nobody else: neither the owner of an app hears of those who come from elsewhere, nor they
+    /// of the owner's.
+    #[tokio::test]
+    async fn only_your_own_who_lack_a_name_are_named() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let now = OffsetDateTime::now_utc();
+        let (by_a, by_b) = (
+            Acting::operator(a.organization),
+            Acting::operator(b.organization),
+        );
+        let added = store.add_app(&by_a, &app(), None, now).await.unwrap();
+        let made = added.into_inner().id;
+        let lacking = async |by: &Acting| {
+            let lacking = store.lacking_names(by, made).await.unwrap();
+            lacking.map(|lacking| {
+                let first: Vec<_> = lacking.first.iter().map(|one| one.id).collect();
+                (lacking.total, first)
+            })
+        };
+        // Nobody was given access, so nobody is missing anything.
+        assert_eq!(lacking(&by_a).await, None);
+        let crm = Ref::Id(made);
+        let offered = store.offer_app(&by_a, &crm, b.organization, None, now);
+        let offered = offered.await.unwrap().into_inner();
+        store.accept_offer(&by_b, offered.id).await.unwrap();
+        for (by, person) in [(&by_a, a.member.membership), (&by_b, b.member.membership)] {
+            let to = Holder::Person(person);
+            let given = store.grant(by, &crm, &to, None, None, now);
+            given.await.unwrap();
+        }
+        let name = async |given: &str, family: &str| {
+            fixture
+                .database
+                .run(format!(
+                    "UPDATE memberships SET given_name = {given}, family_name = {family}
+                    WHERE id = '{}'",
+                    a.member.membership
+                ))
+                .await;
+        };
+        let theirs = Some((1, vec![a.member.membership]));
+        assert_eq!(lacking(&by_a).await, theirs);
+        assert_eq!(lacking(&by_b).await, Some((1, vec![b.member.membership])));
+        // One of the two is not enough.
+        name("'Ada'", "NULL").await;
+        assert_eq!(lacking(&by_a).await, theirs);
+        name("NULL", "'Lovelace'").await;
+        assert_eq!(lacking(&by_a).await, theirs);
+        name("'Ada'", "'Lovelace'").await;
+        assert_eq!(lacking(&by_a).await, None);
+        assert_eq!(lacking(&by_b).await, Some((1, vec![b.member.membership])));
+        // Whoever has left is not asked for one.
+        name("NULL", "NULL").await;
+        let end = format!(
+            "UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+            a.member.membership
+        );
+        fixture.database.run(end).await;
+        assert_eq!(lacking(&by_a).await, None);
+        // Whoever has it through a group counts as well, and of another organization's group nobody does.
+        let to = Holder::Group(Ref::Id(a.group));
+        let given = store.grant(&by_a, &crm, &to, None, None, now);
+        given.await.unwrap();
+        assert_eq!(lacking(&by_a).await, Some((1, vec![a.shared.membership])));
+        assert_eq!(lacking(&by_b).await, Some((1, vec![b.member.membership])));
+        // An app that needs neither names nobody.
+        fixture
+            .database
+            .run("UPDATE apps SET needs_full_name = false")
+            .await;
+        assert_eq!(lacking(&by_b).await, None);
     }
 }

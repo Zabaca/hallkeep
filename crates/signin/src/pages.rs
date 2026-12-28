@@ -776,6 +776,50 @@ mod tests {
         assert_eq!(found, 7);
     }
 
+    /// A template with all that it includes.
+    fn whole(name: &str) -> String {
+        let text = std::fs::read_to_string(format!("templates/{name}")).unwrap();
+        let mut parts = text.split("{% include \"");
+        let mut page = parts.next().unwrap().to_owned();
+        for part in parts {
+            let (included, rest) = part.split_once("\" %}").unwrap();
+            page += &whole(included);
+            page += rest;
+        }
+        page
+    }
+
+    /// Safari gives `autofocus` its focus late, also while somebody types elsewhere on the page by then. So it
+    /// stands only where they can type nowhere else.
+    #[test]
+    fn no_page_takes_the_focus_from_whoever_has_begun_to_type() {
+        let chosen = ["hidden", "checkbox", "radio"];
+        let mut found = (0, 0);
+        for template in std::fs::read_dir("templates").unwrap() {
+            let name = template.unwrap().file_name().into_string().unwrap();
+            let page = whole(&name);
+            let tags = || page.split('<').skip(1);
+            let is_typed = |tag: &&str| {
+                let is_input = tag.starts_with("input")
+                    && !chosen
+                        .iter()
+                        .any(|kind| tag.contains(&format!("type=\"{kind}\"")));
+                is_input || tag.starts_with("textarea") || tag.starts_with("select")
+            };
+            let typed = tags().filter(is_typed).count();
+            let others = tags().filter(|tag| tag.contains(" autofocus") && !is_typed(tag));
+            if page.contains(" autofocus") {
+                found.0 += 1;
+                assert!(typed + others.count() == 1, "{name}: use data-focus");
+            }
+            if page.contains(" data-focus") {
+                found.1 += 1;
+                assert!(page.contains("/scripts/focus.js\""), "{name}");
+            }
+        }
+        assert!(found.0 > 3 && found.1 > 3, "{found:?}");
+    }
+
     #[test]
     fn keys_are_told_by_who_has_them_and_where_that_differs() {
         let key = |(agent, place): &(&str, &str)| OwnKey {
