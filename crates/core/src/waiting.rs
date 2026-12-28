@@ -92,6 +92,13 @@ pub trait Waiting: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<PendingRequest>, Self::Error>> + Send;
 
+    /// The title of the organization that an app belongs to, which the page that asks to sign in for
+    /// the app names. None when there is no such app.
+    fn owner_of(
+        &self,
+        app: AppId,
+    ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
+
     /// Takes a request out, so that of any number of answers one is given. Whether this is the one.
     fn take_request(
         &self,

@@ -33,8 +33,12 @@ pub struct Visits<'a, S> {
 /// What someone is asked who has an app through several organizations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choosing {
+    /// This server's address.
+    pub issuer: String,
     /// The app's title.
     pub app: String,
+    /// The title of the organization that the app belongs to.
+    pub owner: Option<String>,
     pub choices: Vec<Choose>,
 }
 
@@ -49,13 +53,21 @@ pub struct Choose {
 
 impl Choosing {
     /// `go_on` is where the request goes on, with its id in it.
-    pub fn of(app: String, choices: Vec<Choice>, go_on: &str) -> Self {
+    pub fn of(
+        issuer: String,
+        app: String,
+        owner: Option<String>,
+        choices: Vec<Choice>,
+        go_on: &str,
+    ) -> Self {
         let choices = choices.into_iter().map(|choice| Choose {
             address: format!("{go_on}&through={}", choice.place.organization),
             title: choice.title,
         });
         Self {
+            issuer,
             app,
+            owner,
             choices: choices.collect(),
         }
     }
