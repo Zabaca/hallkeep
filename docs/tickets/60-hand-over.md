@@ -73,6 +73,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Whoever is new and comes by Google, GitHub or another login types six digits from a letter once, a company's own people too; an invitation by letter stands for that | One letter for each on their first day, and without a mail server such a login lets in only whoever is invited. For it nobody becomes two people, and everybody has a way back in without Google | 44 |
 | An account at Google or elsewhere is never connected by its address, only by the person's own sign-in, an invitation or the digits | Whoever is here already signs in once with what they have before Google works for them | 44 |
 | Turning on such a login, or opening it to more people, waits for a person even where an organization lets its agents do everything | One yes, by somebody who has tried it. Whoever runs that server can come in as anybody connected, an owner too | 44 |
+| What an admin of a customer took away from somebody, the app's own server cannot give back; an admin there has to | The server is told no, and has to say "ask an admin of yours" | 42 |
 
 ## Done when
 
