@@ -105,7 +105,7 @@ A proof names its outside login and that login's **edition**, which is the login
 | front check | 1,144 | 1,144 | 1,151 |
 | a session begins | 8 | 8 | 8 |
 
-Three rows for each proof: itself, the edition and the one membership. With old counts it adds as many. The first wall read all organizations of the person for each proof (906 rows more for somebody in 300), so it asks about the one now. The times went up and down by more than that with what else ran on the machine, so they say nothing.
+Three rows for each proof: itself, the edition and the one membership. With old counts, and in a database that was never counted, it adds as many (`decide_access` there: 198 before and after, 207 with such proofs). The first wall read all organizations of the person for each proof (906 rows more for somebody in 300), so it asks about the one now. The times went up and down by more than that with what else ran on the machine, so they say nothing.
 
 **What 44 and 45 have to know**
 
