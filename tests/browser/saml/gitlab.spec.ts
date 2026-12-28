@@ -72,7 +72,8 @@ gitlab_rails['omniauth_providers'] = [{
 /** The one certificate that GitLab's own page has room for. */
 const oneCertificate = () => `idp_cert_fingerprint: '${login().keys.find((one) => one.state === "active")?.certificate.fingerprint}'`;
 
-/** Every certificate that Hallkeep names now. */
+/** Every certificate that Hallkeep names now. GitLab's page does not say that it takes several, and with one alone
+ * everybody is out while the key is changed. */
 const eachCertificate = () =>
   `idp_cert_multi: { signing: [${login().keys.map((one) => JSON.stringify(one.certificate.pem))}], encryption: [] }`;
 
@@ -182,8 +183,7 @@ test("the certificate is changed, with both in between", async () => {
     async () => void (await getsIn(owner)),
     async () => {
       await opens(owner);
-      await owner.page.waitForTimeout(5000);
-      console.log(owner.page.url(), await owner.page.locator("body").innerText());
+      await expect(owner.page.getByText("Invalid signature on saml response")).toBeVisible();
     },
   );
 });
