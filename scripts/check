@@ -45,6 +45,7 @@ part_source() {
   step cargo test --quiet --locked --workspace --bin hallkeep -- every_address_there_is_is_among_them
   step cargo test --quiet --locked --workspace --doc
   step scripts/test-touched
+  step scripts/test-mutants-night
   has_bun
   step scripts/test-api-types
   step bun --cwd=conformance test

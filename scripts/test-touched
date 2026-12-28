@@ -103,13 +103,14 @@ known="$(sed -nE 's/^judges=\((.*)\)$/\1/p' scripts/touched | tr ' ' '\n' | sort
 there="$(sed -n '/^jobs:/,$p' .github/workflows/judges.yml | sed -nE 's/^  ([a-z-]+):$/\1/p' | sort)"
 [ "$known" = "$there" ] || wrong "scripts/touched has the judges $(xargs <<<"$known"), and judges.yml $(xargs <<<"$there")"
 for one in $known; do
-  grep -q "contains(fromJSON(inputs.which), '$one')" .github/workflows/judges.yml || wrong "judges.yml never asks for '$one'"
+  grep -q "!cancelled() && contains(fromJSON(inputs.which), '$one')" .github/workflows/judges.yml || wrong "judges.yml never asks for '$one'"
 done
 
 # The sweep leaves nothing out.
 plan="$(scripts/touched --plan --all 2>/dev/null)"
 [ "$(jq '.jobs | length' <<<"$plan")" -eq 7 ] || wrong "all of it is seven jobs, and here are: $(jq -c '[.jobs[].name]' <<<"$plan")"
 [ "$(jq '.judges | length' <<<"$plan")" -eq "$(wc -l <<<"$known")" ] || wrong "all of it has every judge"
+[ "$(jq .most <<<"$plan")" -eq 2 ] || wrong "the sweep has two machines beside its judges, and gives way to pull requests"
 
 [ -z "$bad" ] || exit 1
 echo "Each has its place."

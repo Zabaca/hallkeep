@@ -26,6 +26,7 @@ jobs:
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       judges: ${{ steps.plan.outputs.judges }}
+      most: ${{ steps.plan.outputs.most }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,8 +38,7 @@ jobs:
           plan="$(scripts/touched --plan "$BASE" 2>"$RUNNER_TEMP/said")" || { cat "$RUNNER_TEMP/said"; exit 1; }
           cat "$RUNNER_TEMP/said"
           { echo '```text'; cat "$RUNNER_TEMP/said"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
-          echo "jobs=$(jq -c .jobs <<<"$plan")" >>"$GITHUB_OUTPUT"
-          echo "judges=$(jq -c .judges <<<"$plan")" >>"$GITHUB_OUTPUT"
+          for one in jobs judges most; do echo "$one=$(jq -c ".$one" <<<"$plan")"; done >>"$GITHUB_OUTPUT"
         env:
           BASE: ${{ inputs.all && '--all' || 'HEAD^1' }}
           # The one that is there. It only names our crates.
@@ -52,6 +52,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.most) }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:

@@ -14,12 +14,15 @@ on:
 permissions:
   contents: read
 
-# scripts/test-touched looks for each of them here and in scripts/touched. The caches are those that
+# In three rows, one after the other in each (`needs`), so that all of them take three machines and no more:
+# GitHub gives twenty to all of the owner's repositories. One that is skipped or red holds up nobody, hence
+# `!cancelled()`. scripts/test-touched looks for each of them here and in scripts/touched. The caches are those that
 # touched.yml writes on main.
 jobs:
   # The next major version may answer the same questions in another way.
   next-postgres:
-    if: contains(fromJSON(inputs.which), 'next-postgres')
+    needs: saml
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'next-postgres') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -48,7 +51,8 @@ jobs:
 
   # What xmlsec1, python3-saml and node-saml say of what is signed for SAML.
   saml:
-    if: contains(fromJSON(inputs.which), 'saml')
+    needs: conformance
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'saml') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -64,7 +68,8 @@ jobs:
 
   # People who come from a real outside login, a Keycloak in a container.
   outside:
-    if: contains(fromJSON(inputs.which), 'outside')
+    needs: scim
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'outside') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -80,7 +85,8 @@ jobs:
 
   # Making, changing and closing accounts in a server that others wrote.
   scim:
-    if: contains(fromJSON(inputs.which), 'scim')
+    needs: authentik
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'scim') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -95,7 +101,8 @@ jobs:
       - run: scripts/test-scim
 
   dependencies:
-    if: contains(fromJSON(inputs.which), 'dependencies')
+    needs: containers
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'dependencies') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -108,7 +115,7 @@ jobs:
 
   # tests/browser/journeys in Chromium, Firefox and WebKit.
   journeys:
-    if: contains(fromJSON(inputs.which), 'journeys')
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'journeys') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -141,11 +148,12 @@ jobs:
   # The image for both kinds of processor, started with compose.yaml, with a real Grafana behind it, and
   # the front check behind four real proxies. It is published nowhere.
   containers:
-    if: contains(fromJSON(inputs.which), 'containers')
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'containers') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
@@ -176,7 +184,8 @@ jobs:
 
   # The OpenID Foundation's test suite against the image.
   conformance:
-    if: contains(fromJSON(inputs.which), 'conformance')
+    needs: journeys
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'conformance') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -209,11 +218,12 @@ jobs:
   # A real authentik, filled and read, in both releases that Hallkeep reads: does anybody get into
   # something they could not open there?
   authentik:
-    if: contains(fromJSON(inputs.which), 'authentik')
+    if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'authentik') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         release: ['2026.11', '2026.8']
     steps:
