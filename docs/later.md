@@ -162,3 +162,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Provisioning, before anything connects: the store takes `https://app.example.com/scim?key=...` and writes the key into the audit log, and takes `http://` and `ftp://` (the crate refuses them, so it is asked first); an address with a space or over 1,024 bytes is refused by the table's rule and nobody is told what to do | 33e, which is due with it | PR 137 |
 | An agent may remove a connection alone when no account is known but the making of one ended unsure: `unsure_since` counts as known | 33c | PR 137 |
 | No test notices when the way out to an app waits 10 s in place of 30, nor when the token's header is no longer marked as sensitive | 33c | PR 137 |
+| The question about apps at one server names all of them: 60 make 15,000 characters in the log | Name a few and count the rest; 32e-2, if it touches that sentence | PR 153 |
+| `https://xn--notes-.example.com` is an address to a browser and none to our reader, so two paths there count as two servers; `[64:ff9b::192.0.2.7]` is the same server only in networks that translate IPv6 | No real host like it is known | PR 153 |
