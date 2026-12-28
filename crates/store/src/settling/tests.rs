@@ -601,6 +601,105 @@ async fn closing_goes_before_making() {
     assert_eq!(Closing::default(), Closing::Deactivate);
 }
 
+/// Whoever removes an app counts what is known of accounts there, and holds the connection's row for that. So whatever
+/// writes something that counts waits for that row, and the rest changes nothing that counts.
+#[tokio::test]
+async fn what_counts_when_an_app_is_removed_is_written_with_its_connection_held() {
+    let setup = Setup::new().await;
+    let (store, a) = (setup.store(), setup.a());
+    let (own, app, robin) = (a.organization, a.app, a.member.membership);
+    let known = async || {
+        let known = "SELECT coalesce(json_agg(json_build_array(membership_id, account_id, known_as) ORDER BY membership_id), '[]')
+            FROM app_accounts WHERE account_id IS NOT NULL OR known_as <> '{}'";
+        setup.value(known).await
+    };
+    // Finding who differs and ending the work on them.
+    let before = known().await;
+    setup.settle_all().await;
+    assert_eq!(known().await, before);
+
+    let was = setup.read(robin).await;
+    let kept = async || drop(store.keep_found(own, app, &was, Found::Made("7")).await);
+    let told = async || {
+        let told = store.note_address_told(own, app, &was.with, robin, "a@example.com", true);
+        told.await.unwrap();
+    };
+    let not_made = async || store.was_not_made(own, app, &was).await.unwrap();
+    let mut removes = setup.fixture.database.superuser().await;
+    for what in 0..3 {
+        let begins = "BEGIN; SELECT FROM provisioning FOR NO KEY UPDATE";
+        sqlx::raw_sql(begins).execute(&mut removes).await.unwrap();
+        let before = known().await;
+        let writes = async {
+            match what {
+                0 => told().await,
+                1 => kept().await,
+                _ => not_made().await,
+            }
+        };
+        let goes_on = async {
+            setup.fixture.database.until_one_waits().await;
+            assert_eq!(known().await, before, "{what}");
+            sqlx::raw_sql("COMMIT").execute(&mut removes).await.unwrap();
+        };
+        tokio::join!(writes, goes_on);
+        assert_eq!(known().await == before, what == 2, "{what}");
+    }
+}
+
+/// Refusal R40. The app was silent for a day about somebody who left while it was tried for the last time. Their job
+/// is about something else by then, so nothing is given up.
+#[tokio::test]
+async fn nothing_is_given_up_that_has_changed_since() {
+    let setup = Setup::new().await;
+    let (store, a) = (setup.store(), setup.a());
+    setup.found().await;
+    let job = setup.take_one("settle_account").await.unwrap();
+    let was = setup.read(of(&job)).await;
+    let old =
+        "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE kind = 'settle_account'";
+    setup.fixture.database.run(old).await;
+    let given_up = Settled {
+        side: was.should.side(),
+        account: None,
+        waits: Some("{\"given_up\": \"It is silent.\"}".to_owned()),
+    };
+    let gives_up = async |was: &ToSettle| {
+        let of = (a.organization, a.app);
+        let now = OffsetDateTime::now_utc();
+        let done = store.give_up_settling(&job, of, was, &given_up, false, now);
+        done.await.unwrap()
+    };
+    let counted = "UPDATE app_accounts SET wanted = wanted + 1";
+    setup.fixture.database.run(counted).await;
+    assert!(!gives_up(&was).await);
+    let waits = "SELECT count(*) FROM app_accounts WHERE waits IS NOT NULL";
+    assert_eq!(setup.value(waits).await, "0");
+    assert!(gives_up(&setup.read(of(&job)).await).await);
+    assert_eq!(setup.value(waits).await, "1");
+}
+
+/// What becomes a closing has been tried for no time at all.
+#[tokio::test]
+async fn a_closing_is_as_old_as_the_leaving() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    setup.found().await;
+    let robin = a.member.membership;
+    let old = "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL";
+    setup.fixture.database.run(old).await;
+    let group = Ref::Id(a.group);
+    let left = setup.store().remove_from_group(&setup.by, &group, robin);
+    left.await.unwrap();
+    assert!(setup.found().await.contains(&"close member".to_owned()));
+    let is_new = "SELECT string_agg(kind || ' ' || (created_at > now() - interval '1 hour'), ', ' ORDER BY kind)
+        FROM (SELECT DISTINCT kind, created_at FROM jobs WHERE done_at IS NULL AND kind IN ('settle_account', 'close_account')) j";
+    assert_eq!(
+        setup.value(is_new).await,
+        "close_account true, settle_account false"
+    );
+}
+
 #[tokio::test]
 async fn what_may_have_been_made_is_known_until_it_is_seen() {
     let setup = Setup::new().await;
@@ -617,18 +716,25 @@ async fn what_may_have_been_made_is_known_until_it_is_seen() {
         told.await.unwrap();
     };
     tell(false).await;
-    assert!(!setup.read(robin).await.is_unsure);
+    assert!(setup.read(robin).await.unsure_since.is_none());
     tell(true).await;
     tell(false).await;
-    assert!(setup.read(robin).await.is_unsure);
+    assert!(setup.read(robin).await.unsure_since.is_some());
     // Whoever looked before it was to be made has seen nothing.
     store.was_not_made(own, app, &was).await.unwrap();
     let is = setup.read(robin).await;
-    assert!(is.is_unsure);
+    assert!(is.can_come_late());
+    // The app can still be at it, and then none being there says nothing.
     store.was_not_made(own, app, &is).await.unwrap();
-    assert!(!setup.read(robin).await.is_unsure);
+    assert!(setup.read(robin).await.unsure_since.is_some());
+    let before = "UPDATE app_accounts SET unsure_since = now() - interval '10 minutes'";
+    setup.fixture.database.run(before).await;
+    let is = setup.read(robin).await;
+    assert!(is.unsure_since.is_some() && !is.can_come_late());
+    store.was_not_made(own, app, &is).await.unwrap();
+    assert!(setup.read(robin).await.unsure_since.is_none());
     tell(true).await;
     let is = setup.read(robin).await;
     assert!(setup.keep(&is, Found::Made("7")).await);
-    assert!(!setup.read(robin).await.is_unsure);
+    assert!(setup.read(robin).await.unsure_since.is_none());
 }

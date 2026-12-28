@@ -1,6 +1,6 @@
 //! What it takes to have one person's account in an app be as it should, without anybody asking (ticket 33).
 
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use super::{KnownAccount, OwnConnection};
 use crate::Profile;
@@ -21,13 +21,32 @@ pub struct ToSettle {
     pub with: OwnConnection,
     pub should: ShouldBe,
     pub known: KnownAccount,
-    /// An account was to be made for them, and nobody heard whether it was.
-    pub is_unsure: bool,
+    /// Since when an account was to be made for them of which nobody has heard whether it was.
+    pub unsure_since: Option<OffsetDateTime>,
     /// How many things have happened that the account may have to follow. When it is another number in the end,
     /// what was read here is not how it is any more.
     pub wanted: i64,
     /// By the clock of the database.
     pub read_at: OffsetDateTime,
+}
+
+/// How long an app can take to make an account that nobody waits for any more. That none is there says something only
+/// after it.
+pub const MADE_LATE: Duration = Duration::minutes(10);
+
+impl ToSettle {
+    /// Whether what is about to be done is still the thing to do, when this is read once more right before it.
+    /// Addresses that the app was told meanwhile were told by whoever asks.
+    pub fn is_still(&self, now: &Self) -> bool {
+        let known = |of: &Self| (of.known.id.clone(), of.known.other_id.clone());
+        self.with == now.with && self.should == now.should && known(self) == known(now)
+    }
+
+    /// Whether an account that was to be made for them can still come, though none was there when it was looked.
+    pub fn can_come_late(&self) -> bool {
+        self.unsure_since
+            .is_some_and(|since| self.read_at < since + MADE_LATE)
+    }
 }
 
 /// Which way it was settled, as it is kept. A later look at who can open the app is held against it.

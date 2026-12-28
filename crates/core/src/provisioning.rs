@@ -20,7 +20,7 @@ mod everybody;
 mod settling;
 
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
-pub use settling::{Found, Settled, ShouldBe, Side, ToSettle};
+pub use settling::{Found, MADE_LATE, Settled, ShouldBe, Side, ToSettle};
 
 /// How an app does what the standard leaves open. What is left out is as most apps have it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

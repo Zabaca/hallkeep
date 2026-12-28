@@ -1,7 +1,7 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use hallkeep_core::provisioning::{
-    ConnectionChange, FindsByAddress, KnownAccount, Provisioning, SealedToken, Ways,
+    Closing, ConnectionChange, FindsByAddress, KnownAccount, Provisioning, SealedToken, Ways,
 };
 use hallkeep_core::{
     Acting, Doing, Invitations, Jobs, Management, MemberChange, Ref, Work, decide_inside,
@@ -451,7 +451,7 @@ async fn an_account_that_may_have_been_made_is_looked_for_when_they_leave() {
         world
             .run(
                 "SET session_replication_role = replica;
-                UPDATE app_accounts SET account_id = NULL, unsure_since = now()",
+                UPDATE app_accounts SET account_id = NULL, unsure_since = now() - interval '11 minutes'",
             )
             .await;
         world.run("DELETE FROM jobs WHERE done_at IS NULL").await;
@@ -787,4 +787,295 @@ async fn one_reading_serves_many_and_none_that_is_older_than_the_answer() {
     let since = Instant::now();
     let (one, other) = tokio::join!(read(since), read(since));
     assert!(Arc::ptr_eq(&one, &other));
+}
+
+/// Refusal R40. Robin was taken out, and closing is by deleting. While the app is asked where Robin's account is, that
+/// changes. Then nothing is deleted any more, at whichever question it comes.
+#[tokio::test]
+async fn nobody_is_deleted_who_is_back_before_it_is_done() {
+    for what in ["back", "only closed", "another token", "removed"] {
+        for at in 0.. {
+            let peer = StandIn::new(STRICT);
+            let world = World::new(peer_ways(&STRICT)).await;
+            let closing = async |by| {
+                let change = ConnectionChange {
+                    closing: Some(by),
+                    ..ConnectionChange::default()
+                };
+                world.connect(change).await;
+            };
+            closing(Closing::Delete).await;
+            world.works(&peer).await;
+            let id = id_of(&peer, "member-a@example.com").await;
+            world.leaves(world.robin()).await;
+            world.finds(&peer).await;
+            let is_changed = AtomicBool::new(false);
+            let is_asked = AtomicBool::new(false);
+            let way = Way::new(&peer, async |asked, method| {
+                if method == Method::Delete {
+                    is_asked.store(true, Ordering::Relaxed);
+                }
+                if asked == at && !is_asked.load(Ordering::Relaxed) {
+                    is_changed.store(true, Ordering::Relaxed);
+                    match what {
+                        "back" => world.comes(world.robin()).await,
+                        "only closed" => closing(Closing::Deactivate).await,
+                        "another token" => world.connect(world.token()).await,
+                        _ => {
+                            let app = Ref::Id(world.fixture.a.app);
+                            let gone = world.store().remove_provisioning(&world.by, &app, None);
+                            gone.await.unwrap();
+                        }
+                    }
+                }
+                None
+            });
+            for job in world.takes().await {
+                drop(world.does(&way, &job).await);
+            }
+            if !is_changed.load(Ordering::Relaxed) {
+                // It comes after the deletion was asked for.
+                assert!(at > 1, "{what}");
+                break;
+            }
+            let is_there = peer.all().await.iter().any(|one| one["id"] == id.as_str());
+            assert!(is_there, "{what} at {at}");
+        }
+    }
+}
+
+/// Refusal R40. Robin leaves while the app is asked whether they have an account. None is made.
+#[tokio::test]
+async fn nobody_gets_an_account_who_left_before_it_is_made() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.finds(&peer).await;
+    let member = world.robin().membership;
+    let jobs = world.takes().await;
+    let mut jobs = jobs.iter();
+    let job = jobs.find(|job| job.work == Work::SettleAccount { member });
+    let world = &world;
+    let way = Way::new(&peer, async |asked, _| {
+        if asked == 0 {
+            world.leaves(world.robin()).await;
+        }
+        None
+    });
+    drop(world.does(&way, job.unwrap()).await);
+    assert_eq!(peer.writes(), 0);
+}
+
+/// Hands on whatever is to be made only when the test says so, and gives no answer to it.
+struct Late<'a> {
+    peer: &'a StandIn,
+    kept: Mutex<Option<Request>>,
+}
+
+impl Sends for Late<'_> {
+    async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+        if request.method == Method::Post {
+            *self.kept.lock().await = Some(request);
+            return Err(NotSent::NoAnswer);
+        }
+        self.peer.send(request).await
+    }
+}
+
+/// Refusal R40. An app takes longer to make an account than we wait. Robin leaves, and only then it is there. It is
+/// closed, or somebody is told of it, also at an app that keeps our id.
+#[tokio::test]
+async fn an_account_that_is_made_late_is_not_forgotten() {
+    for quirks in [STRICT, LIKE_SLACK, KEEPS_NO_ID] {
+        for comes in [true, false] {
+            let peer = StandIn::new(quirks);
+            let world = World::new(peer_ways(&quirks)).await;
+            world.leaves(&world.fixture.a.shared).await;
+            let only_robin = "DELETE FROM access WHERE membership_id IS NOT NULL";
+            world.run(only_robin).await;
+            let late = Late {
+                peer: &peer,
+                kept: Mutex::default(),
+            };
+            world.works(&late).await;
+            let request = late.kept.lock().await.take().unwrap();
+            world.leaves(world.robin()).await;
+            world.later().await;
+            world.works(&peer).await;
+            // Nothing is there yet, which says nothing.
+            let unsure = "SELECT count(*) FROM app_accounts WHERE unsure_since IS NOT NULL";
+            assert_eq!(world.value(unsure).await, "1");
+            if comes {
+                peer.send(request).await.unwrap();
+            }
+            world.later().await;
+            world.works(&peer).await;
+            let (is_open, all) = open(&peer).await;
+            assert_eq!(all, usize::from(comes));
+            let is_told = !world.waits().await.is_empty();
+            let keeps_none = quirks.external_ids == ExternalIds::NotKept;
+            assert_eq!(
+                (is_told, is_open.is_empty()),
+                (comes && keeps_none, !comes || !keeps_none)
+            );
+            if comes {
+                continue;
+            }
+            // It is looked for until ten minutes are over, and by a look that began after them.
+            world
+                .run("UPDATE app_accounts SET unsure_since = now() - interval '9 minutes'")
+                .await;
+            world.later().await;
+            world.works(&peer).await;
+            let waiting =
+                "SELECT count(*) FROM jobs WHERE kind = 'close_account' AND done_at IS NULL";
+            assert_eq!(world.value(waiting).await, "1");
+            world
+                .run("UPDATE app_accounts SET unsure_since = now() - interval '11 minutes'")
+                .await;
+            world.later().await;
+            world.works(&peer).await;
+            assert_eq!(world.value(unsure).await, "0");
+            assert_eq!(world.value(waiting).await, "0");
+        }
+    }
+}
+
+/// The app has been silent for a day about Robin's new name. Then Robin leaves, or does so while it is tried for the
+/// last time. Closing has a day of its own.
+#[tokio::test]
+async fn closing_is_tried_for_a_day_of_its_own() {
+    for is_in_the_middle in [false, true] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.works(&peer).await;
+        let change = MemberChange {
+            name: Some("Robin".to_owned()),
+            ..MemberChange::default()
+        };
+        let robin = world.robin().membership;
+        let changed = world.store().change_person(&world.by, robin, None, &change);
+        changed.await.unwrap();
+        let silent = Way::new(&peer, async |_, _| says(503));
+        world.works(&silent).await;
+        let old = "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE kind = 'settle_account'";
+        world.run(old).await;
+        world.later().await;
+        if is_in_the_middle {
+            let world = &world;
+            let leaves = Way::new(&peer, async |asked, _| {
+                if asked == 0 {
+                    world.leaves(world.robin()).await;
+                    world.finds(&peer).await;
+                }
+                says(503)
+            });
+            world.works(&leaves).await;
+        } else {
+            world.leaves(world.robin()).await;
+            world.finds(&peer).await;
+            world.later().await;
+            world.works(&silent).await;
+        }
+        assert_eq!(world.waits().await, [], "{is_in_the_middle}");
+        // It answers again a moment later.
+        world.later().await;
+        world.works(&peer).await;
+        let (is_open, _) = open(&peer).await;
+        assert!(!is_open.contains(&"member-a@example.com".to_owned()));
+    }
+}
+
+/// Whoever is to be out goes first, also when their job is the later one in the same hand.
+#[tokio::test]
+async fn making_waits_for_closing_in_the_same_app() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.leaves(&world.fixture.a.shared).await;
+    world.works(&peer).await;
+    world.comes(&world.fixture.a.shared).await;
+    world.leaves(world.robin()).await;
+    world.finds(&peer).await;
+    let jobs = world.takes().await;
+    let closes = |job: &&Job| matches!(job.work, Work::CloseAccount { .. });
+    let closing = jobs.iter().find(closes).unwrap();
+    let making = jobs.iter().find(|job| !closes(job)).unwrap();
+    let writes = std::sync::Mutex::new(Vec::new());
+    let way = Way::new(&peer, async |_, method| {
+        if method != Method::Get {
+            writes.lock().unwrap().push(method);
+        }
+        None
+    });
+    let later = async {
+        sleep(Duration::from_millis(200)).await;
+        assert_eq!(*writes.lock().unwrap(), []);
+        world.does(&way, closing).await.unwrap();
+    };
+    let (made, ()) = tokio::join!(world.does(&way, making), later);
+    made.unwrap();
+    assert_eq!(*writes.lock().unwrap(), [Method::Patch, Method::Post]);
+}
+
+/// An app can give the id of a deleted account out again. So it is known as nobody's once it is gone.
+#[tokio::test]
+async fn a_deleted_account_is_known_as_nobodys() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let delete = ConnectionChange {
+        closing: Some(Closing::Delete),
+        ..ConnectionChange::default()
+    };
+    world.connect(delete).await;
+    world.works(&peer).await;
+    let known = "SELECT count(*) FROM app_accounts k JOIN memberships m ON m.id = k.membership_id
+        WHERE m.name = 'member' AND k.account_id IS NOT NULL";
+    assert_eq!(world.value(known).await, "1");
+    world.leaves(world.robin()).await;
+    world.works(&peer).await;
+    assert_eq!(peer.all().await.len(), 2);
+    assert_eq!(world.value(known).await, "0");
+}
+
+/// Refusal R40. While Robin's account is about to be deleted, somebody says that it is Kim's. Nothing in it says whose
+/// it is.
+#[tokio::test]
+async fn an_account_that_is_somebody_elses_meanwhile_is_not_deleted() {
+    for at in 0..2 {
+        let peer = StandIn::new(KEEPS_NO_ID);
+        let world = World::new(peer_ways(&KEEPS_NO_ID)).await;
+        let delete = ConnectionChange {
+            closing: Some(Closing::Delete),
+            ..ConnectionChange::default()
+        };
+        world.connect(delete).await;
+        world.works(&peer).await;
+        let id = id_of(&peer, "member-a@example.com").await;
+        world.leaves(world.robin()).await;
+        world.finds(&peer).await;
+        let a = &world.fixture.a;
+        let kims = KnownAccount {
+            member: a.admin.membership,
+            id: Some(id.clone()),
+            known_as: vec!["member-a@example.com".to_owned()],
+            other_id: None,
+        };
+        let world = &world;
+        let way = Way::new(&peer, async |asked, _| {
+            if asked == at {
+                let with = world.store().connection_of(a.organization, a.app).await;
+                let with = with.unwrap().unwrap();
+                let kept = world
+                    .store()
+                    .keep_account(a.organization, a.app, &with, &kims);
+                kept.await.unwrap();
+            }
+            None
+        });
+        for job in world.takes().await {
+            drop(world.does(&way, &job).await);
+        }
+        assert!(way.asked.load(Ordering::Relaxed) > at);
+        let all = peer.all().await;
+        assert!(all.iter().any(|one| one["id"] == id.as_str()), "{at}");
+    }
 }
