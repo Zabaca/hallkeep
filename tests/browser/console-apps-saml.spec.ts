@@ -28,6 +28,7 @@ test("the page of an app with SAML says how it is connected and changes what eve
   await expect(app).not.toContainText(/client|issuer|PKCE|has not (been )?tried/i);
 
   await app.getByText("Advanced").click();
+  await expect(app).not.toContainText("no place here");
   await app.getByLabel("What people call it").fill("Handbook");
   await app.getByLabel("Where the list of apps leads").fill("https://wiki.example.com/");
   await app.getByRole("button", { name: "Save" }).click();

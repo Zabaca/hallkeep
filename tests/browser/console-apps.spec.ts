@@ -591,6 +591,8 @@ test("removing an app says what goes for good with it", async ({ hallkeep, devic
     await expect(dialog).toContainText("6 people can no longer sign in to Wiki.");
   };
   await open();
+  // It is no setting, and so none that the page has no place for.
+  await expect(page.getByText("no place here")).toHaveCount(0);
   await expect(dialog).not.toContainText("for good");
   await expect(dialog).not.toContainText("nobody can make again");
   goes = { ids: 37, saml: true, accounts: 3, accounts_known: true };
