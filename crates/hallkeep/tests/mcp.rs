@@ -1193,7 +1193,9 @@ fn about_a_person(
         // It counts people by what they have set up.
         ("post", "/rules/touches") => [["passkey"], ["password"]]
             .map(|methods| (None, json!({ "methods": methods })))
-            .into(),
+            .into_iter()
+            .chain([(None, json!({ "second_step": true }))])
+            .collect(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
@@ -1300,6 +1302,12 @@ async fn no_tool_and_no_route_tells_whether_an_address_that_was_written_is_their
             $$ BEGIN NEW.next_at := now() + interval '1 day'; RETURN NEW; END $$;
         CREATE TRIGGER later BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION later()";
     place.server.database.run(later).await;
+    let (org, who) = (place.a.organization, place.a.shared.person.as_uuid());
+    let password_alone = format!("SET session_replication_role = replica;
+        UPDATE organizations SET rules = rules || '{{\"second_step\": false}}' WHERE id = '{org}';
+        DELETE FROM second_steps WHERE person_id = '{who}'; DELETE FROM passkeys WHERE person_id = '{who}';
+        DELETE FROM person_emails WHERE person_id = '{who}'");
+    place.server.database.run(password_alone).await;
     let key = place.key("ops", Role::Admin).await;
     for said_here in [false, true] {
         let has = all_that_is_told(&place, &key, true, said_here).await;

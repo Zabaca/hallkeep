@@ -828,8 +828,16 @@ impl Tx<InOrganization> {
         let first = owners.first().map(|(owner, _)| *owner);
         let first = first.filter(|_| is_new(begun));
         for (owner, since) in &owners {
-            let counts = !is_new(*since) || [first, maker].contains(&Some(*owner));
-            if counts && self.has_means(*owner, rules).await? {
+            if is_new(*since) && ![first, maker].contains(&Some(*owner)) {
+                continue;
+            }
+            // Of themselves they learn only what is theirs to know.
+            let gets_in = if maker == Some(*owner) {
+                self.has_means(*owner, rules).await?
+            } else {
+                self.is_counted_in(*owner, rules).await?
+            };
+            if gets_in {
                 return Ok(self);
             }
         }
@@ -885,6 +893,24 @@ impl Tx<InOrganization> {
         self.save_rules(&rules).await?;
         self.record(Actor::Operator, &Event::SignInRulesChanged { changes })
             .await
+    }
+
+    /// Whether what is refused to others may count on this owner to get in by these rules. Until they have
+    /// said here that their address is theirs, they have no way in by it: whether they have shown it
+    /// elsewhere would otherwise show in what is refused to whoever wrote it (refusal R43).
+    pub(crate) async fn is_counted_in(&mut self, owner: PersonId, rules: &Rules) -> Result<bool> {
+        let mut has = self.has_as(owner).await?;
+        let said: bool = sqlx::query_scalar(
+            "SELECT address_said FROM memberships
+            WHERE organization_id = $1 AND person_id = $2 AND ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(owner.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        has.address &= said;
+        has.gets_codes &= said;
+        Ok(has.can_meet(rules))
     }
 
     /// Whether someone has what it takes to sign in by these rules. An outside login is the
@@ -2420,6 +2446,65 @@ pub(crate) mod tests {
         set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
         let changed = store.change_rules(&by, None, &passkey, now()).await;
         changed.unwrap();
+    }
+
+    /// Refusal R43: what is refused because no owner would get in says nothing of whether an owner has shown
+    /// an address that somebody else wrote for them. Until they have said here that it is theirs, they count
+    /// as having no way in by it.
+    #[tokio::test]
+    async fn no_refusal_for_the_owners_tells_whether_a_written_address_was_shown() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        let (admin, member) = (a.admin.person.as_uuid(), a.member.person.as_uuid());
+        let code = methods(&[Method::EmailCode]);
+        let taken = |answer: Result<()>| if answer.is_ok() { "done" } else { "refused" };
+        for said in [false, true] {
+            let mut answers = Vec::new();
+            for shown in ["now()", "NULL"] {
+                // Two owners: one has nothing that a code by mail goes to, the other an address that was
+                // written, which they have shown elsewhere or not.
+                for owner in [&a.admin, &a.member] {
+                    set_roles(&fixture, a, owner, &[Role::Owner]).await;
+                }
+                let sql = format!(
+                    "SET session_replication_role = replica;
+                    UPDATE organizations SET rules = '{{\"second_step\": false}}' WHERE id = '{0}';
+                    -- Who joined lately is not counted anyway.
+                    UPDATE memberships SET created_at = now() - interval '30 days';
+                    DELETE FROM person_emails WHERE person_id IN ('{1}', '{member}');
+                    INSERT INTO person_emails (id, person_id, address, verified_at)
+                        VALUES (gen_random_uuid(), '{member}', 'guess@example.com', {shown});
+                    UPDATE memberships SET address = 'guess@example.com', address_said = {said}
+                        WHERE id = '{2}'",
+                    a.organization, admin, a.member.membership
+                );
+                fixture.database.run(&sql).await;
+                let weighed = store.weigh_rules(&operator, None, &code, now()).await;
+                let changed = store.change_rules(&operator, None, &code, now()).await;
+                fixture.database.run(&sql).await;
+                // Ending an owner is judged by the rules there are, so those are now the ones asked for.
+                let in_force = format!(
+                    "UPDATE organizations SET rules = rules || '{{\"methods\": [\"email_code\"]}}'
+                    WHERE id = '{}'",
+                    a.organization
+                );
+                fixture.database.run(&in_force).await;
+                let lost = store.take_role(&operator, a.admin.membership, Role::Owner);
+                let lost = lost.await.map(drop);
+                answers.push([weighed.map(drop), changed.map(drop), lost].map(taken));
+            }
+            let refused = ["refused"; 3];
+            if said {
+                assert_eq!(
+                    answers,
+                    [["done"; 3], refused],
+                    "nothing asked here would show it"
+                );
+            } else {
+                assert_eq!(answers, [refused, refused]);
+            }
+        }
     }
 
     /// Refusal R19: of the owners there is always one who can get in by the rules there are.
