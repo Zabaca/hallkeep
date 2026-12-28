@@ -671,6 +671,7 @@ impl Means for Store {
                 .bind(now)
                 .execute(tx.connection())
                 .await?;
+            tx.has_come(now).await?;
             tx.record(None, None, &Event::Recovered).await?;
             if tx.is_printed(&recovery.link).await? {
                 (tx, _) = tx.closed_to_owners(true).await?;

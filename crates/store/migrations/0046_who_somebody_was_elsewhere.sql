@@ -19,7 +19,7 @@ CREATE TABLE known_elsewhere (
     -- Whether the move made them. Whoever was a member before keeps all that they had.
     was_made boolean NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    -- When they first signed in here. Until then an organization can see who has not come.
+    -- When they first signed in here, or got a way in by a letter. Until then an organization can see who has not come.
     came_at timestamptz,
     PRIMARY KEY (organization_id, membership_id),
     CONSTRAINT known_elsewhere_one_person_key UNIQUE (organization_id, place, id_there),

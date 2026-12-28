@@ -17,4 +17,25 @@
 
 ## What is left of it (2026-12-27)
 
-Nobody waits for it any more. The tables of SAML come with 32b and 32c. The one client for what goes out is there since 11 (`crates/hallkeep/src/outgoing.rs`). What stands alone is built ahead: 32a (merged), 33a, 36a. Left for this ticket: the tables of provisioning and of previews, an id that a person had elsewhere for one app, and the words that `account` gets in the report on leaving. One builder makes them after 27, in one migration, before 33 and 36 go into the program.
+Nothing. What it was to make came with others: the tables of SAML with 32b and 32c, those of provisioning and previews with 33b (0045), the one client for what goes out with 11 (`crates/hallkeep/src/outgoing.rs`), the report on leaving with 34. Which template an app was made from is not kept, since nothing asks for it. The rest is migration 0046.
+
+### 31-rest, built (0046)
+
+| | |
+|---|---|
+| `known_elsewhere` | Who a member was at the server that they came from: the id and the name there, each once in the organization and never given to anybody else, also after they left. Whether the move made them, and when they first signed in here |
+| `app_person_ids` | What an app called somebody before it came here. `app_calls` reads it for all that an app is told: tokens, userinfo, front check, a told sign-out, the test sign-in. SAML has its own table |
+| `moves` | What would come, with its print, for a day. An owner says yes to it in person |
+| `passwords.unused_until` | When a brought password that nobody used opens nothing any more. The first right use takes it away |
+| `store::moving` | `ask_for_move`, `move_shown`, `agree_to_move`, `who_came`, `bring`, `keep_app_person_ids`. All but the owner's two are for the machine itself |
+| `account` in the report on leaving | Six words. All but `by_hand` wait for 33f |
+
+**Decided here**
+
+- *A yes ends with what it is for,* a day after the look, and a yes makes that no longer: no end in the store ever moves later.
+- *An address signs them in by the owner's word, and no app is told it* until they say themselves that it is theirs (R43).
+- *A member is found by an address only once they said here that it is theirs.* Otherwise the log would tell the organization that somebody has shown an address that an admin wrote. Whoever runs the command is told to ask them.
+- *Whoever left is not brought back,* and whoever belongs to another organization alone is not taken in.
+- *A second run brings the password that they have there by then,* or takes the first one away, for as long as they never signed in here. After that nothing of theirs is touched.
+- *An app's ids are kept for all who are named or for nobody,* before anybody of them opened it here, and not for an app that is open to another organization or that uses SAML.
+- *The letter of seven days* is for whoever the move made, who never signed in and has no role inside Hallkeep, when an admin starts it. When it is used that is asked again, and else it counts for an hour from when it was made.

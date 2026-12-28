@@ -283,7 +283,7 @@ impl Invitations for Store {
             }
             let mut tx = finding.joining(id, new.id).await?;
             let verified_at = used.by_mail.then_some(now);
-            let made = tx.join_as_new_person(&new.name, &used.address, verified_at, now);
+            let made = tx.join_as_new_person(&new.name, &used.address, true, verified_at, now);
             let membership = made.await?;
             tx.set_name_parts(membership, &new.parts).await?;
             let mut tx = tx.as_person(new.id).await?;
@@ -375,7 +375,7 @@ impl Invitations for Store {
                     joining.begin_again(id, &name, &used).await?;
                     id
                 }
-                None => joining.join_as(&name, &used.address).await?,
+                None => joining.join_as(&name, &used.address, true).await?,
             };
             // Also when they give none: what somebody who came back was called before stands beside another
             // name now.
@@ -1546,20 +1546,26 @@ impl Tx<AsPerson> {
 }
 
 impl Tx<Joining> {
-    /// Makes the membership of somebody who was never here. That they join with this address says that it is
-    /// theirs, so this is only for what the person does themselves.
-    pub(crate) async fn join_as(&mut self, name: &str, address: &str) -> Result<MembershipId> {
+    /// Makes the membership of somebody who was never here. `said` is that the address is theirs, as whoever
+    /// joins with it says, so it is only for what the person does themselves.
+    pub(crate) async fn join_as(
+        &mut self,
+        name: &str,
+        address: &str,
+        said: bool,
+    ) -> Result<MembershipId> {
         let (organization, person) = self.both();
         let id = MembershipId::new();
         sqlx::query(
             "INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
-            VALUES ($1, $2, $3, $4, $5, true)",
+            VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(id.as_uuid())
         .bind(organization)
         .bind(person)
         .bind(name)
         .bind(address)
+        .bind(said)
         .execute(self.connection())
         .await?;
         Ok(id)

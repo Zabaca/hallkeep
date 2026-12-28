@@ -99,7 +99,7 @@ impl SignIns for Store {
             let mut tx = tx.joining(id, new.person).await?;
             // Their address is only what they typed, so it is not verified: a mistake in it would
             // otherwise let a stranger recover the owner.
-            let membership = tx.join_as_new_person(&new.name, &new.address, None, now);
+            let membership = tx.join_as_new_person(&new.name, &new.address, true, None, now);
             let membership = membership.await?;
 
             let mut tx = tx.as_person(new.person).await?;
@@ -742,11 +742,13 @@ impl Tx<InOrganization> {
 
 impl Tx<Joining> {
     /// Makes the person and their membership. The address is verified only when something that was sent
-    /// to it, and to nobody else, has come back.
+    /// to it, and to nobody else, has come back, or by an owner's yes to a move. `said` as in
+    /// [`Tx::join_as`].
     pub(crate) async fn join_as_new_person(
         &mut self,
         name: &str,
         address: &str,
+        said: bool,
         verified_at: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) -> Result<MembershipId> {
@@ -767,7 +769,7 @@ impl Tx<Joining> {
         .bind(verified_at)
         .execute(self.connection())
         .await?;
-        self.join_as(name, address).await
+        self.join_as(name, address, said).await
     }
 }
 

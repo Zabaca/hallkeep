@@ -164,7 +164,8 @@ impl Store {
                 return Ok((tx, Err(MoveRefused::BelongsElsewhere)));
             }
             let mut joining = finding.joining(to, who.person).await?;
-            let made = joining.join_as_new_person(&who.name, &who.address, Some(now), now);
+            // It signs them in. That it is theirs they say themselves, before any app is told it (R43).
+            let made = joining.join_as_new_person(&who.name, &who.address, false, Some(now), now);
             let membership = made.await?;
             let mut own = joining.as_person(who.person).await?;
             if let Some(password) = password {
@@ -376,16 +377,22 @@ impl Tx<InOrganization> {
         who: &Comes,
         now: OffsetDateTime,
     ) -> Result<(Self, Result<Brought, MoveRefused>)> {
-        let found: (Called, bool) = sqlx::query_as(
+        let found: (Called, bool, bool) = sqlx::query_as(
             "SELECT m.name::text, EXISTS (SELECT FROM known_elsewhere k
-                WHERE k.organization_id = m.organization_id AND k.membership_id = m.id)
+                    WHERE k.organization_id = m.organization_id AND k.membership_id = m.id),
+                m.address_said AND m.address_key = lower($3 COLLATE \"C\")
             FROM memberships m WHERE m.organization_id = $1 AND m.id = $2",
         )
         .bind(self.organization())
         .bind(member.as_uuid())
+        .bind(&who.address)
         .fetch_one(self.connection())
         .await?;
-        let (Called(name), came_as_another) = found;
+        let (Called(name), came_as_another, is_said) = found;
+        // The log of the organization would tell that somebody has shown an address that an admin wrote (R43).
+        if !is_said {
+            return Ok((self, Err(MoveRefused::NotSaid)));
+        }
         if came_as_another {
             return Ok((self, Err(MoveRefused::CameAsAnother)));
         }
@@ -618,8 +625,8 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        JustShown, Management, Means, NewKey, Sessions, SignedInBy, UNUSED_PASSWORD_LASTS,
-        decide_key,
+        FIRST_LINK_LASTS, JobId, JustShown, LINK_LASTS, Management, Means, NewKey, NewMeans,
+        RecoverWith, Sessions, SignedInBy, StartedBy, UNUSED_PASSWORD_LASTS, decide_key,
     };
     use time::Duration;
 
@@ -691,6 +698,12 @@ mod tests {
                 DELETE FROM saml_connections;";
             let owner = becomes(a, a.admin.membership, "owner");
             fixture.database.run(format!("{nobody} {owner}")).await;
+            for (member, address) in [
+                (&a.member, "member-a@example.com"),
+                (&a.shared, "shared@example.com"),
+            ] {
+                fixture.joined_with(member.membership, address).await;
+            }
             let new = new_move();
             let store = &fixture.store;
             let asked = store.ask_for_move(a.organization, &new, now());
@@ -886,7 +899,7 @@ mod tests {
                 k.came_at IS NULL, (SELECT count(*) FROM membership_roles h WHERE h.membership_id = m.id))
             FROM memberships m JOIN known_elsewhere k ON k.membership_id = m.id";
         let known = format!("{known} WHERE m.id = '{member}'");
-        let is = "Robin Lee new@example.com t 7 there t t 0";
+        let is = "Robin Lee new@example.com f 7 there t t 0";
         assert_eq!(database.value(&known).await, is);
         let log = async || {
             let log =
@@ -920,6 +933,14 @@ mod tests {
         who.password = password("alone", Beside::Other);
         assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
         assert_eq!((kept().await.hash, step().await), (None, None));
+        // They come by a letter then.
+        let started = StartedBy {
+            organization,
+            membership: member,
+        };
+        let to = store.to_recover(None, Some(started), JobId::new(), now());
+        let to = to.await.unwrap().unwrap();
+        assert_eq!((to.address.as_str(), to.lasts), (NEW, FIRST_LINK_LASTS));
         who.password = password("newest", Beside::Nothing);
         assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
 
@@ -941,6 +962,46 @@ mod tests {
         assert_eq!(log().await.split(' ').next(), Some("4"));
     }
 
+    /// Refusal: whoever chose a password here by a letter keeps it, also before they first sign in with it.
+    #[tokio::test]
+    async fn no_later_run_takes_what_somebody_chose_here() {
+        let moving = Moving::begin().await;
+        let store = &moving.fixture.store;
+        let organization = moving.fixture.a.organization;
+        let mut who = comes("7", NEW);
+        who.password = None;
+        let Ok(Brought::New(membership)) = moving.bring(&who).await else {
+            panic!("they are new");
+        };
+        let started = StartedBy {
+            organization,
+            membership,
+        };
+        let to = store.to_recover(None, Some(started), JobId::new(), now());
+        let to = to.await.unwrap().unwrap();
+        let link = [7; 32];
+        let kept = store.add_link_to_send(link, &to, Some(organization), JobId::new(), now());
+        assert_eq!(kept.await, Ok(true));
+        let recovery = RecoverWith {
+            link,
+            browser: [8; 32],
+            person: who.person,
+            means: NewMeans::Password("chosen here".to_owned()),
+            keeps_old: true,
+            letter: None,
+        };
+        let recovered = store.recover(&recovery, now() + Duration::days(5)).await;
+        assert!(matches!(recovered, Ok(Some(_))), "{recovered:?}");
+        for password in [password("from there", Beside::Nothing), None] {
+            who.password = password;
+            assert_eq!(moving.bring(&who).await, Ok(Brought::Again(membership)));
+            let kept = store.password_of(NEW).await.unwrap().hash;
+            assert_eq!(kept.as_deref(), Some("chosen here"));
+        }
+        let to = store.to_recover(None, Some(started), JobId::new(), now());
+        assert_eq!(to.await.unwrap().unwrap().lasts, LINK_LASTS);
+    }
+
     /// Refusal: a move gives nobody a way in as somebody who is there already, and joins nobody who left.
     #[tokio::test]
     async fn nobody_who_is_brought_gets_what_is_somebody_elses() {
@@ -959,6 +1020,17 @@ mod tests {
         let refuses = async |who: &Comes, why| {
             assert_eq!(moving.bring(who).await, Err(why), "{who:?}");
         };
+        let says = async |said: bool| {
+            let says = format!(
+                "SET session_replication_role = replica;
+                UPDATE memberships SET address_said = {said} WHERE id = '{}'",
+                a.shared.membership
+            );
+            database.run(says).await;
+        };
+        says(false).await;
+        refuses(&comes("2", "shared@example.com"), MoveRefused::NotSaid).await;
+        says(true).await;
         // They came as somebody else already, or belong to another organization alone.
         refuses(
             &comes("2", "member-a@example.com"),

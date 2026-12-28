@@ -44,7 +44,8 @@ pub struct Comes {
     /// What they signed in as there.
     pub name_there: String,
     pub name: String,
-    /// It counts as theirs from then on, by the word of the owner.
+    /// It signs them in from then on, by the word of the owner. No app is told it before they say themselves that
+    /// it is theirs.
     pub address: String,
     pub password: Option<ComesPassword>,
 }
@@ -106,6 +107,10 @@ pub enum MoveRefused {
         "This address belongs to somebody who is not a member of this organization. Invite them instead."
     )]
     BelongsElsewhere,
+    #[error(
+        "It is the address of a member who has not said here that it is theirs. Ask them to sign in and say so, and bring them then."
+    )]
+    NotSaid,
     #[error("They were a member here and left. If they are to come back, invite them.")]
     Left,
     #[error(
@@ -145,6 +150,7 @@ impl MoveRefused {
             Self::NotAgreed => "move_not_agreed",
             Self::Changed => "move_changed",
             Self::BelongsElsewhere => "address_belongs_elsewhere",
+            Self::NotSaid => "address_not_said",
             Self::Left => "person_left",
             Self::NameTaken => "name_there_taken",
             Self::CameAsAnother => "came_as_another",
