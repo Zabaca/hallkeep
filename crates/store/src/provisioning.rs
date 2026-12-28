@@ -247,7 +247,6 @@ impl Provisioning for Store {
                 ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                     account_id = excluded.account_id, other_id = excluded.other_id,
                     known_as = last_names(k.known_as || excluded.known_as),
-                    unsure_since = CASE WHEN excluded.account_id IS NULL THEN k.unsure_since END,
                     wanted = k.wanted + 1, seen = excluded.seen, seen_at = excluded.seen_at",
             )
             .bind(tx.organization())

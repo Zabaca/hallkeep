@@ -861,8 +861,10 @@ async fn nobody_gets_an_account_who_left_before_it_is_made() {
         }
         None
     });
-    drop(world.does(&way, job.unwrap()).await);
+    world.does(&way, job.unwrap()).await.unwrap();
     assert_eq!(peer.writes(), 0);
+    // The app has refused nothing.
+    assert_eq!(world.waits().await, []);
 }
 
 /// Hands on whatever is to be made only when the test says so, and gives no answer to it.
@@ -1077,5 +1079,85 @@ async fn an_account_that_is_somebody_elses_meanwhile_is_not_deleted() {
         assert!(way.asked.load(Ordering::Relaxed) > at);
         let all = peer.all().await;
         assert!(all.iter().any(|one| one["id"] == id.as_str()), "{at}");
+    }
+}
+
+/// Refusal R40. An app gets to a request long after nobody waits for it any more. Meanwhile the next try has made an
+/// account, and that is closed since Robin left. Then the first request is done as well. That one is closed too, or
+/// somebody is told of it, and of it alone.
+#[tokio::test]
+async fn an_account_that_is_made_late_beside_another_is_not_forgotten() {
+    let frees = |quirks| Quirks {
+        closed_holds: false,
+        ..quirks
+    };
+    for (quirks, closing) in [
+        (STRICT, Closing::Delete),
+        (STRICT, Closing::Deactivate),
+        (frees(STRICT), Closing::Deactivate),
+        (KEEPS_NO_ID, Closing::Delete),
+        (KEEPS_NO_ID, Closing::Deactivate),
+        (frees(KEEPS_NO_ID), Closing::Deactivate),
+    ] {
+        for comes in [true, false] {
+            let what = format!("{:?} {closing:?} {comes}", quirks.external_ids);
+            let peer = StandIn::new(quirks);
+            let world = World::new(peer_ways(&quirks)).await;
+            let change = ConnectionChange {
+                closing: Some(closing),
+                ..ConnectionChange::default()
+            };
+            world.connect(change).await;
+            world.leaves(&world.fixture.a.shared).await;
+            let only_robin = "DELETE FROM access WHERE membership_id IS NOT NULL";
+            world.run(only_robin).await;
+            let late = Late {
+                peer: &peer,
+                kept: Mutex::default(),
+            };
+            world.works(&late).await;
+            let request = late.kept.lock().await.take().unwrap();
+            world.later().await;
+            world.works(&peer).await;
+            assert_eq!(open(&peer).await.0, ["member-a@example.com"]);
+            let first = id_of(&peer, "member-a@example.com").await;
+            world.leaves(world.robin()).await;
+            world.works(&peer).await;
+            assert_eq!(open(&peer).await.0, [""; 0]);
+            if comes {
+                peer.send(request).await.unwrap();
+            }
+            for _ in 0..3 {
+                world.later().await;
+                world.works(&peer).await;
+            }
+            // Where a closed one holds the address, the app has refused it.
+            let second = peer.all().await;
+            let second = second.iter().find(|one| one["id"] != first.as_str());
+            let waits = world.waits().await;
+            if let Some(second) = second
+                && quirks.external_ids == ExternalIds::NotKept
+            {
+                let [(_, Waits::MayBeThere(Some(told)))] = waits.as_slice() else {
+                    panic!("{what}: {waits:?}")
+                };
+                assert_eq!(told.id.as_str(), second["id"], "{what}");
+                continue;
+            }
+            assert_eq!(waits, [], "{what}");
+            assert_eq!(open(&peer).await.0, [""; 0], "{what}");
+            // After ten minutes nothing is looked for any more.
+            let waiting =
+                "SELECT count(*) FROM jobs WHERE kind = 'close_account' AND done_at IS NULL";
+            assert_eq!(world.value(waiting).await, "1", "{what}");
+            let past = "UPDATE app_accounts SET unsure_since = now() - interval '11 minutes'";
+            world.run(past).await;
+            world.later().await;
+            world.works(&peer).await;
+            assert_eq!(world.value(waiting).await, "0", "{what}");
+            let unsure = "SELECT count(*) FROM app_accounts WHERE unsure_since IS NOT NULL";
+            assert_eq!(world.value(unsure).await, "0", "{what}");
+            assert_eq!(world.waits().await, [], "{what}");
+        }
     }
 }

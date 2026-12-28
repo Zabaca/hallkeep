@@ -734,7 +734,29 @@ async fn what_may_have_been_made_is_known_until_it_is_seen() {
     store.was_not_made(own, app, &is).await.unwrap();
     assert!(setup.read(robin).await.unsure_since.is_none());
     tell(true).await;
+    // What is found then can be of another request, and this one is still to come.
     let is = setup.read(robin).await;
+    for found in [Found::Made("7"), Found::There("7"), Found::Gone] {
+        let is = setup.read(robin).await;
+        assert!(setup.keep(&is, found).await);
+        assert!(setup.read(robin).await.can_come_late());
+    }
+    let known = KnownAccount {
+        member: robin,
+        id: Some("7".to_owned()),
+        known_as: Vec::new(),
+        other_id: None,
+    };
+    let kept = store.keep_account(own, app, &is.with, &known).await;
+    kept.unwrap();
+    assert!(setup.read(robin).await.can_come_late());
+    setup.fixture.database.run(before).await;
+    let is = setup.read(robin).await;
+    assert!(setup.keep(&is, Found::There("7")).await);
+    assert!(setup.read(robin).await.unsure_since.is_none());
+    // The app answered the only request that there was.
+    let is = setup.read(robin).await;
+    tell(true).await;
     assert!(setup.keep(&is, Found::Made("7")).await);
     assert!(setup.read(robin).await.unsure_since.is_none());
 }

@@ -434,12 +434,15 @@ impl<S: Sends> Accounts<'_, S> {
                 return Err(Stop::Again);
             }
         }
+        if person.should == Should::HaveNone && to.can_come_late() {
+            return Err(can_come_late().into());
+        }
         settled(taken.account.as_ref(), None)
     }
 
-    /// For somebody who should have none, and of whom none was found. When one was to be made and nobody heard
-    /// whether it was, it can still come. Where no id of ours would say that it is theirs, it is looked for by the
-    /// address that the app was told then.
+    /// For somebody who should have none, and of whom none was found that is open. When one was to be made and
+    /// nobody heard whether it was, it can still come. Where no id of ours would say that it is theirs, it is looked
+    /// for by the address that the app was told then.
     async fn may_be_there(
         &self,
         app: &App,
@@ -456,16 +459,15 @@ impl<S: Sends> Accounts<'_, S> {
             return Ok(Some(waits));
         }
         if to.can_come_late() {
-            return Err(Stop::NotDone(NotDone::doubt(
-                "The app did not say whether it made an account, and can still make it. It is looked for once more.",
-            )));
+            return Err(can_come_late().into());
         }
         let noted = self.store.was_not_made(self.owner, self.app, to).await;
         noted.map_err(NotDone::silence)?;
         Ok(None)
     }
 
-    /// What was found by the address that the app was told last. None when nothing was.
+    /// What is open by the address that the app was told last. None when nothing is: a closed one asks for nothing,
+    /// and the account that is known is among those by now.
     async fn has_their_address(
         &self,
         app: &App,
@@ -482,12 +484,29 @@ impl<S: Sends> Accounts<'_, S> {
                 given_name: None,
                 family_name: None,
             }),
+            account: None,
             ..person.clone()
         };
-        match app.look_up(self.sends, &looked_for, among, now()).await? {
-            Step::Make(_) | Step::Unclear(Unclear::NoFullName) => Ok(None),
-            step => Ok(Some(Waits::MayBeThere(step.account().cloned()))),
+        let several = match app.look_up(self.sends, &looked_for, among, now()).await? {
+            Step::Make(_) | Step::Unclear(Unclear::NoFullName) => return Ok(None),
+            Step::Unclear(Unclear::SeveralAccounts(ids)) => ids,
+            step => {
+                let one = step.account().cloned();
+                let is_closed = one.as_ref().is_some_and(|one| !one.is_open);
+                return Ok((!is_closed).then_some(Waits::MayBeThere(one)));
+            }
+        };
+        for id in several {
+            let had = Person {
+                account: Some(id),
+                ..person.clone()
+            };
+            let step = app.look_up(self.sends, &had, among, now()).await?;
+            if step != Step::Nothing {
+                return Ok(Some(Waits::MayBeThere(step.account().cloned())));
+            }
         }
+        Ok(None)
     }
 }
 
@@ -535,6 +554,12 @@ impl<S: Sends> Sends for AsRead<'_, S> {
         }
         self.accounts.sends.send(request).await
     }
+}
+
+fn can_come_late() -> NotDone {
+    NotDone::doubt(
+        "The app did not say whether it made an account, and can still make it. It is looked for once more.",
+    )
 }
 
 fn is_deleted(to: &ToSettle) -> bool {
