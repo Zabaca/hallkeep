@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use super::*;
-use app::{Breaks, EVERY_WAY, How, LIKE_SLACK, Peer, Quirks, STRICT, StandIn, TOKEN};
+use app::{Breaks, How, LIKE_SLACK, Peer, Quirks, STRICT, StandIn, TOKEN};
 
 #[path = "../../../scim/tests/common/mod.rs"]
 mod app;
@@ -319,14 +319,28 @@ fn peer_ways(quirks: &Quirks) -> Ways {
 /// whoever left has no open one that nobody is told of.
 #[tokio::test]
 async fn stopped_after_any_request_another_copy_ends_it() {
-    tokio::join!(
-        stopped_after_any_request(STRICT),
-        stopped_after_any_request(LIKE_SLACK),
-        stopped_after_any_request(KEEPS_NO_ID),
-    );
+    stopped_after_any_request(STRICT).await;
+}
+
+/// The same.
+#[tokio::test]
+async fn stopped_at_an_app_that_keeps_the_first_id_another_copy_ends_it() {
+    stopped_after_any_request(LIKE_SLACK).await;
+}
+
+/// The same.
+#[tokio::test]
+async fn stopped_at_an_app_that_keeps_no_id_another_copy_ends_it() {
+    stopped_after_any_request(KEEPS_NO_ID).await;
 }
 
 async fn stopped_after_any_request(quirks: Quirks) {
+    tokio::join!(stops_at_each(quirks, false), stops_at_each(quirks, true));
+}
+
+/// An app that says that something went wrong is to a job as one that does not answer, so there are three ways here
+/// and not five. The crate tries them all.
+async fn stops_at_each(quirks: Quirks, is_leaving: bool) {
     let world = World::new(peer_ways(&quirks)).await;
     // One person is enough, and the others would only be asked about as well.
     world
@@ -336,34 +350,35 @@ async fn stopped_after_any_request(quirks: Quirks) {
             UPDATE memberships SET address_said = false WHERE name <> 'member'",
         )
         .await;
-    for how in EVERY_WAY {
-        for is_leaving in [false, true] {
-            for after in 0.. {
-                if stops_once(&world, quirks, how, is_leaving, after).await {
-                    assert!(after > 1);
-                    break;
-                }
+    let asked = stops_once(&world, quirks, is_leaving, None).await;
+    assert!(asked.iter().any(|one| !one.starts_with("Get")), "{asked:?}");
+    for (after, request) in asked.iter().enumerate() {
+        for how in [How::Dies, How::NotThere, How::Lost] {
+            // Where nothing is written, it is the same whether the question got there.
+            if how != How::Lost || !request.starts_with("Get") {
+                stops_once(&world, quirks, is_leaving, Some((how, after))).await;
             }
         }
     }
 }
 
-/// The answer is yes when nothing was stopped, since there were no more requests than that.
+/// Gives what the app was asked by the copy that is stopped, or by one that is not.
 async fn stops_once(
     world: &World,
     quirks: Quirks,
-    how: How,
     is_leaving: bool,
-    after: usize,
-) -> bool {
-    let what = format!("{how:?} after {after}, leaving: {is_leaving}");
+    stop: Option<(How, usize)>,
+) -> Vec<String> {
+    let what = format!("{stop:?}, leaving: {is_leaving}");
     let peer = StandIn::new(quirks);
     world.anew().await;
     world.begins().await;
     if is_leaving {
         world.works(&peer).await;
         world.leaves(world.robin()).await;
+        peer.asked();
     }
+    let (how, after) = stop.unwrap_or((How::Dies, usize::MAX));
     let way = Breaks {
         peer: &peer,
         how,
@@ -375,6 +390,9 @@ async fn stops_once(
         () = world.works(&way) => {}
         () = way.died.notified() => {}
     }
+    let asked = peer.asked();
+    let is_stopped = way.asked.load(Ordering::Relaxed) > after;
+    assert_eq!(is_stopped, stop.is_some(), "{what}");
     world.later().await;
     world.works(&peer).await;
     if !is_leaving {
@@ -392,7 +410,7 @@ async fn stops_once(
         "{what}"
     );
     world.comes(world.robin()).await;
-    way.asked.load(Ordering::Relaxed) <= after
+    asked
 }
 
 impl World {

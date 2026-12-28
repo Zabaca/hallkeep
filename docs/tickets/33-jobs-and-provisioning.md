@@ -268,7 +268,7 @@ Built 2026-12-27. Nothing makes a connection until 33e, so it reaches no app.
 
 - **For 33c:** all of it is in the Result of 33c.
 - **For 33d:** the yes to an account by a person, and with it the event that says whose an account is, which waits as `changes_who_is_who`. The way out of `SeveralPeople` and `SomebodyElses`, and what else stands for 33d under "Whom a step is held against". A `SomebodyElses` names the person and not the account, which the page needs as well.
-- **Before 33e lets anything connect:** an agent can still remove the app itself without a person's word, and with it go the connection and all that is known, as above. For that to wait, an approval has to see that somebody else removed the app meanwhile (`is_so` in the store's `approvals.rs` takes a change of a setting for done only while the app is there), and a person who removes such an app is asked to sign in again.
+- **Before 33e lets anything connect:** an agent can still remove the app itself without a person's word, and with it go the connection and all that is known, as above. One rule for every kind of app is being built on the branch `removing-waits`. Once 33b is on main, the accounts and yeses that would go with an app join it there.
 - **For 33e:** that the address begins with `https://` is refused by `App::new` and not by the store, which wants one with a host, and no name or password in it. Whoever saves it asks the crate first, with the token.
 
 **Not checked:** a real app; whether 30 seconds are enough for one with very many accounts.
@@ -296,7 +296,7 @@ Built 2026-12-27. The jobs run, and find no connection before 33e. No migration 
 - **Before a step is taken, everybody is read again,** after the app has answered. Those who ask at once share a reading, and the look before may use one of the last five seconds.
 - **After a day without an answer** all that is as old in that line is given up with it.
 
-**Tried:** each job stopped after each request in five ways and ended by another copy, against three kinds of app; somebody who leaves at each request of the job that makes their account; a copy that comes back after another did its job; a change before and after the look that finds it; an id that is given out again; the token of another customer of the same app. Whatever changes who can open an app is looked for: the walk over every change in the store compares it with a look at everybody. Eight guards were taken out one at a time, and each made a test fail. 5,000 people in one group are found and queued in 2 seconds (a debug build).
+**Tried:** each job stopped at each request and ended by another copy, against three kinds of app (our program ends, the request does not get there, or the app does it and nobody hears of it; an app that says it failed is the same to a job, and the crate tries that); somebody who leaves at each request of the job that makes their account; a copy that comes back after another did its job; a change before and after the look that finds it; an id that is given out again; the token of another customer of the same app. Whatever changes who can open an app is looked for: the walk over every change in the store compares it with a look at everybody. Eight guards were taken out one at a time, and each made a test fail. 5,000 people in one group are found and queued in 2 seconds (a debug build).
 
 **Left**
 
