@@ -60,6 +60,8 @@ pub struct Told {
     /// Whether it is told what they are called there (`preferred_username`), by which it may know them.
     /// None when the ID token does not say.
     pub login: Option<bool>,
+    /// The id of each whom authentik was asked about.
+    pub ids: BTreeMap<TheirPerson, String>,
 }
 
 /// By app, those with OpenID Connect alone. None for one where authentik fails when it is asked.
@@ -118,6 +120,7 @@ impl Moving {
             alike: by_id.into_values().filter(|who| who.len() > 1).collect(),
             login: (oidc.told_in_id_token && !all.is_empty())
                 .then(|| all.iter().any(|one| one.login)),
+            ids: all.iter().map(|one| (one.person, one.id.clone())).collect(),
         }
     }
 }

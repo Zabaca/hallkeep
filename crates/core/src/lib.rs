@@ -109,6 +109,7 @@ mod mail;
 mod manage;
 pub mod marks;
 mod means;
+mod move_list;
 mod moving;
 mod oidc;
 mod organization;
@@ -140,10 +141,10 @@ pub use audit::{
 };
 pub use id::*;
 pub use manage::{
-    App, AppChange, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Lacking, Listed,
-    MOST_KEYS, MOST_KEYS_OF_AGENT, MOST_LACKING_NAMED, Made, Maker, Management, Member,
-    MemberChanged, MemberFilter, MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection,
-    Once, Page, RecoveryUnderWay, Ref, Sorted, Thing, Whoami, Words,
+    App, AppChange, AppConnection, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered,
+    Lacking, Listed, MOST_KEYS, MOST_KEYS_OF_AGENT, MOST_LACKING_NAMED, Made, Maker, Management,
+    Member, MemberChanged, MemberFilter, MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS,
+    OidcConnection, Once, Page, RecoveryUnderWay, Ref, Sorted, Thing, Whoami, Words,
 };
 pub use oidc::{
     AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
@@ -178,6 +179,7 @@ pub use jobs::*;
 pub use mail::*;
 pub use marks::{by_others, without_marks};
 pub use means::*;
+pub use move_list::*;
 pub use moving::*;
 pub use organization::*;
 pub use outside_login::*;

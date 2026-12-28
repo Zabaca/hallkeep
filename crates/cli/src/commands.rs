@@ -9,7 +9,7 @@ use crate::asking::Asking;
 use crate::config_files::ConfigFiles;
 use crate::explain::Explain;
 use crate::front_check::FrontCheck;
-use crate::import::Import;
+use crate::import::{Import, PeopleToBring, Source};
 use crate::organization::{ItsVersion, Organization, OrganizationToCreate, SettingsCommand};
 use crate::people::{Membership, People};
 use crate::place::Place;
@@ -92,7 +92,7 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     Explain(Explain),
     #[command(flatten)]
-    Import(Import),
+    Import(Import<M>),
 }
 
 impl<M: Args> Command<M> {
@@ -152,6 +152,18 @@ impl<M: Args> Command<M> {
                 format!("Leave out {flag}, and run this on the machine that Hallkeep runs on."),
             ))
         }))
+    }
+}
+
+impl<M: Args> Command<M> {
+    /// Who is to come from another login server, and what to read there. That is done at the machine itself too.
+    pub fn people_to_bring(&self) -> Option<Result<(&PeopleToBring<M>, Source), Problem>> {
+        let Self::Import(command) = self else {
+            return None;
+        };
+        let people = command.people()?;
+        let source = people.source(command.place());
+        Some(source.map(|source| (people, source)))
     }
 }
 
@@ -292,10 +304,17 @@ pub enum AppCommand {
         /// Its id, from "hallkeep app from-others"
         id: String,
     },
-    /// Remove an app, and all access to it. Adding it again gives it another client id and secret.
+    /// Remove an app, and all access to it. Added again, one with OpenID Connect gets another client id and
+    /// secret.
+    ///
+    /// When something goes with it that nobody can make again, such as the ids by which it knows people, the
+    /// command says what, removes nothing and ends with exit code 10.
     Remove {
         /// Its short name or its id
         app: String,
+        /// Remove it with what goes for good, which the command says without this
+        #[arg(long)]
+        for_good: bool,
         #[command(flatten)]
         version: Version,
     },
@@ -311,7 +330,8 @@ pub struct AppToChange {
     #[arg(long, help = "What people read")]
     pub title: Option<String>,
     /// With false, nobody can sign in to it, and nothing else about it is lost. With true, all who
-    /// were given access can again, also in other organizations that it is open to
+    /// were given access can again, also in other organizations that it is open to. Whoever is in an app
+    /// with SAML when it is turned off stays in until it ends that itself
     #[arg(long, value_name = "true|false")]
     pub enabled: Option<bool>,
     /// Where people may be sent after they signed in. These take the place of all that are there, but

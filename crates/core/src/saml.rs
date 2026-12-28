@@ -5,9 +5,11 @@
 //! can make them somebody else there, and no two people may have names that an app could take for one.
 
 use std::future::Future;
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
+use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::{
@@ -119,6 +121,41 @@ pub struct SamlAddress {
     pub address: String,
     /// What its metadata calls it by.
     pub number: Option<u16>,
+}
+
+/// The server that an address is at, for whoever has to know whether an app can be in the place of another.
+/// Paths are not compared: servers do not agree on which of them lead to the same page (`/saml;%2F..`,
+/// `/x%5C../saml`, capitals), so whatever is held for two places is one somewhere. Encrypted or not is one
+/// server, and so are all names of the machine itself.
+///
+/// It is only for this. An app is answered at the address as it was given, which it compares as a text.
+pub fn saml_server(address: &str) -> String {
+    let Ok(url) = Url::parse(address) else {
+        return address.to_lowercase();
+    };
+    let host = match url.host() {
+        Some(Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            let is_own = name.ends_with(".localhost");
+            if is_own { "localhost" } else { name }.to_owned()
+        }
+        Some(Host::Ipv4(ip)) => ip_server(ip.into()),
+        Some(Host::Ipv6(ip)) => ip_server(ip.into()),
+        None => String::new(),
+    };
+    match url.port() {
+        None | Some(80 | 443) => host,
+        Some(port) => format!("{host}:{port}"),
+    }
+}
+
+/// An IPv4 address can be written as one of IPv6 (`::ffff:192.0.2.7`), and a browser goes to the same server.
+fn ip_server(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        ip if ip.is_loopback() || ip.is_unspecified() => "localhost".to_owned(),
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => format!("[{ip}]"),
+    }
 }
 
 /// One that an app signs its requests with.
@@ -562,6 +599,60 @@ pub trait SamlApps: Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Refusal R44. An app at the server of another one is seen, however its address is written.
+    #[test]
+    fn one_server_has_many_addresses() {
+        const NOTES: &str = "https://notes.example.com/saml";
+        for other in [
+            "https://notes.example.com/other",
+            "https://notes.example.com",
+            "https://NOTES.example.com/saml",
+            "HTTPS://notes.example.com:443/saml",
+            "http://notes.example.com/saml",
+            "http://notes.example.com:80/saml",
+            "https://notes.example.com./saml",
+            "https://notes.example.com\\saml",
+            "https://robin:x@notes.example.com/saml",
+            "https://notes.example.com?acs=1",
+            "https://notes.example.com#here",
+            "https://%6eotes.example.com/saml",
+            "https://\u{ff4e}otes.example.com/saml",
+        ] {
+            assert_eq!(saml_server(other), saml_server(NOTES), "{other}");
+        }
+        let four = saml_server("http://192.0.2.7:8000/saml");
+        for same in [
+            "192.0.519",
+            "0xc0000207",
+            "[::ffff:192.0.2.7]",
+            "[::ffff:c000:207]",
+        ] {
+            assert_eq!(saml_server(&format!("http://{same}:8000/")), four, "{same}");
+        }
+        let own = [
+            "localhost",
+            "app.localhost",
+            "127.0.0.1",
+            "127.1",
+            "0.0.0.0",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+        ];
+        let own = own.map(|host| saml_server(&format!("http://{host}:3000/saml")));
+        assert_eq!(own, ["localhost:3000"; 7].map(str::to_owned));
+        for another in [
+            "https://notes.example.com:8443/saml",
+            "https://other.example.com/saml",
+            "https://example.com/notes.example.com",
+            "https://notes.example.com@example.com/saml",
+            "https://192.0.2.7/saml",
+            "saml",
+            "",
+        ] {
+            assert_ne!(saml_server(another), saml_server(NOTES), "{another}");
+        }
+    }
 
     fn connection() -> SamlConnection {
         SamlConnection {

@@ -28,6 +28,10 @@ use tokio::time::{Sleep, sleep};
 const MOST: u32 = 4000;
 /// Open files for all else: the database, the log, what Hallkeep asks of others.
 const KEPT: u32 = 256;
+/// Bytes that are read from a connection at once. hyper begins with room for one more than that. Each time
+/// that is filled, it takes twice the room for the next read and keeps it, up to the longest head, beside
+/// all that is counted of a body.
+const READ_AT_ONCE: usize = 8 * 1024 - 1;
 
 /// How many connections can be open here, for which Hallkeep asks the system for as many open files
 /// as it needs. Where it may have only a few, half of them are for connections.
@@ -50,7 +54,7 @@ pub fn most_open() -> usize {
 }
 
 /// The address, or the /64 network of an IPv6 one, which one customer has to themselves.
-fn network(address: IpAddr) -> IpAddr {
+pub fn network(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
         IpAddr::V6(address) => IpAddr::V6((address.to_bits() >> 64 << 64).into()),
         address @ IpAddr::V4(_) => address,
@@ -282,7 +286,12 @@ impl<T: AsyncRead + Unpin> AsyncRead for Impatient<T> {
         context: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_read(context, buffer)
+        let most = buffer.remaining().min(READ_AT_ONCE);
+        let mut some = ReadBuf::new(buffer.initialize_unfilled_to(most));
+        ready!(Pin::new(&mut self.inner).poll_read(context, &mut some))?;
+        let read = some.filled().len();
+        buffer.advance(read);
+        Poll::Ready(Ok(()))
     }
 }
 
@@ -337,6 +346,28 @@ mod tests {
             of.is_some_and(|of| of.contains_key(&one.number))
         });
         there.collect()
+    }
+
+    /// Refusal R55. hyper keeps the room that its longest read took, for each connection.
+    #[tokio::test]
+    async fn a_connection_is_read_a_little_at_a_time() {
+        let sent = vec![b'a'; 3 * READ_AT_ONCE];
+        let (mut sends, comes) = tokio::io::duplex(sent.len());
+        tokio::io::AsyncWriteExt::write_all(&mut sends, &sent)
+            .await
+            .unwrap();
+        drop(sends);
+        let mut reads = Impatient::new(comes, Duration::from_secs(1));
+        let (mut all, mut times) = (Vec::new(), 0);
+        for _ in 0..10 {
+            let mut some = vec![0; 64 * 1024];
+            let read = tokio::io::AsyncReadExt::read(&mut reads, &mut some).await;
+            let read = read.unwrap();
+            assert!(read <= READ_AT_ONCE);
+            all.extend_from_slice(&some[..read]);
+            times += usize::from(read > 0);
+        }
+        assert_eq!((all, times), (sent, 3));
     }
 
     #[test]

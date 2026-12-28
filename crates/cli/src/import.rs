@@ -1,5 +1,6 @@
-//! Moving in from another login server (ticket 36). It only looks: nothing is changed there, and nothing
-//! in Hallkeep. What it writes are configuration files, which are planned like any other.
+//! Moving in from another login server (ticket 36). `look` and `check` only look: nothing is changed there, and
+//! nothing in Hallkeep. What they write are configuration files, which are planned like any other. `people` is
+//! done at the machine itself, by the program.
 
 mod check;
 mod look;
@@ -7,7 +8,7 @@ mod look;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
-use hallkeep_authentik::{Authentik, NotRead, Secret, seen};
+use hallkeep_authentik::{Authentik, Database, NotOpened, NotRead, Reading, Secret, Why, seen};
 use serde_json::Value;
 
 use crate::config_files::write_new;
@@ -20,27 +21,29 @@ use crate::shown::clean;
 
 /// Never a flag, which others on this machine can see.
 const TOKEN: &str = "AUTHENTIK_TOKEN";
+const DATABASE_PASSWORD: &str = "AUTHENTIK_DATABASE_PASSWORD";
 
+/// `M` is what bringing people needs at the machine itself.
 #[derive(Subcommand)]
-pub enum Import {
+pub enum Import<M: Args> {
     /// Move in from another login server, one app after the other.
     Import {
         #[command(subcommand)]
-        from: From,
+        from: From<M>,
     },
 }
 
 #[derive(Subcommand)]
-pub enum From {
+pub enum From<M: Args> {
     /// From an authentik 2026.11, or 2026.8 from 2026.8.7 on.
     Authentik {
         #[command(subcommand)]
-        command: FromAuthentik,
+        command: FromAuthentik<M>,
     },
 }
 
 #[derive(Subcommand)]
-pub enum FromAuthentik {
+pub enum FromAuthentik<M: Args> {
     /// Say what is in an authentik, what of it can come and what cannot, and write it as configuration
     /// files.
     ///
@@ -72,6 +75,124 @@ Examples:
         #[arg(value_name = "APP")]
         apps: Vec<String>,
     },
+    /// Ask an owner whether the people of an authentik may come, with their passwords.
+    ///
+    /// It prints the link of a page, which an owner reads and says yes on. Nobody is brought by this. It works in
+    /// the database of the machine that Hallkeep runs on, and takes the token of a superuser there, in the
+    /// variable AUTHENTIK_TOKEN. The password of authentik's database goes into AUTHENTIK_DATABASE_PASSWORD.
+    #[command(after_help = "\
+Examples:
+  hallkeep import authentik people https://authentik.example.com \\
+      --authentik-database postgres://hallkeep_import@db.example.com/authentik
+  hallkeep import authentik people https://authentik.example.com")]
+    People {
+        #[command(flatten)]
+        place: Place,
+        #[command(flatten)]
+        people: PeopleToBring<M>,
+    },
+}
+
+#[derive(Args)]
+pub struct PeopleToBring<M: Args> {
+    /// Where the authentik is, such as https://authentik.example.com
+    pub address: String,
+    /// Its database, with a login that docs/moving makes and without its password. Without it nobody comes with
+    /// a password, and each needs a letter
+    #[arg(long, value_name = "ADDRESS")]
+    pub authentik_database: Option<String>,
+    /// The short name of the organization here that they come to, when there are several
+    #[arg(long, value_name = "NAME")]
+    pub organization: Option<String>,
+    /// A flow there that can turn people away, and that everybody may pass here. You have looked at it, and the
+    /// owner says yes to it by its name. Repeat it for more
+    #[arg(long, value_name = "FLOW")]
+    pub let_past: Vec<String>,
+    /// After how many days a password ends that nobody has used here, from 1 to 365
+    #[arg(long, value_name = "DAYS", default_value_t = 90, value_parser = clap::value_parser!(u16).range(1..=365))]
+    pub unused_days: u16,
+    #[command(flatten, next_help_heading = "At the machine itself")]
+    pub machine: M,
+}
+
+/// Both sides of what is read there, ready to be asked.
+pub struct Source {
+    authentik: Authentik,
+    database: Option<Database>,
+}
+
+impl Source {
+    /// Reads it all. Nothing is changed there.
+    pub async fn read(&self, let_past: &[String]) -> Result<Reading, Problem> {
+        let reading = Reading::of(&self.authentik, let_past).await;
+        let reading = reading.map_err(not_read)?;
+        let mut stops = reading.moving.stopped_by();
+        if let Some(left) = stops.find(|left| matches!(left.why, Why::SameAddress(_))) {
+            return Err(Problem::new(
+                Exit::Refused,
+                "authentik_same_address",
+                format!("{}: {}", left.called, left.why),
+                left.why.fix(),
+            ));
+        }
+        drop(stops);
+        match &self.database {
+            Some(database) => reading.with_proofs(database).await.map_err(not_opened),
+            None => Ok(reading),
+        }
+    }
+
+    pub fn has_database(&self) -> bool {
+        self.database.is_some()
+    }
+}
+
+impl<M: Args> PeopleToBring<M> {
+    pub(crate) fn source(&self, place: &Place) -> Result<Source, Problem> {
+        if let Some(flag) = place.elsewhere() {
+            return Err(Problem::usage(
+                "machine_and_server_given",
+                format!(
+                    "People are brought in the database of the machine this runs on, and {flag} is about a server elsewhere. Nothing was done."
+                ),
+                format!("Leave out {flag}, and run this on the machine that Hallkeep runs on."),
+            ));
+        }
+        let variable = |name: &str| std::env::var(name).ok();
+        let database = self.authentik_database.as_deref().map(|address| {
+            let password = variable(DATABASE_PASSWORD).filter(|password| !password.is_empty());
+            let found = Database::at(address, Secret::new(password.clone().unwrap_or_default()));
+            // What is wrong with the address comes first: its password may stand in it.
+            let found = found.map_err(not_opened)?;
+            password.map(|_| found).ok_or_else(|| {
+                Problem::usage(
+                    "authentik_database_password_not_given",
+                    format!("There is no password for authentik's database: {DATABASE_PASSWORD} is not set."),
+                    format!("Put that of the login which docs/moving makes into {DATABASE_PASSWORD}. Never give it as a flag, which others on this machine can see."),
+                )
+            })
+        });
+        Ok(Source {
+            authentik: authentik(&self.address, place, &variable)?,
+            database: database.transpose()?,
+        })
+    }
+}
+
+fn not_opened(why: NotOpened) -> Problem {
+    let exit = match &why {
+        NotOpened::NoAddress
+        | NotOpened::PasswordInAddress
+        | NotOpened::CertificateUnreadable
+        | NotOpened::HalfACertificate
+        | NotOpened::LedElsewhere(_) => Exit::Usage,
+        NotOpened::LoginRefused | NotOpened::CanDoMore(_) | NotOpened::MayNotRead { .. } => {
+            Exit::Key
+        }
+        NotOpened::InUse(_) | NotOpened::TooLong => Exit::Later,
+        _ => Exit::Failed,
+    };
+    Problem::new(exit, why.code(), why.to_string(), why.fix())
 }
 
 #[derive(Args)]
@@ -90,19 +211,31 @@ pub struct ToLookAt {
     let_past: Vec<String>,
 }
 
-impl Import {
+impl<M: Args> Import<M> {
     pub(crate) fn place(&self) -> &Place {
         let Self::Import {
             from: From::Authentik { command },
         } = self;
         match command {
-            FromAuthentik::Look { place, .. } | FromAuthentik::Check { place, .. } => place,
+            FromAuthentik::Look { place, .. }
+            | FromAuthentik::Check { place, .. }
+            | FromAuthentik::People { place, .. } => place,
+        }
+    }
+
+    pub(crate) fn people(&self) -> Option<&PeopleToBring<M>> {
+        let Self::Import {
+            from: From::Authentik { command },
+        } = self;
+        match command {
+            FromAuthentik::People { people, .. } => Some(people),
+            _ => None,
         }
     }
 }
 
-pub async fn run(
-    command: &Import,
+pub async fn run<M: Args>(
+    command: &Import<M>,
     variable: &dyn Fn(&str) -> Option<String>,
     profiles: &Profiles,
 ) -> Done {
@@ -123,6 +256,12 @@ pub async fn run(
             let server = Server::meet(&place.find(variable, profiles)?).await?;
             check::check(&authentik, &server, apps).await
         }
+        // The program does it, since nothing here opens a database of ours.
+        FromAuthentik::People { .. } => Err(Problem::usage(
+            "not_at_the_machine",
+            "People are brought at the machine that Hallkeep runs on.",
+            "Run this there.",
+        )),
     }
 }
 

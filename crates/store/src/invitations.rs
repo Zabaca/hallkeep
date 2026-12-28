@@ -939,6 +939,9 @@ impl Tx<InOrganization> {
             by_hand: link.letter.is_none(),
             handed: link.handed,
         };
+        if let Some(name) = to.name {
+            self.watched.saw_named(name);
+        }
         self.record(by, &event).await
     }
 
@@ -974,7 +977,7 @@ impl Tx<InOrganization> {
 
     /// Whoever belonged here with this address last, of those who have left. As with
     /// [`Self::may_be_invited`], it is what the organization itself wrote down.
-    async fn who_left(&mut self, address: &str) -> Result<Option<Named<MembershipId>>> {
+    pub(crate) async fn who_left(&mut self, address: &str) -> Result<Option<Named<MembershipId>>> {
         let left: Option<(Uuid, Called)> = sqlx::query_as(
             "SELECT id, name::text FROM memberships WHERE organization_id = $1
                 AND ended_at IS NOT NULL
@@ -1501,7 +1504,7 @@ fn read(row: &PgRow) -> Result<Invitation> {
 
 /// Who has shown that an address is theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Holder {
+pub(crate) enum Holder {
     Nobody,
     /// Somebody who belongs to an organization, or whom whoever runs the machine disabled.
     Stays,
@@ -1511,7 +1514,7 @@ enum Holder {
 
 impl Tx<System> {
     /// Only in [`System::FindPerson`], and only whoever has shown that the address is theirs may be told.
-    async fn holder(mut self, address: &str) -> Result<(Self, Holder)> {
+    pub(crate) async fn holder(mut self, address: &str) -> Result<(Self, Holder)> {
         let Some(person) = self.person_at(address).await? else {
             return Ok((self, Holder::Nobody));
         };

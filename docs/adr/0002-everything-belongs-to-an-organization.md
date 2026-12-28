@@ -36,6 +36,7 @@ Memberships, groups, apps, access, rules and look belong to exactly one organiza
 - **Whoever has the app gets no role there.** A key that names the app does a short list of things at such a customer, by a door of its own (`decide_for_customer`): see its title and who has access to the app, invite plain members, give and take access to the app and roles in it. What the door gives is another type than what every other change takes, so none of those can be asked with it by mistake.
 - **It ends when the customer closes the app.** Opening it again by an offer and a yes makes an opening like any other, since the yes was to the app and not to its maker's key.
 - **A key that is good for everything is not taken,** though its role would allow more. Whoever writes a key into an app's server should have written one that can do nothing else.
+- **An agent that makes a customer waits for a person, whatever its key may do,** as it does when it offers an app. The people are over there, and the app that is opened to them belongs here. An app's own server that is to make customers by itself needs a person's yes to that, once for that app (tickets 41 and 42).
 
 ## Amended 2026-12-28: the end of an organization
 

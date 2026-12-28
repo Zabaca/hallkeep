@@ -26,9 +26,14 @@ remove() {
 }
 finish() {
   status=$?
-  # Why authentik stopped by itself. While it runs, its log is a line for every request and no help.
-  if [ "$status" -ne 0 ] && [ -n "$(docker ps --quiet --filter "name=$name-server" --filter status=exited)" ]; then
-    docker logs --tail 40 "$name-server" 2>&1 | cut -c1-400 >&2 || true
+  # Why authentik stopped by itself. While it runs, its log is a line for every request, and only what
+  # it calls an error helps.
+  if [ "$status" -ne 0 ]; then
+    if [ -n "$(docker ps --quiet --filter "name=$name-server" --filter status=exited)" ]; then
+      docker logs --tail 40 "$name-server" 2>&1 | cut -c1-400 >&2 || true
+    else
+      docker logs "$name-server" 2>&1 | grep -E '"level": ?"(error|critical)"|"status": ?5[0-9][0-9]' | tail -n 20 | cut -c1-3000 >&2 || true
+    fi
   fi
   remove
   rm -rf "$private"

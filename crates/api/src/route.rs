@@ -382,8 +382,13 @@ impl<S: Storage> Route<S> {
             asked_at: now,
             secrets: secrets.clone(),
         };
+        let is_person = matches!(call.by.actor(), Actor::Person(_));
+        let for_them = move |problem: Problem| match is_person {
+            true => problem.for_a_person(),
+            false => problem,
+        };
         if self.method == Method::GET {
-            return run(call).await;
+            return run(call).await.map_err(for_them);
         }
         let by = call.by.clone();
         let warning = plans::warning(self.id, &call).await?;
@@ -402,7 +407,7 @@ impl<S: Storage> Route<S> {
             (Err(problem), Some(request)) => {
                 approvals::keep(app, &by, request, secrets, problem, &issuer).await
             }
-            (Err(problem), None) => Err(problem),
+            (Err(problem), None) => Err(for_them(problem)),
         }
     }
 

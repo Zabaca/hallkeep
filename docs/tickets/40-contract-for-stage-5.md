@@ -134,8 +134,8 @@ A customer is made for an app in one step, somebody can sign up to one, and a ke
 - **A key has to name the app.** One that is good for everything is refused, whatever its role.
 - **One answer** for an organization that is not there, was not made for the app, or has closed it. That the app is off is told only of a customer.
 - **The rules of a new customer** are choice 3: a passkey or a code by mail, no second step (`Rules::of_new_customer`). Its short name is `customer-` and the last twelve digits of its id.
-- **Signing up brings nobody back** whom an admin ended, or who left. Only an invitation does.
-- **An agent that is handed the link of the first owner** waits for a person's word, and a key that names the app is refused it: with the link it could be that owner.
+- **Signing up brings nobody back** whom an admin ended, or who left. Only an invitation does, and one that was made after that: what was open at their address ends with the membership. They are known by the address that the organization wrote down, since whoever belongs nowhere any more is somebody new with the next sign-up, and by every address that was theirs until then.
+- **An agent that makes a customer waits for a person's word,** whatever its key may do. The person sees the app, the customer and the address of its owner, and says yes to these alone. A key that names the app is refused the link of the first owner: with it, it could be that owner.
 - **Letters:** each customer counts its own and begins at none, so customers that were made by hand or by a key count for the app's organization, as many a day as it may send letters. Those that signed up do not.
 - **The log:** `organization_made` names the app and stands in both logs. `signed_up` stands in the customer's alone, so the app's organization does not read there who came.
 
@@ -152,7 +152,7 @@ A customer is made for an app in one step, somebody can sign up to one, and a ke
 - Each route goes into `AT_A_CUSTOMER` in `crates/hallkeep/tests/api.rs`, with the line of the table that it asks. Every route that is not there is tried with an app's key at a customer, and has to say `organization_not_found`.
 - The first owner has no access to the app by accepting the invitation: an invitation carries groups and no apps. They, or the app's key, give it.
 - One address can be invited as the owner of many customers in a day. Only the number of customers is limited, not that of letters to one address.
-- When `make_customer` waits for a person's word, the yes has to find the same id again. Nobody has tried that, since no route asks for it.
+- **The request that waits keeps the id of the customer to be made.** The yes is to that id, to its owner's address and to the app, and finds nothing the same with another one (`an_agent_opens_an_app_to_strangers_only_with_a_word`).
 
 ### Result of 40-3 (2026-12-28)
 
@@ -237,3 +237,5 @@ Not measured: a cold disk, making a plan from a file.
 **Result, sixth row (2026-12-28):** the sign-ins from before an app was last set are not read any more. The statement had asked for them with a time that it worked out beside a column, and behind the wall no index is used for that, so all open sign-ins of each app were read to keep a few. How far back the log of an app is looked at follows the index too when nothing was counted. No migration was needed. What is left: of an app that was set long ago and that nobody of its own organization opens, up to 10,000 sign-ins of others are gone through, about 2 to 4 ms for each thousand, so a page with very many such apps could still be refused; an index that begins with the app and the organization would end it. `explain::of_an_app_that_was_set_anew_no_older_sign_in_is_read` counts the rows.
 
 **Result, seventh row (2026-12-28):** counting everybody was not most of it, it takes 14 ms of 40,000 people, and an index of its own for it, tried once, was no quicker. Most went to the groups of the 50 people on a page: for each of them all groups of the organization were read, or the whole index of who is in which was hopped through. They are looked up by the person now, and each group by its id. An address was looked for among everybody once a connection had kept its plan, which has to do for all that can be asked, so these two statements are planned anew each time: 316 rows in place of 80,000. No migration was needed. A search by a part of a name still looks at every name, 40 to 80 ms with 40,000 people; an index for that needs the extension `pg_trgm`, which comes with Postgres and has to be made in the database first. One try of it, for the count alone, took 10 ms in place of 17. `people::a_page_of_people_reads_the_groups_of_those_on_it` counts the rows.
+
+**Result, `held-bodies` (2026-12-28, R55):** a limit for unfinished requests, in `crates/hallkeep/src/bodies.rs`, for every route. The first 8 KB of each are free: a new passkey sends some 800 bytes here, a form of the sign-in pages under 100 and a signed request of a SAML app a few thousand. What it costs and how it was tried is written here once it is on `main`.
