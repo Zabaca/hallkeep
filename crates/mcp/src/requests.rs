@@ -166,6 +166,9 @@ fn known(request: &str) -> Option<String> {
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("GET", ["templates"]) => "what_is_here with what=templates".to_owned(),
+        ("GET", ["templates", name]) => {
+            format!("what_is_here with what=templates and search={name}")
+        }
         ("POST", ["apps"]) => "add_app".to_owned(),
         ("POST", ["access"]) => "give_access".to_owned(),
         ("DELETE", ["access", ..]) => "end_access".to_owned(),

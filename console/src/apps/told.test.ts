@@ -6,6 +6,7 @@ const said = (value: string | null, secret: boolean) => ({
   title: "Grafana",
   where: { text: "In the settings.", address: null },
   settings: [{ field: "one", value, secret, optional: false, note: null }],
+  first: [],
   notes: [],
   tried: true,
   version: "1",
