@@ -3,12 +3,21 @@ import { useApi } from "../api/organization.ts";
 import { type Read, readAgain, useInLists } from "../api/read.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { Confirm } from "../kit/Confirm.tsx";
+import { ProblemError } from "../lib/problem.ts";
 import { words } from "./App.words.ts";
-import { forGood } from "./for-good.ts";
+import { forGood, kindsOf } from "./for-good.ts";
 import { heldTo } from "./held-to.ts";
 import { type Users, whoLoses } from "./Secret.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
+
+/** What goes too stands in the dialog by then, read again, so the answer does not say it once more. */
+const saidAbove = (thrown: unknown): never => {
+  if (thrown instanceof ProblemError && thrown.problem.code === "goes_for_good") {
+    throw new ProblemError({ ...thrown.problem, ...words.remove.more });
+  }
+  throw thrown;
+};
 
 /** Turning an app off, and removing it. Each says first who loses what. */
 export const Ends = ({
@@ -69,11 +78,13 @@ export const Ends = ({
           busyLabel: words.remove.busy,
           action: () =>
             heldTo(read, async (version) => {
-              await api.remove("/apps/{app}", { app: app.id }, { version });
+              // What was said here. When something of another kind goes too by now, nothing is removed.
+              const said = { for_good: kindsOf(app.for_good) };
+              await api.remove("/apps/{app}", { app: app.id }, { version }, said);
               inLists("/apps", (all) => all.filter((one) => one.id !== app.id));
               close();
               readAgain();
-            }),
+            }).catch(saidAbove),
         }}
         no={words.remove.no(title)}
       />

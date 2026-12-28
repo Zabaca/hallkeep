@@ -40,6 +40,12 @@ export const words = {
     staysIn: (app: string) =>
       `Whoever is in ${app} now stays in until it ends that itself, or somebody ends it there.`,
     front: "Its front check: the proxy is refused, and nobody reaches the app through it.",
+    /** By now more goes than the dialog said. */
+    more: {
+      title: "Something else goes for good too",
+      detail: "Nothing was removed. The list above says now all that goes.",
+      fix: "Read it, and decide again.",
+    },
     yes: (app: string) => `Yes, remove ${app}`,
     busy: "Removing…",
     no: (app: string) => `Keep ${app}`,

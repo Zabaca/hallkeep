@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { forGood } from "./for-good.ts";
+import { forGood, kindsOf } from "./for-good.ts";
 
 const nothing = { ids: 0, saml: false, accounts: 0, accounts_known: false };
 
@@ -17,4 +17,12 @@ test("each kind that goes with an app for good is said, and no other", () => {
   expect(forGood({ ...nothing, accounts: 1 })).toEqual([
     "What is known of the accounts that 1 person has or may have in it goes for good. Hallkeep closes none of them after that, also not for people who have left.",
   ]);
+});
+
+test("the API hears each kind that was said, and an empty text where nothing goes", () => {
+  expect(kindsOf(nothing)).toBe("");
+  expect(kindsOf({ ...nothing, ids: 37 })).toBe("ids");
+  expect(kindsOf({ ids: 1, saml: true, accounts: 3, accounts_known: true })).toBe(
+    "ids,saml,accounts,accounts_known",
+  );
 });

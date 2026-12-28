@@ -49,6 +49,15 @@ test("the page of an app with SAML says how it is connected and changes what eve
   await expect(asks).toContainText("Its addresses and its certificates for SAML.");
   await expect(asks).toContainText("stays in until it ends that itself");
   await expect(asks).not.toContainText("for good");
+  // Somebody has come to it by then, whom it knows by an id of their own: each is said, and once.
+  await hallkeep.database`INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+    SELECT a.organization_id, a.id, m.person_id, 'robin-before' FROM apps a
+    JOIN memberships m ON m.organization_id = a.organization_id WHERE a.name = 'wiki' LIMIT 1`;
+  await page.getByRole("button", { name: "Yes, remove Handbook" }).click();
+  await expect(asks.getByText("goes_for_good")).toBeVisible();
+  await expect(asks.getByText("known there by an id of their own")).toHaveCount(1);
+  await expect(asks.getByText(/its certificates/i)).toHaveCount(1);
+  await expect(asks).toContainText("What was set up in it for SAML goes for good");
   await page.getByRole("button", { name: "Yes, remove Handbook" }).click();
   await expect(page.getByRole("button", { name: /^App Handbook/ })).toHaveCount(0);
   wiki.stop();

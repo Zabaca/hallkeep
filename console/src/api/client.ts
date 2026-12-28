@@ -26,8 +26,10 @@ type Names<P> = P extends `${string}{${infer Name}}${infer Rest}` ? Name | Names
 /** What stands in the path. An id or a short name. */
 export type Params<P> = Record<Names<P>, string>;
 
-export type Query<P extends Path<"get">> =
-  Operation<"get", P> extends { parameters: { query?: infer Q } } ? NonNullable<Q> : never;
+type QueryOf<M extends Method, P extends Path<M>> =
+  Operation<M, P> extends { parameters: { query?: infer Q } } ? NonNullable<Q> : never;
+
+export type Query<P extends Path<"get">> = QueryOf<"get", P>;
 
 export type Body<M extends Method, P extends Path<M>> =
   Operation<M, P> extends { requestBody: { content: { "application/json": infer B } } }
@@ -190,8 +192,15 @@ export const apiOf = (organization: string) => ({
     body: Body<"patch", P>,
     extra?: Extra,
   ) => request<Answer<"patch", P>>("patch", address(organization, path, params), body, extra),
-  remove: <P extends Path<"delete">>(path: P, params: Params<P>, extra?: Extra) =>
-    request<Answer<"delete", P>>("delete", address(organization, path, params), undefined, extra),
+  remove: <P extends Path<"delete">>(
+    path: P,
+    params: Params<P>,
+    extra?: Extra,
+    query?: QueryOf<"delete", P>,
+  ) => {
+    const at = address(organization, path, params, query);
+    return request<Answer<"delete", P>>("delete", at, undefined, extra);
+  },
 });
 
 export type Api = ReturnType<typeof apiOf>;

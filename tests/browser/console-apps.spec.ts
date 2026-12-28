@@ -600,6 +600,39 @@ test("removing an app says what goes for good with it", async ({ hallkeep, devic
   await expect(dialog).toContainText("What is known of the accounts that 3 people have or may have in it");
 });
 
+test("what comes to go for good while the dialog is open is said before the app is removed", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const wiki = apps.get("wiki") ?? "";
+  const sent: (string | null)[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "DELETE") sent.push(new URL(request.url()).searchParams.get("for_good"));
+  });
+  await page.goto(`${home}/apps?open=app.${wiki}`);
+  await page.locator("details.advanced > summary").click();
+  await page.getByRole("button", { name: "Remove Wiki" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("6 people can no longer sign in to Wiki.");
+  await expect(dialog).not.toContainText("nobody can make again");
+
+  await hallkeep.database`INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+    SELECT organization_id, ${wiki}, person_id, 'robin-before' FROM memberships
+    WHERE organization_id = (SELECT organization_id FROM apps WHERE id = ${wiki}) LIMIT 1`;
+  const yes = dialog.getByRole("button", { name: "Yes, remove Wiki" });
+  await yes.click();
+  await expect(dialog.getByText("goes_for_good")).toBeVisible();
+  await expect(dialog.getByText("1 person is known there by an id of their own")).toHaveCount(1);
+  await ask(page, hallkeep, "GET", `/apps/${wiki}`);
+
+  await yes.click();
+  await expect(page).toHaveURL(`${home}/apps`);
+  await expect(page.getByRole("button", { name: /^App Wiki/ })).toHaveCount(0);
+  expect(sent).toEqual(["", "ids"]);
+});
+
 test("a secret that nobody saved is called lost, and another is offered", async ({
   hallkeep,
   device: _,
