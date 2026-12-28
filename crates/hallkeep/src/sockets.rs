@@ -10,12 +10,14 @@ use rustix::net::sockopt::{set_socket_recv_buffer_size, set_socket_send_buffer_s
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 use tokio::net::TcpStream;
 
-/// Bytes that are asked for in each direction. Linux doubles it, and goes beyond that by the last piece it
-/// takes: with these it was 48 KB for what is sent and 47 KB for what has come. Whoever is far away gets
-/// about as much for each time that a word goes there and back, and a proxy is mostly near.
-const EACH_WAY: usize = 16 * 1024;
+/// Bytes of what is sent. Linux doubles it, and goes beyond that by the last piece it takes: it was 48 KB.
+const SENT: usize = 16 * 1024;
+/// Bytes of what has come, which was 68 KB. Within one machine a piece has up to 64 KB, and with room for
+/// less than one of those, somebody who sends a long file waits after each: with 16 KB here, 3 MB from a
+/// proxy beside Hallkeep took 20 seconds.
+const COME: usize = 32 * 1024;
 /// What both come to at most.
-pub const KEPT_BY_THE_SYSTEM: u64 = 96 * 1024;
+pub const KEPT_BY_THE_SYSTEM: u64 = 128 * 1024;
 /// Less than any system gives, so it gives its least.
 const LEAST: usize = 2048;
 
@@ -26,8 +28,8 @@ pub struct Socket(TcpStream);
 impl Socket {
     pub fn new(stream: TcpStream) -> Self {
         // A system that does not do it keeps more, and that is no reason to turn somebody away.
-        let _ = set_socket_send_buffer_size(&stream, EACH_WAY);
-        let _ = set_socket_recv_buffer_size(&stream, EACH_WAY);
+        let _ = set_socket_send_buffer_size(&stream, SENT);
+        let _ = set_socket_recv_buffer_size(&stream, COME);
         Self(stream)
     }
 
@@ -147,12 +149,23 @@ mod tests {
     async fn the_system_keeps_little_of_a_connection() {
         let (ours, _theirs) = opened().await;
         // Linux tells twice what was asked for, which is what it goes by.
-        for most in [
-            socket_send_buffer_size(&ours.0),
-            socket_recv_buffer_size(&ours.0),
-        ] {
-            assert!(most.unwrap() <= 2 * EACH_WAY);
-        }
+        assert!(socket_send_buffer_size(&ours.0).unwrap() <= 2 * SENT);
+        assert!(socket_recv_buffer_size(&ours.0).unwrap() <= 2 * COME);
+    }
+
+    /// The other way round: a proxy on the same machine sends in pieces of 64 KB.
+    #[tokio::test]
+    async fn a_long_file_comes_without_waiting() {
+        const LONG: usize = 3 * 1024 * 1024;
+        let (mut ours, mut theirs) = opened().await;
+        let sends = async {
+            theirs.write_all(&vec![b'a'; LONG]).await.unwrap();
+            theirs.shutdown().await.unwrap();
+        };
+        let mut read = Vec::new();
+        let comes = async { tokio::join!(sends, ours.read_to_end(&mut read)).1 };
+        let read = timeout(Duration::from_secs(5), comes).await;
+        assert_eq!(read.expect("it waits after each piece").unwrap(), LONG);
     }
 
     /// Refusal R55.

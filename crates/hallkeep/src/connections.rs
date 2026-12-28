@@ -621,9 +621,9 @@ mod tests {
         let room = |megabytes: u64| room_in(megabytes << 20);
         assert_eq!(room(0), (FEWEST, false));
         assert_eq!(room(128), (FEWEST, false));
-        assert_eq!(room(192), (323, true));
-        assert_eq!(room(256), (658, true));
-        assert_eq!(room(512), (1995, true));
+        assert_eq!(room(192), (278, true));
+        assert_eq!(room(256), (565, true));
+        assert_eq!(room(512), (1715, true));
         assert_eq!(room(1024), (MOST, true));
         assert_eq!(room_in(u64::MAX), (MOST, true));
     }
