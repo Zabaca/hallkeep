@@ -4423,4 +4423,28 @@ async fn whoever_lacks_a_first_or_a_last_name_is_named_where_it_matters() {
         (&off["needs_full_name"], &off["lacking_names"]),
         (&json!(false), &Value::Null)
     );
+
+    // Where the two cannot be looked up, the answers say that. No list alone would read as nobody.
+    api.patch(&app, json!({ "needs_full_name": true }), &agent)
+        .await
+        .good();
+    let looked = |said: &Value| {
+        let not = said["lacking_names_not_looked_up"].clone();
+        (said["lacking_names"].clone(), not)
+    };
+    assert_eq!(looked(&api.get(&app, &agent).await.good()).1, false);
+    let gone = "ALTER TABLE memberships RENAME COLUMN given_name TO gone";
+    api.fixture.database.run(gone).await;
+    let failed = (Value::Null, json!(true));
+    assert_eq!(looked(&api.get(&app, &agent).await.good()), failed);
+    let give = json!({ "app": "crm", "group": a.group.to_string() });
+    let given = api.post(&format!("{HERE}/access"), give, &agent).await;
+    assert_eq!(given.status, 201, "{}", given.text);
+    assert_eq!(looked(&given.json()), failed);
+    // An app that needs neither is not looked up, so nothing fails there.
+    let off = api
+        .patch(&app, json!({ "needs_full_name": false }), &agent)
+        .await
+        .good();
+    assert_eq!(looked(&off), (Value::Null, json!(false)));
 }

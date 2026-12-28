@@ -460,8 +460,12 @@ fn app_shown(app: &Value) -> String {
     format!("{}{}", in_full(app, &begins), lacking_names(app))
 }
 
-/// Who here lacks a first or a last name that the app needs, with how to write them.
+/// Who here lacks a first or a last name that the app needs, with how to write them, or that this could not
+/// be looked up.
 fn lacking_names(said: &Value) -> String {
+    if flag(said, "/lacking_names_not_looked_up") {
+        return "\n\nWho lacks a first or a last name that it needs could not be looked up, so this does not say that nobody does.\nLook again with \"hallkeep app show\".".to_owned();
+    }
     let total = said.pointer("/lacking_names/total").and_then(Value::as_u64);
     let Some(total) = total else {
         return String::new();

@@ -166,20 +166,27 @@ pub struct LackingNames {
     people: Vec<Who>,
 }
 
-/// None also when it cannot be found out: it is said beside an answer, which stands without it.
-pub(crate) async fn lacking_names<S: Storage>(call: &Call<S>, app: AppId) -> Option<LackingNames> {
+/// Who here lacks a name that the app needs, and whether that could not be looked up. It is said beside an
+/// answer, which stands without it: so no list is not the same as nobody.
+pub(crate) async fn lacking_names<S: Storage>(
+    call: &Call<S>,
+    app: AppId,
+) -> (Option<LackingNames>, bool) {
     match call.storage.lacking_names(&call.by, app).await {
-        Ok(lacking) => lacking.map(|lacking| LackingNames {
-            total: lacking.total,
-            people: lacking
-                .first
-                .into_iter()
-                .map(|person| Who::of(person, MembershipId::as_uuid))
-                .collect(),
-        }),
+        Ok(lacking) => {
+            let told = lacking.map(|lacking| LackingNames {
+                total: lacking.total,
+                people: lacking
+                    .first
+                    .into_iter()
+                    .map(|person| Who::of(person, MembershipId::as_uuid))
+                    .collect(),
+            });
+            (told, false)
+        }
         Err(error) => {
-            tracing::warn!(code = "lacking_names_not_read", %error, "Who lacks a first or a last name could not be found out, so the answer does not say.");
-            None
+            tracing::warn!(code = "lacking_names_not_read", %error, "Who lacks a first or a last name could not be looked up, and the answer says so.");
+            (None, true)
         }
     }
 }
@@ -190,9 +197,13 @@ pub struct AccessGiven {
     #[serde(flatten)]
     access: Access,
     /// Who here lacks a first or a last name that the app needs, of all who may open it. Null when it
-    /// needs none, and when nobody lacks one.
+    /// needs none, when nobody lacks one, and when `lacking_names_not_looked_up` is true.
     #[schema(required = true)]
     lacking_names: Option<LackingNames>,
+    /// Who lacks one could not be looked up. So the answer says neither that somebody does nor that
+    /// nobody does.
+    #[schema(example = false)]
+    lacking_names_not_looked_up: bool,
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -294,9 +305,11 @@ async fn grant<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let before = matches!(made, Made::Before(_));
     let grant = made.into_inner();
     let app = grant.app.id;
+    let (lacking_names, lacking_names_not_looked_up) = lacking_names(&call, app).await;
     let given = AccessGiven {
         access: Access::from(grant),
-        lacking_names: lacking_names(&call, app).await,
+        lacking_names,
+        lacking_names_not_looked_up,
     };
     Ok(Answer::made(&given, before))
 }

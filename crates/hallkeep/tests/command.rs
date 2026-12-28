@@ -2002,4 +2002,11 @@ async fn first_and_last_names_are_set_and_taken_away_with_the_command() {
     let app = owner.types("app show crm").good();
     assert!(!app.contains("in this organization"), "{app}");
     owner.types(&change).bad(2, "nothing_to_change");
+
+    // What could not be looked up is said, and is not nobody.
+    owner.types("app change crm --needs-full-name true").good();
+    let gone = "ALTER TABLE memberships RENAME COLUMN given_name TO gone";
+    server.database.run(gone).await;
+    let app = owner.types("app show crm").good();
+    assert!(app.contains("could not be looked up"), "{app}");
 }
