@@ -13,7 +13,7 @@ use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
     Page, PlanId, Ref, Role, Rules, SessionRow, Sorted, Words, origin_of,
-    provisioning::decides_over_accounts,
+    provisioning::{self, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
 
@@ -322,6 +322,11 @@ impl Event {
         if let Self::SamlIdShared { others, .. } = &mut same {
             for one in others {
                 one.people = 0;
+            }
+        }
+        if let Self::AppChanged { changes, .. } = &mut same {
+            for change in changes.iter_mut().filter(|one| provisioning::is_count(one)) {
+                change.from.clear();
             }
         }
         same
@@ -1823,6 +1828,7 @@ mod tests {
             ("provisioning.puts_right", "true", "false", None),
             ("provisioning.external_ids", "kept", "not_kept", waits),
             ("provisioning.token", "", "given", None),
+            ("provisioning.known", "3", "0", waits),
             ("provisioning.changes", "patch", "put", None),
         ] {
             let event = of(vec![change(field, from, to)]);
@@ -1839,6 +1845,10 @@ mod tests {
                 assert_eq!(did.risk_of(&event), risk, "{field}: {from} -> {to}");
             }
         }
+        // A yes to removing it is one to that, whoever else has got an account since.
+        let known = |many: &str| of(vec![change("provisioning.known", many, "0")]);
+        assert_eq!(known("3").without_counts(), known("4").without_counts());
+        assert_ne!(known("3").without_counts(), of(Vec::new()));
         // None hides behind another.
         let both = of(vec![
             change("launch_address", "", there),

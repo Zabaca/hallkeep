@@ -3,7 +3,7 @@
 use hallkeep_core::provisioning::{
     Closing, Connection, ConnectionChange, EverybodyStorage, KnownAccount, OwnConnection,
     ProvisionedApp, Provisioning, ProvisioningFailure, SealedToken, Somebody, State, Stopped, Who,
-    disconnected,
+    disconnected, forgotten,
 };
 use hallkeep_core::{
     Acting, AppId, Event, Failure, InvitationId, MembershipId, OrganizationId, Permission, Ref,
@@ -12,6 +12,7 @@ use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
@@ -72,9 +73,17 @@ impl Provisioning for Store {
             let id = tx.hold_app(app).await?;
             expected(version, tx.app_version(id).await?)?;
             let was = tx.provisioned(id).await?;
-            let (becomes, changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
-            if let (true, Some(was)) = (changes.is_empty(), was) {
-                return Ok((tx, was));
+            let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
+            let mut known = 0;
+            if let Some(was) = was {
+                if changes.is_empty() {
+                    return Ok((tx, was));
+                }
+                // An id from there is somebody else's here.
+                if was.connection.is_elsewhere(&becomes) {
+                    known = tx.forget_connection(id).await?.known;
+                    changes.extend(forgotten(known));
+                }
             }
             tx.save_connection(id, &becomes, change.token.as_ref())
                 .await?;
@@ -84,6 +93,10 @@ impl Provisioning for Store {
             let app = is.app.clone();
             tx.record(by.actor(), &Event::AppChanged { app, changes })
                 .await?;
+            let is = ProvisionedApp {
+                forgotten: known,
+                ..is
+            };
             Ok((tx, is))
         })
         .await
@@ -98,19 +111,12 @@ impl Provisioning for Store {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let id = tx.hold_app(app).await?;
             expected(version, tx.app_version(id).await?)?;
-            // Whatever is being kept of an account is counted, or finds nothing to be kept with.
-            tx.hold_connection(id).await?;
-            let was = tx.provisioned(id).await?;
-            let was = was.ok_or(ProvisioningFailure::NotConnected)?;
-            sqlx::query("DELETE FROM provisioning WHERE organization_id = $1 AND app_id = $2")
-                .bind(tx.organization())
-                .bind(id.as_uuid())
-                .execute(tx.connection())
-                .await?;
+            let was = tx.forget_connection(id).await?;
             tx.count_app_change(id).await?;
+            let gone = std::iter::once(disconnected(&was.connection));
             let event = Event::AppChanged {
                 app: was.app.clone(),
-                changes: vec![disconnected(&was.connection)],
+                changes: gone.chain(forgotten(was.known)).collect(),
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, was))
@@ -126,7 +132,7 @@ impl Provisioning for Store {
         self.in_organization(owner, |mut tx| async move {
             let row = sqlx::query(
                 "SELECT c.address, c.token, c.ways, c.closing, c.puts_right, c.agreed_at, c.stopped,
-                    a.needs_full_name
+                    c.place, a.needs_full_name
                 FROM provisioning c
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
                 WHERE c.organization_id = $1 AND c.app_id = $2",
@@ -141,6 +147,7 @@ impl Provisioning for Store {
                     token: SealedToken(row.try_get("token")?),
                     state: state(row)?,
                     needs_full_name: row.try_get("needs_full_name")?,
+                    place: row.try_get("place")?,
                 })
             };
             let found = row.as_ref().map(read).transpose()?;
@@ -211,11 +218,12 @@ impl Provisioning for Store {
         &self,
         owner: OrganizationId,
         app: AppId,
+        found_with: &OwnConnection,
         member: MembershipId,
         address: &str,
     ) -> Result<()> {
         self.in_organization(owner, |mut tx| async move {
-            tx.hold_connection(app).await?;
+            tx.hold_connection_at(app, found_with.place).await?;
             sqlx::query(
                 "INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, known_as)
                 VALUES ($1, $2, $3, ARRAY[$4])
@@ -237,11 +245,12 @@ impl Provisioning for Store {
         &self,
         owner: OrganizationId,
         app: AppId,
+        found_with: &OwnConnection,
         is: &KnownAccount,
     ) -> Result<Option<MembershipId>> {
         self.in_organization(owner, |mut tx| async move {
             // Of two people who are to have one account at once, the second finds it with the first.
-            tx.hold_connection(app).await?;
+            tx.hold_connection_at(app, found_with.place).await?;
             let had = sqlx::query_scalar(
                 "UPDATE app_accounts SET account_id = NULL, other_id = NULL
                 WHERE organization_id = $1 AND app_id = $2 AND account_id = $3
@@ -360,22 +369,46 @@ impl Tx<InOrganization> {
                 connection: connection(row)?,
                 state: state(row)?,
                 known: u32::try_from(known).unwrap_or(u32::MAX),
+                forgotten: 0,
             })
         };
         row.as_ref().map(read).transpose()
     }
 
     /// Whoever keeps something of an account does it one after the other, and the connection stays until then.
-    async fn hold_connection(&mut self, app: AppId) -> Result<()> {
-        let held = sqlx::query(
-            "SELECT FROM provisioning WHERE organization_id = $1 AND app_id = $2 FOR NO KEY UPDATE",
+    /// Gives back at which place it is.
+    async fn hold_connection(&mut self, app: AppId) -> Result<Uuid> {
+        let held = sqlx::query_scalar(
+            "SELECT place FROM provisioning WHERE organization_id = $1 AND app_id = $2
+            FOR NO KEY UPDATE",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        held.map(drop)
-            .ok_or_else(|| ProvisioningFailure::NotConnected.into())
+        held.ok_or_else(|| ProvisioningFailure::NotConnected.into())
+    }
+
+    /// For what was found at a place: at another one it is of somebody else.
+    async fn hold_connection_at(&mut self, app: AppId, place: Uuid) -> Result<()> {
+        if self.hold_connection(app).await? != place {
+            return Err(ProvisioningFailure::NotConnected.into());
+        }
+        Ok(())
+    }
+
+    /// Takes the connection away, with all that was known and shown of the accounts there, and gives it as it was.
+    async fn forget_connection(&mut self, app: AppId) -> Result<ProvisionedApp> {
+        // Whatever is being kept of an account is counted, or finds nothing to be kept with.
+        self.hold_connection(app).await?;
+        let was = self.provisioned(app).await?;
+        let was = was.ok_or(ProvisioningFailure::NotConnected)?;
+        sqlx::query("DELETE FROM provisioning WHERE organization_id = $1 AND app_id = $2")
+            .bind(self.organization())
+            .bind(app.as_uuid())
+            .execute(self.connection())
+            .await?;
+        Ok(was)
     }
 
     /// The token that is there stays when none is given. The yes was to what the app had at its address, and
@@ -464,6 +497,31 @@ mod tests {
             id: id.map(str::to_owned),
             known_as: known_as.iter().map(|&one| one.to_owned()).collect(),
             other_id: None,
+        }
+    }
+
+    /// The connection as whatever asks the app finds it.
+    async fn found(store: &Store, side: &Side) -> OwnConnection {
+        let found = store.connection_of(side.organization, side.app).await;
+        found.unwrap().unwrap()
+    }
+
+    /// One that was there once.
+    fn gone() -> OwnConnection {
+        OwnConnection {
+            connection: first().apply(None).unwrap().0,
+            token: SealedToken(vec![1, 2, 3]),
+            state: State::On,
+            needs_full_name: false,
+            place: Uuid::nil(),
+        }
+    }
+
+    fn moved(address: &str) -> ConnectionChange {
+        ConnectionChange {
+            address: Some(address.to_owned()),
+            token: Some(SealedToken(vec![9])),
+            ..ConnectionChange::default()
         }
     }
 
@@ -572,10 +630,11 @@ mod tests {
         assert_eq!(stopped.await, Ok(false));
         let none = refused(ProvisioningFailure::NotConnected);
         let nobodys = account(member, None, &[]);
-        let kept = store.keep_account(own, b.app, &nobodys).await;
+        let kept = store.keep_account(own, b.app, &found, &nobodys).await;
         assert_eq!(kept, none);
         let other = account(b.member.membership, Some("kim"), &[]);
-        let kept = store.keep_account(own, a.app, &other).await;
+        let here = self::found(store, a).await;
+        let kept = store.keep_account(own, a.app, &here, &other).await;
         assert_eq!(kept, Err(Error::Reference));
         let theirs = [b.member.membership];
         let known = store.known_accounts(own, b.app, &theirs).await;
@@ -661,6 +720,35 @@ mod tests {
         }
         let after = store.connection_of(a.organization, a.app).await;
         assert_eq!(after, before);
+
+        // Removing takes each yes with it, as soon as an account is known. Somebody more is no other question.
+        let at = found(store, a).await;
+        let members = [a.member.membership, a.admin.membership];
+        let mut asked = Vec::new();
+        for (member, id) in members.into_iter().zip(["7", "8"]) {
+            let is = account(member, Some(id), &[]);
+            store
+                .keep_account(a.organization, a.app, &at, &is)
+                .await
+                .unwrap();
+            let waits = store.remove_provisioning(&by, &app, None).await;
+            let Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(waits)))) = waits
+            else {
+                panic!("{waits:?}")
+            };
+            assert!(waits.risks.iter().eq([&Risk::ChangesAppAccounts]));
+            asked.push(waits.seen.clone());
+        }
+        assert_eq!(asked[0], asked[1]);
+        assert_eq!(found(store, a).await, at);
+        for member in members {
+            let none = account(member, None, &[]);
+            store
+                .keep_account(a.organization, a.app, &at, &none)
+                .await
+                .unwrap();
+        }
+        assert!(store.remove_provisioning(&by, &app, None).await.is_ok());
     }
 
     #[tokio::test]
@@ -828,7 +916,8 @@ mod tests {
         assert_eq!(addresses().await, ["invited@example.com"]);
 
         // Whoever has left is among them for as long as an account is known as theirs.
-        let keep = async |is: &KnownAccount| store.keep_account(own, app, is).await.unwrap();
+        let at = found(store, a).await;
+        let keep = async |is: &KnownAccount| store.keep_account(own, app, &at, is).await.unwrap();
         keep(&account(ended, None, &["ended@example.com"])).await;
         assert_eq!(members().await, sorted(vec![admin, member, shared]));
         let kept = KnownAccount {
@@ -888,13 +977,15 @@ mod tests {
         let by = admin(&fixture, a).await;
         let (own, app) = (a.organization, a.app);
         let (robin, kim) = (a.member.membership, a.admin.membership);
-        let keep = async |is: &KnownAccount| store.keep_account(own, app, is).await;
-        let none = keep(&account(robin, Some("7"), &[])).await;
+        let sevens = account(robin, Some("7"), &[]);
+        let none = store.keep_account(own, app, &gone(), &sevens).await;
         assert_eq!(none, refused(ProvisioningFailure::NotConnected));
         store
             .change_provisioning(&by, &Ref::Id(app), None, &first())
             .await
             .unwrap();
+        let at = found(store, a).await;
+        let keep = async |is: &KnownAccount| store.keep_account(own, app, &at, is).await;
         let known = async || store.known_accounts(own, app, &[robin, kim]).await.unwrap();
         assert_eq!(known().await, []);
 
@@ -925,12 +1016,12 @@ mod tests {
         let barrier = Arc::new(Barrier::new(10));
         let mut all = JoinSet::new();
         for n in 0..10 {
-            let (store, barrier) = (store.clone(), barrier.clone());
+            let (store, barrier, at) = (store.clone(), barrier.clone(), at.clone());
             let who = if n % 2 == 0 { robin } else { kim };
             all.spawn(async move {
                 barrier.wait().await;
                 let is = account(who, Some("9"), &[]);
-                store.keep_account(own, app, &is).await
+                store.keep_account(own, app, &at, &is).await
             });
         }
         while let Some(done) = all.join_next().await {
@@ -958,6 +1049,81 @@ mod tests {
         assert_eq!(known().await, []);
     }
 
+    /// Refusal R40. An id at one host is somebody else's at another, so nothing that is known goes along, and what
+    /// was found there before is not kept here.
+    #[tokio::test]
+    async fn what_is_known_of_an_account_stays_at_the_host_where_it_is() {
+        let fixture = unconnected().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let (own, app, reference) = (a.organization, a.app, Ref::Id(a.app));
+        let (robin, kim) = (a.member.membership, a.admin.membership);
+        let change = async |change: ConnectionChange| {
+            let changed = store.change_provisioning(&by, &reference, None, &change);
+            changed.await.unwrap()
+        };
+        let counts = "SELECT (SELECT count(*) FROM app_accounts) || ' '
+            || (SELECT count(*) FROM provisioning_previews)";
+        let count = async || fixture.database.value(counts).await;
+        change(first()).await;
+        let at = found(store, a).await;
+        let robins = account(robin, Some("1"), &["robin@example.com", "robin"]);
+        store.keep_account(own, app, &at, &robins).await.unwrap();
+        let shown = format!(
+            "INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts)
+            VALUES ('{own}', '{app}', gen_random_uuid(), sha256('a'::bytea), '{{}}')"
+        );
+        fixture.database.run(&shown).await;
+
+        // Another token, another way and another path at the same host are the same accounts.
+        for same in [
+            ConnectionChange {
+                token: Some(SealedToken(vec![4])),
+                ..ConnectionChange::default()
+            },
+            ConnectionChange {
+                ways: Some(Ways::default()),
+                ..ConnectionChange::default()
+            },
+            moved(&format!("{HERE}/two")),
+        ] {
+            let is = change(same).await;
+            assert_eq!((is.known, is.forgotten), (1, 0));
+        }
+        // One that was made with the token of before is kept.
+        let kims = account(kim, Some("2"), &["kim@example.com"]);
+        assert_eq!(store.keep_account(own, app, &at, &kims).await, Ok(None));
+        assert_eq!(count().await, "2 1");
+
+        let is = change(moved(ELSEWHERE)).await;
+        assert_eq!((is.state, is.known, is.forgotten), (State::SettingUp, 0, 2));
+        assert_eq!(count().await, "0 0");
+        let shown = store.provisioning(&by, &reference).await.unwrap().unwrap();
+        assert_eq!((shown.forgotten, shown.version), (0, is.version));
+        let log = "SELECT details::text FROM audit_log WHERE kind = 'app_changed'
+            ORDER BY id DESC LIMIT 1";
+        let told = |log: String| log.contains(r#""provisioning.known""#) && log.contains(r#""2""#);
+        assert!(told(fixture.database.value(log).await));
+
+        // Whatever began at the host before ends now, and after it was removed and connected again.
+        let none = || refused(ProvisioningFailure::NotConnected);
+        let late = async |at: &OwnConnection| {
+            assert_eq!(store.keep_account(own, app, at, &kims).await, none());
+            let told = store.note_address_told(own, app, at, kim, "kim@example.com");
+            assert_eq!(told.await, none().map(drop));
+            assert_eq!(count().await, "0 0");
+        };
+        late(&at).await;
+        change(moved(HERE)).await;
+        late(&at).await;
+        let at = found(store, a).await;
+        assert_eq!(store.keep_account(own, app, &at, &robins).await, Ok(None));
+        let was = store.remove_provisioning(&by, &reference, None).await;
+        assert_eq!(was.unwrap().known, 1);
+        change(first()).await;
+        late(&at).await;
+    }
+
     /// Each address that an app was told is known before it is told, also by another copy, and it is the oldest
     /// that is forgotten when there are very many.
     #[tokio::test]
@@ -966,16 +1132,17 @@ mod tests {
         let (store, a) = (&fixture.store, &fixture.a);
         let by = admin(&fixture, a).await;
         let (own, app, robin) = (a.organization, a.app, a.member.membership);
-        let none = store.note_address_told(own, app, robin, "a").await;
+        let none = store.note_address_told(own, app, &gone(), robin, "a").await;
         assert_eq!(none, refused(ProvisioningFailure::NotConnected));
         store
             .change_provisioning(&by, &Ref::Id(app), None, &first())
             .await
             .unwrap();
+        let at = found(store, a).await;
         let other = open(&fixture.database.url()).await;
         for address in ["old@example.com", "new@example.com", "old@example.com"] {
             store
-                .note_address_told(own, app, robin, address)
+                .note_address_told(own, app, &at, robin, address)
                 .await
                 .unwrap();
         }
@@ -990,7 +1157,7 @@ mod tests {
             known_as: many.clone(),
             ..account(robin, Some("7"), &[])
         };
-        store.keep_account(own, app, &is).await.unwrap();
+        store.keep_account(own, app, &at, &is).await.unwrap();
         let known = known().await;
         assert_eq!(known.known_as.len(), 200);
         assert_eq!(known.known_as[0], "old@example.com");

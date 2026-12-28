@@ -100,6 +100,16 @@ fn one(change: &Change) -> (String, Option<String>) {
         "provisioning.token" => {
             return alone("Hallkeep gets another token to look after the accounts in it.");
         }
+        "provisioning.known" => {
+            let people = match from {
+                "1" => "1 person".to_owned(),
+                many => format!("{many} people"),
+            };
+            let now = format!(
+                "What is known of the accounts of {people} in it is forgotten, with each yes that was given to them. Hallkeep closes none of them after that, also not for people who have left."
+            );
+            return (now, None);
+        }
         "provisioning.address" if to.is_empty() => {
             return alone(
                 "Hallkeep looks after the accounts in it no more. All of them stay as they are.",
@@ -442,6 +452,12 @@ mod tests {
                 "https://a.example.com/",
                 "",
                 "Hallkeep looks after the accounts in it no more. All of them stay as they are.",
+            ),
+            (
+                "known",
+                "3",
+                "0",
+                "What is known of the accounts of 3 people in it is forgotten, with each yes that was given to them. Hallkeep closes none of them after that, also not for people who have left.",
             ),
             (
                 "external_ids",

@@ -5,6 +5,9 @@
 CREATE TABLE provisioning (
     organization_id uuid NOT NULL REFERENCES organizations,
     app_id uuid NOT NULL,
+    -- Another one for each host, and each time that the app is connected. What was found at one place is kept at
+    -- no other.
+    place uuid NOT NULL DEFAULT gen_random_uuid(),
     address text NOT NULL CHECK (octet_length(address) BETWEEN 1 AND 1024 AND address !~ '\s'),
     -- Sealed with the key ring for this row.
     token bytea NOT NULL,

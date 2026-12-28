@@ -738,6 +738,37 @@ async fn a_name_is_never_taken_apart() {
     }
 }
 
+/// The app has the parts right, and Hallkeep has only the whole. Whoever put them right does it once.
+#[tokio::test]
+async fn a_name_that_is_right_in_the_app_stays() {
+    for changes in [Changes::Patch, Changes::PatchTogether, Changes::Put] {
+        let quirks = Quirks {
+            patches: Some(changes).filter(|one| *one != Changes::Put),
+            ..STRICT
+        };
+        let ways = Ways {
+            changes,
+            ..Ways::default()
+        };
+        let peer = StandIn::new(quirks);
+        let app = app(&peer, &ways, Closing::Deactivate);
+        let kim = has(KIM, "Kim de la Cruz");
+        let name = |whole: &str| json!({ "formatted": whole, "givenName": "Kim", "familyName": "de la Cruz" });
+        let there = json!({ "externalId": id(&kim), "name": name("Kim de la Cruz") });
+        peer.put_there(with(account(KIM, "Kim de la Cruz"), there))
+            .await;
+        job(&app, &peer, &kim).await.unwrap();
+        assert_eq!(peer.writes(), 0, "{changes:?}");
+        // Another whole name does not say which part of it is new.
+        let kim = Person {
+            should: has(KIM, "Kim Cruz").should,
+            ..kim
+        };
+        job(&app, &peer, &kim).await.unwrap();
+        assert_eq!(peer.all().await[0]["name"], name("Kim Cruz"), "{changes:?}");
+    }
+}
+
 fn fields(step: &Step) -> Vec<Field> {
     let Step::Change { differences, .. } = step else {
         panic!("{step:?}")

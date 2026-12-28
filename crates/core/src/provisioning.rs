@@ -10,6 +10,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use url::{Origin, Url};
+use uuid::Uuid;
 
 use crate::manage::Setter;
 use crate::saml::words;
@@ -172,6 +173,7 @@ pub struct ConnectionChange {
 mod field {
     pub const ADDRESS: &str = "provisioning.address";
     pub const TOKEN: &str = "provisioning.token";
+    pub const KNOWN: &str = "provisioning.known";
     pub const CLOSING: &str = "provisioning.closing";
     pub const PUTS_RIGHT: &str = "provisioning.puts_right";
     pub const EXTERNAL_IDS: &str = "provisioning.external_ids";
@@ -198,6 +200,13 @@ fn origin(address: &str) -> Option<Origin> {
 fn is_elsewhere(from: &str, to: &str) -> bool {
     let (from, to) = (origin(from), origin(to));
     from.is_none() || from != to
+}
+
+impl Connection {
+    /// Whether another one is at another host, where an account with the same id is somebody else's.
+    pub fn is_elsewhere(&self, other: &Self) -> bool {
+        is_elsewhere(&self.address, &other.address)
+    }
 }
 
 impl ConnectionChange {
@@ -309,9 +318,25 @@ pub fn disconnected(was: &Connection) -> Change {
     }
 }
 
+/// How it is written down that what was known of so many accounts is forgotten, and with it every yes that people
+/// gave to one of them. None when nothing was.
+pub fn forgotten(known: u32) -> Option<Change> {
+    (known > 0).then(|| Change {
+        field: field::KNOWN.to_owned(),
+        from: known.to_string(),
+        to: "0".to_owned(),
+    })
+}
+
+/// Whether a change says how many accounts were known, which is another number from one hour to the next.
+pub(crate) fn is_count(change: &Change) -> bool {
+    change.field == field::KNOWN
+}
+
 /// Whether a change of a setting decides what becomes of people's accounts in the app, so that a person has
 /// to say it: they go to another host, are deleted and not closed, are put right with nobody looking, or are
-/// told apart by something else. For an app that is only being connected, neither its first host nor how it keeps
+/// told apart by something else. So does whatever forgets accounts that are known: nothing here can close those of
+/// people who have left after that, and each yes would have to be given anew. For an app that is only being connected, neither its first host nor how it keeps
 /// ids is such a thing, since nothing is done there before a person has said yes to the preview.
 pub(crate) fn decides_over_accounts(changes: &[Change]) -> bool {
     let is_first = |change: &Change| change.field == field::ADDRESS && change.from.is_empty();
@@ -324,6 +349,7 @@ pub(crate) fn decides_over_accounts(changes: &[Change]) -> bool {
         field::CLOSING => change.to != Closing::Deactivate.as_str(),
         field::PUTS_RIGHT => change.to != "false",
         field::EXTERNAL_IDS => !is_first,
+        field::KNOWN => true,
         _ => false,
     })
 }
@@ -349,6 +375,9 @@ pub struct ProvisionedApp {
     /// How many accounts in it are known to be somebody's. Each stays as it is when the connection is removed,
     /// and nothing here can close it after that.
     pub known: u32,
+    /// How many were known at the host before, when it was changed to another one just now. They stay as they are
+    /// there, and nothing is known of them any more.
+    pub forgotten: u32,
 }
 
 /// The connection with what it takes to be let in, for whatever asks the app.
@@ -360,6 +389,9 @@ pub struct OwnConnection {
     /// Whether the app cannot do without a first and a last name. It is a setting of the app itself, which
     /// every way of telling it who somebody is goes by.
     pub needs_full_name: bool,
+    /// Another one for each host, and each time that the app is connected. What is kept of an account is of this
+    /// one place, since the same id is somebody else's at another. A new token does not change it.
+    pub place: Uuid,
 }
 
 /// What is known of somebody's account in an app. `Debug` shows none of their addresses.
@@ -385,7 +417,7 @@ impl fmt::Debug for KnownAccount {
 /// Why something was not done with the connection of an app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProvisioningFailure {
-    /// Hallkeep does not look after the accounts in this app.
+    /// Hallkeep does not look after the accounts in this app, or no longer at the place where it did.
     NotConnected,
     /// A new connection needs this field.
     Missing(&'static str),
@@ -408,7 +440,8 @@ pub trait Provisioning: Storage {
     /// without it, any will do.
     ///
     /// With another address it is being set up again, since the yes was to what the app at the one before had.
-    /// One that had stopped goes on.
+    /// With another host all that was known of the accounts is forgotten as well, as when it is removed. One that
+    /// had stopped goes on.
     fn change_provisioning(
         &self,
         by: &Acting,
@@ -453,10 +486,14 @@ pub trait Provisioning: Storage {
 
     /// Notes an address before the app is told it for this person. Afterwards would be too late: the app can
     /// have it, and the program be stopped before it wrote that down.
+    ///
+    /// When the app is at another place by now than it was `found_with`, nothing is noted, and it is
+    /// [`ProvisioningFailure::NotConnected`]. So it is with [`Provisioning::keep_account`].
     fn note_address_told(
         &self,
         owner: OrganizationId,
         app: AppId,
+        found_with: &OwnConnection,
         member: MembershipId,
         address: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
@@ -470,6 +507,7 @@ pub trait Provisioning: Storage {
         &self,
         owner: OrganizationId,
         app: AppId,
+        found_with: &OwnConnection,
         is: &KnownAccount,
     ) -> impl Future<Output = Result<Option<MembershipId>, Self::Error>> + Send;
 }
@@ -710,7 +748,15 @@ mod tests {
             said(std::slice::from_ref(&gone)),
             [format!("provisioning.address: {HERE} -> ")]
         );
-        assert!(!decides_over_accounts(&[gone]));
+        assert!(!decides_over_accounts(std::slice::from_ref(&gone)));
+        // What people said yes to goes with it, as soon as there is anything of that kind.
+        assert_eq!(forgotten(0), None);
+        let known = forgotten(3).unwrap();
+        assert_eq!(
+            said(std::slice::from_ref(&known)),
+            ["provisioning.known: 3 -> 0"]
+        );
+        assert!(decides_over_accounts(&[gone, known]));
     }
 
     /// The database keeps the ways as JSON and the rest by its word, and both are the same names.
