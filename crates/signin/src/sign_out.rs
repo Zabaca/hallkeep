@@ -9,6 +9,7 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
 
 use crate::assets;
+use crate::pages::Line;
 use crate::pages::{Frame, show};
 use crate::problem::{Problem, protect};
 use crate::sign_in::{Asked, onward};
@@ -69,14 +70,17 @@ pub async fn page<S: Storage>(
 #[template(path = "signed_out.html")]
 pub struct SignedOutPage {
     assets: &'static str,
+    line: Line,
     /// The app's title, and the address that it wants them back at.
     back: Option<(String, String)>,
 }
 
 impl SignedOutPage {
-    pub fn answer(back: Option<(String, String)>) -> Response {
+    /// `issuer` is this server's address.
+    pub fn answer(issuer: &str, back: Option<(String, String)>) -> Response {
         let assets = assets::version();
-        match show(&Self { assets, back }) {
+        let line = Line::at(issuer);
+        match show(&Self { assets, line, back }) {
             Ok(mut page) => {
                 protect(page.headers_mut());
                 page
