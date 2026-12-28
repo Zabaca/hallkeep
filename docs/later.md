@@ -122,3 +122,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A mail password that is sent alone, without `If-Match`, goes to whatever server is there. The console always sends the number; the command and agents need not | A script that changes only the password while somebody else changes the server | PR 151 |
 | The API description shows `"example": 1` for a version and says nowhere that a first one is not 1 | A script that sends `If-Match: "1"` for what it just made gets 412 | PR 151 |
 | The list of throwaway domains is as old as its last run of `scripts/throwaway-domains` | It is renewed before a release, and somebody has to think of it (54) | PR 147 |
+| An organization with more than some 20,000 grants to single people for an app of another cannot give it up (`TooLong`, 15 s): the statement that looks for who still has another way in | It is refused each time, and nothing is lost. A grant to a group counts as one | PR 146 |
+| Giving up an app at the moment in which its owner closes it can answer with a fault of ours (`row not found`) in place of "not there". Once in 498 | Somebody reads the wrong words | PR 146 |
