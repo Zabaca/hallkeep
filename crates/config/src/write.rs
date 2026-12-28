@@ -21,6 +21,7 @@ pub fn write(setup: &Setup) -> String {
     writer.groups(&mut file);
     writer.apps(&mut file);
     writer.opened_apps(&mut file);
+    writer.names(&mut file);
     file
 }
 
@@ -112,7 +113,7 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn beginning(&self) -> String {
         let mut beginning = String::from(
-            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys, offers to other\n# organizations, and the mail server.\n",
+            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys, offers to other\n# organizations, and the mail server. Of the people here only their first and last names are in it.\n",
         );
         if self.setup.own_mail_server {
             beginning.push_str(
@@ -154,6 +155,23 @@ impl Writer<'_> {
         let mut names: Vec<_> = people.map(|id| self.person(id)).collect();
         names.sort();
         texts(&names)
+    }
+
+    /// The first and last names that are there, and of people who have neither nothing.
+    fn names(&self, file: &mut String) {
+        let people = self.setup.people.iter();
+        let has = |part: &Option<String>| part.is_some();
+        let mut named: Vec<_> = people
+            .filter(|(_, person)| has(&person.given_name) || has(&person.family_name))
+            .map(|(id, person)| (self.person(*id), person))
+            .collect();
+        named.sort_by(|one, other| one.0.cmp(&other.0));
+        for (who, person) in named {
+            let _ = write!(file, "\n[people.{}]\n", quoted(&who));
+            let part = |part: &Option<String>| quoted(part.as_deref().unwrap_or_default());
+            line(file, "given_name", part(&person.given_name));
+            line(file, "family_name", part(&person.family_name));
+        }
     }
 
     fn roles(&self, file: &mut String) {
@@ -228,6 +246,7 @@ impl Writer<'_> {
             line(file, "outlasts_sign_out", oidc.outlasts_sign_out);
             let tell = or_none(&oidc.tell_sign_out_address);
             line(file, "tell_sign_out_address", tell);
+            line(file, "needs_full_name", app.needs_full_name);
             if !oidc.public {
                 let _ = writeln!(
                     file,

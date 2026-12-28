@@ -135,7 +135,8 @@ test("an invitation, for somebody new and for someone who has no passkey", async
   await hallkeep.database`UPDATE organizations SET rules = '{}' WHERE name = 'eastwind'`;
   await pressWithout(page, link, "Make a passkey and join", [], {
     look: async () => {
-      const above = "form[data-passkey] p:not(.trouble)";
+      // The last thing above it: the fields for a first and a last name.
+      const above = "form[data-passkey] .f:has(#family_name)";
       expect(await between(page, above, ".trouble[role=alert]")).toBeGreaterThan(12);
     },
   });

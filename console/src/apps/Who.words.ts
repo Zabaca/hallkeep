@@ -27,4 +27,12 @@ export const words = {
   noMatch: "No person or group here is called that.",
   already: "They can use it already.",
   others: "There are others. Type more of the name.",
+  lacking: {
+    // Only those of this organization are counted, also for an app that others use.
+    title: (n: number, app: string) =>
+      `${people(n)} in this organization who can use it ${n === 1 ? "lacks" : "lack"} a first or a last name, which ${app} needs`,
+    detail: "They are let in all the same. Open each one to write them.",
+    label: "Who lacks a first or a last name",
+    more: (n: number) => `And ${n} more.`,
+  },
 } as const;

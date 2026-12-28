@@ -43,6 +43,21 @@ pub fn title(sent: &str) -> Result<String, NoTitle> {
     one_line(sent, TITLE_LENGTH)
 }
 
+/// A first or a last name as it is kept, which may be empty: none when nothing of it can be seen. There is no
+/// such thing as an empty one, anywhere.
+pub fn name_part(sent: &str) -> Result<Option<String>, NoTitle> {
+    match title(sent) {
+        Ok(kept) => Ok(Some(kept)),
+        Err(NoTitle::Nothing) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// A first or a last name that is stored, as it is shown.
+pub fn name_part_shown(stored: Option<&str>) -> Option<String> {
+    stored.map(as_seen).filter(|shown| !shown.is_empty())
+}
+
 /// The same for other words that people read, of `most` characters.
 pub fn one_line(sent: &str, most: usize) -> Result<String, NoTitle> {
     // A line break at an end came along with what was copied, and breaks nothing.
