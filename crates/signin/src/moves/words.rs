@@ -43,14 +43,7 @@ impl Line {
     /// show it: an app can go on being told it.
     fn of(person: &PersonComes) -> Self {
         let mut more = Vec::new();
-        let front = person.address.split('@').next().unwrap_or_default();
-        let login = &person.login;
-        let is_shown = [front, &person.address]
-            .iter()
-            .any(|shown| shown.eq_ignore_ascii_case(login));
-        if !is_shown {
-            more.push(format!("signs in at the old login as {login}"));
-        }
+        more.extend(signs_in_as(&person.login, &person.address));
         if person.address_here.is_some() {
             more.push(format!("the old login has {} by now", person.address));
         }
@@ -82,6 +75,15 @@ impl Line {
     pub fn day(&self) -> Option<When> {
         self.at.as_ref().map(day)
     }
+}
+
+/// None when the address shows it.
+fn signs_in_as(login: &str, address: &str) -> Option<String> {
+    let front = address.split('@').next().unwrap_or_default();
+    let is_shown = [front, address]
+        .iter()
+        .any(|shown| shown.eq_ignore_ascii_case(login));
+    (!is_shown).then(|| format!("signs in at the old login as {login}"))
 }
 
 /// One thing to read, with the names of those of whom it is so.
@@ -402,10 +404,14 @@ fn who_comes(list: &MoveList) -> Chapter {
     let new = is(HereAlready::No);
     let is_all = new.len() == list.people.len();
     let new = item("people", new, |count| {
-        if is_all {
+        if is_all && count > 1 {
             format!("All {}", people(count))
         } else {
-            format!("{} for the first time", people(count))
+            if is_all {
+                people(count)
+            } else {
+                format!("{} for the first time", people(count))
+            }
         }
     });
     let members = item("members", is(HereAlready::Member), |count| {
@@ -520,14 +526,12 @@ fn why_stays(why: WhyStays) -> (&'static str, &'static str, &'static str) {
 fn who_stays(list: &MoveList) -> Chapter {
     let mut by_why = BTreeMap::new();
     for one in &list.stay {
-        let more = (one.login != one.name)
-            .then(|| format!("signs in at the old login as {}", one.login))
-            .into_iter()
-            .collect();
+        let address = one.address.clone().unwrap_or_default();
+        let more = signs_in_as(&one.login, &address).filter(|_| one.login != one.name);
         by_why.entry(one.why).or_insert_with(Vec::new).push(Line {
             name: one.name.clone(),
-            address: one.address.clone().unwrap_or_default(),
-            more,
+            address,
+            more: more.into_iter().collect(),
             at: None,
         });
     }
@@ -618,7 +622,11 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
             )
         })
     };
-    let step = sets_up("step", FirstDay::SetsUpStep, "a second step");
+    let step = sets_up(
+        "step",
+        FirstDay::SetsUpStep,
+        "a second step, such as an app on their phone",
+    );
     let another = sets_up("another", FirstDay::SetsUpAnother, "another way to sign in");
     let by_code = item("code", those(list, is(FirstDay::ByCode)), |count| {
         format!(
@@ -636,27 +644,31 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
             )
         },
     );
-    let mut letters = BTreeMap::new();
-    let mut needs = list.people.values().filter(|one| is(FirstDay::Letter)(one));
-    for person in needs.by_ref() {
+    let needs = list.people.values().filter(|one| is(FirstDay::Letter)(one));
+    let needs = needs.map(|person| {
         let why = match person.comes_in {
             ComesIn::Letter(why) => Some(why),
             _ => None,
         };
-        letters
-            .entry(why)
-            .or_insert_with(Vec::new)
-            .push(Line::of(person));
-    }
-    let letters = letters.into_iter().enumerate().filter_map(|(at, (why, names))| {
-        let item = item(&format!("letter-{at}"), sorted(names), |count| {
-            format!("{} a link by mail first", who(count, "needs", "need"))
-        })?;
-        Some(
-            item.then(why_letter(why)).then(
-                "With the link they choose how they sign in. An admin has it sent from the person's page here, once they are copied.",
-            ),
-        )
+        (why_letter(why), person)
+    });
+    let needs: Vec<_> = needs.collect();
+    // Said once when it is the same for all of them.
+    let first = needs.first().map(|(why, _)| *why);
+    let one_why = first.filter(|first| needs.iter().all(|(why, _)| why == first));
+    let needs = needs.into_iter().map(|(why, person)| match one_why {
+        Some(_) => Line::of(person),
+        None => Line::of(person).and(why),
+    });
+    let letter = item("letter", sorted(needs.collect()), |count| {
+        format!("{} a link by mail first", who(count, "needs", "need"))
+    });
+    let letter = letter.map(|item| {
+        let item = match one_why {
+            Some(why) => item.then(why),
+            None => item,
+        };
+        item.then("With the link they choose how they sign in. An admin has it sent from the person's page here, once they are copied.")
     });
     let as_now = those(list, |one| first_day(one, around).is_none());
     let as_now = item("as-now", as_now, |count| {
@@ -704,7 +716,7 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
         item.then("An owner can change everything here. The copied password of an owner does not run out while no other owner could get in. Ask them to sign in, or have their role as owner taken away.")
             .open()
     });
-    let items = items.into_iter().flatten().chain(letters);
+    let items = items.into_iter().chain([letter]).flatten();
     Chapter {
         title: "How they get in the first time",
         says: vec!["Nobody has to do anything before their first app is switched.".to_owned()],

@@ -30,6 +30,7 @@ function person(number: number) {
   return {
     name,
     address: `${login}@example.com`,
+    address_here: null as string | null,
     login,
     ids: { hashed_user_id: `hash-${number}` },
     comes_in: (number % 3 === 0
@@ -45,6 +46,9 @@ const app = (title: string, count: number) => ({
   title,
   open_there: count,
   open_here: count,
+  only_there: [] as string[],
+  closed_to: [] as string[],
+  shut: [] as unknown[],
   ids: { kind: "hashed_user_id" } as unknown,
   tells_login: false,
   without: {} as Record<string, string>,
@@ -59,7 +63,12 @@ function list(count: number) {
     people: Object.fromEntries(people),
     stay: [] as unknown[],
     owners_wait: [] as unknown[],
-    changed: { kept_for: "days=365", back_to: null, people: [] as unknown[] },
+    changed: {
+      since: day(365),
+      people: [] as unknown[],
+      signed_up: [] as unknown[],
+      before: [] as string[],
+    },
     apps: [app("Wiki", count), app("Grafana", count), app("Nextcloud", count)],
     let_past: [] as unknown[],
     unused_days: 90,
@@ -73,9 +82,14 @@ function odd() {
   const of = (number: number) => all.people[id(number)] as ReturnType<typeof person>;
   const changed = (number: number, ago: number) => ({ person: id(number), at: day(ago) });
   all.changed.people = [changed(1, 2), changed(11, 40), changed(5, 200)];
+  all.changed.signed_up = [changed(8, 20)];
+  all.changed.before = [id(9), id(10)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
   all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
   of(2).here = "member";
+  of(9).here = "waits";
+  of(9).address_here = "ngozi@example.com";
+  of(7).login = "snyberg";
   of(3).comes_in = { letter: "beside" };
   of(4).comes_in = { letter: "no_password" };
   const stays = (name: string, why: string) => {
@@ -98,6 +112,8 @@ function odd() {
   wiki.without = { [id(6)]: "alike", [id(7)]: "alike" };
   grafana.ids = { nobody: "login_can_change" };
   nextcloud.open_here = 11;
+  nextcloud.only_there = [id(6)];
+  nextcloud.closed_to = [id(6)];
   nextcloud.tells_login = true;
   return all;
 }
@@ -120,18 +136,20 @@ test("an owner reads who comes and says yes with the keyboard alone", async ({
 }) => {
   await setUp(hallkeep, page);
   await page.goto(await shows(hallkeep, list(12)));
-  await expect(heading(page)).toHaveText(
-    "Bring 12 people from authentik.example.com to Northwind Dental?",
-  );
+  await expect(heading(page)).toHaveText("Copy 12 people from your old login to the new one?");
+  await expect(page.getByText("Nothing changes for anybody tomorrow.")).toBeVisible();
   // A small firm with nothing odd has little to read.
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "What only you can say",
+    "What cannot be undone",
+  ]);
+  await expect(page.getByRole("heading", { level: 3 })).toHaveText([
     "Who comes",
-    "How they get in",
-    "The apps",
+    "How they get in the first time",
+    "What they find in their apps",
   ]);
   await expect(page.getByText("kim.okafor@example.com").first()).toBeVisible();
-  await expect(page.getByText("never changes here")).toBeVisible();
-  await page.getByRole("button", { name: "Yes, bring 12 people" }).focus();
+  await page.getByRole("button", { name: "Yes, copy 12 people" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText("Robin Vega said yes just now.")).toBeVisible();
   await expect(page.getByRole("button")).toHaveCount(0);
@@ -169,12 +187,13 @@ for (const colorScheme of ["light", "dark"] as const) {
       await look("move");
       const at = await shows(hallkeep, odd());
       await page.goto(at);
-      await expect(page.getByText(/^signs in there as ana.lindqvist, changed on /)).toBeVisible();
+      await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
+      await expect(page.getByText("things on this page are better put right first")).toBeVisible();
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
       while ((await closed.count()) > 0) await closed.first().click();
       await look("move-odd-open");
-      await page.getByRole("button", { name: "Yes, bring 12 people" }).click();
+      await page.getByRole("button", { name: "Yes, copy 12 people" }).click();
       await page.getByText("said yes just now").waitFor();
       await look("move-answered");
     });

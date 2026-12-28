@@ -2006,7 +2006,7 @@ async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
             "core/users/me" => json!({ "user": { "is_superuser": true } }),
             "admin/version" => json!({ "version_current": "2026.11.1" }),
             "admin/settings" => json!({
-                "default_user_change_email": false, "default_user_change_username": false, "event_retention": "days=365", "flags": { "core_default_app_access": true },
+                "default_user_change_email": false, "default_user_change_username": false, "default_user_change_name": false, "event_retention": "days=365", "flags": { "core_default_app_access": true },
             }),
             "core/users" => page(people),
             "core/groups" => page(json!([{
@@ -2100,7 +2100,7 @@ async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
         json!({
             "pk": number, "uuid": Uuid::from_u128(u128::from(number)), "uid": format!("hash-{number}"),
             "username": format!("login{number}"), "name": name,
-            "email": format!("person{number}@example.com"), "is_active": number != 9,
+            "email": format!("person{number}@example.com"), "is_active": number != 9, "date_joined": "2020-01-01T09:00:00Z",
             "type": "internal", "groups": [Uuid::from_u128(2)], "attributes": {},
         })
     };
@@ -2176,18 +2176,22 @@ async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
     let page = browser.get(path).await;
     assert_eq!(page.status, 200, "{}", page.body);
     for part in [
-        "Bring 1 person from 127.0.0.1",
+        "Copy 1 person from your old login to the new one?",
+        "<dd>127.0.0.1:",
         "Robin &#60;b&#62;Lee&#60;/b&#62;",
         "person7@example.com",
-        "database was not read",
+        "the new login cannot send mail yet",
+        "nobody can tell whether they typed their own address",
         "Sam Writes",
         "login9",
-        "never changes here",
-        "Yes, bring 1 person",
+        "3 people are in the old login: 1 comes, 2 stay behind.",
+        "Put this right first",
+        "What cannot be undone",
+        "Yes, copy 1 person",
     ] {
         assert!(page.body.contains(part), "{part}: {}", page.body);
     }
-    for never in ["hash-7", "open-sesame", "Look at this first"] {
+    for never in ["hash-7", "open-sesame"] {
         assert!(!page.body.contains(never), "{never}: {}", page.body);
     }
 
@@ -2233,7 +2237,7 @@ async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
     browser.submit(path, sent(&page)).await;
     assert_eq!(server.database.value(agreed).await, "0");
     let late = browser.get(path).await;
-    assert!(late.body.contains("Sign in again") && !late.body.contains("Yes, bring"));
+    assert!(late.body.contains("Sign in again") && !late.body.contains("Yes, copy"));
     let again = browser.get(&format!("{path}/sign-in")).await;
     let to_sign_in = again.header("location").to_owned();
     let to_sign_in = &to_sign_in[to_sign_in.find("/sign-in").unwrap()..];
@@ -2244,7 +2248,7 @@ async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
     let done = browser.submit(path, sent(&page)).await;
     assert_eq!(server.database.value(agreed).await, "1", "{}", done.body);
     let page = browser.get(path).await;
-    assert!(page.body.contains("said yes just now") && !page.body.contains("Yes, bring"));
+    assert!(page.body.contains("said yes just now") && !page.body.contains("Yes, copy"));
     // The print is of what is kept, whatever the database made of the text.
     let read = "SELECT shown::text FROM moves WHERE agreed_at IS NOT NULL";
     let read: hallkeep_core::MoveList =
@@ -2270,7 +2274,7 @@ async fn an_app_comes_from_an_authentik_with_the_command_alone() {
     let person = |number: i64, login: &str, is_active: bool| {
         json!({
             "pk": number, "uuid": Uuid::nil(), "uid": format!("hash-{number}"), "username": login,
-            "name": login, "email": format!("{login}@example.com"), "is_active": is_active,
+            "name": login, "email": format!("{login}@example.com"), "is_active": is_active, "date_joined": "2020-01-01T09:00:00Z",
             "type": "internal", "groups": [Uuid::from_u128(2)], "attributes": {},
         })
     };

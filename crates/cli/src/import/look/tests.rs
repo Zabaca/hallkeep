@@ -14,7 +14,7 @@ fn person(number: i64) -> Person {
         locked: false,
         password_set_at: None,
         changes_name: false,
-        made_at: time::OffsetDateTime::UNIX_EPOCH,
+        made_at: std::time::SystemTime::UNIX_EPOCH.into(),
         known_as: KnownAs {
             hashed: String::new(),
             number: TheirPerson(number),

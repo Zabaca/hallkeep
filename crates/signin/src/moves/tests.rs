@@ -230,14 +230,18 @@ fn the_numbers_add_up() {
     let read = read_with_mail(&list);
     assert_eq!(
         keys(&read, FIRST_TIME),
-        [
-            ("digits", 7),
-            ("step", 1),
-            ("letter-0", 1),
-            ("letter-1", 1),
-            ("as-now", 2)
-        ]
+        [("digits", 7), ("step", 1), ("letter", 2), ("as-now", 2)]
     );
+    // Each with their own reason, and one reason once for all.
+    assert_eq!(
+        of(&read, "letter").names[0].more,
+        ["They have no password at the old login."]
+    );
+    set_comes_in(&mut list, 2, ComesIn::Letter(WhyLetter::NoPassword));
+    let same = read_with_mail(&list);
+    let letter = of(&same, "letter");
+    assert!(letter.names.iter().all(|one| one.more.is_empty()));
+    assert!(letter.then[0].contains("no password"));
     assert_eq!(
         keys(&read, COMES),
         [("people", 9), ("members", 1), ("waits", 1), ("came", 1)]
@@ -510,5 +514,5 @@ fn no_two_lists_have_one_key() {
     keys.sort();
     keys.dedup();
     assert_eq!(keys.len(), count);
-    assert!(count > 8, "{keys:?}");
+    assert!(count > 7, "{keys:?}");
 }

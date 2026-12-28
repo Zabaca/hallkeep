@@ -357,7 +357,7 @@ async fn who_changed_their_own_details(
     authentik.rename(ids[15].1.0, "Written by an admin").await;
     let changed = reader.changed_own(&moving).await.unwrap();
     assert!(
-        changed.last.is_empty() && changed.back_to.is_none(),
+        changed.last.is_empty() && changed.signed_up.is_empty(),
         "{changed:?}"
     );
     let before = OffsetDateTime::now_utc() - Duration::MINUTE;
