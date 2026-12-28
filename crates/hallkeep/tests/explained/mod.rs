@@ -692,7 +692,8 @@ impl World {
                     self.helper
                         .good(&format!("hallkeep app close wiki --to {south}"));
                     let south = OrganizationId::from_uuid(south.parse().unwrap());
-                    let mut browser = self.signed_in_by(SignedInBy::OutsideLogin(south)).await;
+                    let login = self.server.database.outside_login(south).await;
+                    let mut browser = self.signed_in_by(SignedInBy::OutsideLogin(login)).await;
                     self.sees_no(&mut browser).await
                 }
                 Missing::Method(_) => {

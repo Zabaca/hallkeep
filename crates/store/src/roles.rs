@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Acting, Actor, AgentId, Departure, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
-    OrganizationFailure, Permission, PersonId, Role, RoleChange, Standing, Through, highest,
-    within_key, within_makers,
+    OrganizationFailure, OrganizationId, Permission, PersonId, Role, RoleChange, SessionId,
+    Standing, Through, highest, within_key, within_makers, would_let_in,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -167,7 +167,7 @@ impl Tx<InOrganization> {
     /// which role they have at this moment. Every change that someone asks for begins with this.
     ///
     /// It refuses who was let in to another organization, and whose session or key has ended since,
-    /// whose membership has, or who was disabled. A key is asked about its makers as well, and does no
+    /// whose membership has, whose session is not enough here any more, or who was disabled. A key is asked about its makers as well, and does no
     /// more than they may now.
     ///
     /// What it found holds until the change is saved, because the changes in an organization are made
@@ -189,7 +189,8 @@ impl Tx<InOrganization> {
             match (by.actor(), by.through()) {
                 (Actor::Person(id), Through::Session { person, session })
                     if self.is_enabled(person).await?
-                        && self.ask_as(person, open_now(person, session)).await? =>
+                        && self.ask_as(person, open_now(person, session)).await?
+                        && self.is_let_in_by(person, session).await? =>
                 {
                     self.is_by(person, Some(session));
                     let member = self.member(id).await?;
@@ -211,6 +212,17 @@ impl Tx<InOrganization> {
         let role = role.map(|role| self.watched.within(role));
         role.filter(|role| role.may(permission))
             .ok_or_else(|| NotAllowed::Permission.into())
+    }
+
+    /// Whether what the session holds now is enough here still. An outside login takes along what it proved, and
+    /// whoever turned it off has looked at what it stands behind: nothing may be added to that by somebody who
+    /// waited meanwhile. Whoever does that holds the organization, so [`Tx::confirm`] does not ask again.
+    async fn is_let_in_by(&mut self, person: PersonId, session: SessionId) -> Result<bool> {
+        let organization = OrganizationId::from_uuid(self.organization());
+        let rules = self.rules(None).await?.rules;
+        let row = self.last_session_row(person, session).await?;
+        let now = OffsetDateTime::now_utc();
+        Ok(row.is_some_and(|row| would_let_in(&row, organization, &rules, now).is_ok()))
     }
 
     /// Waits until no other change is being made in this organization, and lets none begin.
@@ -709,7 +721,7 @@ mod tests {
             .run(r#"UPDATE organizations SET rules = '{"methods":["outside_login"]}'"#)
             .await;
         let (person, now) = (fixture.shared, OffsetDateTime::now_utc());
-        let theirs = |side: &crate::testing::Side| SignedInBy::OutsideLogin(side.organization);
+        let theirs = |side: &crate::testing::Side| SignedInBy::OutsideLogin(side.outside);
         let start = store.start_session(person, theirs(a), [1; 32], now);
         let first = start.await.unwrap().unwrap();
         let more = Proven::SignIn(theirs(b));

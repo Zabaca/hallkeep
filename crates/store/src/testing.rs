@@ -12,7 +12,9 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
-use hallkeep_core::{Acting, KeyLowered, MembershipId, Permission};
+use hallkeep_core::{
+    Acting, KeyLowered, MembershipId, OrganizationId, OutsideLogin, OutsideLoginId, Permission,
+};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use time::OffsetDateTime;
@@ -26,6 +28,11 @@ mod fixture;
 mod ready;
 
 pub use fixture::{Fixture, Member, Roles, Side};
+
+/// An outside login that nobody set up, of an organization that is not there.
+pub fn nobodys_login() -> OutsideLogin {
+    OutsideLogin::of(OrganizationId::new(), OutsideLoginId::new(), Uuid::nil())
+}
 
 /// Ends a membership as whoever may do so does.
 pub async fn end_membership(store: &Store, by: &Acting, membership: MembershipId) -> Result<()> {
@@ -198,6 +205,27 @@ impl TestDatabase {
         let sql = sql.into();
         let done = self.superuser().await.execute(AssertSqlSafe(sql)).await;
         done.expect("the test's own statement runs");
+    }
+
+    /// Sets up one more outside login of this organization.
+    pub async fn outside_login(&self, organization: OrganizationId) -> OutsideLogin {
+        let id = OutsideLoginId::new();
+        self.run(format!(
+            "INSERT INTO outside_logins (id, organization_id) VALUES ('{id}', '{organization}')"
+        ))
+        .await;
+        self.outside_login_now(organization, id).await
+    }
+
+    /// An outside login of this organization, which is turned on, as it is set up now.
+    pub async fn outside_login_now(
+        &self,
+        organization: OrganizationId,
+        id: OutsideLoginId,
+    ) -> OutsideLogin {
+        let edition = format!("SELECT edition FROM outside_editions WHERE login_id = '{id}'");
+        let edition = self.value(edition).await.parse().expect("an edition");
+        OutsideLogin::of(organization, id, edition)
     }
 
     /// The one value that a query finds behind the walls, as text.

@@ -19,9 +19,10 @@ use crate::access::{LackingNames, lacking_names};
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::flag;
+use crate::log::{GoneForGood, known_kinds};
 use crate::plans::words::named;
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Route, SEARCH, page, search};
+use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, page, search};
 use crate::saml::{Basics, STAY_IN, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent};
 use crate::shown::{List, Note};
 use crate::templates::{InTheApp, from_template};
@@ -84,7 +85,13 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppShown>(),
             remove,
         )
-        .more("Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Of one with SAML the addresses, the certificates and the ids that were given by hand are gone for good: added again, it may take people who had such an id for somebody new. Whoever is in it stays in until it ends that itself. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .more("Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Whoever is in one with SAML stays in until it ends that itself. What goes, and nobody can make again, is in \"for_good\" of the app: read it first, and send the kinds of it that you read. With any of that the request of an agent that has to ask waits for a person. One that need not ask removes it at once. A person needs a sign-in from the last 15 minutes. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .filtered(&[Parameter {
+            name: "for_good",
+            what: "The kinds of what goes for good that you know of, by the names of the fields that are not 0 or false in the app's `for_good`, with commas between them. When something of another kind goes too, nothing is removed, and the answer is `goes_for_good`. Empty when you know of none. Without it the app goes with whatever there is. An agent that has to ask waits for a person all the same.",
+            example: "ids,saml",
+            takes: Takes::Text,
+        }])
         .versioned(),
         Route::inside(
             Method::POST,
@@ -385,6 +392,8 @@ pub struct AppToShow {
     /// The configuration file that sets this. Null when none does.
     #[schema(required = true, example = "hallkeep.toml")]
     set_by_file: Option<String>,
+    /// What goes with it when it is removed, and nobody can make again.
+    for_good: GoneForGood,
 }
 
 /// What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
@@ -674,12 +683,18 @@ async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>
     call.storage.set_by(&call.by, &what).await.map_err(failed)
 }
 
+async fn lost_with<S: Storage>(app: &App, call: &Call<S>) -> Result<GoneForGood, Problem> {
+    let lost = call.storage.lost_with_app(&call.by, app.id).await;
+    Ok(lost.map_err(failed)?.into())
+}
+
 /// `note` is of what a change did beside what it was asked.
 async fn answer<S: Storage>(
     app: App,
     call: &Call<S>,
     set_by_file: Option<String>,
     notes: Vec<Note>,
+    for_good: GoneForGood,
 ) -> Answer {
     let (id, version) = (app.id, app.version);
     let (lacking_names, lacking_names_not_looked_up) = if app.needs_full_name {
@@ -696,6 +711,7 @@ async fn answer<S: Storage>(
         sign_ins,
         app,
         set_by_file,
+        for_good,
     };
     Answer::of(&shown).at_version(version)
 }
@@ -720,7 +736,8 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
     let app = app.map_err(failed)?;
     let file = file_of(&app, &call).await?;
-    Ok(answer(app, &call, file, Vec::new()).await)
+    let for_good = lost_with(&app, &call).await?;
+    Ok(answer(app, &call, file, Vec::new(), for_good).await)
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -839,6 +856,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
     // Asked before, so that a change that was done is not answered with an error.
     let file = file_of(&app, &call).await?;
+    let for_good = lost_with(&app, &call).await?;
     // This never changes, and decides which addresses the app may have.
     let oidc = app.oidc();
     let public = oidc.is_some_and(|oidc| oidc.public);
@@ -877,19 +895,23 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     body.done(Some(()))?;
     if by_saml {
         let (app, notes) = saml::change(&call, app, &change, saml).await?;
-        return Ok(answer(app, &call, file, notes).await);
+        return Ok(answer(app, &call, file, notes, for_good).await);
     }
     let id = Ref::Id(app.id);
     let app = call
         .storage
         .change_app(&call.by, &id, call.version, &change, call.now)
         .await;
-    Ok(answer(app.map_err(failed)?, &call, file, Vec::new()).await)
+    Ok(answer(app.map_err(failed)?, &call, file, Vec::new(), for_good).await)
 }
 
-async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+async fn remove<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
-    let app = call.storage.remove_app(&call.by, &wanted, call.version);
+    let known = call.query.may("for_good", known_kinds);
+    std::mem::take(&mut call.query).done(Some(()))?;
+    let app = call
+        .storage
+        .remove_app_knowing(&call.by, &wanted, call.version, known.as_ref());
     Ok(Answer::of(&AppShown::from(app.await.map_err(failed)?)))
 }
 

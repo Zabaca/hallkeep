@@ -75,8 +75,8 @@ pub struct SamlMove {
     pub apps: u32,
     /// So many people have a name that somebody else has at another of these apps.
     pub people: u32,
-    /// People of other organizations come to them too. What those are called is not known here, so none of them
-    /// is counted, and there can be some.
+    /// One of them is open to another organization, or people came from one to both. What somebody is called
+    /// there is not known here, so none of that is counted, and there can be some.
     pub of_others: bool,
 }
 
