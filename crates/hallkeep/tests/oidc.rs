@@ -1774,8 +1774,10 @@ async fn a_request_is_taken_up_to_a_length() {
     let got = answer(&browser.get(&done).await);
     assert!(got["state"] == longest && got.contains_key("code"));
 
-    for length in [2049, 6000, 17_000] {
-        let path = app.asking(&[("state", &":".repeat(length))]);
+    // The last is more than all of an address may be, and in signs that stay as long in it: a longer one is
+    // refused by the server itself, as a head without an end.
+    for (length, sign) in [(2049, ":"), (6000, ":"), (17_000, "a")] {
+        let path = app.asking(&[("state", &sign.repeat(length))]);
         let got = answer(&server.browser().get(&path).await);
         assert_eq!(got["error"], "invalid_request");
         let detail = &got["error_description"];
