@@ -1369,6 +1369,7 @@ fn about_a_person(
         ),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
+        | ("patch", "/look" | "/apps/{app}/look")
         | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
         | ("post", "/apps" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept")
         | (
