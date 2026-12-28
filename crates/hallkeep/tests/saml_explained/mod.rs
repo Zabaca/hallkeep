@@ -800,6 +800,15 @@ async fn too_many_groups_are_explained() {
     world.run(&many).await;
     // As the database does by itself a moment later.
     world.run("ANALYZE").await;
+    // Whoever tries it reads that too, and what is measured for it is shown to nobody.
+    let tried = world.tries(&world.try_link("")).await;
+    for part in [
+        "Wiki does not open for you yet",
+        "longer than an app takes",
+        "group-6000",
+    ] {
+        assert!(tried.body.contains(part), "{part}");
+    }
     let page = world.browser.get(&world.wiki.asking("", "")).await;
     assert_eq!(page.status, 403, "{}", page.body);
     let reference = world.last("saml_answer_too_long").await;

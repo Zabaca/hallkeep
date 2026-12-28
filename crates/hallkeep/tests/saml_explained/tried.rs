@@ -29,7 +29,7 @@ fn has(page: &Page, parts: &[&str]) {
 
 impl World {
     /// The link that the command prints, as a path.
-    fn try_link(&self, more: &str) -> String {
+    pub(super) fn try_link(&self, more: &str) -> String {
         let said = self.helper.good(&format!("hallkeep try wiki {more}"));
         let link = said.lines().map(str::trim);
         let link = link.filter_map(|line| line.strip_prefix(ISSUER)).next();
@@ -41,7 +41,7 @@ impl World {
     }
 
     /// Refusals R2 and R49. Whatever is tried, nothing is written down and no page has an answer in it.
-    async fn tries(&mut self, link: &str) -> Page {
+    pub(super) async fn tries(&mut self, link: &str) -> Page {
         let before = everything(&self.server).await;
         let page = self.browser.get(link).await;
         println!("{}\n", page.body);
@@ -170,7 +170,7 @@ async fn a_test_sign_in_finds_what_an_app_with_saml_sends_wrongly() {
                         "Wiki does not open for you yet",
                         "RequestedAuthnContext",
                         "there is no answer",
-                        "signs in the way that Wiki asks for",
+                        "gets in, if they sign in the way that Wiki asks for",
                     ],
                 ),
                 _ => {

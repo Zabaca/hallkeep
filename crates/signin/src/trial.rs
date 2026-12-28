@@ -36,16 +36,16 @@ impl ByRequest {
         let mut asks = Vec::new();
         if self.is_by_address {
             asks.push(format!(
-                "has shown that their address is theirs and said that it may be told, since {app} knows people by it"
+                "if they have shown that their address is theirs and said that it may be told, since {app} knows people by it"
             ));
         }
         if self.asks_for_way {
-            asks.push(format!("signs in the way that {app} asks for"));
+            asks.push(format!("if they sign in the way that {app} asks for"));
         }
         if asks.is_empty() {
             return String::new();
         }
-        format!(" who also {}", asks.join(", and "))
+        format!(", {}", asks.join(", and "))
     }
 }
 
@@ -412,7 +412,11 @@ mod tests {
             assert!(!said.contains(&format!("<{part}>")), "{part}: {said}");
         }
         assert!(said.contains("It asks for your email address too"));
-        assert!(said.contains("Wiki knows people by it, and signs in the way that Wiki asks for."));
+        assert!(
+            said.contains(
+                "Wiki knows people by it, and if they sign in the way that Wiki asks for."
+            )
+        );
     }
 
     /// One that is not said would leave the title at "opens for you" beside a door that is shut.
