@@ -11,8 +11,8 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AppId, Change, Granted, Listed, MembershipId, Mention, Named, NewSamlKey, Once,
-    OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, Storage, manage::Setter,
+    Acting, AppId, Change, Granted, Listed, MembershipId, Mention, Named, NewSamlKey, NotKept,
+    Once, OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, Storage, manage::Setter,
     shown_fingerprint,
 };
 
@@ -440,6 +440,10 @@ pub struct SamlOpening<'a> {
     pub address: Option<&'a str>,
     /// What the person is shown if they are not let in, by which the log is found.
     pub reference: &'a str,
+    /// Whether a page can ask them if an address is theirs.
+    pub may_ask: bool,
+    /// What the app asked for and does not get, for the log.
+    pub not_kept: &'a [NotKept],
 }
 
 /// What came of it.
@@ -455,6 +459,9 @@ pub enum SamlOpened {
     SentAgain,
     /// The app does not use SAML any more, or not at this address.
     AddressGone,
+    /// The app is to be told their address, and they have not said to the organization that the one which it
+    /// shows is theirs, nor that they go on without it. They are to be asked.
+    AddressNotSaid,
     /// They are to be called by their address, and have not shown that they have one, or not said to the
     /// organization that the one which it shows is theirs. Which of the two it is, is told to nobody.
     NoAddress,
@@ -483,6 +490,13 @@ pub trait SamlApps: Storage {
         owner: OrganizationId,
         id: &str,
     ) -> impl Future<Output = Result<Vec<SamlApp>, Self::Error>> + Send;
+
+    /// One by its id, if it is this organization's and uses SAML. Anybody can ask.
+    fn saml_app_to_open(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+    ) -> impl Future<Output = Result<Option<SamlApp>, Self::Error>> + Send;
 
     fn saml_app(
         &self,
@@ -526,6 +540,13 @@ pub trait SamlApps: Storage {
         member: MembershipId,
         id: Option<&str>,
         was: &[MembershipId],
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Writes down that somebody could not open the app, since what it is told of them is longer than one takes.
+    fn saml_answer_too_long(
+        &self,
+        granted: &Granted,
+        reference: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Writes down that somebody who was let in opens the app, and says what it is to be told of them. Of any

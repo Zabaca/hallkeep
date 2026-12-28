@@ -683,25 +683,27 @@ impl Tx<InOrganization> {
                 LEFT JOIN LATERAL (
                     SELECT * FROM auth_codes WHERE app_session_id = o.id OFFSET 0) c ON true
                 CROSS JOIN LATERAL (SELECT coalesce(c.used_at, s.created_at) AS at) t
-                WHERE {WAS_FETCHED} AND (s.organization_id = $3) = $4
+                WHERE {WAS_FETCHED} AND (o.organization_id = $3) = $4
                     AND t.at > a.changed
                 ORDER BY o.newest DESC LIMIT $5)"
             )
         };
         let by_code = each(
-            "SELECT app_session_id AS id, used_at AS newest FROM auth_codes
+            "SELECT app_session_id AS id, organization_id, used_at AS newest FROM auth_codes
             WHERE app_id = a.app AND used_at IS NOT NULL
                 AND used_at > a.changed
             ORDER BY used_at DESC",
         );
         let by_sign_in = each(
-            "SELECT id, created_at AS newest FROM app_sessions
+            "SELECT id, organization_id, created_at AS newest FROM app_sessions
             WHERE app_id = a.app AND ended_at IS NULL AND created_at < now() - interval '1 hour'
-                AND created_at > a.changed - interval '1 hour'
+                AND created_at > a.an_hour_before
             ORDER BY created_at DESC",
         );
         let sql = format!(
-            "SELECT a.app, f.sid, f.at FROM unnest($1::uuid[], $2::timestamptz[]) a (app, changed)
+            "SELECT a.app, f.sid, f.at FROM (
+                SELECT app, changed, changed - interval '1 hour' AS an_hour_before
+                FROM unnest($1::uuid[], $2::timestamptz[]) a (app, changed) OFFSET 0) a
             CROSS JOIN LATERAL (
                 SELECT * FROM ({by_code} UNION ALL {by_sign_in}) b ORDER BY at DESC LIMIT $5) f"
         );
@@ -827,6 +829,8 @@ impl Tx<InOrganization> {
             .iter()
             .map(|(app, one)| (*app, one.others_since()))
             .collect();
+        // Until Postgres has counted the log it would sort all that is about each app, twice.
+        tx.follow_indexes().await?;
         let tries = tx.last_tries(&since).await?;
         let let_in = tries.values().flatten().filter(|one| one.was_let_in());
         let let_in: Vec<_> = let_in
@@ -2025,6 +2029,53 @@ mod tests {
         assert_eq!(failed(worked(9), 4).works(), None);
     }
 
+    /// An app that was set anew has no use for the sign-ins from before that, however many are still open, and
+    /// of its log no more is read than is looked at. Whatever Postgres has counted.
+    #[tokio::test]
+    async fn of_an_app_that_was_set_anew_no_older_sign_in_is_read() {
+        // Where nothing was counted, it takes this many entries until Postgres would rather sort them.
+        for counts in [None, Some((0, 0, 2)), Some((0, 500, 200)), Some((3, 1, 1))] {
+            let mut fixture = Fixture::create().await;
+            let own = fixture.a.organization;
+            let app = "SELECT app_id FROM app_sessions WHERE organization_id = ";
+            let app = fixture.database.value(format!("{app}'{own}' LIMIT 1"));
+            let app = app.await;
+            let fill = format!(
+                r#"SET session_replication_role = replica;
+                INSERT INTO app_sessions SELECT (jsonb_populate_record(s, jsonb_build_object(
+                        'id', gen_random_uuid(), 'sid', gen_random_uuid(), 'ended_at', NULL,
+                        'created_at', now() - interval '2 days' - n * interval '1 minute'))).*
+                    FROM app_sessions s, generate_series(1, 5000) n
+                    WHERE s.id = (SELECT id FROM app_sessions WHERE app_id = '{app}' LIMIT 1);
+                DELETE FROM auth_codes WHERE app_id = '{app}';
+                UPDATE app_sessions SET created_at = now() - interval '2 days'
+                    WHERE app_id = '{app}' AND created_at > now() - interval '2 days';
+                UPDATE apps SET set_at = now() - interval '1 day' WHERE id = '{app}';
+                SET session_replication_role = DEFAULT;
+                INSERT INTO audit_log (id, organization_id, actor, kind, at, details)
+                    SELECT gen_random_uuid(), '{own}', 'system', 'app_changed',
+                        now() - n * interval '1 second', '{{"app": "{app}"}}'
+                    FROM generate_series(1, 60000) n"#
+            );
+            fixture.database.run(fill).await;
+            if let Some((rows, pages, of_indexes)) = counts {
+                fixture.count_as(rows, pages, of_indexes).await;
+            }
+            let by = Acting::operator(own);
+            let app = AppId::from_uuid(app.parse().unwrap());
+            let sessions = fixture.all_read_of("app_sessions").await;
+            let about = fixture.all_read_of("audit_log_about").await;
+            let stands = fixture.store.app_standings(&by, &[app], now()).await;
+            assert_eq!(stands.unwrap().len(), 1);
+            let sessions = fixture.all_read_of("app_sessions").await - sessions;
+            let about = fixture.all_read_of("audit_log_about").await - about;
+            let case = format!("counted as {counts:?}: {sessions}, {about}");
+            assert!(sessions < 100, "{case}");
+            // For what counts, for what does not, and for how far back that is.
+            assert!(about < 3 * LOOKED_AT as usize + 100, "{case}");
+        }
+    }
+
     /// All of an organization's apps at once, each by itself, and none of another's.
     #[tokio::test]
     async fn how_apps_stand_is_read_for_many_and_told_to_their_owner() {
@@ -2354,6 +2405,7 @@ mod tests {
             email: None,
             sign_in: None,
             with: with.clone(),
+            not_kept: Vec::new(),
         };
         let place = Place {
             organization: a.organization,

@@ -7,12 +7,12 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Acting, AppId, Attempt, CODE_LASTS, CameFrom, Changed, CodeFor, CodeToSend, CodesGone, Event,
-    FIRST_STEP_LASTS, FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp,
-    LINK_LASTS, MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method,
-    NewJob, NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
-    Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId,
-    ShownBy, SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode, WaysIn, highest,
-    recovery_needs,
+    FIRST_LINK_LASTS, FIRST_STEP_LASTS, FirstStep, FullySignedIn, Has, JobId, KeptPasskey,
+    KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion,
+    MembershipId, Method, NewJob, NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey,
+    OwnMeans, OwnPlace, Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId,
+    SecondStep, SessionId, ShownBy, SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode,
+    WaysIn, highest, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -31,7 +31,8 @@ use crate::tries::{person as of_person, site};
 
 /// For how long after a recovery was started it is written down that it was stopped. A letter is given up only
 /// when a try fails after a day. The next try can be some hours after the last one before that, and the link
-/// in it works for an hour more.
+/// in it works for an hour more. The first letter to somebody whom a move brought works for longer, and this is
+/// longer by as much.
 const CAN_BE_UNDER_WAY: Duration = Duration::days(2);
 
 /// Has nobody's id, for work that is done for someone who is not there.
@@ -73,13 +74,16 @@ impl Means for Store {
 
     async fn hash_password_again(&self, person: PersonId, was: &str, becomes: &str) -> Result<()> {
         self.as_person(person, |mut tx| async move {
-            // `changed_at` stays: it is the same password.
-            sqlx::query("UPDATE passwords SET hash = $3 WHERE person_id = $1 AND hash = $2")
-                .bind(tx.person())
-                .bind(was)
-                .bind(becomes)
-                .execute(tx.connection())
-                .await?;
+            // `changed_at` stays: it is the same password. One that was brought here is in use from now on.
+            sqlx::query(
+                "UPDATE passwords SET hash = $3, unused_until = NULL
+                WHERE person_id = $1 AND hash = $2",
+            )
+            .bind(tx.person())
+            .bind(was)
+            .bind(becomes)
+            .execute(tx.connection())
+            .await?;
             Ok((tx, ()))
         })
         .await
@@ -510,7 +514,7 @@ impl Means for Store {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
             // By the log, as it is shown. What waits or was sent would tell whether they have an address.
-            let under_way = tx.recovery_under_way(member, now - CAN_BE_UNDER_WAY);
+            let under_way = tx.recovery_under_way(member, now, CAN_BE_UNDER_WAY);
             let under_way = under_way.await?;
             let organization = by.organization();
             // The letter first. Whoever is sending it holds the job while the link is kept, so either
@@ -666,6 +670,7 @@ impl Means for Store {
                 .bind(now)
                 .execute(tx.connection())
                 .await?;
+            tx.has_come(now).await?;
             tx.record(None, None, &Event::Recovered).await?;
             if tx.is_printed(&recovery.link).await? {
                 (tx, _) = tx.closed_to_owners(true).await?;
@@ -793,11 +798,18 @@ impl Store {
                 None => recovery.vouched_by.clear(),
             }
             let (belongs_to, has) = (tx.belongs_to().await?, tx.has().await?);
+            // Only by an admin's word. Whoever asks at the sign-in page can be anybody.
+            let is_first = started.is_some() && tx.may_come_by_letter().await?;
             let to = found.map(|(address, Called(name))| ToRecover {
                 person,
                 address,
                 name,
                 needs: recovery_needs(&belongs_to, &has, &recovery),
+                lasts: if is_first {
+                    FIRST_LINK_LASTS
+                } else {
+                    LINK_LASTS
+                },
             });
             Ok((tx.enter(System::FindPerson).await?, to))
         })
@@ -834,7 +846,7 @@ impl Store {
             .bind(link.as_slice())
             .bind(to.person.as_uuid())
             .bind(now)
-            .bind(now + LINK_LASTS)
+            .bind(now + to.lasts)
             .bind(&to.address)
             .bind(started_in.map(OrganizationId::as_uuid))
             .bind(job.as_uuid())
@@ -1169,7 +1181,7 @@ impl Tx<AsPerson> {
             .await?;
         sqlx::query(
             "INSERT INTO passwords (person_id, hash, changed_at) VALUES ($1, $2, $3)
-            ON CONFLICT (person_id) DO UPDATE SET hash = $2, changed_at = $3",
+            ON CONFLICT (person_id) DO UPDATE SET hash = $2, changed_at = $3, unused_until = NULL",
         )
         .bind(self.person())
         .bind(hash)
@@ -1470,7 +1482,7 @@ impl Tx<AsPerson> {
 
     /// For whatever takes away or replaces something that they sign in with, behind [`hold`]. What a later
     /// version adds to that has to raise it too, from its first copy on: a copy of an older one does not.
-    async fn next_means_version(&mut self) -> Result<()> {
+    pub(crate) async fn next_means_version(&mut self) -> Result<()> {
         sqlx::query("UPDATE people SET means_version = means_version + 1 WHERE id = $1")
             .bind(self.person())
             .execute(self.connection())
@@ -1565,6 +1577,12 @@ impl Tx<AsPerson> {
         Ok(recovery)
     }
 
+    /// Whether the letter that an admin starts for them now may be good for days.
+    async fn may_come_by_letter(&mut self) -> Result<bool> {
+        let may = sqlx::query_scalar("SELECT may_come_by_letter($1)").bind(self.person());
+        Ok(may.fetch_one(self.connection()).await?)
+    }
+
     /// Whether a link was made at the machine itself, and not sent to anybody.
     async fn is_printed(&mut self, link: &[u8; 32]) -> Result<bool> {
         let printed = sqlx::query_scalar(
@@ -1614,6 +1632,7 @@ impl Tx<AsPerson> {
             FROM recovery_links l JOIN people p ON p.id = l.person_id
             WHERE l.person_id = $1 AND l.token_hash = $2 AND l.used_at IS NULL
                 AND l.expires_at > $3 AND p.disabled_at IS NULL
+                AND (l.sent_to IS NULL OR l.created_at > $4 OR may_come_by_letter($1))
                 AND (l.sent_to IS NULL OR EXISTS (
                     SELECT FROM person_emails e WHERE e.person_id = p.id
                         AND e.verified_at IS NOT NULL
@@ -1622,6 +1641,8 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .bind(link.as_slice())
         .bind(now)
+        // One that lasts longer does so only while they may still come by it.
+        .bind(now - LINK_LASTS)
         .fetch_optional(self.connection())
         .await?;
         let Some((Called(name), address, printed)) = row else {

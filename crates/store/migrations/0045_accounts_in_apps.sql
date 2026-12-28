@@ -134,7 +134,6 @@ BEGIN
     END LOOP;
 END
 $$;
-CREATE POLICY jobs_reads ON provisioning FOR SELECT USING (scope_purpose() = 'jobs');
 CREATE POLICY upkeep_reads ON provisioning_previews FOR SELECT
     USING (scope_purpose() = 'upkeep' AND expires_at < now());
 CREATE POLICY upkeep_removes ON provisioning_previews FOR DELETE

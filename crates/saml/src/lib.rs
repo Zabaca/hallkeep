@@ -39,7 +39,7 @@ mod text;
 
 pub use answer::{
     Answer, Attribute, CLOCKS_APART, COUNTS_FOR, Called, Ids, NameFormat, NoAnswer, Posted, Signed,
-    WhyNot,
+    UNSPECIFIED, Way, WhyNot,
 };
 pub use app::{Address, AnswerAt, App, MOST_ADDRESSES, MOST_CERTIFICATES, Registered, Requests};
 pub use certificate::Certificate;
@@ -139,6 +139,8 @@ pub enum Refusal {
     AlreadyOver,
     #[error("What is said of the person is longer than an app reads.")]
     TooMuchToSay,
+    #[error("The person did not sign in the way that the app asked for.")]
+    AnotherWay,
     #[error("The document could not be made. This is a fault of Hallkeep.")]
     NotMade,
 }

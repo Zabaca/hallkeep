@@ -28,8 +28,10 @@ These were turns on a busy machine. Asked 250 times each, with Postgres splittin
 
 Two rules came of it, and tests hold them:
 
-- Behind a wall Postgres uses no index for `id = coalesce(a, b)`. The value is worked out first, in a `LATERAL` of its own with `OFFSET 0`.
+- Behind a wall Postgres uses no index for `id = coalesce(a, b)`, nor for `at > a.changed - interval '1 hour'` where `a.changed` is a column. The value is worked out first, in a `LATERAL` or a subquery of its own with `OFFSET 0`.
 - Whoever is looked up by an id is looked up by the id alone, and their organization is compared after. With old counts Postgres goes through everybody in the organization otherwise.
+
+One question became slower with its mend (found by the review of PR 152): who cannot open an app that was given to all 400 groups of the organization takes 1.2 to 1.6 s, and 1.0 to 1.1 s before. The limit of a second is for each statement, and this takes some 80, of which one that was measured by itself took 10 ms.
 
 One night a week `scripts/large check` compares the rows with `scripts/large.rows`.
 
@@ -74,22 +76,22 @@ It is the same with counts that are missing or old. In a small database a person
 | home, 300 organizations | 5.1 / 5,731 | 23.3 / 16,288 | 22.8 / 17,488 | 27.0 / 25,389 |
 | own sessions | 25.4 / 6,438 | 20.0 / 13,125 | 28.1 / 13,124 | 23.8 / 13,125 |
 | own sessions of somebody with many | 16.7 / 11,899 | 41.4 / 52,909 | 50.0 / 52,908 | 48.8 / 57,609 |
-| people: first page | 6.3 / 3,952 | 60.5 / 61,061 | 121.5 / 81,010 | 95.3 / 302,189 |
-| people: page in the middle | 5.5 / 2,975 | 65.7 / 61,060 | 113.7 / 61,009 | 95.0 / 302,188 |
-| people: a name | 4.4 / 490 | 68.8 / 113,981 | 128.0 / 173,290 | 109.1 / 355,109 |
-| people: one letter | 5.8 / 4,212 | 67.1 / 137,869 | 122.7 / 234,420 | 100.7 / 378,997 |
-| people: nobody of that name | 3.6 / 318 | 69.2 / 156,706 | 74.8 / 156,706 | 73.6 / 156,706 |
-| people: by address | 3.4 / 209 | 23.0 / 80,706 | 7.0 / 316 | 6.4 / 5,467 |
-| people: of a group of everybody | 4.5 / 4,136 | 95.3 / 137,765 | 216.1 / 157,714 | 149.1 / 378,893 |
-| a person | 4.1 / 129 | 3.3 / 707 | 8.3 / 315 | 5.6 / 5,466 |
-| a person, with what is known of them | 2.9 / 21 | 1.9 / 1 | 4.1 / 1 | 2.9 / 1 |
+| people: first page | 6.5 / 744 | 38.5 / 41,065 | 54.4 / 81,010 | 27.5 / 41,065 |
+| people: page in the middle | 6.0 / 569 | 28.6 / 41,064 | 41.9 / 61,009 | 27.5 / 41,064 |
+| people: a name | 6.2 / 384 | 39.7 / 93,985 | 67.1 / 173,290 | 47.1 / 93,985 |
+| people: one letter | 7.9 / 1,004 | 36.3 / 117,873 | 67.8 / 234,420 | 36.6 / 117,873 |
+| people: nobody of that name | 5.0 / 318 | 77.3 / 156,706 | 62.6 / 156,706 | 84.8 / 156,706 |
+| people: by address | 7.1 / 24 | 5.6 / 316 | 6.3 / 316 | 6.7 / 316 |
+| people: of a group of everybody | 9.1 / 900 | 62.5 / 117,769 | 156.0 / 157,714 | 80.0 / 117,769 |
+| a person | 3.5 / 155 | 3.9 / 315 | 3.9 / 315 | 4.7 / 315 |
+| a person, with what is known of them | 2.5 / 11 | 1.9 / 1 | 1.7 / 1 | 2.8 / 1 |
 | what somebody can open | 9.1 / 1,053 | 16.2 / 17,192 | 28.0 / 16,800 | 42.4 / 77,559 |
-| who can open an app of everybody | 6.2 / 642 | 28.8 / 18,064 | 36.9 / 46,691 | 34.7 / 73,999 |
-| who cannot open an app of everybody | 7.1 / 764 | 968.3 / 5,577,767 | 838.1 / 832,006 | 1145.1 / 5,725,006 |
+| who can open an app of everybody | 18.8 / 654 | 18.9 / 18,062 | 13.6 / 7,725 | 35.8 / 73,997 |
+| who cannot open an app of everybody | 24.6 / 776 | 245.7 / 95,219 | 218.6 / 84,119 | 224.6 / 318,927 |
 | groups: first page | 2.3 / 13 | 2.0 / 51 | 5.5 / 400 | 2.1 / 51 |
 | apps: first page | 3.0 / 816 | 2.5 / 3,217 | 7.9 / 1,120 | 2.9 / 2,968 |
 | apps: a name | 2.7 / 168 | 19.6 / 1,763 | 4.1 / 1,257 | 2.5 / 1,763 |
-| apps: how sign-ins to them went | 20.3 / 8,912 | 766.9 / 325,667 | 1199.0 / 353,284 | 809.0 / 325,588 |
+| apps: how sign-ins to them went | 22.9 / 7,117 | 69.6 / 51,304 | 61.1 / 44,625 | 28.6 / 51,031 |
 | app served to 2,000: first page | 3.5 / 168 | 3.9 / 4,033 | 5.9 / 4,033 | 4.4 / 2,033 |
 | access: first page | 4.4 / 470 | 36.0 / 74,088 | 44.5 / 456,447 | 70.7 / 123,986 |
 | access: of an app | 3.3 / 226 | 2.0 / 309 | 4.1 / 309 | 1.9 / 621 |
@@ -103,9 +105,9 @@ It is the same with counts that are missing or old. In a small database a person
 | log: of a kind that there is none of | 2.2 / 0 | 2.5 / 0 | 9.7 / 0 | 3.6 / 0 |
 | log: about a person | 10.1 / 0 | 3.9 / 0 | 14.7 / 0 | 4.5 / 0 |
 | log: about an app | 3.9 / 106 | 4.5 / 104 | 6.3 / 104 | 5.9 / 104 |
-| log: about a group and a person | 4.5 / 3 | 5.6 / 3 | 32.6 / 3 | 5.0 / 3 |
-| log: about an app by a person | 4.1 / 140 | 3.8 / 140 | 64.8 / 140 | 5.9 / 140 |
-| log: about an app of a kind that there is none of | 7.6 / 3 | 2.5 / 3 | 60.8 / 3 | 4.7 / 3 |
+| log: about a group and a person | 8.2 / 4 | 6.4 / 4 | 5.3 / 4 | 4.7 / 4 |
+| log: about an app by a person | 10.2 / 177 | 6.1 / 183 | 7.5 / 183 | 6.7 / 183 |
+| log: about an app of a kind that there is none of | 8.9 / 4 | 7.8 / 4 | 7.1 / 4 | 5.0 / 4 |
 | log: by a reference | 4.6 / 2 | 4.1 / 2 | 11.4 / 2 | 3.6 / 2 |
 | log: 200 days ago | 3.3 / 102 | 3.1 / 102 | 26.1 / 102 | 7.9 / 102 |
 | why somebody did not get in | 21.2 / 1,864 | 29.6 / 9,646 | 96.3 / 9,011 | 28.3 / 14,805 |

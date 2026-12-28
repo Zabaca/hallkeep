@@ -7,6 +7,7 @@ import { App, anotherOrganization } from "../app.ts";
 import { held } from "../console.ts";
 import { expect, type Hallkeep, setUp, test } from "../hallkeep.ts";
 import { digitsOf } from "../post.ts";
+import { SamlApp } from "../saml-app.ts";
 
 const ROBIN = "robin@example.com";
 const PASSWORD = "seven green boats";
@@ -18,11 +19,20 @@ const follow = (page: Page, name: string) => page.getByRole("link", { name }).pr
 const hello = (page: Page) => page.getByText("Hello Robin Vega, on the first page.");
 
 /** An app that Robin may open, in an organization that asks for this. Their address is shown to be theirs. */
-async function begin(hallkeep: Hallkeep, page: Page, methods: string[], secondStep = false) {
+const begin = (hallkeep: Hallkeep, page: Page, methods: string[], secondStep = false) =>
+  beginWith(() => App.add(hallkeep, "wiki"), hallkeep, page, methods, secondStep);
+
+async function beginWith<Added>(
+  add: () => Promise<Added>,
+  hallkeep: Hallkeep,
+  page: Page,
+  methods: string[],
+  secondStep = false,
+): Promise<Added> {
   await page.context().credentials.install();
   await setUp(hallkeep, page);
   hallkeep.manage();
-  const app = await App.add(hallkeep, "wiki");
+  const app = await add();
   hallkeep.run("access", "grant", ...ACCESS);
   hallkeep.run("vouch", ROBIN, "--yes");
   const rules = JSON.stringify({ methods, second_step: secondStep });
@@ -37,7 +47,7 @@ async function setPassword(page: Page) {
 }
 
 /** In a browser that knows nothing of them. */
-async function signInAgain(page: Page, app: App) {
+async function signInAgain(page: Page, app: { address: string }) {
   await page.context().clearCookies();
   await page.goto(app.address);
   await page.getByText("Another way", { exact: true }).press("Enter");
@@ -237,4 +247,63 @@ test("a password leads on to the app without a script", async ({ hallkeep, page,
   await signInAgain(plain, app);
   await expect(hello(plain)).toBeVisible();
   await context.close();
+});
+
+// The one page whose policy lets a form lead anywhere (ADR 0008). With the app's own address in it, Chromium
+// stops where the app leads on to another host.
+test("an answer by SAML goes to the app, which leads on to another host", async ({
+  hallkeep,
+  page,
+}) => {
+  const add = () => SamlApp.add(hallkeep);
+  const app = await beginWith(add, hallkeep, page, ["password"]);
+  await page.goto(app.address);
+  await setPassword(page);
+  await expect(hello(page)).toBeVisible();
+  await signInAgain(page, app);
+  await expect(hello(page)).toBeVisible();
+  expect(app.answers).toBe(2);
+  // Whoever goes back does not sign in once more.
+  await page.goBack();
+  await expect(hello(page)).toBeHidden();
+  expect(app.answers).toBe(2);
+
+  // For whoever stays on the page, since its script did not come.
+  await page.route("**/scripts/answer.js", (route) => route.abort());
+  await page.goto(app.address);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Going on to Wiki");
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const width of [360, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await held(page, "going-on-by-saml", `${width}-${colorScheme}`, true);
+    }
+  }
+  await press(page, "Go on to Wiki");
+  await expect(hello(page)).toBeVisible();
+  app.stop();
+});
+
+test("an answer by SAML goes to the app without a script", async ({ hallkeep, page, browser }) => {
+  const add = () => SamlApp.add(hallkeep);
+  const app = await beginWith(add, hallkeep, page, ["password"]);
+  await page.goto(`${hallkeep.address}/ways-in`);
+  await setPassword(page);
+  await expect(page.getByRole("status")).toBeVisible();
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const plain = await context.newPage();
+  await signInAgain(plain, app);
+  await press(plain, "Go on to Wiki");
+  await expect(hello(plain)).toBeVisible();
+
+  // The app's own form brings none of our cookies, and they are known all the same.
+  app.posts = true;
+  await plain.goto(app.address);
+  await press(plain, "Sign in");
+  await expect(plain.getByRole("heading", { level: 1 })).toHaveText("Going on to Wiki");
+  await press(plain, "Go on to Wiki");
+  await expect(hello(plain)).toBeVisible();
+  expect(app.answers).toBe(2);
+  await context.close();
+  app.stop();
 });

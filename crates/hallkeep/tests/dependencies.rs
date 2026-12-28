@@ -13,7 +13,11 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ("hallkeep-core", &[]),
     ("hallkeep-store", &["hallkeep-core"]),
     ("hallkeep-keys", &["hallkeep-core"]),
-    ("hallkeep-oidc", &["hallkeep-core", "hallkeep-keys"]),
+    ("hallkeep-visits", &["hallkeep-core", "hallkeep-keys"]),
+    (
+        "hallkeep-oidc",
+        &["hallkeep-core", "hallkeep-keys", "hallkeep-visits"],
+    ),
     ("hallkeep-signin", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-front-check", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-mcp", &["hallkeep-core", "hallkeep-keys"]),
@@ -21,7 +25,12 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ("hallkeep-saml", &["hallkeep-core"]),
     (
         "hallkeep-saml-sign-in",
-        &["hallkeep-core", "hallkeep-keys", "hallkeep-saml"],
+        &[
+            "hallkeep-core",
+            "hallkeep-keys",
+            "hallkeep-saml",
+            "hallkeep-visits",
+        ],
     ),
     ("hallkeep-scim", &["hallkeep-core"]),
     ("hallkeep-look", &[]),
@@ -59,6 +68,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
             "hallkeep-scim",
             "hallkeep-signin",
             "hallkeep-store",
+            "hallkeep-visits",
         ],
     ),
 ];

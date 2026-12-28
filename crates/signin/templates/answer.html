@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "head.html" %}
+<title>Going on to {{ app }}</title>
+<script src="/assets/{{ assets }}/scripts/answer.js" defer></script>
+</head>
+<body>
+<main class="door">
+<div class="ask">
+<p class="place">Hallkeep</p>
+<div><h1>Going on to {{ app }}</h1></div>
+<p class="soft small">If this page stays, press the button.</p>
+</div>
+<div class="answer accent">
+<div>
+<div class="stack">
+<form method="post" action="{{ address }}" data-answer>{% for (name, value) in &fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<button class="b yes">Go on to {{ app }}</button></form>
+</div>
+</div>
+</div>
+</main>
+</body>
+</html>

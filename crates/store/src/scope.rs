@@ -347,11 +347,15 @@ impl<S> Tx<S> {
     }
 
     /// Postgres cannot tell how many rows a policy lets through and takes it for one, and so would rather
-    /// read all there is and sort it than follow the index, which has the order. From here on it does not.
+    /// read all there is and sort it than follow the index, which has the order. From here on it does not,
+    /// nor does it sort what another index has in half of the order, which is a switch of its own.
     pub(crate) async fn follow_indexes(&mut self) -> Result<()> {
-        sqlx::query("SELECT set_config('enable_sort', 'off', true)")
-            .execute(self.connection())
-            .await?;
+        sqlx::query(
+            "SELECT set_config('enable_sort', 'off', true),
+                set_config('enable_incremental_sort', 'off', true)",
+        )
+        .execute(self.connection())
+        .await?;
         Ok(())
     }
 
@@ -1083,6 +1087,46 @@ mod tests {
             name: name.to_owned(),
             title: "Title".to_owned(),
             external_id: None,
+        }
+    }
+
+    /// Where one index has the first half of an order and another has all of it, Postgres sorts the second half
+    /// by itself, and reads all there is for that. Told to follow the indexes, it does not.
+    #[tokio::test]
+    async fn an_index_with_half_of_the_order_is_not_followed() {
+        let fixture = Fixture::create().await;
+        let fill = "CREATE TABLE public.rows AS
+                SELECT n / 4000 AS half, gen_random_uuid() AS other, repeat('x', 200) AS more
+                FROM generate_series(1, 20000) n;
+            CREATE INDEX of_half ON public.rows (half);
+            CREATE INDEX of_all ON public.rows (half, other);
+            ANALYZE public.rows;
+            GRANT SELECT ON public.rows TO PUBLIC";
+        fixture.database.run(fill).await;
+        let mut tx = fixture
+            .store
+            .begin(InOrganization::from(fixture.a.organization))
+            .await
+            .unwrap();
+        // The second half is in no order in the table, so the index with all of it is the dearer one here. And sorting all of it is
+        // turned off by itself first.
+        sqlx::query("SELECT set_config('random_page_cost', '1000', true), set_config('enable_sort', 'off', true)")
+            .execute(tx.connection())
+            .await
+            .unwrap();
+        for follows in [false, true] {
+            if follows {
+                tx.follow_indexes().await.unwrap();
+            }
+            let plan = "EXPLAIN SELECT more FROM public.rows WHERE half = ANY (ARRAY[2])
+                ORDER BY half, other LIMIT 500";
+            let plan: Vec<String> = sqlx::query_scalar(plan)
+                .fetch_all(tx.connection())
+                .await
+                .unwrap();
+            let plan = plan.join("\n");
+            assert_eq!(plan.contains("Incremental Sort"), !follows, "{plan}");
+            assert_eq!(plan.contains("of_all"), follows, "{plan}");
         }
     }
 

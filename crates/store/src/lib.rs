@@ -40,6 +40,7 @@ mod large;
 mod mail;
 mod manage;
 mod means;
+mod moving;
 mod oidc;
 mod organization;
 mod people;
@@ -137,6 +138,10 @@ struct Pages {
     apps: Together<String, ConnectedApp>,
     /// With SAML, by their organizations and what they call themselves.
     saml_apps: Together<(Uuid, String), Vec<hallkeep_core::SamlApp>>,
+    /// Those by their own ids.
+    saml_apps_by_id: Together<(Uuid, Uuid), hallkeep_core::SamlApp>,
+    /// By their organizations. None where what is stored is not whole.
+    saml_keys: Together<Uuid, Option<hallkeep_core::SamlKeys>>,
     /// Those of apps.
     origins: Together<String, ()>,
     /// Whose they are, and of which sign-in to an app.
