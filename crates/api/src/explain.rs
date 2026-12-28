@@ -961,6 +961,12 @@ impl<'a> Teller<'a> {
                 RequestFault::Unreadable => {
                     format!("Something in what {app} sent was missing or could not be read.")
                 }
+                // In the words of `saml-sign-in`: the one kind of name is done here as well as the other.
+                RequestFault::NotSupported | RequestFault::WayOfSignIn
+                    if self.has_saml() && sent.is_some() =>
+                {
+                    format!("{the_app} sent {}.", sent.unwrap_or_default())
+                }
                 RequestFault::NotSupported => {
                     format!("{the_app} asked for something that Hallkeep does not do.")
                 }

@@ -307,7 +307,7 @@ Built 2026-12-28. Nothing makes an app with SAML on `main` until 32e-2.
 
 ## 32e-4 on paper
 
-Written 2026-12-28, before anything is built. The table above has a line for it; what people would meet is here.
+Written 2026-12-28, before anything was built. The table above has a line for it; what people meet is here. It was agreed to with two things more: whoever turns `answers_anyway` on is told what the app then no longer gets, and `saml read` says which kind of name the app asks for.
 
 **In a file.** An app has a table with the names that the API has:
 
@@ -338,6 +338,29 @@ answers_anyway = false
 - It is off. Turning it on can take away a second factor that the app asked for, so an agent that asks for it waits as soon as somebody was given the app. The API, the command and a file can set it; the console with 32g.
 
 **Two parts:** `answers_anyway` with 0034 first, about 300 lines, since a file has to know it; then files, plans and exports, about 1,000. The second needs `saml_would`, which came with the first round of 32e-2.
+
+## Result of 32e-4, part one
+
+Built 2026-12-28, on 32e-3. Migration 0034.
+
+- **`answers_anyway`,** off until somebody says so: by the API, `hallkeep saml add` and `change --answers-anyway`. The console shows it and changes it with 32g. Nobody is sent to prove more for an app that has it, since the organization's own rules have been met by then.
+- **What the answer says** is so: `unspecified` for a way that was not met, the way itself where it was, and always the true kind of name. The log has `way` and `name` beside what else was not kept.
+- **Whoever turns it on is told** in the check before, in the answer, with the app as long as it is on, on the page where somebody allows it, and in the log: if the app asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless the organization's own rules ask for it. Which of these the app asks for is not known before somebody comes, so all three are named.
+- **An agent waits** for that once somebody was given the app, as `changes_sign_in_rules`, the reason that there was. Turning it off waits as whatever can keep more than ten people out does.
+- **The kind of name that an app asks for** is read from its metadata (`name_formats`), with what to add it with (`naming`). `saml read` puts `--name-from permanent_id` into its command for an app that asks for persistent names. For one that asks for a new name at each sign-in, for another kind that is not made here, or that says none, it says before the command that nobody may get in, and what helps.
+- **Where it failed,** the log and the explained sign-in name the kind that was asked for, the one that the app is set up to get, and what to set. What the app wrote itself is not in it.
+
+**Tried with mod_auth_mellon,** each with the command as `read` printed it, and with `answers_anyway`:
+
+| `NameIDFormat` there | as printed | with `answers_anyway` |
+|---|---|---|
+| emailAddress | in | in |
+| unspecified | in | in |
+| persistent, also with emailAddress after it | in, by the permanent id | in |
+| transient, also with persistent after it | said before that nobody gets in, and so it is | in |
+| none (it asks for transient then) | said before that nobody may get in, and so it is | in |
+
+**Left:** files, plans and exports, on the joined 32e-2. An explained sign-in says what to set also after somebody has set it (32f).
 
 ## Result of 32e-2
 

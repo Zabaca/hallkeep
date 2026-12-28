@@ -466,11 +466,8 @@ fn metadata(said: &Value) -> String {
             same.concat()
         ));
     }
-    shown.push_str("\n\nNothing shows that this is the app's own. People are sent to these addresses with who they are, so look whether they are the app's.");
     shown.push_str(&notes(said));
-    if !items(said, "/notes").is_empty() {
-        shown.push_str("\n\n");
-    }
+    shown.push_str("\n\nNothing shows that this is the app's own. People are sent to these addresses with who they are, so look whether they are the app's.");
     match adds(said) {
         Some(command) => {
             shown.push_str(" Then add it under a short name.");

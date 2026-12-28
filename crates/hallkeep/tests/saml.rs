@@ -1484,6 +1484,7 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
         );
         assert!(said.contains(anyway), "{told}");
         assert!(!said.contains("X509"), "{told}");
+        assert!(told["why"].as_str().unwrap().contains(words[0]), "{told}");
         let noted = logged(&server, "app_request_refused").await;
         let sent = noted["sent"].as_str().unwrap();
         assert!(

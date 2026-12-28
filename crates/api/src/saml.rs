@@ -867,7 +867,7 @@ fn as_it_asks(names: &[SamlNameAsked]) -> (NamingToAdd, Option<Note>) {
         format: format.as_str(),
         from: from.as_str(),
     };
-    const FIX: &str = "Then have the app ask for emailAddress or persistent, in its own settings or as the NameIDFormat of its metadata. If it cannot be told to, add it with \"answers_anyway\": true, and look whether the app takes the name that it gets.";
+    const FIX: &str = "Have the app ask for emailAddress or persistent, in its own settings or as the NameIDFormat of its metadata. If it cannot be told to, add it with \"answers_anyway\": true, and look whether the app takes the name that it gets.";
     let note = match names.first() {
         None => Note::new(
             "saml_name_format_not_said",

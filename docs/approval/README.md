@@ -33,6 +33,7 @@ A key for named apps still reads all that its role reads.
 | give an app that more than ten people have another secret, another key for its proxy or only new addresses, or end its front check | nobody can sign in to it until it has been told |
 | sign with another key for SAML, once somebody was given an app that uses it | each of those apps lets nobody in until it has the new certificate |
 | change what people are called at an app that uses SAML, or what it is told of them, once somebody was given it | the app takes them for somebody else, or gives them other rights |
+| let people in to an app that uses SAML also where it asks for a second step, for another way to sign in or for another kind of name than they have, once somebody was given it | the app asked for more than your own rules do, and no longer gets it |
 | add an app under a SAML id that another app has or had, or give an app such an id | whoever has a name at the one is taken for the same person at the other |
 | give somebody an id at an app that belonged to somebody else | they open what was theirs |
 | take an app or a role in it from the people of another organization | their own admins have not asked for it |

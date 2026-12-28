@@ -45,7 +45,7 @@ const KNOWN_BY_SAML = [
   ...OF_ANY,
   ...["oidc", "saml.id", "saml.addresses", "saml.certificates", "saml.checks_requests"],
   ...["format", "from", "within", "meant_for"].map((name) => `saml.naming.${name}`),
-  ...["saml.attributes", "saml.signed"],
+  ...["saml.attributes", "saml.signed", "saml.answers_anyway"],
 ];
 
 const CHECK_KNOWN = [
