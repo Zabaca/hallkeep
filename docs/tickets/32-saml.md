@@ -465,3 +465,21 @@ Built 2026-12-28. Nothing in the program was changed: none of the three programs
 **Left:** whoever is invited to an address that somebody had before reads "No app here will know you from before". An app that goes by the address does, as GitLab above.
 
 Somebody whom mellon turns away reads no reference to give to an admin, since the status that the app is told carries no message. `StatusMessage` could have it.
+
+## Result of 32g-1
+
+Built 2026-12-28. Any app with SAML is added in the console, without a template and without the command.
+
+- **The picker** has "Any app with SAML" under "Any app with OpenID Connect". Whoever types a name that is not known is offered both.
+- **What goes into the app stands first** (`OurSide`): the metadata address, and in a fold the entity ID, the sign-in address and the certificate, to copy or as a file. It says that nothing is tested, confirmed or required there before the app is added here. The app's page has the same afterwards, open and with "it can be tried now" on the visit on which it was added, later in one line.
+- **Reading its metadata** fills the fields and says in sentences what was found, before anything is saved. `readTheirs` and `OurKey` are shared with the forms of the templates.
+- **The same id** is asked about as soon as it is known, with neither answer chosen, and once more right before the app is added: `GET /apps?saml_id=` is new for that. An answer belongs to its id and goes when that is changed.
+- **Six settings under Advanced.** As usual an app is told the address as `email` and the name as `name`. The number that an app's metadata has for an address is shown, and kept as long as the address is the same.
+- **Hallkeep's own values in a field of the app** are named as such.
+- **For all pages:** a problem that no field is about says its reason. Before, "One thing is wrong with it" stood there alone.
+
+**Tried:** an app that python3-saml makes was added by the text of its metadata, by the link and by hand, and the same person got in each time (`console-saml-real.spec.ts`, which `scripts/test-saml` runs). At 360 and 1440 px, light and dark, by keyboard and with axe (`console-saml-any.spec.ts`). Eight deciding lines were broken one at a time, and a test was red for each.
+
+**Not checked:** Firefox and WebKit, also for saving the certificate as a file. A service on the internet.
+
+**Left:** the name typed in the picker is lost when the page is loaded again before anything else was typed, as with any app with OpenID Connect. The API says of a list of addresses that one of them is none, and not which; the console finds that out by itself.
