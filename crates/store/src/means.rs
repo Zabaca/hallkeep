@@ -314,7 +314,8 @@ impl Means for Store {
         now: OffsetDateTime,
     ) -> Result<Option<TriedCode>> {
         self.system(System::SignIn, |mut tx| async move {
-            let row: Option<(String, Option<Uuid>, Option<Uuid>, Vec<u8>)> = sqlx::query_as(
+            type Row = (String, Option<Uuid>, Option<Uuid>, Vec<u8>);
+            let row: Option<Row> = sqlx::query_as(
                 "UPDATE email_codes SET tries = tries + 1
                 WHERE id = $1 AND browser_hash = $2 AND purpose = $3 AND tries < 5
                     AND used_at IS NULL AND expires_at > $4
