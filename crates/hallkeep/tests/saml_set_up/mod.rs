@@ -397,7 +397,7 @@ async fn a_key_that_does_not_open_is_not_let_sign() {
     assert_eq!(ids(&ended).len(), 1);
 }
 
-/// Refusal R53.
+/// Refusal R49.
 #[tokio::test]
 async fn metadata_is_shown_and_saves_nothing() {
     let (api, admin) = start().await;
@@ -445,7 +445,7 @@ async fn metadata_is_shown_and_saves_nothing() {
     assert_eq!(said["same_id"][0]["id"], app["id"]);
 }
 
-/// Refusals R41 and R53.
+/// Refusals R36 and R44.
 #[tokio::test]
 async fn somebody_is_given_the_id_that_the_app_knows() {
     let (api, admin) = start().await;

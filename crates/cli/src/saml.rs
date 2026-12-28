@@ -71,7 +71,7 @@ pub enum SamlCommand {
         #[arg(long)]
         needs_full_name: bool,
         #[command(flatten)]
-        connection: Connection,
+        connection: Box<Connection>,
         #[command(flatten)]
         once: Once,
     },
@@ -81,7 +81,7 @@ pub enum SamlCommand {
         /// Its short name or its id
         app: String,
         #[command(flatten)]
-        connection: Connection,
+        connection: Box<Connection>,
         /// Change nothing, and say how it would be then and what that would do
         #[arg(long, conflicts_with = "if_version")]
         look: bool,
@@ -377,7 +377,16 @@ fn its_certificate(given: &str) -> Result<Value, Problem> {
     if is_one {
         return Ok(given.into());
     }
-    in_file(given, "--certificate").map(Value::from)
+    let read = in_file(given, "--certificate")?;
+    // Often the two lie side by side, and the server is to know nobody's key.
+    if read.contains("PRIVATE KEY") {
+        return Err(Problem::usage(
+            "private_key_given",
+            "The file for --certificate has a private key in it. Nothing was sent.",
+            "Give a file with the certificate alone, which begins with -----BEGIN CERTIFICATE-----.",
+        ));
+    }
+    Ok(read.into())
 }
 
 fn in_file(file: &str, flag: &str) -> Result<String, Problem> {
@@ -629,5 +638,21 @@ mod tests {
         assert!(attribute("mail").is_err());
         assert_eq!(its_certificate("AB:0c").unwrap(), json!("AB:0c"));
         assert!(its_certificate("no such file").is_err());
+    }
+
+    /// Refusal R37.
+    #[test]
+    fn a_private_key_does_not_leave_the_machine() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("notes.pem");
+        let is_sent = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            its_certificate(file.to_str().unwrap()).is_ok()
+        };
+        assert!(is_sent("-----BEGIN CERTIFICATE-----\nAAAA"));
+        for key in ["PRIVATE KEY", "RSA PRIVATE KEY", "ENCRYPTED PRIVATE KEY"] {
+            let both = format!("-----BEGIN CERTIFICATE-----\nAAAA\n-----BEGIN {key}-----\nAAAA");
+            assert!(!is_sent(&both), "{key}");
+        }
     }
 }

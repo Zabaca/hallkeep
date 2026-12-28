@@ -327,4 +327,26 @@ Built 2026-12-28. It came out as three parts: with metadata, people's ids and th
 
 **Not checked:** an app at work (32h). The mutants of the new files.
 
-**Left:** for 32e-3 and 32e-4 what the table says. Until then an export has a line that a file does not say how the app uses SAML, metadata is read by a person, and an id from before cannot be given. Of which others "another account" was said is shown by 32g.
+**Left:** for 32e-3 and 32e-4 what the table says. Until then an export has a line that a file does not say how the app uses SAML, metadata is read by a person, and an id from before cannot be given (both came with 32e-3). Of which others "another account" was said is shown by 32g.
+
+## Result of 32e-3
+
+Built 2026-12-28, on 32e-2.
+
+- **Metadata:** `POST /saml/metadata` takes the text or the address where the app has it, and saves nothing. It says the app's id, its addresses, its certificates, whether it signs, and which apps here have the same id. An address is asked for over https and in public networks, unless `HALLKEEP_OUTGOING_NETWORKS` names others; Hallkeep follows it nowhere and reads 128 KiB. Pasted, it can have 256 KiB.
+- **Ids from before:** `GET` and `POST /apps/{app}/saml/people`, `DELETE .../{person}`. One that was somebody else's is given only with everybody who had it named in `was`. An agent waits for that, as before.
+- **By the command:** `hallkeep saml read`, `add`, `change` (with `--look` it changes nothing and says what would be), `people`, `give-id`, `take-id`. What every app has stays with `hallkeep app change`.
+- **`read` prints the command that adds the app.** Whoever wrote the metadata wrote what is in it, so each part is one word to a shell. When something in it cannot be shown as it is, there is no command.
+- **A file with a private key is not sent** when it is given as a certificate.
+- `add_saml_app.rs` is gone. The tests in a browser add their app with the command.
+
+**Decided here**
+
+- **Metadata is not saved, and adding does not take it.** Whoever adds an app gives the id and the addresses that they looked at. A yes to a change is a yes to those, and nothing is fetched again when it is saved.
+- **The numbers of addresses stand before them** (`3=https://...`), since an address can end in anything.
+
+**Tried:** against the running program with the command, from metadata to people's ids (`command::an_app_with_saml_is_read_added_and_changed_with_the_command`), and in a browser an app that was added that way.
+
+**Not checked:** the metadata of a real service at its address (32h). The mutants of the new files.
+
+**Left:** for 32e-4 what the table says. A person's id at an app is in no file; it is said for one person at a time.
