@@ -36,7 +36,9 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 - A migration has the number that the lead gave you. When you find that you need one, or another, ask first: the list is in `docs/now.md`, and a look at the branches does not show what was given out and not pushed.
 - Remove files each by its full name, never by a pattern (`/tmp/hk-*`): on 2026-12-28 that took every other agent's notes and scripts with it, and three waits that ran from them. What has to outlast your turn is not kept in `/tmp`.
 - End only what you started, by its own pid: write it down as you start it (`run & echo $! > run.pid`, then `kill "$(cat run.pid)"`). The machine runs other people's work too. Where there is no pid, `pkill` with every option **before** the pattern, and the pattern is your own worktree's path: `pgrep -u "$(id -u)" -fl "hallkeep-wt/<yours>/"` first, read what it lists, then `pkill` with the very same arguments. On a Mac an option after the pattern is another pattern: on 2026-12-27 `pkill -f "cargo test ..." -u $(id -u)` ended every process with "-u" or "501" in its command line, a virtual machine at work among them.
-- A `target` folder grows past 20 GB in a day. Once your last push waits only for CI or a review, `rm -rf target` in your worktree: building it again costs less than a full disk.
+- A `target` folder grows past 20 GB in a day, most of it `target/debug/incremental`; one reached 47 GB within an hour. Once your last push waits only for CI or a review, or you go on in another worktree, `rm -rf target` in the old one: building it again costs less than a full disk. Whole suites run with `CARGO_INCREMENTAL=0`.
+- Name the repository in every `gh` call (`-R Zabaca/hallkeep`): from another folder `gh pr edit 137` changes pull request 137 of whatever repository stands there, as it did once.
+- A container that you start by hand goes with its volume: `docker run --rm`, or `docker rm --force --volumes <name>`. Without it each Postgres leaves one of up to 4 GB with no name.
 - Do not start agents of your own.
 
 ## Report

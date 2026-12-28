@@ -290,7 +290,7 @@ impl Tx<InOrganization> {
             return Ok(!owners.is_empty());
         }
         for owner in owners {
-            if self.has_means(owner, &rules).await? {
+            if self.is_counted_in(owner, &rules).await? {
                 return Ok(true);
             }
         }

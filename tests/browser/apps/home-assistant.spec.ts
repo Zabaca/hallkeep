@@ -71,7 +71,8 @@ async function signIn(person: Person) {
   await person.page.context().clearCookies({ domain: new URL(appUrl).hostname });
   await person.page.goto(appUrl);
   await person.page.evaluate(() => localStorage.clear());
-  await person.page.goto(appUrl);
+  // The page may be on its way elsewhere by itself, which cuts off a visit begun meanwhile.
+  await expect(() => person.page.goto(appUrl)).toPass({ timeout: 30_000 });
   await person.page.getByRole("link", { name: /Login with Hallkeep/ }).or(person.page.getByRole("button", { name: /Login with Hallkeep/ })).click();
 }
 

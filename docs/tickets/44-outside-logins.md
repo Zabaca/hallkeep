@@ -98,3 +98,9 @@ From the second reading (hk-r12-1, the same day):
 - `is_gone` answers `OutsideLoginChanged` also when the person's own means changed meanwhile, by reading: the log would then blame the login.
 - An app whose person came by a login that changed is told "This person may not open the app any more", though signing in again is enough.
 - Restoring the data alone into a finished schema fails on `outside_editions`, and whoever came by a login signs in again. A full dump keeps every edition.
+- **What the column on a key does not name** (hk-r12-1, read and not tried): a passkey that somebody added while they were in by the login, and a key made later with that passkey. Whoever turns a login off is told of both, or the ticket says why not.
+
+From the last reading of 40-1 (hk-r16-1, the same day):
+
+- **What was let in is listed by agent, each with all its keys,** as soon as any key it has or had names the login, ended ones too. A key that another admin renews, or makes for that agent, names no login: a list that goes by keys would show the old one, somebody would end it, and the agent would go on with the new one.
+- The page says that this is not all that was done meanwhile: whoever came by the login can have invited somebody, or made them an admin, and those sign in with means of their own. It leads to the log for that time.

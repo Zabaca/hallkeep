@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::Holder;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{Condition, Gate, Left, Why};
@@ -41,6 +42,9 @@ pub struct Person {
     /// Whether authentik's settings let them write another address there for themselves. Then it says
     /// nothing of whose it is.
     pub changes_address: bool,
+    /// When their password was set there, or they were made when they have none. In the database it is
+    /// beside the hash, and shows that the two are of the same person.
+    pub password_set_at: Option<OffsetDateTime>,
     pub known_as: KnownAs,
 }
 

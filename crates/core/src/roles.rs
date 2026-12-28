@@ -316,6 +316,11 @@ pub struct Standing {
     pub other_owner: bool,
 }
 
+/// The way out where no owner is left to count on: an address that somebody else wrote for an owner does
+/// not count until they have said that it is theirs, and no refusal says whether that is what happened.
+pub const AN_OWNER_CAN_SAY_SO: &str = "An owner who has not yet said that an address is theirs does not count \
+    by it. Where that is all that is missing, it is enough that they sign in and say so.";
+
 /// Why a change to someone's role is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NotAllowed {
@@ -324,7 +329,7 @@ pub enum NotAllowed {
     #[error("This is about a role above yours. Ask someone who has that role.")]
     AboveOwnRole,
     #[error(
-        "This is the last owner who can sign in by the organization's rules, and there is always one. Make someone else an owner first, who has what the rules ask for."
+        "This is the last owner who counts as able to sign in by the organization's rules, and there is always one. Make someone else an owner first, who has what the rules ask for. {AN_OWNER_CAN_SAY_SO}"
     )]
     LastOwner,
     #[error(
