@@ -323,3 +323,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The test that the system keeps little of a connection compares with the constants themselves: larger ones stay green (`sockets.rs`) | Hold it against `KEPT_BY_THE_SYSTEM` | PR 185 |
 | README, open connections: "A request may take 20" seconds, and the API gives up after 15 | The number of the API, where long files go | PR 185 |
 | Whoever reads very slowly (12 kbit/s) loses the console's largest file after 80 s, and with room taken up completely sooner; loading again mends it. To a proxy on the same machine a long file takes 40 to 85 ms in place of 1 to 10 | Look again with 52, beside a larger buffer for what is sent | PR 185 |
+| A file with a template for SAML: one address twice in `acs_addresses` passes `check`, and `plan` refuses it at the template's line without naming the blank | Name the blank, in `check` already | PR 197 |
+| `naming = { format = "email" }` beside a template that has `persistent`: the plan does not show that they differ | One line in the plan | PR 197 |
+| `template = "slak"` does not suggest "slack" | As for other names | PR 197 |
+| `hallkeep app templates NAME` says "before it is added" also when the app is there, and names only `hallkeep app add`, not the file | Two sentences | PR 197 |
