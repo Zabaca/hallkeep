@@ -83,7 +83,9 @@ fn to_staff_and(number: i64) -> Access {
 
 /// The files, when authentik says of everybody who gets in that they could there.
 fn files(moving: &Moving) -> Files {
-    moving.files("northwind", &said(moving)).unwrap()
+    moving
+        .files("northwind", &said(moving), moving.reached())
+        .unwrap()
 }
 
 fn said(moving: &Moving) -> Said {
@@ -407,14 +409,16 @@ fn there_is_no_file_when_somebody_gets_in() {
         is: Differs::GetsIn,
     };
     assert_eq!(
-        moving.files("northwind", &said).unwrap_err(),
+        moving
+            .files("northwind", &said, moving.reached())
+            .unwrap_err(),
         NoFile::GetsIn(vec![gets_in])
     );
     // An app that it was not asked about, and none at all.
     said.opens.remove(&wiki);
     for said in [said, Said::default()] {
         assert!(matches!(
-            moving.files("northwind", &said),
+            moving.files("northwind", &said, moving.reached()),
             Err(NoFile::GetsIn(_))
         ));
     }
@@ -456,7 +460,9 @@ fn a_file_that_no_plan_reads_is_not_written() {
     moving.people = (1..=50_000)
         .map(|number| (TheirPerson(number), person(number)))
         .collect();
-    let too_long = moving.files("northwind", &said(&moving)).unwrap_err();
+    let too_long = moving
+        .files("northwind", &said(&moving), moving.reached())
+        .unwrap_err();
     assert!(
         matches!(&too_long, NoFile::TooLong(name, bytes) if name == "app-wiki.toml" && *bytes > LONGEST),
         "{too_long:?}"

@@ -17,6 +17,6 @@ ALTER ROLE hallkeep_import SET default_transaction_read_only = on;
 GRANT USAGE ON SCHEMA public TO hallkeep_import;
 GRANT SELECT (id, uuid, password, password_change_date)
   ON public.authentik_core_user TO hallkeep_import;
-GRANT SELECT (user_id, key, step, t0, digits, confirmed)
+GRANT SELECT (id, user_id, key, step, t0, digits, confirmed)
   ON public.authentik_stages_authenticator_totp_totpdevice TO hallkeep_import;
 COMMIT;
