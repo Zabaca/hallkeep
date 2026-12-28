@@ -328,3 +328,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `template = "slak"` does not suggest "slack" | As for other names | PR 197 |
 | `hallkeep app templates NAME` says "before it is added" also when the app is there, and names only `hallkeep app add`, not the file | Two sentences | PR 197 |
 | A no of one organization that was asked by name holds back asking without a name for its seven days, also when others of theirs could still say yes. Asking those by name works | Ask the others | PR 186 |
+| Turning an app with SAML off and on counts as setting it anew, so a stranger's link gets commands offered again until somebody is sent there | On and off is no setting | PR 192 |
