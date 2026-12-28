@@ -13,7 +13,10 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 use uuid::Uuid;
 
-use super::{Accounts, Stop, is_waiting, later, leaving, now, of_the_app, person, waits_of};
+use super::{
+    Accounts, Stop, asked_about, has_none, is_still_asked, is_waiting, later, leaving, now,
+    of_the_app, person, waits_of,
+};
 use crate::jobs::NotDone;
 
 /// How long the reading of one list waits in all because the app asks to. After that it is begun anew, later.
@@ -55,7 +58,7 @@ fn worked_out(
         .collect();
     let is_free = |id: &AccountId| leaving::is_nobodys(id, everybody);
     let mut said = HashMap::new();
-    let mut asked = Vec::new();
+    let (mut asked, mut asked_here) = (Vec::new(), Vec::new());
     let mut all: Vec<_> = people.iter().filter_map(told).collect();
     for person in &mut all {
         let before = before.get(&person.id);
@@ -64,6 +67,7 @@ fn worked_out(
             said.insert(person.id, theirs);
         }
         asked.extend(leaving::asked(person, before, is_free));
+        asked_here.extend(asked_about(person, before, is_free));
     }
     let unsure = || NotDone::doubt(Fault::NotSure);
     let preview = app.preview(&all, everybody, listing).ok_or_else(unsure)?;
@@ -86,8 +90,18 @@ fn worked_out(
         let known = known.get(id).copied().flatten();
         Some((*id, leaving::beside_others(step, known, others)))
     });
-    let steps: HashMap<_, _> = steps.collect();
+    let mut steps: HashMap<_, _> = steps.collect();
     let is_asked: HashSet<_> = steps.keys().copied().collect();
+    let have_none = preview.steps.iter().filter(|(_, step)| has_none(step));
+    let have_none: HashSet<_> = have_none.map(|(id, _)| *id).collect();
+    asked_here.retain(|person| have_none.contains(&person.id));
+    let there = app.steps_alone(&asked_here, everybody, listing);
+    for (person, step) in asked_here.into_iter().zip(there) {
+        if is_still_asked(&step) {
+            ids.extend(person.account);
+            steps.insert(person.id, step);
+        }
+    }
     let preview = app.with_steps(preview, steps, &ids).ok_or_else(unsure)?;
     let mut lines = Vec::with_capacity(people.len() + preview.not_known.len());
     for (id, step) in &preview.steps {
@@ -225,13 +239,10 @@ impl<S: Sends> Accounts<'_, S> {
         let mut all = Vec::with_capacity(people.len());
         for one in &people {
             let known = person(&one.known, Should::HaveNone);
-            if one.side == Side::HaveNone {
-                all.extend(leaving::asked(
-                    &known,
-                    waits_of(one.waits.as_deref()).as_ref(),
-                    |_| true,
-                ));
-            }
+            let before = waits_of(one.waits.as_deref());
+            let theirs = told(one).unwrap_or_else(|| known.clone());
+            all.extend(leaving::asked(&theirs, before.as_ref(), |_| true));
+            all.extend(asked_about(&theirs, before.as_ref(), |_| true));
             all.push(known);
         }
         app.ask_for(self.sends, &all, listing, now()).await?;

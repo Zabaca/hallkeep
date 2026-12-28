@@ -16,6 +16,7 @@ use crate::Store;
 use crate::called::{if_name_in, name_in};
 use crate::error::{Error, Result};
 use crate::manage::each;
+use crate::settling::waits_about;
 
 /// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
 /// crate `scim` is written, which this reads. Of somebody who should have no account, one with an id from elsewhere is
@@ -48,7 +49,13 @@ macro_rules! whose {
                     AND k.waits #> '{step,unclear,several_people,account}' <> 'null'
                     THEN k.waits #>> '{step,unclear,several_people,who,0,member}' END)::uuid
             AND (o.ended_at IS NOT NULL OR o.address IS DISTINCT FROM m.address)
-        WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL"
+        WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL
+            -- Somebody has said by name that it is another person's now, so nobody is asked about it for this one.
+            AND NOT EXISTS (SELECT FROM app_accounts g WHERE g.organization_id = $1 AND g.app_id = $2
+                AND g.membership_id <> k.membership_id AND g.waits #> '{agreed,step,unclear}' IS NOT NULL
+                AND (g.waits #>> '{agreed,until}')::bigint > extract(epoch FROM now())
+                AND jsonb_path_exists(k.waits, '$.**.id ? (@ == $ids[*])', jsonb_build_object('ids',
+                    jsonb_path_query_array(g.waits, '$.**.id'))))"
     };
 }
 
@@ -117,7 +124,8 @@ impl Store {
     }
 
     /// Somebody's yes to the accounts of these people, each as it was read. It counts for [`AGREED_FOR`], and only as
-    /// long as the account is as it was.
+    /// long as the account is as it was. What somebody has said of the same account for another person before counts no more.
+    /// It is a question again, since a deletion that has waited for a person's word is never done without one.
     ///
     /// All of them or none: [`ProvisioningFailure::QuestionOld`] and [`ProvisioningFailure::OneByOne`].
     pub async fn agree_to_accounts(
@@ -142,6 +150,29 @@ impl Store {
             if whom.len() > ANSWERED_AT_ONCE {
                 return Err(ProvisioningFailure::OneByOne.into());
             }
+            // All that is changed here is held at once, in the order in which everybody does.
+            let ids: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT jsonb_path_query(waits, '$.**.id') #>> '{}' FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .fetch_all(tx.connection())
+            .await?;
+            let held: Vec<Uuid> = sqlx::query_scalar(concat!(
+                "SELECT membership_id FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2
+                    AND (membership_id = ANY ($3) OR account_id = ANY ($4) OR ",
+                waits_about!("$4"),
+                ") ORDER BY membership_id FOR NO KEY UPDATE"
+            ))
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .bind(&ids)
+            .fetch_all(tx.connection())
+            .await?;
             let rows = sqlx::query(concat!(
                 "SELECT k.membership_id, m.name::text AS name, ",
                 question!(),
@@ -195,6 +226,22 @@ impl Store {
             .bind(each(&all, |(member, ..)| member.id.as_uuid()))
             .bind(now)
             .bind((now + AGREED_FOR).unix_timestamp())
+            .execute(tx.connection())
+            .await?;
+            // Whoever is at work for one of the others sees by the number that something has happened.
+            sqlx::query(
+                "UPDATE app_accounts SET wanted = wanted + 1,
+                    waits_since = CASE WHEN waits ? 'agreed' THEN $5 ELSE waits_since END,
+                    waits = CASE WHEN waits ? 'agreed'
+                        THEN jsonb_build_object('step', waits #> '{agreed,step}') ELSE waits END
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)
+                    AND membership_id <> ALL ($4)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(&held)
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .bind(now)
             .execute(tx.connection())
             .await?;
             tx.begin_finds(tx.organization(), Some(app), None).await?;

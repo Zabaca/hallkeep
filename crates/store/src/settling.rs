@@ -29,6 +29,24 @@ use crate::scope::{InOrganization, Tx};
 /// were seen last, it is another one.
 const ASKED_FOR: i64 = 100;
 
+/// Whose question, or yes, is about one of these accounts, whether by itself or as one of several. It is how `Waits` of the
+/// crate `scim` is written: nothing in it but an account has an `id`.
+macro_rules! waits_about {
+    ($ids:literal) => {
+        concat!(
+            "(waits IS NOT NULL AND (jsonb_path_exists(waits, '$.**.id ? (@ == $ids[*])',
+                    jsonb_build_object('ids', ",
+            $ids,
+            "::text[]))
+                OR jsonb_path_exists(waits, '$.**.several_accounts[*] ? (@ == $ids[*])',
+                    jsonb_build_object('ids', ",
+            $ids,
+            "::text[]))))"
+        )
+    };
+}
+pub(crate) use waits_about;
+
 /// Whether something that is written down changes who can open an app, or what an app is told of somebody.
 fn is_followed(event: &Event) -> bool {
     matches!(
@@ -475,7 +493,8 @@ impl Store {
             let is_as_read = own.is_some_and(|own| {
                 own.known.id == was.known.id && own.known.other_id == was.known.other_id
             });
-            let other = held.iter().find(|one| one.known.member != member);
+            let mut others = held.iter().filter(|one| one.known.member != member);
+            let other = others.clone().find(|one| one.known.id.as_deref() == id);
             // Nobody can have said that it is another's before it was there.
             let is_free = other.is_none_or(|other| {
                 is_new && other.seen_at < Some(was.read_at) || from == Some(other.known.member)
@@ -483,7 +502,7 @@ impl Store {
             if !is_as_read || !is_free {
                 return Ok((tx, false));
             }
-            if other.is_some() {
+            if id.is_some() && others.next().is_some() {
                 tx.take_account(app, member, id).await?;
                 tx.begin_finds(owner.as_uuid(), Some(app), None).await?;
             }
@@ -631,18 +650,20 @@ pub(crate) fn known_account(row: &PgRow, member: MembershipId) -> Result<KnownAc
 }
 
 impl Tx<InOrganization> {
-    /// What is known of this person, and of whoever has the account with this id.
+    /// What is known of this person, of whoever has the account with this id, and of whoever waits because of it.
     pub(crate) async fn hold_accounts(
         &mut self,
         app: AppId,
         member: MembershipId,
         id: Option<&str>,
     ) -> Result<Vec<Held>> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(concat!(
             "SELECT membership_id, account_id, known_as, other_id, seen_at FROM app_accounts
-            WHERE organization_id = $1 AND app_id = $2 AND (membership_id = $3 OR account_id = $4)
-            ORDER BY membership_id FOR UPDATE",
-        )
+                WHERE organization_id = $1 AND app_id = $2
+                    AND (membership_id = $3 OR account_id = $4 OR ",
+            waits_about!("ARRAY[$4]"),
+            ") ORDER BY membership_id FOR UPDATE"
+        ))
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(member.as_uuid())
@@ -660,6 +681,9 @@ impl Tx<InOrganization> {
     }
 
     /// Whoever else has the account with this id has none any more, and is looked after anew. Says who it was.
+    ///
+    /// What somebody was asked about it for others is over, and so is a yes to that. Of several accounts the rest is
+    /// still asked about.
     pub(crate) async fn take_account(
         &mut self,
         app: AppId,
@@ -676,6 +700,23 @@ impl Tx<InOrganization> {
         .bind(id)
         .bind(member.as_uuid())
         .fetch_optional(self.connection())
+        .await?;
+        sqlx::query(concat!(
+            "UPDATE app_accounts SET wanted = wanted + 1,
+                (waits, waits_since) = (
+                    SELECT CASE WHEN rest <> '[]' THEN jsonb_build_object('step', jsonb_build_object(
+                            'unclear', jsonb_build_object('several_accounts', rest))) END,
+                        CASE WHEN rest <> '[]' THEN waits_since END
+                    FROM jsonb_path_query_array(waits, '$.**.several_accounts[*] ? (@ != $id)',
+                        jsonb_build_object('id', $3::text)) AS rest)
+            WHERE organization_id = $1 AND app_id = $2 AND membership_id <> $4 AND ",
+            waits_about!("ARRAY[$3]")
+        ))
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(id)
+        .bind(member.as_uuid())
+        .execute(self.connection())
         .await?;
         Ok(had.map(MembershipId::from_uuid))
     }

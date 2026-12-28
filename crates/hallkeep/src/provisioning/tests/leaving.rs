@@ -636,3 +636,47 @@ async fn a_new_token_before_anybody_is_known_takes_another_yes() {
     world.hours(&peer).await;
     assert_eq!(peer.all().await.len(), 3);
 }
+
+/// Refusal R40. A yes to an account came to nothing, and Robin, who is still here, has another address by now. The preview
+/// asks about that account, as Robin's turn does, and does not say that another one is made. When Robin leaves it is
+/// still known.
+#[tokio::test]
+async fn whoever_is_here_with_a_question_is_shown_with_it() {
+    for quirks in [STRICT, LIKE_SLACK, KEEPS_NO_ID] {
+        let what = format!("{:?}", quirks.external_ids);
+        let peer = StandIn::new(quirks);
+        let world = World::before(&quirks).await;
+        let id = peer.put_there(there(ROBIN)).await;
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        let robin = world.robin().membership;
+        world
+            .run(&format!(
+                "UPDATE app_accounts SET waits = jsonb_set(waits, '{{agreed,until}}', '1')
+                    WHERE waits ? 'agreed';
+                SET session_replication_role = replica;
+                UPDATE person_emails SET address = 'robin@example.com' WHERE address = '{ROBIN}';
+                UPDATE memberships SET address = 'robin@example.com' WHERE id = '{robin}'"
+            ))
+            .await;
+        world.works(&peer).await;
+        let many = peer.all().await.len();
+        let asked = world.robins().await.unwrap();
+        assert_eq!(asked.account().unwrap().id.as_str(), id, "{what}");
+
+        let (preview, kind, step) = world.shown(&peer).await;
+        assert_ne!(kind, Kind::Make, "{what}");
+        assert_eq!(step.as_ref(), asked.step(), "{what}");
+        let lines = world.lines(preview).await;
+        let nobodys = lines.iter().filter(|line| line.member.is_none());
+        assert_eq!(nobodys.count(), 0, "{what}");
+        world.agrees(preview, Part::Usual).await;
+        world.hours(&peer).await;
+        assert_eq!(peer.all().await.len(), many, "{what}");
+        assert!(world.robins().await.is_some(), "{what}");
+        world.loses(Loses::Organization).await;
+        world.hours(&peer).await;
+        let left = world.robins().await.unwrap();
+        assert_eq!(named(&left), [id.as_str()], "{what}");
+    }
+}

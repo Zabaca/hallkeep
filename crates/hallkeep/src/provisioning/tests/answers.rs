@@ -489,3 +489,77 @@ async fn a_yes_that_names_both_is_none_when_anything_is_different() {
         }
     }
 }
+
+/// Refusal R40. While Robin is being closed out of the app, the account becomes somebody else's: by a yes that names both,
+/// or because it is known as theirs by now. From then on nothing closes it for Robin, whatever was said before, and
+/// however far that has got.
+#[tokio::test]
+async fn an_account_that_becomes_anothers_meanwhile_is_not_closed_for_robin() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum By {
+        Yes,
+        Known,
+    }
+    for (quirks, by) in [
+        (STRICT, By::Yes),
+        (STRICT, By::Known),
+        (KEEPS_NO_ID, By::Known),
+    ] {
+        for closing in [Closes::Deactivate, Closes::Delete] {
+            let mut at = 0;
+            loop {
+                let what = format!("{:?} {by:?} {closing:?} {at}", quirks.external_ids);
+                let peer = StandIn::new(quirks);
+                let (world, id) = if by == By::Yes {
+                    let world = World::new(peer_ways(&quirks)).await;
+                    let id = office_goes_to_the_admin(&world, &peer).await;
+                    world.closing(closing).await;
+                    looks_at_the_admin(&world, &peer).await;
+                    (world, id)
+                } else {
+                    let world = World::before(&quirks).await;
+                    world.closing(closing).await;
+                    let id = peer.put_there(there(ROBIN)).await;
+                    let preview = world.reads(&peer).await;
+                    world.agrees(preview, Part::Usual).await;
+                    (world, id)
+                };
+                let store = world.store();
+                let (owner, app) = (world.fixture.a.organization, world.fixture.a.app);
+                let admin = world.fixture.a.admin.membership;
+                world.loses(Loses::Organization).await;
+                world.does_kind(&peer, "find_accounts").await;
+                let (did, is_written) = (AtomicBool::new(false), AtomicBool::new(false));
+                // Only before a question it can still be stopped, and only until something is written.
+                let becomes = Way::new(&peer, async |asked, method| {
+                    let wrote = is_written.fetch_or(method != Method::Get, Ordering::Relaxed);
+                    if asked != at || method != Method::Get || wrote {
+                        return None;
+                    }
+                    did.store(true, Ordering::Relaxed);
+                    if by == By::Yes {
+                        let asked = world.asked_of("admin").await;
+                        assert_eq!(asked.answer, Some(YesTo::HandOver));
+                        world.yes_to(&[&asked]).await.unwrap();
+                    } else {
+                        let is = store.to_settle(owner, app, admin).await.unwrap().unwrap();
+                        let found = Found::There(&id);
+                        assert!(store.keep_found(owner, app, &is, found).await.unwrap());
+                    }
+                    None
+                });
+                world.does_kind(&becomes, "close_account").await;
+                if did.load(Ordering::Relaxed) {
+                    assert!(is_open(&peer, &id).await, "{what}");
+                    world.hours(&peer).await;
+                    assert!(is_open(&peer, &id).await, "{what}");
+                    assert_eq!(world.robins().await, None, "{what}");
+                } else {
+                    assert!(at > 1, "{what}");
+                    break;
+                }
+                at += 1;
+            }
+        }
+    }
+}
