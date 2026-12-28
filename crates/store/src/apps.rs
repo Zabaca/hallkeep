@@ -310,6 +310,9 @@ impl Tx<InOrganization> {
         .bind(app.needs_full_name)
         .execute(self.connection())
         .await?;
+        if app.needs_full_name != was.needs_full_name {
+            self.take_yeses_back(app.id).await?;
+        }
         if app.oidc == was.oidc {
             return Ok(());
         }

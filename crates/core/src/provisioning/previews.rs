@@ -26,6 +26,9 @@ words!(
         Asks = "asks",
         /// The account would be deleted. It takes a yes of its own.
         Delete = "delete",
+        /// The app is looked after already and closing is deleting, so the account of somebody who has left or lost the
+        /// app is deleted without a yes, as soon as it is their turn.
+        DeleteAtOnce = "delete_at_once",
         /// One is made for them.
         Make = "make",
         /// One is there that has their address and nobody else's. It becomes theirs.
@@ -39,7 +42,8 @@ words!(
         /// They can open the app and nothing is done, since they have not shown that their address is theirs. So the
         /// app may not be told of them.
         NotTold = "not_told",
-        /// An account that somebody here has something to do with who cannot open the app. Nothing is done with it.
+        /// An account that somebody here has something to do with, and that is not to be theirs: they cannot open the app,
+        /// or they stand under `not_told`. Nothing is done with it.
         OfOthers = "of_others",
         /// Hallkeep knows nothing of whose it is, and never touches it.
         OfNobody = "of_nobody",
@@ -80,6 +84,8 @@ pub struct ToRead {
     pub family_name: Option<String>,
     /// None when they have not said that it is theirs, so that the app may not be told.
     pub address: Option<String>,
+    /// Whether a person was asked about their account, so that it is deleted by a yes alone.
+    pub is_asked: bool,
 }
 
 /// One line of a preview.

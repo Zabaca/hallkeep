@@ -48,7 +48,9 @@ impl Tx<InOrganization> {
                 CASE WHEN m.address_said THEN m.address::text END AS address,
                 m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
-                k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id
+                k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
+                -- As `Waits::is_for_a_person` of the crate `scim`.
+                coalesce(k.waits ?| ARRAY['step', 'may_be_there', 'agreed'], false) AS is_asked
             FROM memberships m
             LEFT JOIN may ON may.id = m.id
             LEFT JOIN app_accounts k
@@ -74,9 +76,46 @@ impl Tx<InOrganization> {
                 given_name: name_part_in(row, "given_name")?,
                 family_name: name_part_in(row, "family_name")?,
                 address: row.try_get("address")?,
+                is_asked: row.try_get("is_asked")?,
             })
         };
         rows.iter().map(read).collect()
+    }
+
+    /// Whatever was read of an app, and every yes to it, is of the connection as it was then. With another one there is
+    /// none, and what was agreed and is not done yet is a question again. Whoever waits is looked at once more: with this one
+    /// it can be something that waits for nobody, such as turning off what was to be deleted.
+    pub(crate) async fn take_yeses_back(&mut self, app: AppId) -> Result<()> {
+        // Whoever keeps something of an account holds this first.
+        sqlx::query(
+            "SELECT FROM provisioning WHERE organization_id = $1 AND app_id = $2 FOR NO KEY UPDATE",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
+        sqlx::query("DELETE FROM provisioning_previews WHERE organization_id = $1 AND app_id = $2")
+            .bind(self.organization())
+            .bind(app.as_uuid())
+            .execute(self.connection())
+            .await?;
+        sqlx::query(
+            "WITH these AS MATERIALIZED (
+                SELECT membership_id FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND waits IS NOT NULL
+                ORDER BY membership_id FOR NO KEY UPDATE)
+            UPDATE app_accounts SET wanted = wanted + 1,
+                waits_since = CASE WHEN waits ? 'agreed' THEN now() ELSE waits_since END,
+                waits = CASE WHEN waits ? 'agreed'
+                    THEN jsonb_build_object('step', waits #> '{agreed,step}') ELSE waits END
+            WHERE organization_id = $1 AND app_id = $2 AND waits IS NOT NULL
+                AND (SELECT count(*) FROM these) > 0",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     async fn keep_lines(&mut self, id: PreviewId, new: &NewPreview) -> Result<()> {

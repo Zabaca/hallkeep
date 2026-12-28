@@ -81,6 +81,15 @@ impl Provisioning for Store {
             let was = tx.provisioned(id).await?;
             let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
             let mut known = 0;
+            // Whether nights put right is nothing that anybody was shown.
+            let shown = |of: &Connection| Connection {
+                puts_right: false,
+                ..of.clone()
+            };
+            let is_another = change.token.is_some()
+                || was
+                    .as_ref()
+                    .is_some_and(|was| shown(&was.connection) != shown(&becomes));
             if let Some(was) = was {
                 if changes.is_empty() {
                     return Ok((tx, was));
@@ -93,6 +102,9 @@ impl Provisioning for Store {
             }
             tx.save_connection(id, &becomes, change.token.as_ref())
                 .await?;
+            if is_another {
+                tx.take_yeses_back(id).await?;
+            }
             // One that had stopped can go on, and has much to catch up with.
             tx.begin_finds(tx.organization(), Some(id), None).await?;
             tx.count_app_change(id).await?;
@@ -1137,8 +1149,8 @@ mod tests {
         // One that was made with the token of before is kept.
         let kims = account(kim, Some("2"), &["kim@example.com"]);
         assert_eq!(store.keep_account(own, app, &at, &kims).await, Ok(None));
-        // What nobody has said yes to was worked out with the connection as it was.
-        assert_eq!(count().await, "2 1");
+        // What was shown was worked out with the connection as it was, and so was what somebody has said yes to.
+        assert_eq!(count().await, "2 0");
 
         let is = change(moved(ELSEWHERE)).await;
         assert_eq!((is.state, is.known, is.forgotten), (State::SettingUp, 0, 2));

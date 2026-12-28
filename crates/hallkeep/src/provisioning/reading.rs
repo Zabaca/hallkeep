@@ -42,20 +42,25 @@ fn worked_out(
     people: &[ToRead],
     everybody: &Everybody,
     listing: &Listing,
-    asked_by: Option<Uuid>,
+    (state, asked_by): (State, Option<Uuid>),
 ) -> Result<NewPreview, NotDone> {
-    let sides: HashMap<MembershipId, Side> = people
-        .iter()
-        .map(|one| (one.known.member, one.side))
-        .collect();
+    let by_id: HashMap<MembershipId, &ToRead> =
+        people.iter().map(|one| (one.known.member, one)).collect();
     let all: Vec<_> = people.iter().filter_map(told).collect();
     let preview = app.preview(&all, everybody, listing);
     let preview = preview.ok_or_else(|| NotDone::doubt(Fault::NotSure))?;
     let mut lines = Vec::with_capacity(people.len() + preview.not_known.len());
     for (id, step) in &preview.steps {
+        let one = by_id.get(id);
+        // As settling does it.
+        let is_waiting = step.waits_for_a_person() || one.is_some_and(|one| one.is_asked);
+        let kind = match step.kind() {
+            Kind::Delete if state == State::On && !is_waiting => Kind::DeleteAtOnce,
+            kind => kind,
+        };
         lines.push(Line {
-            member: sides.get(id).map(|side| (*id, *side)),
-            kind: step.kind(),
+            member: one.map(|one| (*id, one.side)),
+            kind,
             step: Some(serde_json::to_string(step).map_err(NotDone::silence)?),
         });
     }
@@ -90,7 +95,7 @@ fn worked_out(
 
 impl<S: Sends> Accounts<'_, S> {
     /// Keeps what would be done. When the list cannot be read of an app that is being set up, it stops and says why.
-    /// One that is looked after already goes on, as long as only its list is at fault.
+    /// One that is looked after already goes on, as long as only its list is at fault, and the list is read again later.
     pub async fn read(&self, job: &Job, asked_by: Option<Uuid>) -> Result<(), NotDone> {
         let Some(with) = self.connection().await? else {
             return Ok(());
@@ -116,7 +121,7 @@ impl<S: Sends> Accounts<'_, S> {
                 let everybody = everybody.map_err(NotDone::silence)?;
                 // For thousands it takes a second, in which nothing else would go on beside it.
                 let new = spawn_blocking(move || {
-                    worked_out(&app, &people, &everybody, &listing, asked_by)
+                    worked_out(&app, &people, &everybody, &listing, (with.state, asked_by))
                 });
                 let new = new.await.map_err(NotDone::silence)??;
                 let kept = self
@@ -136,11 +141,14 @@ impl<S: Sends> Accounts<'_, S> {
                 if let Some(later) = later(fault) {
                     return Err(later);
                 }
-                let why = match (of_the_app(fault), with.state) {
-                    (Some(why), _) => why,
-                    (None, State::On) => return Err(NotDone::doubt(fault)),
-                    (None, _) if fault == Fault::Endless => Stopped::TooSlow,
-                    (None, _) => Stopped::NotScim,
+                let why = if with.state == State::On {
+                    // One bad page is only that, and those who leave are closed out meanwhile.
+                    let why = self.of_the_app(&with, fault).await?;
+                    why.ok_or_else(|| NotDone::doubt(fault))?
+                } else if fault == Fault::Endless {
+                    Stopped::TooSlow
+                } else {
+                    of_the_app(fault).unwrap_or(Stopped::NotScim)
                 };
                 self.stop(&with, why).await.map(drop)
             }

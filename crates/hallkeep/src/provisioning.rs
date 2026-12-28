@@ -181,6 +181,26 @@ fn is_waiting(step: &Step, before: Option<&Waits>) -> bool {
         || is_deletion && before.is_some_and(Waits::is_for_a_person)
 }
 
+/// The same person, as if the account that somebody was asked about for them had been theirs, or was agreed to be. It
+/// is theirs by nothing but that, so whatever is found by it waits for a person, and says what was read then.
+fn asked_about(person: &Person, before: Option<&Waits>, among: &Everybody) -> Option<Person> {
+    let (Waits::Step(step) | Waits::Agreed { step, .. }) = before? else {
+        return None;
+    };
+    let account = match step {
+        Step::Unclear(Unclear::AnotherId(account)) => account,
+        step => step.account()?,
+    };
+    // By now it can be said whose it is.
+    let is_nobodys = among.with_account(account.id.as_str()).next().is_none();
+    let is_new = person.account.is_none() && person.should != Should::HaveNone && is_nobodys;
+    is_new.then(|| Person {
+        account: Some(account.id.clone()),
+        known_as: Vec::new(),
+        ..person.clone()
+    })
+}
+
 /// Why nothing more is asked of the whole app. None for what can be about one person.
 fn of_the_app(fault: Fault) -> Option<Stopped> {
     match fault {
@@ -478,7 +498,7 @@ impl<S: Sends> Accounts<'_, S> {
         let Some(should) = should(&to.should).filter(|_| to.with.state == State::On) else {
             return Ok(None);
         };
-        let person = person(&to.known, should);
+        let mut person = person(&to.known, should);
         let mut app = self.reached(&to.with)?;
         // Only for whoever never had anything to do with the app.
         let is_new = person.should != Should::HaveNone
@@ -508,7 +528,25 @@ impl<S: Sends> Accounts<'_, S> {
 
         let began = Instant::now();
         let among = everybody(began.checked_sub(GOOD_FOR).unwrap_or(began)).await?;
-        let found = app.look_up(self.sends, &person, &among, now()).await?;
+        let mut found = app.look_up(self.sends, &person, &among, now()).await?;
+        let is_none = matches!(
+            found,
+            Step::Make(_) | Step::Unclear(Unclear::NoFullName | Unclear::LeftOut)
+        );
+        // Another address leads to it no more. A second account beside it is nothing that anybody said yes to.
+        if is_none && let Some(asked) = asked_about(&person, before, &among) {
+            let there = app.look_up(self.sends, &asked, &among, now()).await?;
+            let is_open_question = match &there {
+                // It says itself by now whose it is, or is gone.
+                Step::Unclear(
+                    Unclear::SomebodyElses(_) | Unclear::NoFullName | Unclear::LeftOut,
+                ) => false,
+                there => there.account().is_some() || matches!(there, Step::Unclear(_)),
+            };
+            if is_open_question {
+                (found, person) = (there, asked);
+            }
+        }
         if found == Step::Nothing {
             let waits = self.may_be_there(&app, &person, to, &among).await?;
             return settled(None, waits);

@@ -366,7 +366,10 @@ impl App {
             // Whoever is to get one is looked up once more before it is made.
             let is_doubtful = match step {
                 Step::Nothing => is_missing || listing.unread() > 0,
-                Step::Make(_) | Step::Unclear(Unclear::NoFullName) => is_missing,
+                // Without a question for them alone, that finds no more than this list.
+                Step::Make(_) | Step::Unclear(Unclear::NoFullName) => {
+                    is_missing || listing.unread() > 0 && self.asks_for_whole_list()
+                }
                 _ => false,
             };
             if is_doubtful {

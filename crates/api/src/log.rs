@@ -730,7 +730,7 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
             Kind::Match => ("is there and becomes theirs", "are there and become theirs"),
             Kind::Change => ("is changed", "are changed"),
             Kind::TurnOff => ("is turned off", "are turned off"),
-            Kind::Delete => ("is deleted for good", "are deleted for good"),
+            Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
             Kind::Fits => ("stays as it is", "stay as they are"),
             Kind::Asks | Kind::NotTold | Kind::OfOthers | Kind::OfNobody => {
                 ("is left alone", "are left alone")

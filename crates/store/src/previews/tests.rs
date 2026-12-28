@@ -1,6 +1,6 @@
 use hallkeep_core::provisioning::{ConnectionChange, Line, Provisioning, SealedToken, Stopped};
 use hallkeep_core::{
-    ApprovalFailure, Doing, Jobs, Management, Risk, Role, Whose, Work, decide_key,
+    AppChange, ApprovalFailure, Doing, Jobs, Management, Risk, Role, Whose, Work, decide_key,
 };
 use time::Duration;
 
@@ -411,4 +411,109 @@ async fn a_yes_for_twenty_thousand_is_in_time() {
     assert_eq!(setup.agree(id, Part::Usual).await, Ok(()));
     let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
     assert_eq!(setup.value(agreed).await, there.len().to_string());
+    let change = ConnectionChange {
+        closing: Some(hallkeep_core::provisioning::Closing::Delete),
+        ..ConnectionChange::default()
+    };
+    let changed = store.change_provisioning(&setup.by, &setup.app, None, &change);
+    changed.await.unwrap();
+    assert_eq!(setup.value(agreed).await, "0");
+}
+
+/// Refusal R40. What was read, and every yes to it, is of one address with its path, one token, one way of closing and
+/// one answer to whether both names are needed. What concerns none of it takes nothing away.
+#[tokio::test]
+async fn a_yes_is_to_the_connection_that_was_looked_at() {
+    use hallkeep_core::provisioning::{Closing, ExternalIds, Ways};
+    for what in ["nights", "path", "token", "closing", "ways", "names"] {
+        let mut change = ConnectionChange::default();
+        match what {
+            "nights" => change.puts_right = Some(true),
+            "path" => change.address = Some("https://wiki.example.com/scim/two".to_owned()),
+            "closing" => change.closing = Some(Closing::Delete),
+            "ways" => {
+                change.ways = Some(Ways {
+                    external_ids: ExternalIds::NotKept,
+                    ..Ways::default()
+                });
+            }
+            _ => {}
+        }
+        if matches!(what, "path" | "token") {
+            change.token = Some(SealedToken(vec![9]));
+        }
+        let setup = Setup::new().await;
+        let (store, a) = (&setup.fixture.store, setup.a());
+        let id = setup
+            .keep(&[
+                (a.member.membership, Kind::Delete),
+                (a.admin.membership, Kind::Match),
+            ])
+            .await;
+        setup.agree(id, Part::Usual).await.unwrap();
+        if what == "names" {
+            let change = AppChange {
+                needs_full_name: Some(true),
+                ..AppChange::default()
+            };
+            let changed = store.change_app(&setup.by, &setup.app, None, &change, now());
+            changed.await.unwrap();
+        } else {
+            let changed = store.change_provisioning(&setup.by, &setup.app, None, &change);
+            changed.await.unwrap();
+        }
+        // As if it had been said yes to again.
+        let on = "UPDATE provisioning SET agreed_at = now(), stopped = NULL";
+        setup.fixture.database.run(on).await;
+        let stays = what == "nights";
+        let agreed = if stays { "agreed" } else { "step" };
+        assert_eq!(
+            setup.beside().await,
+            format!("admin: {agreed}, member: step, shared: {agreed}"),
+            "{what}"
+        );
+        let expected = if stays { Ok(()) } else { old() };
+        assert_eq!(setup.agree(id, Part::Deletions).await, expected, "{what}");
+    }
+}
+
+/// Refusal R40. Neither while it is not known whether a new token leads to the same app, nor before the app is on.
+#[tokio::test]
+async fn a_yes_counts_only_for_an_app_that_is_known_to_be_the_same() {
+    let setup = Setup::new().await;
+    let robin = setup.a().member.membership;
+    let id = setup.keep(&[(robin, Kind::Delete)]).await;
+    let state = async |sql: &str| {
+        let sql = format!("SET session_replication_role = replica; UPDATE provisioning SET {sql}");
+        setup.fixture.database.run(&sql).await;
+    };
+    state("agreed_at = now(), stopped = 'new_token'").await;
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+    state("stopped = NULL").await;
+    setup.agree(id, Part::Usual).await.unwrap();
+    for not_on in [
+        "agreed_at = NULL",
+        "agreed_at = now(), stopped = 'new_token'",
+    ] {
+        state(not_on).await;
+        assert_eq!(setup.agree(id, Part::Deletions).await, old(), "{not_on}");
+    }
+    state("agreed_at = now(), stopped = NULL").await;
+    assert_eq!(setup.agree(id, Part::Deletions).await, Ok(()));
+}
+
+/// Refusal R40. A key for one app reads the lines of that one, whichever preview it names.
+#[tokio::test]
+async fn the_lines_of_a_preview_are_read_with_its_own_app() {
+    let setup = Setup::new().await;
+    let store = &setup.fixture.store;
+    let id = setup.keep(&[]).await;
+    let another = store.add_app(&setup.by, &app(), None, now()).await.unwrap();
+    let another = Ref::Id(another.into_inner().id);
+    let of = async |app: &Ref<AppId>| {
+        let lines = store.preview_lines(&setup.by, app, id, 0, 100).await;
+        lines.unwrap().len()
+    };
+    assert_ne!(of(&setup.app).await, 0);
+    assert_eq!(of(&another).await, 0);
 }

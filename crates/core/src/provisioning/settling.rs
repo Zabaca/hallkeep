@@ -38,8 +38,7 @@ pub const MADE_LATE: Duration = Duration::minutes(10);
 
 impl ToSettle {
     /// Whether what is about to be done is still the thing to do, when this is read once more right before it. A yes counts
-    /// only while it is kept.
-    /// Addresses that the app was told meanwhile were told by whoever asks.
+    /// only while it is kept. Addresses that the app was told meanwhile were told by whoever asks.
     pub fn is_still(&self, now: &Self) -> bool {
         let known = |of: &Self| (of.known.id.clone(), of.known.other_id.clone());
         self.with == now.with
