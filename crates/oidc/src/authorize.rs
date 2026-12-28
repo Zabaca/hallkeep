@@ -327,7 +327,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let wanted = &turn.asked.wanted;
         let asked_at = turn.returned.map(|_| turn.asked.at);
         // Before they are asked to choose anything, which they would be asked again after signing in.
-        let signed_in_at = session.proofs.iter().map(|proof| proof.at).max();
+        let signed_in_at = session.last_shown(wanted.is_about_when());
         let recent = |at| wanted.takes(at, asked_at, turn.now);
         if !signed_in_at.is_some_and(recent) {
             return self.sign_in(headers, &turn).await;

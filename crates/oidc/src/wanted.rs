@@ -294,6 +294,11 @@ impl Wanted {
         self.ways.is_empty() || self.ways.iter().any(|one| Some(one.as_str()) == way)
     }
 
+    /// Whether the app cares when they signed in.
+    pub fn is_about_when(&self) -> bool {
+        self.again || self.max_age.is_some()
+    }
+
     /// Whether a sign-in at `at` is recent enough. `asked_at` is when the app asked, if the person was
     /// sent to sign in since: whoever did that has done all that can be asked of them.
     pub fn takes(
