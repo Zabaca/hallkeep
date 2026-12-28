@@ -1,6 +1,9 @@
 //! Refusal R59: what an organization, and each of its apps, shows of itself on the pages of the way in
 //! (ticket 43).
 
+#![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
+
 mod support;
 
 use hallkeep_core::{AppId, Mention};
