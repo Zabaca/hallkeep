@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use hallkeep_core::{
     Acting, Actor, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought, Comes,
     ComesPassword, Event, Has, HereAlready, MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId,
-    MoveRefused, Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission,
-    PersonId, Ref, Role, Thing, Through, WhyStays, can_be_called,
+    MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits,
+    Permission, PersonId, Ref, Role, Thing, Through, WhyStays, can_be_called,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -35,6 +35,9 @@ struct CameBefore {
 struct Found {
     id: String,
     waits: Option<bool>,
+    has_left: Option<bool>,
+    /// Of whoever came before, or else of the member with that address.
+    address: Option<String>,
     is_here: Option<bool>,
     address_said: Option<bool>,
     came: Option<bool>,
@@ -44,16 +47,19 @@ struct Found {
 impl Found {
     /// In the order in which [`Store::bring`] looks.
     fn meets(self) -> Option<(String, Meets)> {
+        let address = self.address.unwrap_or_default();
+        let here = |already| Meets::Here { already, address };
         let meets = match (self.waits, self.is_here) {
-            (Some(true), _) => Meets::Here(HereAlready::Waits),
-            (Some(false), _) => Meets::Here(HereAlready::Came),
+            (Some(_), _) if self.has_left == Some(true) => Meets::Stays(WhyStays::CameAndLeft),
+            (Some(true), _) => here(HereAlready::Waits),
+            (Some(false), _) => here(HereAlready::Came),
             _ if self.alike => Meets::Stays(WhyStays::SameLogin),
             (None, Some(false)) => Meets::Stays(WhyStays::LeftHere),
             (None, Some(true)) if self.address_said != Some(true) => {
                 Meets::Stays(WhyStays::AddressNotSaid)
             }
             (None, Some(true)) if self.came == Some(true) => Meets::Stays(WhyStays::CameAsAnother),
-            (None, Some(true)) => Meets::Here(HereAlready::Member),
+            (None, Some(true)) => here(HereAlready::Member),
             (None, None) => return None,
         };
         Some((self.id, meets))
@@ -61,12 +67,7 @@ impl Found {
 }
 
 impl Moves for Store {
-    async fn move_shown(
-        &self,
-        by: &Acting,
-        id: MoveId,
-        now: OffsetDateTime,
-    ) -> Result<(Move, bool)> {
+    async fn move_shown(&self, by: &Acting, id: MoveId, now: OffsetDateTime) -> Result<MoveShown> {
         self.move_shown(by, id, now).await
     }
 
@@ -139,19 +140,20 @@ impl Store {
             tx.only_by_index().await?;
             // Who came before is that person, whatever their address and their name are there by now.
             let rows: Vec<Found> = sqlx::query_as(
-                "SELECT asked.id, k.waits, m.is_here, m.address_said, m.came,
+                "SELECT asked.id, k.waits, k.has_left, coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.came,
                     count(*) OVER (PARTITION BY saml_fold(asked.login)) > 1 OR EXISTS (
                         SELECT FROM known_elsewhere o WHERE o.organization_id = $1
                             AND o.folded = saml_fold(asked.login) AND o.id_there <> asked.id) AS alike
                 FROM unnest($2::text[], $3::text[], $4::text[]) AS asked (id, login, address)
                 LEFT JOIN LATERAL (
-                    SELECT e.was_made AND e.came_at IS NULL AND h.ended_at IS NULL AS waits
+                    SELECT e.was_made AND e.came_at IS NULL AS waits, h.ended_at IS NOT NULL AS has_left,
+                        h.address::text AS address
                     FROM known_elsewhere e JOIN memberships h
                         ON h.organization_id = e.organization_id AND h.id = e.membership_id
                     WHERE e.organization_id = $1 AND e.place = 'authentik' AND e.id_there = asked.id
                     OFFSET 0) k ON true
                 LEFT JOIN LATERAL (
-                    SELECT h.ended_at IS NULL AS is_here, h.address_said,
+                    SELECT h.ended_at IS NULL AS is_here, h.address_said, h.address::text AS address,
                         EXISTS (SELECT FROM known_elsewhere e
                             WHERE e.organization_id = $1 AND e.membership_id = h.id) AS came
                     FROM memberships h
@@ -202,19 +204,20 @@ impl Store {
         by: &Acting,
         id: MoveId,
         now: OffsetDateTime,
-    ) -> Result<(Move, bool)> {
+    ) -> Result<MoveShown> {
         if by.role() != Role::Owner {
             return Err(NotAllowed::AboveOwnRole.into());
         }
         self.read(by, |mut tx| async move {
-            let shown = tx.move_now(id, now).await?;
+            let of = tx.move_now(id, now).await?;
+            let rules = tx.rules(None).await?.rules;
             let lately = match by.through() {
                 Through::Session { person, session } => {
                     tx.signed_in_lately(person, session, now).await?
                 }
                 _ => false,
             };
-            Ok((tx, (shown, lately)))
+            Ok((tx, MoveShown { of, lately, rules }))
         })
         .await
     }
@@ -1074,7 +1077,7 @@ mod tests {
             );
             asked
                 .iter()
-                .map(|one| met.get(&one.id_there).copied())
+                .map(|one| met.get(&one.id_there).cloned())
                 .collect()
         }
 
@@ -1139,7 +1142,9 @@ mod tests {
         );
 
         let owner = inside(store, a, &a.admin).await;
-        let (shown, lately) = store.move_shown(&owner, new.id, now()).await.unwrap();
+        let page = store.move_shown(&owner, new.id, now()).await.unwrap();
+        assert_eq!(page.rules, hallkeep_core::Rules::default());
+        let (shown, lately) = (page.of, page.lately);
         assert_eq!(
             (shown.print, shown.agreed.clone(), lately),
             (PRINT, None, true)
@@ -1184,7 +1189,7 @@ mod tests {
             Err(over(ApprovalState::Approved))
         );
         let shown = store.move_shown(&owner, new.id, now()).await.unwrap();
-        assert_eq!(shown.0.agreed.unwrap().0.id, a.admin.membership);
+        assert_eq!(shown.of.agreed.unwrap().0.id, a.admin.membership);
 
         // It counts for nothing else, for nobody else, no longer than what was shown is kept, and while whoever gave it is an owner.
         assert_eq!(bring([6; 32]).await, Err(MoveRefused::Changed));
@@ -1555,10 +1560,22 @@ mod tests {
         two.name_there = "KIM".to_owned();
         let new = comes("4", "four@example.com");
         let same = Some(Meets::Stays(WhyStays::SameLogin));
+        // The address is the one here, whatever is written there by now.
+        let here = |already| {
+            let address = came.address.clone();
+            Some(Meets::Here { already, address })
+        };
         assert_eq!(
             moving.meets(&[&again, &one, &two, &new]).await,
-            [Some(Meets::Here(HereAlready::Waits)), same, same, None]
+            [here(HereAlready::Waits), same.clone(), same, None]
         );
+        // A member whose address is written in another way there.
+        let member = comes("5", "SHARED@example.com");
+        let shared = Meets::Here {
+            already: HereAlready::Member,
+            address: "shared@example.com".to_owned(),
+        };
+        assert_eq!(moving.meets(&[&member]).await, [Some(shared)]);
         assert_eq!(moving.meets(&[]).await, []);
         // Whoever became an owner before they were here is named, and nobody else is.
         let (store, a, b) = (&moving.fixture.store, &moving.fixture.a, &moving.fixture.b);
@@ -1581,11 +1598,20 @@ mod tests {
         let known = "SET session_replication_role = replica;
             UPDATE known_elsewhere SET came_at = now()";
         moving.fixture.database.run(known).await;
-        assert_eq!(
-            moving.meets(&[&came]).await,
-            [Some(Meets::Here(HereAlready::Came))]
-        );
+        assert_eq!(moving.meets(&[&again]).await, [here(HereAlready::Came)]);
         assert_eq!(waits(a.organization).await, Ok(Vec::new()));
+        // Refusal: whoever has left here since does not come again by this.
+        for came_at in ["now()", "NULL"] {
+            let left = format!(
+                "SET session_replication_role = replica;
+                UPDATE known_elsewhere SET came_at = {came_at};
+                UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+                brought.as_uuid()
+            );
+            moving.fixture.database.run(left).await;
+            let left = Some(Meets::Stays(WhyStays::CameAndLeft));
+            assert_eq!(moving.meets(&[&came]).await, [left], "{came_at}");
+        }
         // Nothing of another organization is told.
         let asked = AskedAbout {
             id_there: "1".to_owned(),

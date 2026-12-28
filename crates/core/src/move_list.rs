@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::touches::Stands;
+use crate::{Has, Method, Rules};
+
 /// All of it, as it is kept for a day. People are named by their ids there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoveList {
@@ -101,6 +104,62 @@ impl WhyLetter {
             Self::Changed => {
                 "They changed something while this was read. If you look again, it can come."
             }
+        }
+    }
+}
+
+/// What it takes somebody who was brought to open their first app here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FirstDay {
+    /// They sign in with what they have there.
+    Opens,
+    /// Without their password: with a code that is sent to their address.
+    ByCode,
+    /// They sign in with what they have there, show a code that is sent to their address, and set up a second
+    /// step.
+    SetsUpStep,
+    /// The same, and it is a passkey or a password that they set up.
+    SetsUpAnother,
+    /// An admin has to have a letter sent to them first. In what it leads to they choose how they sign in.
+    Letter,
+    /// Everybody comes through the organization's own outside login.
+    OutsideLogin,
+    /// Neither does what they have help them here, nor can a letter be sent.
+    Nothing,
+}
+
+impl ComesIn {
+    /// By the rules of the organization that they come to.
+    pub fn first_day(self, rules: &Rules, sends_mail: bool) -> FirstDay {
+        if rules.fault().is_some() {
+            return FirstDay::Nothing;
+        }
+        if rules.take_only_outside() {
+            return FirstDay::OutsideLogin;
+        }
+        let without = if sends_mail {
+            FirstDay::Letter
+        } else {
+            FirstDay::Nothing
+        };
+        let (there, second_step) = match self {
+            Self::Password(there) => (there, false),
+            Self::PasswordAndDigits(there) => (there, true),
+            Self::Letter(_) => return without,
+        };
+        let has = Has {
+            password_since: Some(there.set_at),
+            second_step,
+            address: true,
+            gets_codes: sends_mail,
+            ..Has::default()
+        };
+        match has.stands_with(rules) {
+            Stands::Ready if rules.methods.contains(&Method::Password) => FirstDay::Opens,
+            Stands::Ready => FirstDay::ByCode,
+            Stands::SecondStep => FirstDay::SetsUpStep,
+            Stands::AnotherWay => FirstDay::SetsUpAnother,
+            Stands::NoWay => without,
         }
     }
 }
@@ -377,4 +436,77 @@ pub enum Meets {
         address: String,
     },
     Stays(WhyStays),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Refusal: nobody is said to get in who has to set something up first, or who cannot at all.
+    #[test]
+    fn what_it_takes_on_the_first_day_goes_by_the_rules_and_the_mail() {
+        use Method::*;
+        let there = PasswordThere {
+            rounds: 1,
+            set_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let (alone, with_digits) = (ComesIn::Password(there), ComesIn::PasswordAndDigits(there));
+        let letter = ComesIn::Letter(WhyLetter::NoPassword);
+        let rules = |methods: &[Method], second_step| Rules {
+            methods: methods.iter().copied().collect(),
+            second_step,
+            ..Rules::default()
+        };
+        let usual = Rules::default();
+        for (rules, comes_in, with_mail, without) in [
+            (&usual, alone, FirstDay::SetsUpStep, FirstDay::Nothing),
+            (&usual, with_digits, FirstDay::Opens, FirstDay::Opens),
+            (&usual, letter, FirstDay::Letter, FirstDay::Nothing),
+            (
+                &rules(&[Password], false),
+                alone,
+                FirstDay::Opens,
+                FirstDay::Opens,
+            ),
+            (
+                &rules(&[Passkey], true),
+                alone,
+                FirstDay::Letter,
+                FirstDay::Nothing,
+            ),
+            (
+                &rules(&[Passkey], true),
+                with_digits,
+                FirstDay::Letter,
+                FirstDay::Nothing,
+            ),
+            (
+                &rules(&[EmailCode], false),
+                alone,
+                FirstDay::ByCode,
+                FirstDay::Nothing,
+            ),
+            (
+                &rules(&[OutsideLogin], true),
+                alone,
+                FirstDay::OutsideLogin,
+                FirstDay::OutsideLogin,
+            ),
+            (
+                &rules(&[], true),
+                with_digits,
+                FirstDay::Nothing,
+                FirstDay::Nothing,
+            ),
+            (
+                &Rules::unreadable(),
+                with_digits,
+                FirstDay::Nothing,
+                FirstDay::Nothing,
+            ),
+        ] {
+            let days = [true, false].map(|sends_mail| comes_in.first_day(rules, sends_mail));
+            assert_eq!(days, [with_mail, without], "{rules:?} {comes_in:?}");
+        }
+    }
 }

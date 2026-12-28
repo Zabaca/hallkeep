@@ -7,7 +7,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{Acting, Management, MembershipId, MoveId, Named, PersonId};
+use crate::{Acting, Management, MembershipId, MoveId, Named, PersonId, Rules};
 
 /// How long what would be brought is kept. In that time an owner says yes to it and it is brought.
 pub const MOVE_LASTS: Duration = Duration::days(1);
@@ -38,15 +38,25 @@ pub struct Move {
     pub agreed: Option<(Named<MembershipId>, OffsetDateTime)>,
 }
 
+/// What an owner is shown before the yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveShown {
+    pub of: Move,
+    /// Whether they signed in lately enough to say yes.
+    pub lately: bool,
+    /// By which everybody who comes signs in here.
+    pub rules: Rules,
+}
+
 /// The one yes to all that comes, for the page that asks for it.
 pub trait Moves: Management {
-    /// For an owner alone, and whether they signed in lately enough to say yes.
+    /// For an owner alone.
     fn move_shown(
         &self,
         by: &Acting,
         id: MoveId,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<(Move, bool), Self::Error>> + Send;
+    ) -> impl Future<Output = Result<MoveShown, Self::Error>> + Send;
 
     fn agree_to_move(
         &self,
