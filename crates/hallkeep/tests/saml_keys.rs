@@ -4,7 +4,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use hallkeep_core::{Acting, AppId, Mention, OrganizationId, SamlKeys, SamlLogins, SamlSignsFor};
+use hallkeep_core::{Acting, AppId, OrganizationId, SamlKeys, SamlLogins, SamlSignsFor};
 use hallkeep_keys::{KeyRing, OpenError};
 use hallkeep_saml_sign_in::{KeyError, metadata, new_key, open};
 use hallkeep_store::testing::Fixture;
