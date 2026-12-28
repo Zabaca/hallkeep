@@ -112,6 +112,39 @@ Lines are without tests, and guesses by what 32 took. The tables come in one mig
 
 **Shown by:** each job stopped after each request, over two copies; a change in the middle of its own job; 5,000 people in one group; a leaver at each of the six words above, held against what the stand-in really has; an id that was given out again, with the index and, to see the test fail, without it.
 
+## 33d on paper (2026-12-28, not built)
+
+**What it does.** A preview is read, kept and shown. A person says yes to it as a whole, or to one account. The jobs of 33c do what was agreed.
+
+- **Read** is a job that is held on to. It reads the list, asks for known accounts that the list leaves out, and keeps the preview with its steps, whoever waits on top. If it cannot, the connection stops and says why.
+- **A yes does nothing at the app.** It writes what was agreed beside each person's account and begins a look. Settle does a step that waits only when the account is still as it was agreed, and nobody is named whom the yes did not name. Else it waits anew. So there is one way of doing things, and it is the one that was stopped at each request in 33c.
+- **A yes counts for a day.** The preview itself can be agreed to for an hour. Any change to the connection takes away the ones that nobody agreed to.
+- **No migration.** The agreed step goes where the waiting one is (`waits`), which is JSON.
+
+**Owns.** New: `previews.rs` in the store and in `core/provisioning`, `reading.rs` in `hallkeep/provisioning`. Changed: `settling.rs` and `provisioning.rs` of 33c, events and risks in `core`, and in the crate: `SeveralPeople` and `SomebodyElses` name the account too, `take_over` can leave one person out, and a list can be shared.
+
+**What people meet.** My choice stands first; each of these is the lead's to change.
+
+1. **The first yes covers** whoever is made, changed or closed, and a match by address when every address in the account is theirs. **Not covered,** and said yes to by name: a strange address, an id from elsewhere, an account that is somebody else's. Those hold up nobody else.
+2. **Up to 100 of the same kind can be agreed to at once,** each shown on both sides. Who comes from another login system has an id from there in every account, and 500 single yeses would not be read.
+3. **"This is Kim's now"** takes the account from Robin. It names both, is in the log, and is never an agent's to say. If Robin still works here and can open the app, Robin gets a new account, and the page says so before the yes.
+4. **An agent may ask for a preview** and gets the numbers and the people here. Accounts that are nobody's here it gets as a number only. Its yes to a whole preview waits for a person, always.
+5. **Once a day** the list is compared, between 0 and 6 UTC, at an hour that differs by app. The last one is kept. It changes nothing unless putting right is switched on, and then only what waits for nobody.
+6. **At an app that cannot be asked for an address,** those who are made share one list, ten minutes old at most. Today each reads all of it twice: for 5,000 people that is 10,000 lists. Whoever was tried before gets a fresh one. An account that somebody makes by hand in those ten minutes can be doubled, if the app allows one address twice. The next day shows it.
+
+**Size.** The table above guesses 1,000 lines, and 33c took 1,500 where it said 900. I expect about 1,650, so it is cut:
+
+| Part | What | Lines |
+|---|---|---|
+| **33d-1** | read, keep and show; the yes to the whole; settle by a yes; the shared list | 1,000 |
+| **33d-2** | the yes to one and to many, "this is Kim's now", the daily look | 650 |
+
+33d-1 can go to main alone, since nothing connects before 33e. 33e can begin on it, and goes in after 33d-2.
+
+**To show, tests first:** a yes to a preview that is an hour old, of another connection, or after somebody came or went; an account that changed between the yes and the doing; a yes stopped at each request; an agent's yes; Robin and Kim at apps that take, keep and never take our id; 20,000 accounts.
+
+**Not known:** how long 5,000 first accounts take at a real app. At 0.3 seconds for a request, about four for each person and four people at once, it is 25 minutes.
+
 ## Build
 
 - **Look up, preview, then act.** The first connection reads what the app has and shows: matched by address, to be made, there but not known here. Nothing is sent before a person or an approved agent says yes. What is not known here is never changed or closed, only listed.
