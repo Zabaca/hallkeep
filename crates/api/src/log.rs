@@ -367,10 +367,11 @@ pub struct Details {
     part: Option<String>,
     #[schema(nullable = false)]
     counts: Option<AgreedCounts>,
-    /// What a yes to somebody's account in an app was: `theirs`, `take_over`, `turn_off` or `delete`.
+    /// What a yes to somebody's account in an app was: `theirs`, `take_over`, `hand_over`, `turn_off` or `delete`.
     #[schema(nullable = false, example = "theirs")]
     answer: Option<String>,
-    /// Whose the account was here until then, and who has none in the app now.
+    /// Whose the account was here until then, and who has none in the app now. With `take_over` it is somebody who had
+    /// left, and whose id was in it.
     #[schema(nullable = false)]
     had_by: Option<Who>,
     /// Which account the app was told to delete: SHA-256 over the app's own id for it.
@@ -379,6 +380,9 @@ pub struct Details {
     /// Whether somebody said yes to deleting this one, and not only to how the app is looked after.
     #[schema(nullable = false)]
     agreed: Option<bool>,
+    /// Others here who had one of the addresses that were in the account.
+    #[schema(nullable = false)]
+    beside: Option<Vec<Who>>,
     // 40
     /// The app that an organization was made for, as a customer of whoever has the app.
     #[schema(nullable = false)]
@@ -1167,10 +1171,15 @@ pub fn did(event: &Event) -> String {
             member,
             answer,
             had_by,
+            ..
         } => {
             let (app, whose) = (app(one), member.name.as_str());
             match answer {
                 YesTo::Theirs => format!("said which account in {app} is that of {whose}"),
+                YesTo::TakeOver if let Some(had) = had_by => format!(
+                    "gave {whose} an account in {app} that had the id of {}, who had left",
+                    had.name
+                ),
                 YesTo::TakeOver => format!(
                     "gave {whose} an account in {app} that another system looked after, or that was somebody else's"
                 ),

@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use hallkeep_core::provisioning::AccountShown;
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Answered, AppId,
     Approval, ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before,
@@ -107,6 +108,13 @@ impl Watched {
     pub(crate) fn saw_named(&mut self, name: &str) {
         if self.who.is_some() {
             self.did.names_given.push(name.to_owned());
+        }
+    }
+
+    /// The account in an app that a yes is about.
+    pub(crate) fn saw_account(&mut self, account: AccountShown) {
+        if self.who.is_some() {
+            self.did.accounts.push(account);
         }
     }
 
@@ -989,6 +997,7 @@ impl Tx<InOrganization> {
             alone_at,
             about: hallkeep_core::about(&did.events),
             names_given: did.names_given.clone(),
+            accounts: did.accounts.clone(),
             seen: row.try_get("seen")?,
         })
     }
@@ -1488,6 +1497,10 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
         as_asked(&mut details, &made);
         all.push(serde_json::json!([kind, details]));
     }
+    // One about another account of the same person is another request.
+    if !asked.accounts.is_empty() {
+        all.push(serde_json::json!(asked.accounts));
+    }
     Ok(Some(serde_json::json!(["change", all, asked.names_given])))
 }
 
@@ -1497,7 +1510,11 @@ fn as_text(did: &Did) -> Result<String> {
     const LONG: usize = 36;
     let events: Vec<_> = did.events.iter().map(Event::without_counts).collect();
     let text = serde_json::to_string(&(&events, &did.elsewhere, &did.lose));
-    let text = text.map_err(|_| encoding())?;
+    let mut text = text.map_err(|_| encoding())?;
+    // Apart, so that what waits already has the hash that it had.
+    if !did.accounts.is_empty() {
+        text.push_str(&serde_json::to_string(&did.accounts).map_err(|_| encoding())?);
+    }
     let elsewhere = did.elsewhere.iter().map(|(_, event, _)| event);
     let made = did.events.iter().chain(elsewhere).filter_map(Event::made);
     let made: HashMap<Uuid, usize> = made.zip(0..).collect();
@@ -1570,6 +1587,14 @@ macro_rules! select_approvals {
             $rest
         )
     };
+}
+
+/// An agent gets nothing out of an app that nobody here wrote, as it gets none of it from a preview.
+fn told_to(by: &Acting, mut approval: Approval) -> Approval {
+    if matches!(by.actor(), Actor::Agent(_)) {
+        approval.asked.accounts.clear();
+    }
+    approval
 }
 
 fn read_approval(row: &PgRow) -> Result<Approval> {
@@ -2229,7 +2254,7 @@ impl Approvals for Store {
                     tx.replace(new, key).await?;
                 }
                 let approval = tx.approval(id, now).await?;
-                return Ok((tx, approval));
+                return Ok((tx, told_to(by, approval)));
             }
             // It has been answered since it was found.
             let is_known: bool = sqlx::query_scalar(
@@ -2273,7 +2298,7 @@ impl Approvals for Store {
             };
             tx.record(by.actor(), &event).await?;
             let approval = tx.approval(new.id, now).await?;
-            Ok((tx, approval))
+            Ok((tx, told_to(by, approval)))
         })
         .await
     }
@@ -2307,7 +2332,9 @@ impl Approvals for Store {
             tx.end_with_disabled(&words, &mut approvals.items).await?;
             tx.tell_who_can(by, &mut approvals.items, now).await?;
             tx.tell_of_a_no(&mut approvals.items, now).await?;
-            Ok((tx, approvals))
+            let items = approvals.items.into_iter();
+            let items = items.map(|one| told_to(by, one)).collect();
+            Ok((tx, Listed { items, ..approvals }))
         })
         .await
     }
@@ -2317,7 +2344,7 @@ impl Approvals for Store {
             let mut approval = [tx.approval(id, now).await?];
             tx.tell_who_can(by, &mut approval, now).await?;
             let [approval] = approval;
-            Ok((tx, approval))
+            Ok((tx, told_to(by, approval)))
         })
         .await
     }

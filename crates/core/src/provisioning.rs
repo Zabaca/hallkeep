@@ -22,7 +22,7 @@ mod everybody;
 mod previews;
 mod settling;
 
-pub use answers::{ANSWERED_AT_ONCE, Lost, Read, Waiting, YesTo};
+pub use answers::{ANSWERED_AT_ONCE, AccountShown, Lost, Read, Waiting, YesTo};
 pub use deletions::deletions_in_a_day;
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{

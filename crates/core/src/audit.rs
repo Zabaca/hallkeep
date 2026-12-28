@@ -630,9 +630,12 @@ pub enum Event {
         app: Mention<AppId>,
         member: Named<MembershipId>,
         answer: YesTo,
-        /// Whose it was here until then.
+        /// Whose it was here until then, or who has left and whose id was in it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         had_by: Option<Named<MembershipId>>,
+        /// Others here who have one of the addresses that were in it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        beside: Vec<Named<MembershipId>>,
     },
     /// An app is told to delete the account of somebody who should have none. It is written down right before, since what
     /// was asked for may be done though no answer came.
@@ -1869,6 +1872,7 @@ mod tests {
                     member: member.clone(),
                     answer: YesTo::TakeOver,
                     had_by: None,
+                    beside: Vec::new(),
                 },
                 json!({
                     "kind": "account_answered", "app": wiki, "member": robin, "answer": "take_over",
@@ -1880,10 +1884,11 @@ mod tests {
                     member: member.clone(),
                     answer: YesTo::HandOver,
                     had_by: Some(member.clone()),
+                    beside: vec![member.clone()],
                 },
                 json!({
                     "kind": "account_answered", "app": wiki, "member": robin, "answer": "hand_over",
-                    "had_by": robin,
+                    "had_by": robin, "beside": [robin],
                 }),
             ),
             (

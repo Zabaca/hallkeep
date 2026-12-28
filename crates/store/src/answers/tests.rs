@@ -1,6 +1,11 @@
-use hallkeep_core::{ApprovalFailure, Failure, Management, Risk, decide_key};
+use hallkeep_core::{
+    ApprovalFailure, ApprovalFilter, Approvals, Asked, Failure, Management, NewKey, Page, Risk,
+    Role, RoleId, Yes, decide_key,
+};
+use serde_json::{Value, json};
 
 use super::*;
+use crate::approvals::{to_ask, waits as waits_for};
 use crate::manage::tests::{inside, key};
 use crate::testing::{Fixture, Side};
 
@@ -115,4 +120,298 @@ async fn an_agents_yes_to_one_account_waits_for_a_person() {
     run("UPDATE provisioning SET agreed_at = now()").await;
     let agreed = store.agree_to_accounts(&admin, &app, &[whom], now()).await;
     assert_eq!(agreed, Ok(()));
+}
+
+/// Has the member of this side wait with this step, in an app that is looked after.
+async fn asks(fixture: &Fixture, side: &Side, step: Value) -> Waiting {
+    waits_with(fixture, side, &json!({ "step": step })).await
+}
+
+async fn waits_with(fixture: &Fixture, side: &Side, waits: &Value) -> Waiting {
+    let (app, member) = (side.app, side.member.membership);
+    let waits = waits.to_string().replace('\'', "''");
+    let sql = format!(
+        "UPDATE provisioning SET agreed_at = now(), stopped = NULL WHERE app_id = '{app}';
+        INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
+        VALUES ('{}', '{app}', '{member}', 1, '{{\"should\": \"have\"}}', now(), '{waits}', now())
+        ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE
+            SET waits = excluded.waits, waits_since = now(), seen = excluded.seen, seen_at = now()",
+        side.organization
+    );
+    fixture.database.run(&sql).await;
+    let by = Acting::operator(side.organization);
+    let all = fixture
+        .store
+        .accounts_that_wait(&by, &Ref::Id(app), None, 100)
+        .await;
+    let all = all.unwrap();
+    all.into_iter().find(|one| one.member.id == member).unwrap()
+}
+
+/// An account that is that of this one here.
+fn of(who: MembershipId, id: &str) -> Value {
+    let account = json!({
+        "id": id, "name": "Kim Lee", "user_name": "kim", "addresses": ["kim@example.com", "office@example.com"],
+    });
+    json!({ "unclear": { "somebody_elses": { "who": { "member": who }, "account": account } } })
+}
+
+/// Has them have this role, and nobody else who had it.
+async fn gives(fixture: &Fixture, side: &Side, who: MembershipId, role: RoleId) {
+    let sql = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{who}', '{role}')",
+        side.organization
+    );
+    fixture.database.run(&sql).await;
+}
+
+/// An agent that a person has made with this role.
+async fn agent(store: &Store, by: &Acting, name: &str, hash: u8, role: Role) -> Acting {
+    let new = NewKey {
+        role: Some(role),
+        ..key(name, [hash; 32])
+    };
+    store.add_key(by, &new, None, now()).await.unwrap();
+    let agent = decide_key(store, [hash; 32], now()).await;
+    agent.unwrap().unwrap()
+}
+
+/// Refusal R26. Whoever has somebody's account in an app is them there. So an owner's account is given to nobody, nobody's
+/// is given to an owner, and none of an owner's is closed or deleted, but by the word of an owner, whoever asks.
+#[tokio::test]
+async fn an_owners_account_goes_to_nobody_without_an_owner() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let app = Ref::Id(a.app);
+    let (member, shared) = (a.member.membership, a.shared.membership);
+    let admin = inside(store, a, &a.admin).await;
+    let operator = Acting::operator(a.organization);
+    let low = agent(store, &admin, "low", 1, Role::Admin).await;
+    let high = agent(store, &operator, "high", 2, Role::Owner).await;
+    let with = |strange: Value| json!({ "account": { "id": "7" }, "by": "external_id", "strange": strange, "how": "delete" });
+    let beside = json!([{ "address": "kim@example.com", "of": [{ "member": shared }] }]);
+    let other = json!([{ "address": "desk@example.com", "of": [] }]);
+    let several = json!({ "who": [{ "member": shared }], "account": { "id": "7" } });
+    let cases = [
+        (shared, of(shared, "7"), YesTo::HandOver),
+        (
+            shared,
+            json!({ "unclear": { "several_people": several } }),
+            YesTo::HandOver,
+        ),
+        (
+            shared,
+            json!({ "change": with(beside.clone()) }),
+            YesTo::Theirs,
+        ),
+        (shared, json!({ "close": with(beside) }), YesTo::Delete),
+        (member, of(shared, "7"), YesTo::HandOver),
+        (
+            member,
+            json!({ "unclear": { "another_id": { "id": "7", "external_id": "else" } } }),
+            YesTo::TakeOver,
+        ),
+        (
+            member,
+            json!({ "matched": with(other.clone()) }),
+            YesTo::Theirs,
+        ),
+        (member, json!({ "close": with(other) }), YesTo::Delete),
+    ];
+    let above = || Err(NotAllowed::AboveOwnRole.into());
+    for (owner, step, answer) in cases {
+        let what = format!("{answer:?} {step}");
+        let asked = asks(&fixture, a, step.clone()).await;
+        assert_eq!(asked.answer, Some(answer), "{what}");
+        let whom = [(member, asked.read)];
+        // As long as neither is an owner, an admin says it.
+        let needs = waits_for(store.agree_to_accounts(&low, &app, &whom, now()).await).needs;
+        assert_eq!(needs, Role::Admin, "{what}");
+
+        gives(&fixture, a, owner, a.roles.owner).await;
+        for by in [&admin, &low] {
+            let said = store.agree_to_accounts(by, &app, &whom, now()).await;
+            assert_eq!(said, above(), "{what}");
+        }
+        let asks_for = waits_for(store.agree_to_accounts(&high, &app, &whom, now()).await);
+        assert_eq!(asks_for.needs, Role::Owner, "{what}");
+        let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
+        assert_eq!(fixture.database.value(agreed).await, "0", "{what}");
+        let said = store.agree_to_accounts(&operator, &app, &whom, now()).await;
+        assert_eq!(said, Ok(()), "{what}");
+        let sql = format!(
+            "DELETE FROM membership_roles WHERE membership_id = '{owner}' AND role_id = '{}'",
+            a.roles.owner
+        );
+        fixture.database.run(&sql).await;
+    }
+}
+
+/// Refusal R40. The id of somebody who has left is no id from elsewhere, also where nothing is kept of them for this app:
+/// they are named, and the yes is to this one alone. What is said of an id that is nobody's here is no more than that.
+#[tokio::test]
+async fn the_id_of_somebody_who_left_is_named_and_asked_about_alone() {
+    let fixture = Fixture::create().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    let (ended, shared) = (a.ended.membership, a.shared.membership);
+    let app = Ref::Id(a.app);
+    let operator = Acting::operator(a.organization);
+    let has = |id: &str| json!({ "id": "7", "external_id": id });
+    let another = |id: &str| json!({ "unclear": { "another_id": has(id) } });
+    let left = ended.as_uuid().to_string();
+
+    for id in [left.clone(), left.to_uppercase()] {
+        let asked = asks(&fixture, a, another(&id)).await;
+        assert_eq!(
+            (asked.answer, asked.is_alone),
+            (Some(YesTo::TakeOver), true)
+        );
+        assert_eq!(asked.had_by.unwrap().id, ended);
+    }
+    for id in [
+        "elsewhere-7".to_owned(),
+        b.member.membership.as_uuid().to_string(),
+    ] {
+        let asked = asks(&fixture, a, another(&id)).await;
+        assert_eq!(
+            (asked.answer, asked.is_alone),
+            (Some(YesTo::TakeOver), false)
+        );
+        assert_eq!(asked.had_by, None);
+    }
+    // They are back, or never left. The question is another one by now.
+    let asked = asks(&fixture, a, another(&shared.as_uuid().to_string())).await;
+    assert_eq!((asked.answer, asked.is_alone), (None, true));
+
+    // It would take the account from two.
+    let several = |id: &str| json!({ "unclear": { "several_people": { "who": [{ "member": shared }], "account": has(id) } } });
+    let asked = asks(&fixture, a, several("elsewhere-7")).await;
+    assert_eq!(asked.answer, Some(YesTo::HandOver));
+    let asked = asks(&fixture, a, several(&shared.as_uuid().to_string())).await;
+    assert_eq!(asked.answer, Some(YesTo::HandOver));
+    let asked = asks(&fixture, a, several(&left)).await;
+    assert_eq!(asked.answer, None);
+    let whom = [(asked.member.id, asked.read)];
+    let said = store.agree_to_accounts(&operator, &app, &whom, now()).await;
+    assert_eq!(said, Err(ProvisioningFailure::QuestionOld.into()));
+
+    // The log says whose it was.
+    let asked = asks(&fixture, a, another(&left)).await;
+    let whom = [(asked.member.id, asked.read)];
+    store
+        .agree_to_accounts(&operator, &app, &whom, now())
+        .await
+        .unwrap();
+    let log = "SELECT details -> 'had_by' ->> 'id' FROM audit_log WHERE kind = 'account_answered'";
+    assert_eq!(fixture.database.value(log).await, left);
+}
+
+/// Refusal R26. A yes to what an agent asks for is to one account, which whoever says it is shown as the app shows it. The
+/// agent is told nothing of that, however it asks.
+#[tokio::test]
+async fn whoever_answers_an_agent_is_shown_which_account_it_is() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let app = Ref::Id(a.app);
+    let shared = a.shared.membership;
+    let admin = inside(store, a, &a.admin).await;
+    let agent = agent(store, &admin, "agent", 1, Role::Admin).await;
+    let asks_for = async |id: &str| -> (Asked, [(MembershipId, Read); 1]) {
+        let asked = asks(&fixture, a, of(shared, id)).await;
+        let whom = [(asked.member.id, asked.read)];
+        let asked = store.agree_to_accounts(&agent, &app, &whom, now()).await;
+        (waits_for(asked), whom)
+    };
+    let (seven, _) = asks_for("7").await;
+    let (eight, _) = asks_for("8").await;
+    assert_ne!(seven.seen, eight.seen);
+    let [shown] = &seven.accounts[..] else {
+        panic!("{:?}", seven.accounts)
+    };
+    assert_eq!(
+        (shown.id.as_str(), shown.name.as_deref()),
+        ("7", Some("Kim Lee"))
+    );
+    assert_eq!(shown.user_name, "kim");
+    assert_eq!(shown.addresses, ["kim@example.com", "office@example.com"]);
+    assert_eq!(shown.member, a.member.membership);
+
+    // Sent twice, looked at and listed.
+    let new = to_ask(seven.clone());
+    let again = hallkeep_core::ToAsk {
+        id: hallkeep_core::ApprovalId::new(),
+        ..new.clone()
+    };
+    let page = || Page {
+        after: None,
+        limit: 50,
+    };
+    let mut told = Vec::new();
+    for new in [&new, &again] {
+        told.push(store.ask(&agent, new, now()).await.unwrap());
+    }
+    told.push(store.approval(&agent, new.id, now()).await.unwrap());
+    let all = store.approvals(&agent, ApprovalFilter::default(), page(), now());
+    let listed = all.await.unwrap().items.into_iter();
+    told.extend(listed.filter(|one| one.id == new.id));
+    assert_eq!(told.len(), 4);
+    for one in told {
+        assert_eq!((one.id, one.asked.accounts), (new.id, Vec::new()));
+    }
+    let one = store.approval(&admin, new.id, now()).await.unwrap();
+    assert_eq!(one.asked.accounts, seven.accounts);
+    let all = store.approvals(&admin, ApprovalFilter::default(), page(), now());
+    let mut listed = all.await.unwrap().items.into_iter();
+    let one = listed.find(|one| one.id == new.id).unwrap();
+    assert_eq!(one.asked.accounts, seven.accounts);
+
+    // A no to the one is none to the other, and is told when the same is asked again.
+    let ask = async |asked: &Asked| {
+        let new = to_ask(asked.clone());
+        store.ask(&agent, &new, now()).await.unwrap()
+    };
+    let refused = ask(&eight).await;
+    store.refuse(&admin, refused.id, None, now()).await.unwrap();
+    assert!(ask(&seven).await.said_no_before.is_none());
+    assert!(ask(&eight).await.said_no_before.is_some());
+
+    // The yes to the one is none to the other.
+    let yes = || {
+        store.with_yes(Yes {
+            approval: new.id,
+            by: admin.clone(),
+            seen: seven.seen.clone(),
+        })
+    };
+    let (_, whom) = asks_for("8").await;
+    let said = yes().agree_to_accounts(&agent, &app, &whom, now()).await;
+    let Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(now_is)))) = said else {
+        panic!("{said:?}")
+    };
+    assert_eq!(now_is.accounts, eight.accounts);
+    let (_, whom) = asks_for("7").await;
+    let said = yes().agree_to_accounts(&agent, &app, &whom, now()).await;
+    assert_eq!(said, Ok(()));
+}
+
+/// Refusal R26. A deletion that the app did not do is asked about with the same account, and with everybody who is in it.
+#[tokio::test]
+async fn a_deletion_that_was_not_done_says_which_account_it_is() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (app, shared) = (Ref::Id(a.app), a.shared.membership);
+    let admin = inside(store, a, &a.admin).await;
+    let agent = agent(store, &admin, "agent", 1, Role::Admin).await;
+    let beside = json!([{ "address": "kim@example.com", "of": [{ "member": shared }] }]);
+    let close =
+        json!({ "account": { "id": "7" }, "by": "address", "strange": beside, "how": "delete" });
+    for why in ["refused", "given_up"] {
+        let waits = json!({ why: { "why": "The app said no.", "step": { "close": close } } });
+        let asked = waits_with(&fixture, a, &waits).await;
+        assert_eq!((asked.answer, asked.is_alone), (Some(YesTo::Delete), true));
+        assert_eq!(asked.beside[0].id, shared);
+        let whom = [(asked.member.id, asked.read)];
+        let asked = waits_for(store.agree_to_accounts(&agent, &app, &whom, now()).await);
+        assert_eq!(asked.accounts[0].id, "7", "{why}");
+    }
 }
