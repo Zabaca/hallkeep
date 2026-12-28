@@ -3,28 +3,46 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
-    AppConnection, AppThere, GrantThere, GroupId, Holder, MembershipId, Role, Setup,
+    AppConnection, AppThere, GrantThere, GroupId, Holder, MembershipId, Role, SamlCertificate,
+    SamlConnection, SamlSaid, Setup,
 };
+
+use crate::LONGEST;
 
 /// Longer lists have a line for each.
 const ON_ONE_LINE: usize = 3;
 
 /// The whole organization. Every setting is there, so that whatever is changed elsewhere from then on
-/// shows in the next plan. No secret is: those are kept as hashes, and nobody can read them back.
+/// shows in the next plan. No secret is: those are kept as hashes, and nobody can read them back. One that
+/// is longer than a plan takes says so in its first lines, and how to have it planned all the same.
 pub fn write(setup: &Setup) -> String {
     let writer = Writer {
         setup,
         people: named(setup),
     };
     let mut file = writer.beginning();
+    let begun = file.len();
     writer.organization(&mut file);
     writer.roles(&mut file);
     writer.groups(&mut file);
     writer.apps(&mut file);
     writer.opened_apps(&mut file);
     writer.names(&mut file);
+    if file.len() > LONGEST {
+        file.insert_str(begun, &too_long());
+    }
     file
+}
+
+/// What stands in the beginning of a file that no plan takes.
+fn too_long() -> String {
+    format!(
+        "#\n# It is longer than the {} MiB that a plan takes, so it cannot be planned as it is. Split it into several\n# files, each with groups, apps or [people] of its own, and plan each under its own name. The list of one group\n# can be too long by itself: leave out its \"members\", and whoever is in it stays.\n",
+        LONGEST / 1024 / 1024
+    )
 }
 
 /// What each person is called in a file: their address, or their id when that says who they are and the
@@ -92,6 +110,20 @@ fn texts(items: &[String]) -> String {
     list(&items)
 }
 
+/// A certificate in PEM, as openssl writes it.
+fn pem(certificate: &SamlCertificate) -> String {
+    let text = STANDARD.encode(&certificate.der);
+    let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
+    for (number, letter) in text.chars().enumerate() {
+        if number > 0 && number % 64 == 0 {
+            pem.push('\n');
+        }
+        pem.push(letter);
+    }
+    pem.push_str("\n-----END CERTIFICATE-----\n");
+    pem
+}
+
 fn line(file: &mut String, name: &str, value: impl std::fmt::Display) {
     let _ = writeln!(file, "{name} = {value}");
 }
@@ -107,6 +139,53 @@ pub fn variable(app: &str, what: &str) -> String {
     format!("{first}{name}_{what}")
 }
 
+/// How an app uses SAML. A word that people said of it is in a comment: it was said of what was there then.
+fn by_saml(file: &mut String, saml: &SamlConnection, said: SamlSaid) {
+    line(file, "id", quoted(&saml.id));
+    let addresses = saml.addresses.iter().map(|one| {
+        let number = one.number.map(|number| format!(", number = {number}"));
+        let number = number.unwrap_or_default();
+        format!("{{ address = {}{number} }}", quoted(&one.address))
+    });
+    line(file, "addresses", list(&addresses.collect::<Vec<_>>()));
+    let certificates = saml.certificates.iter();
+    let certificates: String = certificates
+        .map(|one| format!("\"\"\"\n{}\"\"\", ", pem(one)))
+        .collect();
+    let certificates = certificates.trim_end_matches(", ");
+    line(file, "certificates", format_args!("[{certificates}]"));
+    line(file, "checks_requests", saml.checks_requests);
+    let naming = &saml.naming;
+    let or_none = |text: &Option<String>| quoted(text.as_deref().unwrap_or_default());
+    line(
+        file,
+        "naming",
+        format_args!(
+            "{{ format = {}, from = {}, within = {}, meant_for = {} }}",
+            quoted(naming.format.as_str()),
+            quoted(naming.from.as_str()),
+            or_none(&naming.within),
+            or_none(&naming.meant_for)
+        ),
+    );
+    let attributes = saml.attributes.iter().map(|one| {
+        let (name, from) = (quoted(&one.name), quoted(one.from.as_str()));
+        format!("{{ name = {name}, from = {from} }}")
+    });
+    line(file, "attributes", list(&attributes.collect::<Vec<_>>()));
+    line(file, "signed", quoted(saml.signed.as_str()));
+    line(file, "answers_anyway", saml.answers_anyway);
+    if said.another_account {
+        file.push_str("# It was said to be another account than other apps with its id. Where a file makes the app, that has to be\n# said again: another_account = true\n");
+    }
+    if said.another_says_so {
+        file.push_str("# Another app with its id was said to be another account than this one. What says so is at that app.\n");
+    }
+    if said.has_own_ids {
+        file.push_str("# Some people have an id of their own at it, which no file has: \"hallkeep saml people\" lists them.\n");
+    }
+}
+
 struct Writer<'a> {
     setup: &'a Setup,
     people: BTreeMap<MembershipId, String>,
@@ -115,7 +194,7 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn beginning(&self) -> String {
         let mut beginning = String::from(
-            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys, offers to other\n# organizations, and the mail server. Of the people here only their first and last names are in it.\n",
+            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys (also the one for\n# SAML), offers to other organizations, and the mail server. Of the people here only their first and last\n# names are in it.\n",
         );
         if self.setup.own_mail_server {
             beginning.push_str(
@@ -257,9 +336,7 @@ impl Writer<'_> {
                         );
                     }
                 }
-                AppConnection::Saml(_) => {
-                    file.push_str("# It signs people in with SAML. A file does not say how, and cannot add such an app.\n");
-                }
+                AppConnection::Saml(_) => {}
             }
             self.access(file, there);
             if !there.roles.is_empty() {
@@ -269,6 +346,10 @@ impl Writer<'_> {
                 for role in roles {
                     line(file, &role.name, quoted(&role.title));
                 }
+            }
+            if let AppConnection::Saml(saml) = &app.connection {
+                let _ = write!(file, "\n[apps.{}.saml]\n", app.name);
+                by_saml(file, saml, own.said);
             }
             if let Some(there) = &own.front_check {
                 let check = &there.check;

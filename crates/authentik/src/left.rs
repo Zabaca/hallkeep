@@ -185,7 +185,7 @@ pub enum Why {
     Connection(String),
     #[error("It has no connection. It is a link there.")]
     Link,
-    #[error("It is connected by SAML, which no configuration file sets.")]
+    #[error("It uses SAML. Neither its connection comes nor what it calls each person.")]
     Saml,
     #[error(
         "One connection there guards a whole domain. Hallkeep has a front check for each host."
@@ -260,7 +260,9 @@ impl Why {
     /// What to do about it.
     pub fn fix(&self) -> &'static str {
         match self {
-            Self::Disabled => "Nothing, if they left. Otherwise invite them.",
+            Self::Disabled => {
+                "Nothing, if they left. Otherwise turn them on there, and read it again. If you invite them here instead, an app may take them for somebody new."
+            }
             Self::Program => "If it asks Hallkeep's API, make an agent for it.",
             Self::NoAddress => "Give them a working address in authentik, and read it again.",
             Self::SameAddress(_) => {
@@ -280,7 +282,9 @@ impl Why {
             }
             Self::Connection(_) => "See whether the app can do OpenID Connect.",
             Self::Link => "Add it with the way it signs people in, or keep the link elsewhere.",
-            Self::Saml => "Add its SAML connection by hand.",
+            Self::Saml => {
+                "Add its SAML connection by hand, with \"hallkeep saml add\", and see what it calls people before you move it."
+            }
             Self::WholeDomain => "Make a front check for each of its hosts.",
             Self::OwnProxy => "Put one before it, as docs/front-check says.",
             Self::OpenPaths => {

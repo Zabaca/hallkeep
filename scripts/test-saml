@@ -2,7 +2,8 @@
 # Shows what Hallkeep signs for SAML to three programs that others wrote (ADR 0009): xmlsec1,
 # python3-saml and node-saml. They get the odd names and a few hundred random ones, and for each an
 # altered copy that they have to refuse. None of the three has a network while it reads. Then somebody signs in
-# to an app that python3-saml makes. Needs Docker, and Postgres like scripts/check.
+# to an app that python3-saml makes, and to whole programs with a real browser (scripts/test-saml-apps). Needs
+# bun, Docker, openssl, and Postgres like scripts/check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -50,3 +51,4 @@ until [ -n "$app" ] && curl --silent --fail --output /dev/null "http://$app/cert
 done
 HALLKEEP_SAML_APP="http://$app" \
   cargo test --quiet --locked --package hallkeep --test saml -- --ignored
+scripts/test-saml-apps

@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hallkeep_config::{Faults, read};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use hallkeep_config::{CertificateText, Faults, read};
 use hallkeep_core::*;
 use time::OffsetDateTime;
 
@@ -70,7 +72,16 @@ pub fn try_wanted(text: &str) -> Result<Wanted, Faults> {
                 .fold(7, |sum: u8, one| sum.wrapping_mul(31).wrapping_add(one)); 32],
         )
     };
-    Ok(file.with_hashes(hash, |_| [0xee; 32]))
+    Ok(file.with_hashes(hash, |_| [0xee; 32], |one| Some(certificate(one))))
+}
+
+/// What stands between the first and the last line, whatever that is.
+fn certificate(one: &CertificateText) -> SamlCertificate {
+    let lines = one.text.lines().filter(|line| !line.starts_with("-----"));
+    let der = STANDARD.decode(lines.collect::<String>()).unwrap();
+    let mut fingerprint = [0; 32];
+    fingerprint[..der.len().min(32)].copy_from_slice(&der[..der.len().min(32)]);
+    SamlCertificate { der, fingerprint }
 }
 
 /// The same file with ids in the place of addresses in its list of owners. Without it, it makes no owner.
@@ -149,6 +160,12 @@ fn hold(is: &Setup, step: &Step) {
             "{what} is there twice after {step:?}: {all:?}"
         );
     };
+    let saml = is.apps.values().filter_map(|there| there.own.as_ref());
+    let saml = saml.filter_map(|own| own.app.saml()).flat_map(|saml| {
+        let addresses = saml.addresses.iter();
+        addresses.map(|one| format!("{} at {}", saml.id, one.address))
+    });
+    once(saml.collect(), "where an app with SAML is answered");
     let groups = || is.groups.values().map(|there| &there.group);
     once(
         groups().map(|one| one.name.clone()).collect(),
@@ -290,6 +307,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     app,
                     secret: new.secret,
                     front_check: None,
+                    said: SamlSaid::default(),
                     open_to: Vec::new(),
                 }),
                 owner_title: None,
@@ -297,6 +315,55 @@ fn one_step(is: &mut Setup, step: &Step) {
                 grants: BTreeMap::new(),
             };
             assert!(is.apps.insert(id, there).is_none());
+        }
+        Step::AddSamlApp(id, new) => {
+            let name = Mention {
+                id,
+                name: new.name.clone(),
+                title: new.title.clone(),
+            };
+            let here = is.settings.organization.id;
+            let there = AppThere {
+                row: AppRow {
+                    name,
+                    owner: here,
+                    disabled_at: None,
+                    serves: BTreeSet::from([here]),
+                },
+                own: Some(OwnApp {
+                    app: App {
+                        id,
+                        name: new.name,
+                        title: new.title,
+                        enabled: true,
+                        version: 1,
+                        grants: 0,
+                        created_at: NOW,
+                        launch_address: new.launch_address,
+                        needs_full_name: new.needs_full_name,
+                        connection: AppConnection::Saml(Box::new(new.connection)),
+                    },
+                    secret: None,
+                    front_check: None,
+                    said: SamlSaid {
+                        another_account: new.another_account,
+                        has_own_ids: false,
+                        another_says_so: false,
+                    },
+                    open_to: Vec::new(),
+                }),
+                owner_title: None,
+                roles: BTreeMap::new(),
+                grants: BTreeMap::new(),
+            };
+            assert!(is.apps.insert(id, there).is_none());
+        }
+        Step::ChangeSaml(id, change) => {
+            let own = own(is, id);
+            let (becomes, changes) = own.app.saml().unwrap().changed(&change);
+            assert!(!changes.is_empty(), "{change:?}");
+            own.app.connection = AppConnection::Saml(Box::new(becomes));
+            own.said.another_account |= change.another_account;
         }
         Step::ChangeApp(id, change) => {
             let there = is.apps.get_mut(&id).unwrap();

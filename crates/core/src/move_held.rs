@@ -344,6 +344,7 @@ mod tests {
             people: BTreeMap::from([("7".to_owned(), person)]),
             stay: Vec::new(),
             owners_wait: Vec::new(),
+            came_before: Vec::new(),
             changed: ChangedThere::default(),
             apps: Vec::new(),
             let_past: Vec::new(),

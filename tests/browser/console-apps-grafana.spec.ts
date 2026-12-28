@@ -20,6 +20,16 @@ async function copy(page: Page, what: string): Promise<string> {
   return page.evaluate(() => navigator.clipboard.readText());
 }
 
+/**
+ * What the C library of the running image goes by, which it says itself. A name that it does not know it would
+ * leave out without a word.
+ */
+function memorySettings(): string {
+  const loader =
+    process.arch === "arm64" ? "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
+  return compose("exec", "-T", "hallkeep", loader, "--list-tunables");
+}
+
 /** Opens Grafana from the console, and presses its button that signs in with Hallkeep. */
 async function signInFrom(page: Page): Promise<Page> {
   const [tab] = await Promise.all([
@@ -54,6 +64,11 @@ test("Grafana is added in the console, tried, and opened", async ({ browser }) =
       return said;
     })
     .toContain("/setup/");
+  // Without them it keeps several times as much memory (docs/numbers.md, "Memory").
+  const memory = memorySettings();
+  expect(memory).toContain("glibc.malloc.arena_max: 0x1 ");
+  expect(memory).toContain("glibc.malloc.mmap_threshold: 0x100000 ");
+  expect(memory).toContain("glibc.malloc.hugetlb: 0x1 ");
   await setUpAt(linkIn(said), page);
   // Grafana takes nobody without an email address, and Hallkeep names only one that is known to be
   // theirs. That is said at the machine, as examples/grafana does.

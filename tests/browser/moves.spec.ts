@@ -62,12 +62,13 @@ function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
     // `MoveList::PAGE`: a list of another page is not shown.
-    page: 2,
+    page: 3,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
     stay: [] as unknown[],
     owners_wait: [] as unknown[],
+    came_before: [] as unknown[],
     changed: {
       since: day(365),
       people: [] as unknown[],
@@ -93,6 +94,10 @@ function odd() {
   all.changed.logins = [id(8), id(9), id(10)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
   all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
+  all.came_before = [
+    { name: "Vera Holt", address: "vera.holt@example.com", login_here: "vholt", login: "vera" },
+    { name: "Nils Berg", address: "nils.berg@example.com", login_here: "nberg", login: null },
+  ];
   of(2).here = "member";
   of(9).here = "waits";
   of(9).address_here = "ngozi@example.com";
@@ -205,8 +210,19 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText('First read the 4 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText('First read the 8 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
+      // Each thing to look at is one step from the yes, and the yes is in reach from there.
+      const leads = page.getByRole("link", { name: "2 people were copied with another sign-in name" });
+      await leads.click();
+      await expect(page.locator("summary", { hasText: "2 people were copied with another sign-in name" })).toBeInViewport();
+      if (width > 360) {
+        const yes = page.getByRole("button", { name: "Yes, copy 12 people" });
+        const before = await page.evaluate(() => scrollY);
+        await yes.focus();
+        await expect(yes).toBeInViewport();
+        expect(await page.evaluate(() => scrollY)).toBe(before);
+      }
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
       while ((await closed.count()) > 0) await closed.first().click();

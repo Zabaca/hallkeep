@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use hallkeep_core::{
-    AppComes, ComesIn, FirstDay, HereAlready, IdsOf, MoveList, OwnerWaits, PersonComes, Rules,
-    WhyLetter, WhyNoId, WhyNoIds, WhyShut, WhyStays,
+    AppComes, CameBefore, ComesIn, FirstDay, HereAlready, IdsOf, MoveList, OwnerWaits, PersonComes,
+    Rules, WhyLetter, WhyNoId, WhyNoIds, WhyShut, WhyStays,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -59,6 +59,15 @@ impl Line {
         }
     }
 
+    fn of_before(one: &CameBefore, more: Vec<String>) -> Self {
+        Self {
+            name: one.name.clone(),
+            address: one.address.clone(),
+            more,
+            at: None,
+        }
+    }
+
     fn of_owner(owner: &OwnerWaits) -> Self {
         Self {
             name: owner.name.clone(),
@@ -96,8 +105,18 @@ pub(super) struct Item {
     pub then: Vec<String>,
     pub names: Vec<Line>,
     pub is_open: bool,
-    /// The page counts these beside the button.
+    /// The page counts these beside the button, and leads to each from there.
     pub mark: Option<Mark>,
+    /// By what the page leads to it. Only what is marked has one.
+    pub anchor: Option<String>,
+}
+
+/// What stands beside the button of all that has one mark.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Marked<'a> {
+    pub says: String,
+    /// The anchor of each, and what it says.
+    pub leads_to: Vec<(&'a str, &'a str)>,
 }
 
 /// Until when something has to be right.
@@ -123,8 +142,9 @@ impl Item {
         self.names.len() > ON_A_PAGE
     }
 
+    /// What is marked is never closed: on paper the names would be missing.
     pub fn opens(&self) -> bool {
-        self.is_open && self.names.len() <= FOLDED
+        self.mark.is_some() || self.is_open && self.names.len() <= FOLDED
     }
 }
 
@@ -157,13 +177,16 @@ impl Read {
     }
 
     /// Beside the button: what a yes would do in spite of what is marked, and what of it can wait.
-    pub fn marked(&self) -> Vec<String> {
-        let count = |mark| {
+    pub fn marked(&self) -> Vec<Marked<'_>> {
+        let all = |mark| {
             let owner = self.owner.iter().flat_map(|one| &one.items);
             let all = self.first.iter().chain(owner);
-            all.filter(|item| item.mark == Some(mark)).count()
+            let all = all.filter(|item| item.mark == Some(mark));
+            let all = all.filter_map(|item| Some((item.anchor.as_deref()?, &*item.says)));
+            all.collect::<Vec<_>>()
         };
-        let (yes, switch) = (count(Mark::BeforeYes), count(Mark::BeforeSwitch));
+        let (before_yes, before_switch) = (all(Mark::BeforeYes), all(Mark::BeforeSwitch));
+        let (yes, switch) = (before_yes.len(), before_switch.len());
         let things = |count, mark: Mark| {
             format!(
                 "{} marked \"{}\"",
@@ -173,18 +196,23 @@ impl Read {
         };
         let mut says = Vec::new();
         if yes > 0 {
-            says.push(format!(
-                "First read the {}. A yes settles {} for good.",
-                things(yes, Mark::BeforeYes),
-                if yes == 1 { "it" } else { "them" }
-            ));
+            says.push(Marked {
+                says: format!(
+                    "First read the {}. Not all that a yes copies can be put right later.",
+                    things(yes, Mark::BeforeYes)
+                ),
+                leads_to: before_yes,
+            });
         }
         if switch > 0 {
-            says.push(format!(
-                "The {} can wait until an app is switched, but no longer. A yes now makes {} no worse: it copies people and switches no app.",
-                things(switch, Mark::BeforeSwitch),
-                if switch == 1 { "it" } else { "them" }
-            ));
+            says.push(Marked {
+                says: format!(
+                    "The {} can wait until an app is switched, but no longer. A yes now makes {} no worse: it copies people and switches no app.",
+                    things(switch, Mark::BeforeSwitch),
+                    if switch == 1 { "it" } else { "them" }
+                ),
+                leads_to: before_switch,
+            });
         }
         says
     }
@@ -301,17 +329,22 @@ pub(super) fn read(list: &MoveList, around: &Around) -> Read {
         first_time(list, around),
         in_their_apps(list),
     ];
+    let owner = owner.into_iter().filter(|one| !one.items.is_empty());
+    let (mut first, mut owner) = (first(list, around), owner.collect::<Vec<_>>());
+    let all = first
+        .iter_mut()
+        .chain(owner.iter_mut().flat_map(|one| &mut one.items));
+    for (at, item) in all.filter(|one| one.mark.is_some()).enumerate() {
+        item.anchor = Some(format!("look-{}", at + 1));
+    }
     Read {
         adds_up,
         copies_passwords: list
             .people
             .values()
             .any(|one| !matches!(one.comes_in, ComesIn::Letter(_))),
-        first: first(list, around),
-        owner: owner
-            .into_iter()
-            .filter(|one| !one.items.is_empty())
-            .collect(),
+        first,
+        owner,
         helper: for_the_helper(list, around),
     }
 }
@@ -414,7 +447,7 @@ fn whose_addresses(list: &MoveList, around: &Around) -> Chapter {
         signed_up.map(|item| {
             item.then("Nobody else wrote it there. If it is another person's address, an app could take them for that person.")
                 .then("If you do not know somebody here, or an address is not theirs, have it put right at the old login first.")
-                .open()
+                .mark(Mark::BeforeYes)
         }),
         before.map(|item| {
             item.then(format!(
@@ -424,10 +457,11 @@ fn whose_addresses(list: &MoveList, around: &Around) -> Chapter {
                     |since| format!("before {since}, and the old login keeps no record from that time")
                 )
             ))
+            .mark(Mark::BeforeYes)
         }),
-        lately.map(|item| item.then(which).open()),
+        lately.map(|item| item.then(which).mark(Mark::BeforeYes)),
         longer.map(|item| {
-            let item = item.then(which);
+            let item = item.then(which).mark(Mark::BeforeYes);
             match is_known {
                 Some(known) => item.then(known),
                 None => item,
@@ -550,12 +584,12 @@ fn why_stays(why: WhyStays) -> (&'static str, &'static str, &'static str) {
         WhyStays::LeftHere => (
             "has the address of somebody who left",
             "have the address of somebody who left",
-            "Somebody with this address was here before and has left. If they are back, or if somebody else has the address now, invite them here.",
+            "Somebody with this address was here before and has left. If they are back, or if somebody else has the address now, invite them here. An app may take them for somebody new.",
         ),
         WhyStays::CameAndLeft => (
             "was copied before and has left here since",
             "were copied before and have left here since",
-            "They stay out. If one of them is back, invite them here.",
+            "They are not copied again. If one of them is back, invite them here. An app may take them for somebody new.",
         ),
         WhyStays::CameAsAnother => (
             "has an address that was copied for somebody else",
@@ -589,9 +623,10 @@ fn who_stays(list: &MoveList) -> Chapter {
             // Whoever is switched off is mostly gone, and a person here is asked, not mended.
             mark: (why.is_mended_there() && why != WhyStays::Disabled)
                 .then_some(Mark::BeforeSwitch),
+            ..Item::default()
         }
     });
-    let warns = "If one of them should come, have it put right at the old login and have the list read again. Do not invite them here by hand in place of that: their apps would take them for somebody new, and they would start from nothing.";
+    let warns = "If somebody else of these should come, have it put right at the old login and have the list read again. Do not invite them here by hand in place of that: their apps would take them for somebody new, and they would start from nothing.";
     Chapter {
         title: "Who stays behind",
         says: vec!["They go on at the old login as now, until it is switched off. Do they still work with you?".to_owned()],
@@ -731,7 +766,7 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
     let takes_minutes = "Your rules ask for more than a password. They show a code that is sent to their address and then follow the page: it takes some minutes, once. Tell them before their first app is switched.";
     let items = [
         password,
-        digits,
+        digits.map(|item| item.then("Recovery codes from the old login do not work here.")),
         step.map(|item| item.then(takes_minutes)),
         another.map(|item| item.then(takes_minutes)),
         by_code.map(|item| item.then("Your rules take no password.")),
@@ -747,6 +782,7 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
             "Whoever has not signed in here within {} cannot use the copied password any more. An admin can then send them a link by mail.",
             many(list.unused_days.into(), "day", "days")
         ));
+        after.push("From the day on which they are copied there are two passwords. Whoever changes theirs at the old login still has the old one here, and so has anybody else who knows it. So have the list read and the people copied again shortly before the first app is switched. Whoever has signed in here by then changes it here.".to_owned());
     }
     let owners = item(
         "owners",
@@ -864,7 +900,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                     says: format!("It is not settled whether {title} knows people again"),
                     ..Item::default()
                 }
-                .then("That is set by hand for this one. Until it is, it must not be switched: people could start from nothing in it."),
+                .then("It is connected by hand, and whoever runs the move has to see then by what it knows each person. Until that is done, it must not be switched: people could start from nothing in it."),
             );
         }
         items.extend(cannot_open(list, app));
@@ -890,7 +926,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
     }
     let good = item("apps", good, |count| {
         format!(
-            "In {} everybody finds their own things again",
+            "In {} everybody will find their own things again",
             many(count, "app", "apps")
         )
     });
@@ -962,6 +998,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         items: all
             .chain(items)
             .chain(others)
+            .chain(logins_of_the_gone(list))
             .chain(logins)
             .chain(wrote)
             .chain(not_in_it)
@@ -985,13 +1022,28 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
             ..Line::of(one)
         })
     });
-    let item = item("logins-here", sorted(names.collect()), |count| {
-        who(
-            count,
-            "was copied with another sign-in name",
-            "were copied with another sign-in name",
-        )
-    })?;
+    let behind = list.came_before.iter().filter_map(|one| {
+        let login = one.login.as_ref()?;
+        let both = format!(
+            "is {} here, and {login} at the old login by now",
+            one.login_here
+        );
+        Some(Line::of_before(
+            one,
+            vec![both, "stays behind this time".to_owned()],
+        ))
+    });
+    let item = item(
+        "logins-here",
+        sorted(names.chain(behind).collect()),
+        |count| {
+            who(
+                count,
+                "was copied with another sign-in name",
+                "were copied with another sign-in name",
+            )
+        },
+    )?;
     let apps = titles(&told);
     Some(
         item.then(format!(
@@ -1002,6 +1054,30 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
             "If the one here is not their own, nobody can change it yet. Until somebody can, do not switch {apps}: with another person's sign-in name they could find that person's things."
         ))
         .mark(Mark::BeforeYes),
+    )
+}
+
+/// Those who came before and are there no more, with what an app is told of them all the same.
+fn logins_of_the_gone(list: &MoveList) -> Option<Item> {
+    let told: Vec<_> = list.told_logins().map(|app| app.title.as_str()).collect();
+    if told.is_empty() {
+        return None;
+    }
+    let gone = list.came_before.iter().filter(|one| one.login.is_none());
+    let names = gone.map(|one| Line::of_before(one, vec![format!("is {} here", one.login_here)]));
+    let item = item("logins-gone", sorted(names.collect()), |count| {
+        format!(
+            "{} copied before, and the old login has switched them off or does not have them any more",
+            who(count, "was", "were")
+        )
+    })?;
+    let apps = titles(&told);
+    Some(
+        item.then("If they have left, have them removed here too, on their page.")
+            .then(format!(
+                "If they still work with you, look at the sign-in name beside theirs: it stays, and {apps} can know people by it. If it is another person's, do not switch {apps}: they could find that person's things."
+            ))
+            .mark(Mark::BeforeSwitch),
     )
 }
 
@@ -1036,7 +1112,7 @@ fn without(list: &MoveList, app: &AppComes) -> Option<Item> {
     let item = if is_in_doubt(list, app) {
         item
     } else {
-        item.then("Everybody else finds their own things again.")
+        item.then("Everybody else will find their own things again.")
     };
     Some(item.open().mark(Mark::BeforeSwitch))
 }

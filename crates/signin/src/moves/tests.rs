@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
-    AppComes, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, LetPast, LoginThere, Method,
-    OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter, WhyNoId, WhyNoIds, WhyShut,
-    WhyStays,
+    AppComes, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, LetPast,
+    LoginThere, Method, OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter, WhyNoId,
+    WhyNoIds, WhyShut, WhyStays,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -49,6 +49,7 @@ fn list(count: usize) -> MoveList {
             .collect(),
         stay: Vec::new(),
         owners_wait: Vec::new(),
+        came_before: Vec::new(),
         changed: ChangedThere {
             since: Some(NOW - Duration::days(365)),
             ..ChangedThere::default()
@@ -107,6 +108,12 @@ fn of<'a>(read: &'a Read, key: &str) -> &'a Item {
     all.find(|item| item.key == key).unwrap()
 }
 
+/// What stands beside the button.
+fn marked(read: &Read) -> Vec<String> {
+    let all = read.marked().into_iter();
+    all.map(|one| one.says).collect()
+}
+
 fn says(items: &[Item]) -> Vec<&str> {
     items.iter().map(|one| &*one.says).collect()
 }
@@ -131,11 +138,15 @@ fn a_small_firm_with_nothing_odd_has_little_to_read() {
     let titles: Vec<_> = read.owner.iter().map(|one| one.title).collect();
     assert_eq!(titles, [COMES, FIRST_TIME, APPS]);
     assert!(read.first.is_empty() && read.helper.is_empty(), "{read:?}");
-    assert_eq!(read.marked(), [""; 0]);
+    assert_eq!(marked(&read), [""; 0]);
     assert_eq!(
         read.adds_up,
         "12 people are in the old login, and all of them come."
     );
+    // What does not come over by itself, in the place where an owner reads how they get in.
+    let first_time = &read.owner[1];
+    assert!(first_time.after[1].contains("still has the old one here"));
+    assert!(of(&read, "digits").then[0].contains("Recovery codes"));
     // The names of those who come are the only ones that are not closed.
     let open: Vec<_> = read
         .items()
@@ -175,7 +186,18 @@ fn who_wrote_their_own_address_stands_before_all_else_that_an_owner_reads() {
         of(&read, "signed-up").says,
         "2 people signed themselves up at the old login and typed their own address"
     );
-    assert!(of(&read, "signed-up").opens() && !of(&read, "before").opens());
+    // What to look at before the yes is open, and leads there from beside the button.
+    let all = &read.owner[0].items;
+    assert!(
+        all.iter()
+            .all(|one| one.opens() && one.mark == Some(Mark::BeforeYes))
+    );
+    let leads_to: Vec<_> = all
+        .iter()
+        .map(|one| (one.anchor.as_deref().unwrap(), &*one.says))
+        .collect();
+    assert_eq!(read.marked()[0].leads_to, leads_to);
+    assert_eq!((leads_to[0].0, leads_to[3].0), ("look-1", "look-4"));
     assert_eq!(
         of(&read, "before").says,
         "Of 2 other people nobody can tell whether they typed their own address too"
@@ -276,7 +298,7 @@ fn whoever_could_open_nothing_here_is_named_at_the_top() {
     assert_eq!(stuck.names.len(), 2);
     assert!(stuck.opens() && stuck.then[0].contains("cannot send mail"));
     assert!(
-        without.marked()[0]
+        marked(&without)[0]
             .starts_with("The 1 thing marked \"To put right before the switch\" can wait")
     );
     assert_eq!(
@@ -313,6 +335,18 @@ fn whoever_stays_is_named_for_the_owner_and_mended_by_the_other() {
     let read = read_with_mail(&list);
     let chapter = read.owner.iter().find(|one| one.title == STAYS).unwrap();
     let words = format!("{chapter:?}");
+    // Whoever was ended here is invited, and nobody else, for the reason that is said to both.
+    let left = |why: WhyStays| {
+        why.fix()
+            .contains("invite them here. An app may take them for")
+    };
+    assert!(left(WhyStays::CameAndLeft) && left(WhyStays::LeftHere));
+    assert_eq!(
+        words
+            .matches("invite them here. An app may take them for")
+            .count(),
+        2
+    );
     assert!(words.contains("Kim") && words.contains("Do not invite them"));
     assert!(!words.contains("goauthentik"), "{words}");
     let helper = format!("{:?}", read.helper);
@@ -322,7 +356,7 @@ fn whoever_stays_is_named_for_the_owner_and_mended_by_the_other() {
     let read = read_with_mail(&list);
     let chapter = read.owner.iter().find(|one| one.title == STAYS).unwrap();
     assert!(chapter.after.is_empty() && read.helper.is_empty());
-    assert_eq!(read.marked(), [""; 0]);
+    assert_eq!(marked(&read), [""; 0]);
 }
 
 /// Refusal: an app that would know nobody is not one thing among others, and one that knows some says who it
@@ -366,7 +400,7 @@ fn an_app_that_takes_people_for_new_ones_is_not_among_those_that_know_them() {
     );
     // Nothing is kept of those, so a yes now does no harm.
     assert_eq!(
-        read.marked(),
+        marked(&read),
         [
             "The 3 things marked \"To put right before the switch\" can wait until an app is switched, but no longer. A yes now makes them no worse: it copies people and switches no app."
         ]
@@ -444,9 +478,9 @@ fn an_id_that_somebody_may_have_written_is_shown_and_comes_before_the_yes() {
     assert_eq!(unsure.names[0].more, ["is hash-1 in Wiki"]);
     assert_eq!(unsure.mark, Some(Mark::BeforeYes));
     assert_eq!(
-        read.marked(),
+        marked(&read),
         [
-            "First read the 1 thing marked \"Look at this before you say yes\". A yes settles it for good."
+            "First read the 1 thing marked \"Look at this before you say yes\". Not all that a yes copies can be put right later."
         ]
     );
     // The same of what it is told that they sign in as.
@@ -477,7 +511,7 @@ fn an_id_that_somebody_may_have_written_is_shown_and_comes_before_the_yes() {
     list.changed.logins.clear();
     let read = read_with_mail(&list);
     assert!(
-        read.marked()
+        marked(&read)
             .iter()
             .all(|one| !one.contains("before you say yes"))
     );
@@ -489,7 +523,7 @@ fn everybody_else_finds_their_own_only_where_nobody_is_in_doubt() {
     let mut list = list(4);
     list.apps[0].without = [(id(0), WhyNoId::Written)].into();
     let says = |list: &MoveList| of(&read_with_mail(list), "without-wiki").then.concat();
-    assert!(says(&list).contains("Everybody else finds their own things again."));
+    assert!(says(&list).contains("Everybody else will find their own things again."));
     list.apps[0].nobody_knows = vec![id(1)];
     assert!(!says(&list).contains("Everybody else"));
     // Nor where it is what the app is told that they sign in as.
@@ -576,6 +610,65 @@ fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() 
         .any(|line| line.address == list.people[&id(1)].address);
     assert!(!named, "{:?}", logins.names);
     assert!(!shown.contains("goes on being boss there"), "{shown}");
+}
+
+/// Refusal: an app is told of everybody who came, so whoever stays behind this time or is there no more is named
+/// too, with the name that is kept. Where no app is told one, nobody has to look.
+#[test]
+fn whoever_came_before_and_does_not_come_now_is_shown_with_the_name_that_is_kept() {
+    let mut list = list(2);
+    let came = |number: usize, login: &str| CameFromThere {
+        id_there: id(number),
+        name: format!("Person {number}"),
+        address: format!("person{number}@example.com"),
+        login: login.to_owned(),
+    };
+    for (number, login) in [(5, "lee"), (6, "same")] {
+        list.stay.push(Stays {
+            person: Some(id(number)),
+            name: format!("Person {number}"),
+            login: login.to_owned(),
+            address: None,
+            why: WhyStays::WritesAddress,
+        });
+    }
+    // Of the first it is said where they stand, since they come.
+    let all = vec![
+        came(0, "boss"),
+        came(5, "boss5"),
+        came(6, "same"),
+        came(7, "boss7"),
+    ];
+    list.set_came_before(all);
+    let nobody = read_with_mail(&list);
+    assert!(!format!("{nobody:?}").contains("logins-"), "{nobody:?}");
+    list.apps[0].tells_login = true;
+    let read = read_with_mail(&list);
+    let one = |key| {
+        let item = of(&read, key);
+        assert_eq!(item.names.len(), 1, "{item:?}");
+        (
+            item.names[0].name.as_str(),
+            item.names[0].more.join(", "),
+            item.mark,
+        )
+    };
+    assert_eq!(
+        one("logins-here"),
+        (
+            "Person 5",
+            "is boss5 here, and lee at the old login by now, stays behind this time".to_owned(),
+            Some(Mark::BeforeYes)
+        )
+    );
+    assert_eq!(
+        one("logins-gone"),
+        (
+            "Person 7",
+            "is boss7 here".to_owned(),
+            Some(Mark::BeforeSwitch)
+        )
+    );
 }
 
 /// Refusal: what stands there by now is not shown as if it were the address here.

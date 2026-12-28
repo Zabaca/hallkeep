@@ -20,7 +20,8 @@
 //! a preview would. Nobody looks at such a step, so whoever takes it asks [`Step::waits_for_a_person`] first.
 //!
 //! Whoever takes a step that is older than a moment asks [`App::beside`] right before, whether somebody here has
-//! come between it and the account since.
+//! come between it and the account since. For one that waited for a person and got a yes that is
+//! [`App::is_agreed`].
 //!
 //! What stopped is a [`Fault`]. Whether it is worth trying again, and when, is in [`Fault::again`].
 //!
@@ -59,12 +60,14 @@ mod sending;
 mod taking;
 
 pub use account::{AccountId, AppAccount, Person, Profile, Should, UnfitId};
-pub use app::{App, Listing, MOST_ACCOUNTS};
+pub use app::{App, List, Listing, MOST_ACCOUNTS};
 pub use fault::{Again, Fault};
 /// How an app is set up, which `core` has, since what waits for a person is judged there.
 pub use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress, Ways};
 /// Whom an account can belong to. Only the store can make one, so that nobody is left out by mistake.
 pub use hallkeep_core::provisioning::{Everybody, Who};
-pub use preview::{By, Difference, Field, Preview, Print, Step, StrangeAddress, Unclear, Waits};
+pub use preview::{
+    By, Difference, Field, Preview, Print, Step, StrangeAddress, Unclear, Undone, Waits,
+};
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Sends, Token};
 pub use taking::Taken;

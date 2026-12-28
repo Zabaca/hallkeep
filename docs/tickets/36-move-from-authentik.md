@@ -527,11 +527,24 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - *What somebody signed in as when they came stays,* and the page said the one of today. It says both now, asks to look before the yes, and an app that is told sign-in names keeps no id of them. So the page has the number 2. **How it is put right:** if the one that stays is their own, it is given back to them in authentik and the list is read again. If it is somebody else's, nothing here can change it until 36d-2c, and the page says not to switch such an app before. 36d-2c has to let go of the name with the person.
 - *The guard for an address that is somebody's elsewhere* could be taken out and nothing changed, since the table refuses the same. What it does is to say so before anybody is written down, and that is what is tested.
 
+**After its second round** (PR 180: an owner who read the words cold, and the page)
+
+- *No app can be switched yet* stands in a frame on the page, since this part copies people and not the ids. What the page says of apps is how it will be. 36d-2b takes out the frame, the first sentence over the apps, "This version does not do so yet" under "What cannot be undone", and the same in the guide.
+- *A password that is changed there after the copying does not follow.* The page and the guide say so, and to bring everybody again shortly before the first app.
+- *What is marked is open, and there is a link to each from beside the yes.* All four lists of whoever may have written their own address are marked now, not only the one of whom nobody can tell: the others are the same doubt, with more known.
+- *One answer for whoever was ended here:* an invitation, and an app may take them for somebody new. Whoever is only disabled there is turned on there.
+- *When the database goes away while the command opens it,* it said the words for a Hallkeep that starts. It says now that nobody was brought by it, and to give it again. A test met this by chance: it took a command that was killed for the next one, because Postgres wakes whoever sleeps for a moment when any database goes.
+
 **What the page says of undoing** is true for 2a alone. With 2c, "whoever is removed is not copied a second time" and "tell whoever runs the move" change.
 
 **Tried:** the real program, killed while the third of six was being written, and the database shut at the same place: two were here whole, nothing of the third, and the same command brought the rest. A database that is gone only for a moment is asked again by itself. Between the look and the doing one person each got another password, address or name, was disabled, locked, or allowed to write their address, and one was added. The files were planned and applied as they were written. Somebody signed in with the password and the digits from there. The authentik in these tests is one of ours, with a real Postgres and the login of docs/moving. A real authentik into Hallkeep is the "Done when" of 36, in 2b.
 
 ### 36d-2b, built
+
+**From the readers of 36d-2a, before it goes up**
+
+- *What an app is told comes from what is true now, for everybody who came.* An id is kept only of whoever comes by today's list with the same sign-in name as in the one that the owner read: whoever stays behind, is disabled or is gone gets none, by the yes from before or by a new one, and there is a test of each. The list has these too now, where the name that is kept here is not the one there or can no longer be held against it, so the page and the command name them. So the page has the number 3.
+- **A demand on 36e, which switches apps:** while the name that is kept of somebody who came and theirs in authentik differ, an app that is told sign-in names is not switched. Nothing holds anybody to it here: it is a sentence on the page, in the command and in the guide, and Hallkeep does not see when an app is switched. So `hallkeep import authentik check APP`, which the guide has before every switch, has to stop at it.
 
 2026-12-28, on top of 2a. The same command keeps the ids: `crates/hallkeep/src/moving/ids.rs`. Whether an id is still the one that the owner read is judged by `crates/core/src/move_held.rs`.
 

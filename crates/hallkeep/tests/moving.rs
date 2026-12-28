@@ -179,9 +179,18 @@ impl Move {
             .await;
     }
 
-    async fn is_slow(&self, is: bool) {
-        until("the third is held up", async || {
-            self.value(SLEEPS).await == if is { "1" } else { "0" }
+    async fn is_slow(&self) {
+        until("somebody is held up", async || {
+            self.value(SLEEPS).await == "1"
+        })
+        .await;
+    }
+
+    /// Not by who sleeps: Postgres wakes everybody for a moment when any database goes, and whoever sleeps on is
+    /// then not seen to.
+    async fn nobody_works(&self) {
+        until("what was held up is over", async || {
+            self.value(WORKS).await == "0"
         })
         .await;
     }
@@ -189,6 +198,13 @@ impl Move {
 
 const SLEEPS: &str = "SELECT count(*) FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event = 'PgSleep'";
+/// The lock is `hallkeep` as a number, which whoever opens the database takes first.
+const SET_UP_ELSEWHERE: &str =
+    "BEGIN; SELECT pg_advisory_xact_lock(7521412065599513968); SELECT pg_sleep(4); COMMIT";
+const WAITS_TO_SET_UP: &str = "SELECT count(*) FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event = 'advisory'";
+const WORKS: &str = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+    AND state <> 'idle' AND pid <> pg_backend_pid()";
 /// Of each: a member, a person, who they were there, and a password.
 const WHOLE: &str =
     "SELECT concat_ws(' ', count(*), count(DISTINCT m.person_id), count(DISTINCT k.id_there),
@@ -541,7 +557,7 @@ async fn the_same_command_twice_at_once_brings_everybody_once_and_says_so() {
     let waits = "SELECT count(*) FROM pg_stat_activity
         WHERE datname = current_database() AND wait_event_type = 'Lock'";
     let ((), both) = tokio::join!(there.server.database.run(held), async {
-        there.is_slow(true).await;
+        there.is_slow().await;
         let one = begin();
         until("one waits", async || there.value(waits).await == "1").await;
         let two = begin();
@@ -694,6 +710,15 @@ async fn a_later_page_says_the_sign_in_name_that_is_kept_here() {
         "{page}"
     );
     assert!(page.contains("do not switch Wiki"), "{page}");
+    // From beside the button it leads there.
+    assert!(
+        page.contains("<li><a href=\"#look-4\">1 person was copied"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<details class=\"one\" id=\"look-4\" open>"),
+        "{page}"
+    );
     there.says_yes(&path).await;
     let done = there.brings(&second, "");
     assert_eq!(done["came_before"], 2);
@@ -704,6 +729,67 @@ async fn a_later_page_says_the_sign_in_name_that_is_kept_here() {
     let (_, said) = there.types(&format!("--move {second}"));
     assert!(
         said.contains("They came with the sign-in name login1"),
+        "{said}"
+    );
+}
+
+/// Refusal R41: somebody came as the boss and was put right there, and does not come by today's list. No app gets an
+/// id of theirs, by the yes from before or by a new one, since it would be told that they are the boss. And the page
+/// and the command name them.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_app_is_told_a_name_from_before_of_whoever_stays_behind_by_now() {
+    let all = [
+        person(1, "Writes Address"),
+        person(2, "Is Disabled"),
+        person(3, "Is Gone"),
+        person(4, "As Before"),
+    ];
+    let all = all.map(|mut one| {
+        one["is_told_by_login"] = json!(true);
+        one
+    });
+    let mut there = Move::of(all.to_vec()).await;
+    let first = there.agreed().await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    there.brings(&first, &format!("--into {}", folder.display()));
+    there.applies(&folder).await;
+    {
+        let mut people = there.people.lock().unwrap();
+        let all = people.as_array_mut().unwrap();
+        for one in &mut all[..3] {
+            one["username"] = json!(format!("right{}", one["pk"]));
+        }
+        all[0]["attributes"] = json!({ "goauthentik.io/user/can-change-email": true });
+        all[1]["is_active"] = json!(false);
+        all.remove(2);
+    }
+    let named = [
+        ("Is Disabled", "gone_there"),
+        ("Is Gone", "gone_there"),
+        ("Writes Address", "came_with_another_login"),
+    ];
+    let ids = "SELECT string_agg(k.name_there || ' ' || i.called, ', ')
+        FROM app_person_ids i JOIN known_elsewhere k USING (organization_id, person_id)";
+    let done = there.brings(&first, "");
+    assert_eq!(names(&done["other_sign_in_name"]), named);
+    assert_eq!(there.value(ids).await, "login4 hash-4");
+    let (second, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    for says in [
+        "is login1 here, and right1 at the old login by now",
+        "is login2 here",
+        "is login3 here",
+    ] {
+        assert!(page.contains(says), "{says}: {page}");
+    }
+    there.says_yes(&path).await;
+    let done = there.brings(&second, "");
+    assert_eq!(names(&done["other_sign_in_name"]), named);
+    assert_eq!(there.value(ids).await, "login4 hash-4");
+    let (_, said) = there.types(&format!("--move {second}"));
+    assert!(
+        said.contains("They came with the sign-in name login3"),
         "{said}"
     );
 }
@@ -802,11 +888,11 @@ async fn a_move_that_is_broken_off_goes_on_with_the_same_command() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    there.is_slow(true).await;
+    there.is_slow().await;
     killed.kill().unwrap();
     assert!(!killed.wait().unwrap().success());
     // Postgres ends what it was at when it has something to tell the one who is gone.
-    there.is_slow(false).await;
+    there.nobody_works().await;
     until("the first two are here and nobody else", async || {
         there.value(WHOLE).await == "2 2 2 2 2"
     })
@@ -819,7 +905,7 @@ async fn a_move_that_is_broken_off_goes_on_with_the_same_command() {
         .stderr(Stdio::piped())
         .spawn();
     let cut = cut.unwrap();
-    there.is_slow(true).await;
+    there.is_slow().await;
     let ours = there.value("SELECT current_database()").await;
     let opens = |is: bool| format!("ALTER DATABASE {ours} ALLOW_CONNECTIONS {is}");
     there.its.run_beside(opens(false)).await;
@@ -836,6 +922,34 @@ async fn a_move_that_is_broken_off_goes_on_with_the_same_command() {
     assert!(said.contains("Give the same command again"), "{said}");
     there.its.run_beside(opens(true)).await;
     assert_eq!(there.value(WHOLE).await, "2 2 2 2 2");
+
+    // It goes away again, before the command has more of it than a connection: another one sets it up just now.
+    let ((), cut) = tokio::join!(there.server.database.run(SET_UP_ELSEWHERE), async {
+        there.is_slow().await;
+        let cut = there
+            .command(&with)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        until("the command waits", async || {
+            there.value(WAITS_TO_SET_UP).await == "1"
+        })
+        .await;
+        let ends = format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE datname = '{ours}' AND wait_event = 'advisory'"
+        );
+        there.its.run_beside(ends).await;
+        cut.wait_with_output().unwrap()
+    });
+    let said = String::from_utf8(cut.stderr).unwrap();
+    assert_eq!(cut.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("nobody was brought by it") && said.contains("Give the same command again"),
+        "{said}"
+    );
+    assert!(!said.contains("Start Hallkeep"), "{said}");
 
     there
         .server

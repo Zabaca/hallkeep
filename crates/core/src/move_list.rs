@@ -23,6 +23,7 @@ pub struct MoveList {
     pub stay: Vec<Stays>,
     /// Owners here whom an earlier run brought and whose password stays past its time, though nobody has used it.
     pub owners_wait: Vec<OwnerWaits>,
+    pub came_before: Vec<CameBefore>,
     pub changed: ChangedThere,
     pub apps: Vec<AppComes>,
     /// What people had to pass there and do not here, each by somebody's word.
@@ -56,6 +57,26 @@ pub struct PersonComes {
 pub struct OwnerWaits {
     pub name: String,
     pub address: String,
+}
+
+/// Somebody who came before and does not come by this list, with what an app is told that they sign in as.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CameBefore {
+    pub name: String,
+    pub address: String,
+    pub login_here: String,
+    /// The one there by now. None when they are not there any more, or are disabled: then nobody can hold the one
+    /// here against it.
+    pub login: Option<String>,
+}
+
+/// Whoever came from there and is here, as they were kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CameFromThere {
+    pub id_there: String,
+    pub name: String,
+    pub address: String,
+    pub login: String,
 }
 
 /// How somebody gets in here for the first time.
@@ -255,9 +276,11 @@ impl WhyStays {
             }
             Self::AddressNotSaid => "Ask them to sign in here and to say so.",
             Self::LeftHere => {
-                "If they are to come back, or if somebody else has it now, invite them here."
+                "If they are to come back, or if somebody else has it now, invite them here. An app may take them for somebody new."
             }
-            Self::CameAndLeft => "Nothing, if they are gone. Otherwise invite them here.",
+            Self::CameAndLeft => {
+                "Nothing, if they are gone. Otherwise invite them here. An app may take them for somebody new."
+            }
             Self::CameAsAnother => "See which of the two they are there, and disable the other.",
         }
     }
@@ -381,8 +404,8 @@ impl WhyNoIds {
                 "See which of them it knows people by before you move it.",
             ),
             Self::Saml => (
-                "It uses SAML, where each person has an id of their own kind.",
-                "Set that at the app here, before anybody opens it.",
+                "It uses SAML. Neither its connection comes nor what it calls each person.",
+                "Add its SAML connection by hand, with \"hallkeep saml add\", and see what it calls people before you move it.",
             ),
             Self::Fails => (
                 "authentik fails when it is asked what this app is told of people.",
@@ -441,9 +464,30 @@ impl IdsOf {
 }
 
 impl MoveList {
+    /// An app is told of everybody who came, also of whoever stays behind this time or is there no more.
+    pub fn set_came_before(&mut self, came: Vec<CameFromThere>) {
+        let logins = self.stay.iter();
+        let logins: BTreeMap<_, _> = logins
+            .filter_map(|one| Some((one.person.as_deref()?, one.login.as_str())))
+            .collect();
+        let others = came
+            .into_iter()
+            .filter(|one| !self.people.contains_key(&one.id_there));
+        let others = others.filter_map(|one| {
+            let login = logins.get(one.id_there.as_str()).copied();
+            (login != Some(&*one.login)).then(|| CameBefore {
+                name: one.name,
+                address: one.address,
+                login_here: one.login,
+                login: login.map(ToOwned::to_owned),
+            })
+        });
+        self.came_before = others.collect();
+    }
+
     /// Which page an owner reads of this list. It is one more whenever the page names somebody or something that it
     /// did not before a yes: a yes to the one before brings nobody then.
-    pub const PAGE: u16 = 2;
+    pub const PAGE: u16 = 3;
 
     /// Those that are told what people sign in as there, or of which that is not settled yet.
     pub fn told_logins(&self) -> impl Iterator<Item = &AppComes> {

@@ -4,9 +4,9 @@
 
 use hallkeep_core::{
     AppChange, At, EntryFilter, Failure, GroupChange, MOST_WAYS, Management, Method, NewKey,
-    OrganizationFailure, Organizations, Page, RulesChange, Sessions, SignedInBy, Spot,
+    OrganizationFailure, Organizations, Page, RulesChange, SamlAddress, Sessions, SignedInBy, Spot,
     WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
-    WantedOrganization, WantedRole, WantedRules, Who, decide_key,
+    WantedOrganization, WantedRole, WantedRules, WantedSaml, Who, decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -480,8 +480,19 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         redirect_addresses: Some(at(vec!["https://new.example.com/".to_owned()])),
         ..app("new")
     };
+    let with_saml = WantedApp {
+        saml: Some(Box::new(WantedSaml {
+            id: Some(at("https://saml.example.com".to_owned())),
+            addresses: Some(at(vec![SamlAddress {
+                address: "https://saml.example.com/saml".to_owned(),
+                number: None,
+            }])),
+            ..WantedSaml::default()
+        })),
+        ..app("with-saml")
+    };
     // None of them needs one before it, since not all are made in every one of these walks.
-    let plans: [(&'static str, Wanted); 23] = [
+    let plans: [(&'static str, Wanted); 24] = [
         (
             "apply_or_try settings",
             Wanted {
@@ -495,6 +506,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         ("apply_or_try adds a group", of_group(group("new"))),
         ("apply_or_try changes a group", titled("New")),
         ("apply_or_try adds an app", of_app(new_app)),
+        ("apply_or_try adds an app with SAML", of_app(with_saml)),
         (
             "apply_or_try changes an app",
             of_app(WantedApp {
@@ -686,7 +698,13 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         let plan = walk.store.make_plan(&operator, &wanted, now()).await;
         let plan = plan.unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(plan.tells.changes.len(), 1, "{name}: {:?}", plan.tells);
-        let applied = walk.store.apply_plan(walk.by, plan.id, now()).await;
+        let applied = if plan.tells.adds_saml() {
+            let key = crate::saml::key_of(side.organization);
+            let (store, by) = (walk.store, walk.by);
+            store.apply_plan_with_key(by, plan.id, &key, now()).await
+        } else {
+            walk.store.apply_plan(walk.by, plan.id, now()).await
+        };
         walk.did(name, applied).await;
     }
 }

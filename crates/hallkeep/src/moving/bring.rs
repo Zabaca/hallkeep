@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use hallkeep_authentik::{DigitsKey, Password, Reading};
 use hallkeep_cli::{Exit, PeopleToBring, Problem, Source, no_file, write_the_rest};
 use hallkeep_core::{
-    Beside, Brought, Comes, ComesIn, ComesPassword, HereAlready, Meets, Mention, MoveId, MoveList,
-    MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
+    Beside, Brought, CameBefore, Comes, ComesIn, ComesPassword, HereAlready, Meets, Mention,
+    MoveId, MoveList, MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
 };
 use hallkeep_keys::{KeyRing, Place, RingWarning};
 use hallkeep_store::Store;
@@ -22,7 +22,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::ids::{self, Ids};
-use super::{at_the_machine, many, reminder, stored, written};
+use super::{at_the_machine, many, not_opened, reminder, stored, written};
 use crate::config::DatabaseSetting;
 use crate::keys::Opened;
 
@@ -59,6 +59,34 @@ impl Named {
         match said.split_once(". ") {
             Some((why, fix)) => (format!("{why}."), fix.to_owned()),
             None => (said, String::new()),
+        }
+    }
+
+    fn who_came_before(one: &CameBefore) -> Self {
+        let kept = &one.login_here;
+        let (code, why, fix) = match &one.login {
+            Some(_) => (
+                "came_with_another_login",
+                format!(
+                    "They came with the sign-in name {kept}, and an app that is told one is told that."
+                ),
+                "If it is their own, give it to them again in authentik. If it is not, it cannot be changed here yet: do not switch such an app.",
+            ),
+            None => (
+                "gone_there",
+                format!(
+                    "They came with the sign-in name {kept}, and are disabled in authentik by now or not there any more."
+                ),
+                "If they left, end them here too. If the name is not their own, do not switch an app that is told one.",
+            ),
+        };
+        Self {
+            name: one.name.clone(),
+            login: one.login.clone().unwrap_or_else(|| kept.clone()),
+            address: one.address.clone(),
+            code,
+            why,
+            fix: fix.to_owned(),
         }
     }
 
@@ -113,7 +141,7 @@ pub async fn bring(
 ) -> Result<String, Problem> {
     let (ring, warning) = ring()?;
     let opened = Opened::open(url, ring).await;
-    let opened = opened.map_err(|error| at_the_machine(format!("{error} [{}]", error.code())))?;
+    let opened = opened.map_err(|error| not_opened(format!("{error} [{}]", error.code())))?;
     let store = opened.store();
     let (id, agreed, until) = agreed(store, to, id).await?;
     let (_, print) = written(&agreed)?;
@@ -139,7 +167,8 @@ pub async fn bring(
     let flows: Vec<_> = agreed.let_past.iter().map(|one| one.flow.clone()).collect();
     let reading = source.read(&flows).await?;
     let meets = store.who_meets(to.id, &reading.asks_about()).await;
-    let now = reading.list(&agreed.from, &meets.map_err(stored)?, agreed.unused_days);
+    let mut now = reading.list(&agreed.from, &meets.map_err(stored)?, agreed.unused_days);
+    now.set_came_before(store.who_came_from_there(to.id).await.map_err(stored)?);
     let move_in = MoveIn {
         store,
         ring: &opened.ring(),
@@ -342,6 +371,10 @@ impl MoveIn<'_> {
                 done.need_a_letter
                     .push(Named::of(person, code, why.to_owned(), String::new()));
             }
+        }
+        if self.now.told_logins().next().is_some() {
+            done.other_login
+                .extend(self.now.came_before.iter().map(Named::who_came_before));
         }
         for all in [
             &mut done.left_out,

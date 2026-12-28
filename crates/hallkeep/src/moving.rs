@@ -14,7 +14,7 @@ use hallkeep_core::{
     day_and_time,
 };
 use hallkeep_keys::text_print;
-use hallkeep_store::Store;
+use hallkeep_store::{SetupError, Store};
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -44,7 +44,7 @@ pub async fn ask(
 ) -> Result<String, Problem> {
     let url = asked.machine.alone();
     let url = url.map_err(|faults| at_the_machine(faults.to_string()))?;
-    let store = open(&url).await.map_err(at_the_machine)?;
+    let store = open(&url).await.map_err(not_opened)?;
     let Some(installation) = store.installation().await.map_err(stored)? else {
         return Err(Problem::new(
             Exit::Failed,
@@ -166,6 +166,7 @@ async fn read(
     let meets: BTreeMap<_, _> = meets.map_err(stored)?;
     let mut list = reading.list(asked.address.trim(), &meets, asked.unused_days);
     list.owners_wait = store.owners_who_wait(to.id).await.map_err(stored)?;
+    list.set_came_before(store.who_came_from_there(to.id).await.map_err(stored)?);
     if list.people.is_empty() {
         let mut why: Vec<_> = list.stay.iter().map(|one| one.why).collect();
         why.dedup();
@@ -230,6 +231,20 @@ fn at_the_machine(said: String) -> Problem {
     }
 }
 
+/// The words for a Hallkeep that starts are not those for a command, which is given once more.
+fn not_opened(said: String) -> Problem {
+    let interrupted = SetupError::Interrupted;
+    if said.ends_with(&format!("[{}]", interrupted.code())) {
+        return Problem::new(
+            Exit::Failed,
+            interrupted.code(),
+            "The database went away before this command had begun, and nobody was brought by it.",
+            "Give the same command again once the database is back. Whoever was brought before is here whole and stays.",
+        );
+    }
+    at_the_machine(said)
+}
+
 fn stored(error: hallkeep_store::Error) -> Problem {
     at_the_machine(format!("{error} [{}]", error.code()))
 }
@@ -261,7 +276,7 @@ fn the_one<'a>(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use hallkeep_core::{AppComes, ChangedThere, IdsOf, WhyNoId};
+    use hallkeep_core::{AppComes, CameFromThere, ChangedThere, IdsOf, WhyNoId};
 
     use super::*;
 
@@ -275,6 +290,7 @@ mod tests {
             people: BTreeMap::new(),
             stay: Vec::new(),
             owners_wait: Vec::new(),
+            came_before: Vec::new(),
             changed: ChangedThere::default(),
             apps: vec![AppComes {
                 app: "wiki".to_owned(),
@@ -296,7 +312,14 @@ mod tests {
             login: None,
         };
         let who = || "7".to_owned();
-        let changes: [&dyn Fn(&mut MoveList); 6] = [
+        let before = CameFromThere {
+            id_there: who(),
+            name: "Kim".to_owned(),
+            address: "kim@example.com".to_owned(),
+            login: "kim".to_owned(),
+        };
+        let changes: [&dyn Fn(&mut MoveList); 7] = [
+            &|list| list.set_came_before(vec![before.clone()]),
             &|_| {},
             &|list| list.page += 1,
             &|list| list.changed.logins = [who()].into(),

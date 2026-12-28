@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought, Comes,
-    ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, MOVE_LASTS, Meets, MembershipId,
-    Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed,
-    OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing, Through, WhyStays,
-    can_be_called,
+    Acting, Actor, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought,
+    CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, MOVE_LASTS,
+    Meets, MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named, NewMove,
+    NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing, Through,
+    WhyStays, can_be_called,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -181,6 +181,31 @@ impl Store {
             .await?;
             let met = rows.into_iter().filter_map(Found::meets).collect();
             Ok((tx, met))
+        })
+        .await
+    }
+
+    /// Everybody who came to this organization and has not left it since, with what they signed in as there then.
+    pub async fn who_came_from_there(&self, to: OrganizationId) -> Result<Vec<CameFromThere>> {
+        self.in_organization(to, |mut tx| async move {
+            let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+                "SELECT e.id_there, coalesce(m.name::text, ''), coalesce(m.address::text, ''), e.name_there
+                FROM known_elsewhere e JOIN memberships m
+                    ON m.organization_id = e.organization_id AND m.id = e.membership_id
+                WHERE e.organization_id = $1 AND e.place = 'authentik' AND m.ended_at IS NULL
+                ORDER BY 2, 3",
+            )
+            .bind(tx.organization())
+            .fetch_all(tx.connection())
+            .await?;
+            let came = rows.into_iter().map(|(id_there, name, address, login)| CameFromThere {
+                id_there,
+                name,
+                address,
+                login,
+            });
+            let came = came.collect();
+            Ok((tx, came))
         })
         .await
     }
@@ -1790,6 +1815,16 @@ mod tests {
         moving.fixture.database.run(known).await;
         assert_eq!(moving.meets(&[&again]).await, [here(HereAlready::Came)]);
         assert_eq!(waits(a.organization).await, Ok(Vec::new()));
+        // Of everybody who came it is known what an app is told, until they are ended here.
+        let from_there = |to| store.who_came_from_there(to);
+        let kept = CameFromThere {
+            id_there: "1".to_owned(),
+            name: came.name.clone(),
+            address: came.address.clone(),
+            login: "1 there".to_owned(),
+        };
+        assert_eq!(from_there(a.organization).await, Ok(vec![kept]));
+        assert_eq!(from_there(b.organization).await, Ok(Vec::new()));
         // Refusal: whoever has left here since does not come again by this.
         for came_at in ["now()", "NULL"] {
             let left = format!(
@@ -1801,6 +1836,7 @@ mod tests {
             moving.fixture.database.run(left).await;
             let left = Some(Meets::Stays(WhyStays::CameAndLeft));
             assert_eq!(moving.meets(&[&came]).await, [left], "{came_at}");
+            assert_eq!(from_there(a.organization).await, Ok(Vec::new()));
         }
         // Nothing of another organization is told.
         let asked = AskedAbout {
