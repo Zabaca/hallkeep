@@ -872,6 +872,14 @@ impl Store {
         looks.await
     }
 
+    /// Before the change by which somebody signs up. Anybody can bring that about, and many at once, so of each
+    /// organization one at a time gets as far as [`Store::change_in`], and its admins wait for that one alone.
+    pub(crate) async fn turn_to_sign_up(&self, id: OrganizationId) -> Result<Turn> {
+        self.leave_line();
+        let until = Instant::now() + self.patience / 2;
+        self.signing_up.wait(id.as_uuid(), None, until).await
+    }
+
     async fn turn_to_change(
         &self,
         id: OrganizationId,

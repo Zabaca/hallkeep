@@ -46,12 +46,14 @@ async fn end(fixture: &Fixture, side: &Side) -> EndedOrganization {
     ended.await.unwrap()
 }
 
-/// It ended so long ago.
+/// It ended so long ago, more than the day for which an offer is kept that was taken back. The upkeep has removed
+/// those since.
 async fn ended_before(fixture: &Fixture, side: &Side, ago: &str) {
     let sql = format!(
         "SET session_replication_role = replica;
         UPDATE organization_ends SET ended_at = now() - interval '{ago}'
-        WHERE organization_id = '{}' AND taken_back_at IS NULL",
+        WHERE organization_id = '{0}' AND taken_back_at IS NULL;
+        DELETE FROM offers_taken_back WHERE '{0}' IN (organization_id, served_organization_id)",
         side.organization
     );
     fixture.database.run(sql).await;
@@ -584,8 +586,9 @@ async fn all_that_it_had_is_removed_after_30_days_and_nothing_of_another() {
 
     assert_eq!(store.remove_ended().await, Ok(Vec::new()));
     end(&fixture, a).await;
-    let (of_a, of_b) = (rows_of(&fixture, a).await, rows_of(&fixture, b).await);
+    let of_b = rows_of(&fixture, b).await;
     ended_before(&fixture, a, "30 days 59 minutes").await;
+    let of_a = rows_of(&fixture, a).await;
     assert_eq!(store.remove_ended().await, Ok(Vec::new()));
     assert_eq!(rows_of(&fixture, a).await, of_a);
 
@@ -861,11 +864,13 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
         .collect();
     let missing = async || {
         let mut there = rows_of(&fixture, a).await;
-        // These go by what Postgres itself does with them, and by the function for the log.
+        // These go by what Postgres itself does with them, by the function for the log, and a day after they came.
         there.retain(|(one, _)| {
             ![
                 "audit_log.organization_id",
                 "audit_log_about.organization_id",
+                "offers_taken_back.organization_id",
+                "offers_taken_back.served_organization_id",
                 "organization_ends.organization_id",
                 "recovery_links.started_in",
             ]
@@ -879,7 +884,7 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
         WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind = 'r' AND EXISTS (
             SELECT FROM pg_constraint f WHERE f.conrelid = c.oid
                 AND f.confrelid = 'hallkeep.organizations'::regclass)
-        AND c.relname NOT IN ('organization_ends', 'recovery_links')
+        AND c.relname NOT IN ('offers_taken_back', 'organization_ends', 'recovery_links')
         AND 2 <> (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid
             AND p.polname IN ('removal_reads', 'removal_removes'))";
     let policies = fixture.database.value(policies).await;

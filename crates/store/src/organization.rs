@@ -437,8 +437,12 @@ impl Organizations for Store {
     async fn refuse_offer(&self, by: &Acting, offer: OfferId) -> Result<Offer> {
         self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             tx.hold_offers_to(by.organization()).await?;
-            let offer = tx.offer(offer).await?;
-            tx.take_out(&offer).await?;
+            let offer = match tx.refused_as_it_waits(offer).await? {
+                Some(offer) => offer,
+                // Whoever made it took it back a short while ago. The no counts all the same, or they
+                // could do that just before the answer and offer the same again.
+                None => tx.refused_after_all(offer).await?,
+            };
             let (owner, told) = (offer.owner, offer.offer.clone());
             tx = tx.answered(by, offer, false).await?;
             // No is said to whoever offers and not to the one app, or they would have the next in its
@@ -447,6 +451,7 @@ impl Organizations for Store {
                 for other in tx.take_out_all_of(owner).await? {
                     tx = tx.answered(by, other, false).await?;
                 }
+                tx.forget_taken_back(owner).await?;
             }
             Ok((tx, told, Ended::no_access()))
         })
@@ -1565,6 +1570,48 @@ impl Tx<InOrganization> {
         read_offered(&row.ok_or(missing(Thing::Offer))?)
     }
 
+    /// Takes out the offer that is refused, if it still waits.
+    async fn refused_as_it_waits(&mut self, id: OfferId) -> Result<Option<Offered>> {
+        let row = sqlx::query(
+            "DELETE FROM app_offers WHERE served_organization_id = $1 AND id = $2
+            RETURNING id, organization_id, app_id, served_organization_id, app_title::text,
+                organization_title::text, created_at",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        row.as_ref().map(read_offered).transpose()
+    }
+
+    /// The same for one that was taken back less than [`REFUSED_FOR`] ago.
+    async fn refused_after_all(&mut self, id: OfferId) -> Result<Offered> {
+        let row = sqlx::query(
+            "DELETE FROM offers_taken_back
+            WHERE served_organization_id = $1 AND id = $2 AND taken_at > $3
+            RETURNING id, organization_id, app_id, served_organization_id, app_title::text,
+                organization_title::text, created_at",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(OffsetDateTime::now_utc() - REFUSED_FOR)
+        .fetch_optional(self.connection())
+        .await?;
+        read_offered(&row.ok_or(missing(Thing::Offer))?)
+    }
+
+    /// Once a no has been said to an organization, there is nothing to add by another one of its offers.
+    async fn forget_taken_back(&mut self, owner: OrganizationId) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM offers_taken_back WHERE served_organization_id = $1 AND organization_id = $2",
+        )
+        .bind(self.organization())
+        .bind(owner.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// Takes out all that waits here of one organization, but for what it takes back at this moment.
     async fn take_out_all_of(&mut self, owner: OrganizationId) -> Result<Vec<Offered>> {
         let rows = sqlx::query(
@@ -1640,6 +1687,7 @@ impl Tx<InOrganization> {
     async fn answered(mut self, by: &Acting, offered: Offered, accepted: bool) -> Result<Self> {
         let organization = self.settings(None).await?.organization;
         // One that was not accepted is not to be read here, so it goes by the title in the offer.
+        let in_offer = offered.offer.app_title.clone();
         let app = match self.app_here(&Ref::Id(offered.app)).await {
             Ok(app) => app.name,
             Err(_) => Mention {
@@ -1671,7 +1719,16 @@ impl Tx<InOrganization> {
         }
         let word = std::mem::take(&mut self.word);
         let mut there = self.in_organization(offered.owner).await?;
-        let app = there.own_app(&Ref::Id(offered.app)).await?;
+        // The offer can be one that was taken back with its app.
+        let app = match there.own_app(&Ref::Id(offered.app)).await {
+            Ok(app) => app,
+            Err(error) if error == missing(Thing::App) => Mention {
+                id: offered.app,
+                name: offered.app.to_string(),
+                title: in_offer,
+            },
+            Err(error) => return Err(error),
+        };
         there
             .record(Actor::System, &event(app, known_there, None))
             .await?;
@@ -3103,6 +3160,137 @@ pub(crate) mod tests {
 
         offer(&app, until).await.unwrap();
         offer(&Ref::Id(other), until).await.unwrap();
+    }
+
+    async fn refused_from(
+        store: &Store,
+        by: &Acting,
+        app: &Ref<AppId>,
+        to: OrganizationId,
+    ) -> Option<OffsetDateTime> {
+        match store.offer_app(by, app, to, None, now()).await {
+            Ok(_) => None,
+            Err(Error::Management(Failure::Organization(
+                OrganizationFailure::OfferRefusedLately(until),
+            ))) => Some(until),
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+
+    /// Whoever offers could take an offer back just before it is refused and make it again, and no day without
+    /// offers would begin. So a no to one that was taken back a short while ago counts.
+    #[tokio::test]
+    async fn a_no_to_an_offer_that_was_just_taken_back_counts() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by_a = inside(store, a, &a.admin).await;
+        let by_b = inside(store, b, &b.admin).await;
+        let app = Ref::Id(a.app);
+        let offer = async || {
+            let made = store.offer_app(&by_a, &app, b.organization, None, now());
+            made.await.unwrap().into_inner().id
+        };
+        let take_back = async || {
+            let closed = store.close_app(&by_a, &app, b.organization).await;
+            closed.unwrap();
+        };
+        let not_found = Err(missing(Thing::Offer));
+
+        let seen = offer().await;
+        take_back().await;
+        let again = offer().await;
+        assert_ne!(seen, again);
+        let accepted = store.accept_offer(&by_b, seen).await.map(drop);
+        assert_eq!(accepted, not_found);
+        // Whoever made it has no answer to give to it, and nor has anybody else.
+        let own = store.refuse_offer(&by_a, seen).await.map(drop);
+        assert_eq!(own, not_found);
+        let refused = store.refuse_offer(&by_b, seen).await.unwrap();
+        assert_eq!(refused.id, seen);
+        // The one that was made again goes with it, and the day begins.
+        let waiting = store.offers(&by_b, page()).await.unwrap().items;
+        assert!(waiting.iter().all(|one| one.id != again), "{waiting:?}");
+        let until = refused_from(store, &by_a, &app, b.organization).await;
+        assert!(until.is_some());
+        let twice = store.refuse_offer(&by_b, seen).await.map(drop);
+        assert_eq!(twice, not_found);
+        let answered = "SELECT string_agg(concat_ws(' ', o.name, l.details ->> 'accepted'), ', '
+            ORDER BY o.name, l.at)
+            FROM audit_log l JOIN organizations o ON o.id = l.organization_id
+            WHERE l.kind = 'app_offer_answered'";
+        assert_eq!(
+            fixture.database.value(answered).await,
+            "org-a false, org-a false, org-b false, org-b false"
+        );
+    }
+
+    /// One that was taken back a day ago is gone for good, and upkeep forgets it.
+    #[tokio::test]
+    async fn a_no_to_an_offer_that_was_taken_back_long_ago_counts_no_more() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by_a = inside(store, a, &a.admin).await;
+        let by_b = inside(store, b, &b.admin).await;
+        let app = Ref::Id(a.app);
+        let made = store.offer_app(&by_a, &app, b.organization, None, now());
+        let seen = made.await.unwrap().into_inner().id;
+        store.close_app(&by_a, &app, b.organization).await.unwrap();
+        let kept = format!(
+            "SELECT count(*) FROM offers_taken_back WHERE id = '{}'",
+            seen.as_uuid()
+        );
+        store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(&kept).await, "1");
+        let aged = "UPDATE offers_taken_back SET taken_at = taken_at - interval '1 day'";
+        fixture.database.run(aged).await;
+        let refused = store.refuse_offer(&by_b, seen).await.map(drop);
+        assert_eq!(refused, Err(missing(Thing::Offer)));
+        assert_eq!(refused_from(store, &by_a, &app, b.organization).await, None);
+        store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(&kept).await, "0");
+    }
+
+    /// Removing the app takes its offers back too.
+    #[tokio::test]
+    async fn a_no_counts_when_the_app_of_the_offer_was_removed() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by_a = inside(store, a, &a.admin).await;
+        let by_b = inside(store, b, &b.admin).await;
+        let other = Ref::Id(another_app(&fixture, a.organization, "other").await);
+        let app = Ref::Id(a.app);
+        let made = store.offer_app(&by_a, &app, b.organization, None, now());
+        let seen = made.await.unwrap().into_inner().id;
+        store.remove_app(&by_a, &app, None).await.unwrap();
+        let refused = store.refuse_offer(&by_b, seen).await.unwrap();
+        assert_eq!(refused.app_title, "Wiki");
+        let until = refused_from(store, &by_a, &other, b.organization).await;
+        assert!(until.is_some());
+    }
+
+    /// Whoever takes an offer back at the moment that it is refused does not slip past the no either.
+    #[tokio::test]
+    async fn no_offer_is_taken_back_past_a_refusal_that_is_under_way() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by_a = Acting::operator(a.organization);
+        let by_b = Acting::operator(b.organization);
+        let app = Ref::Id(a.app);
+        let made = store.offer_app(&by_a, &app, b.organization, None, now());
+        let seen = made.await.unwrap().into_inner().id;
+        let mut owner = store
+            .begin(InOrganization::from(a.organization))
+            .await
+            .unwrap();
+        owner.withdraw(a.app, b.organization).await.unwrap();
+        let commits = async {
+            fixture.database.until_one_waits().await;
+            owner.commit().await.unwrap();
+        };
+        let (refused, ()) = tokio::join!(store.refuse_offer(&by_b, seen), commits);
+        assert_eq!(refused.unwrap().id, seen);
+        let until = refused_from(store, &by_a, &app, b.organization).await;
+        assert!(until.is_some());
     }
 
     /// Another app of an organization that is there.

@@ -178,7 +178,8 @@ impl Customers for Store {
     async fn sign_up(&self, new: &SignsUp<'_>, now: OffsetDateTime) -> Result<SignedUp> {
         let done = match &new.to {
             SignsUpTo::Customer(id) => {
-                self.change_in(*id, None, |mut tx| async move {
+                let turn = self.turn_to_sign_up(*id).await?;
+                let done = self.change_in(*id, None, |mut tx| async move {
                     // Whoever ends a membership there or closes the app waits, or was before this.
                     tx.hold().await?;
                     let Some(app) = tx.app_of_customer(new.app).await? else {
@@ -187,8 +188,10 @@ impl Customers for Store {
                     let (tx, came) = tx.takes_in(new, &app, None, now).await?;
                     let is_in = matches!(came, SignedUp::Joined(_));
                     Ok((if is_in { tx.anywhere() } else { tx.give_up() }, came))
-                })
-                .await
+                });
+                let done = done.await;
+                turn.done();
+                done
             }
             SignsUpTo::New(title) => {
                 self.system(System::FindApp, |tx| async move {
@@ -519,18 +522,20 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 mod tests {
     use hallkeep_core::{
         ActingForApp, ApprovalFailure, Approvals, Decision, Departures, Failure, ForCustomer,
-        Invitations, Keeps, KeyRefused, Management, NameParts, NewInvitation, NewKey, NewLink,
-        NewMeans, NewPasskey, NewPerson, NotForCustomer, Opens, Organizations, Risk, Sessions,
-        SignedInBy, Yes, decide_access, decide_for_customer, decide_fully_signed_in, decide_key,
+        Invitations, Keeps, KeyRefused, Management, NameParts, NewGroup, NewInvitation, NewKey,
+        NewLink, NewMeans, NewPasskey, NewPerson, NotForCustomer, Opens, Organizations, Risk,
+        Sessions, SignedInBy, Yes, decide_access, decide_for_customer, decide_fully_signed_in,
+        decide_key,
     };
     use hallkeep_core::{JobId, Letter, MailRoute, NewJob, SessionId, Whose, Work};
     use sqlx::{AssertSqlSafe, Executor};
+    use tokio::task::JoinSet;
 
     use super::*;
     use crate::approvals::{to_ask, waits};
     use crate::manage::tests::inside;
     use crate::scope::Settings;
-    use crate::testing::{Fixture, Side};
+    use crate::testing::{Fixture, Side, until, until_changes_wait};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
@@ -1081,6 +1086,63 @@ mod tests {
         fixture.database.run(over).await;
         let back = stranger(store, a.app, &to, address).await;
         assert_eq!(back, SignedUp::HasLeft);
+    }
+
+    /// Refusal: however many sign up at one moment, whoever looks after the customer waits for one of them alone, and
+    /// finds room when there is none for another who signs up.
+    #[tokio::test]
+    async fn many_who_sign_up_hold_up_no_admin() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let id = made(store, &by, a.app, 1).await;
+        let signs_up = |number: usize| {
+            let (store, app) = (store.clone(), a.app);
+            async move {
+                let who = WhoSignsUp::New {
+                    person: PersonId::new(),
+                    means: None,
+                };
+                let address = format!("new{number}@example.com");
+                let new = signs(app, &SignsUpTo::Customer(id), &address, who);
+                store.sign_up(&new, now()).await
+            }
+        };
+        let mut holds = fixture.database.superuser().await;
+        let hold = format!("BEGIN; SELECT FROM organizations WHERE id = '{id}' FOR NO KEY UPDATE");
+        holds.execute(AssertSqlSafe(hold)).await.unwrap();
+
+        // One of them is under way, and the others fill their line.
+        let mut coming: JoinSet<_> = (0..=100).map(signs_up).collect();
+        let (line, changes) = (&store.signing_up, &store.turns);
+        let line_is_full = async || line.changes_waiting(id.as_uuid()) == 100;
+        until("the line is full", line_is_full).await;
+        assert_eq!(signs_up(101).await, Err(Error::Busy));
+        assert_eq!(changes.changes_waiting(id.as_uuid()), 0);
+        let adds = {
+            let store = store.clone();
+            let group = NewGroup {
+                name: "bakers".to_owned(),
+                title: "Bakers".to_owned(),
+                external_id: None,
+            };
+            async move {
+                store
+                    .add_group(&Acting::operator(id), &group, None, now())
+                    .await
+            }
+        };
+        let adds = tokio::spawn(adds);
+        until_changes_wait(store, id, 1).await;
+
+        holds.execute("COMMIT").await.unwrap();
+        adds.await.unwrap().unwrap();
+        coming.shutdown().await;
+        let before = format!(
+            "SELECT count(*) FROM audit_log WHERE organization_id = '{id}' AND kind = 'signed_up'
+            AND at < (SELECT at FROM audit_log WHERE organization_id = '{id}' AND kind = 'group_added')"
+        );
+        assert_eq!(fixture.database.value(before).await, "1");
     }
 
     /// Refusal: an invitation that was open beside a sign-up does not bring back whoever was ended since. One that is

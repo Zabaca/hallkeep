@@ -141,7 +141,9 @@ BEGIN
                 FROM hallkeep.organization_ends WHERE taken_back_at IS NULL
                     AND ended_at < now() - interval ''30 days 1 hour'')', column_name), ' OR ') AS is_its
         FROM information_schema.columns
-        WHERE table_schema = 'hallkeep' AND table_name <> 'organization_ends'
+        -- `offers_taken_back` (0053) keeps a row for a day, whoever it is of, so none is left by then. It is named
+        -- because in some databases it was there first, and in all of them the walls are to be the same.
+        WHERE table_schema = 'hallkeep' AND table_name NOT IN ('organization_ends', 'offers_taken_back')
             AND (column_name IN ('organization_id', 'served_organization_id', 'kept_for')
                 OR table_name = 'organizations' AND column_name = 'id')
         GROUP BY table_name

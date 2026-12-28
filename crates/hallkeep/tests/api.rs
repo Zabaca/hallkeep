@@ -525,12 +525,19 @@ async fn no_route_reaches_another_organization() {
             let said = api
                 .ask(&route.method, &asked(route, &ids_a, named), &admin_b)
                 .await;
-            assert_eq!(
-                said.problem(),
-                "organization_not_found",
-                "{place} as {named}"
+            let code = said.problem();
+            assert_ne!(
+                said.status, 503,
+                "Hallkeep gave up on its database, so nobody was let through and this says nothing about the wall. \
+                It is the machine's load when it does not come again. {place} as {named}: {}",
+                said.text
             );
-            assert_eq!(said.status, 404);
+            assert_eq!(
+                code, "organization_not_found",
+                "{place} as {named}: {}",
+                said.text
+            );
+            assert_eq!(said.status, 404, "{place} as {named}: {}", said.text);
         }
 
         // In their own organization, with what belongs to the other one.
@@ -540,7 +547,8 @@ async fn no_route_reaches_another_organization() {
         if takes_ids {
             held += 1;
             assert_eq!(said.status, 404, "{place}: {}", said.text);
-            assert!(said.problem().ends_with("_not_found"), "{place}");
+            let code = said.problem();
+            assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
         } else if route.id == "end_organization" {
             assert_eq!(said.problem(), "ended_by_owner", "{place}");
         } else if said.status == 409 {
@@ -656,8 +664,9 @@ async fn an_apps_key_reaches_a_customer_by_no_other_route() {
             assert_eq!(
                 (said.status, said.problem().as_str()),
                 (404, "organization_not_found"),
-                "{} as {named}",
-                route.id
+                "{} as {named}: {}",
+                route.id,
+                said.text
             );
         }
         tried += 1;

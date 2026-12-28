@@ -369,7 +369,7 @@ impl Tx<AsPerson> {
 /// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
 /// count any other index would seem as good, such as that of when something is over, and a join of all
 /// with all as good as a question for each.
-const EXPIRED: [&str; 29] = [
+const EXPIRED: [&str; 30] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -409,6 +409,8 @@ const EXPIRED: [&str; 29] = [
     "DELETE FROM app_person_ids WHERE app_id = ANY (ARRAY(
         SELECT app_id FROM removed_apps WHERE removed_at < now() - interval '30 days'))",
     "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
+    // 42a
+    "DELETE FROM offers_taken_back WHERE taken_at < now() - interval '1 day'",
     "DELETE FROM refresh_tokens WHERE hash = ANY (ARRAY(
         SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000))",
     // Sign-ins to apps, with all that hangs on them. A day after the end nobody asks about one.
