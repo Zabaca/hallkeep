@@ -340,3 +340,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A bad address for help is answered with an example for terms | The example goes by the field | PR 201 |
 | No test notices when "choose" or the answer by SAML loses its colour and links | A test each | PR 201 |
 | The log says that an agent "asked to open the app to another organization" where it asked for open sign-up; the page of the yes says it right | Words of its own in `crates/api/src/log.rs`; they are made when the log is read, so entries that are there are mended too | PR 195 |
+| Whoever types an app's name and presses Enter before the list of apps has come: nothing happens and nothing is said | Remember the press and go on when the list is there (`Picker.tsx`) | PR 196 |
