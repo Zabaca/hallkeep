@@ -3,9 +3,9 @@
 
 use hallkeep_core::{
     AccessStorage, Acting, AgentSignIns, AppId, AppSessionId, Approvals, Decision, KeyStorage,
-    Management, Missing, NewAgentSignIn, NewKey, OrganizationId, OutsideLogin, PersonId, Proven,
-    Reason, Role, SessionId, Sessions, SignInRefusal, SignedInBy, Yes, decide_access, decide_again,
-    decide_inside, judge_key,
+    Management, Missing, NewAgentSignIn, NewKey, NotAllowed, OrganizationId, OutsideLogin,
+    PersonId, Proven, Reason, Role, SecondStep, SessionId, Sessions, SignInRefusal, SignedInBy,
+    Yes, decide_access, decide_again, decide_inside, judge_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use time::OffsetDateTime;
@@ -550,4 +550,111 @@ async fn a_key_keeps_the_logins_behind_it() {
     let remove = "DELETE FROM outside_logins WHERE id = 'ID'";
     does(&fixture, a.outside, remove).await;
     assert_eq!(behind([4; 32]).await, both.join(" "));
+}
+
+/// Refusal R51: whoever turns a login off looks at the keys that it stands behind, and ends them. So none is
+/// made after that by somebody who was let in by it just before and waited meanwhile.
+#[tokio::test]
+async fn nobody_makes_a_key_with_a_login_that_went_meanwhile() {
+    const TOTP: Proven = Proven::SecondStep(SecondStep::Totp);
+    const PASSWORD: Proven = Proven::SignIn(SignedInBy::Password);
+    let fixture = Fixture::create().await;
+    take_both(&fixture).await;
+    let (store, a, now) = (&fixture.store, &fixture.a, OffsetDateTime::now_utc());
+    let (person, login, elsewhere) = (a.shared.person, by(a.outside), by(fixture.b.outside));
+    let admin = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.shared.membership, a.roles.admin
+    );
+    fixture.database.run(admin).await;
+    let off = format!(
+        "UPDATE hallkeep.outside_logins SET disabled_at = now() WHERE id = '{}'",
+        a.outside.id
+    );
+    let cases = [
+        (vec![login], "nothing", true),
+        (vec![login], "login off", false),
+        (vec![login, PASSKEY], "login off", true),
+        (vec![login], "signed out", false),
+        // What is left of these lets nobody in here.
+        (vec![login, elsewhere], "login off", false),
+        (vec![login, TOTP], "login off", false),
+        (vec![login, PASSWORD], "login off", false),
+    ];
+    let mut number = 0;
+    for (shows, how, is_made) in &cases {
+        for makes in ["an agent", "a key that reads", "an auditor's key"] {
+            number += 1;
+            let what = format!("{shows:?}, {how}: {makes}");
+            let on = "UPDATE outside_logins SET disabled_at = NULL";
+            fixture.database.run(on).await;
+            let login = fixture
+                .database
+                .outside_login_now(a.organization, a.outside.id);
+            let login = by(login.await);
+            let shows: Vec<_> = shows
+                .iter()
+                .map(|one| if *one == by(a.outside) { login } else { *one })
+                .collect();
+            let session = comes(&fixture, person, &shows, number).await;
+            let acting = decide_inside(store, person, a.organization, session, now).await;
+            let acting = acting.unwrap().unwrap();
+
+            // Somebody else changes something here, and is not done yet.
+            let mut other = fixture.database.superuser().await;
+            let does = match *how {
+                "login off" => off.clone(),
+                "signed out" => format!(
+                    "UPDATE hallkeep.sessions SET revoked_at = now() WHERE id = '{}'",
+                    session.as_uuid()
+                ),
+                _ => String::new(),
+            };
+            let holds = format!(
+                "BEGIN; SELECT FROM hallkeep.organizations WHERE id = '{}' FOR NO KEY UPDATE; {does}",
+                a.organization
+            );
+            other.execute(AssertSqlSafe(holds)).await.unwrap();
+            let hash = [number + 100; 32];
+            let making = async {
+                if makes == "an agent" {
+                    let let_in = NewAgentSignIn {
+                        agent: format!("agent-{number}"),
+                        role: Role::Admin,
+                        read_only: true,
+                        client_id: "https://agent.example.com/".to_owned(),
+                        redirect_address: "http://127.0.0.1/".to_owned(),
+                        code_challenge: "c".repeat(43),
+                        code: [number; 32],
+                        key: hash,
+                        ends: Vec::new(),
+                    };
+                    return store.let_agent_in(&acting, &let_in, now).await.map(drop);
+                }
+                let reads = makes == "a key that reads";
+                let new = NewKey {
+                    agent: format!("agent-{number}"),
+                    role: Some(if reads { Role::Admin } else { Role::Auditor }),
+                    read_only: reads,
+                    apps: None,
+                    expires_at: now + time::Duration::DAY,
+                    may_end_sooner: false,
+                    hash,
+                };
+                store.add_key(&acting, &new, None, now).await.map(drop)
+            };
+            let (made, ()) = tokio::join!(making, async {
+                fixture.database.until_one_waits().await;
+                other.execute("COMMIT").await.unwrap();
+            });
+            let expected = if *is_made {
+                Ok(())
+            } else {
+                Err(NotAllowed::Permission.into())
+            };
+            assert_eq!(made, expected, "{what}");
+            let there = store.key_row(hash).await.unwrap();
+            assert_eq!(there.is_some(), *is_made, "{what}");
+        }
+    }
 }
