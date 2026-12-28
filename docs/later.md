@@ -341,3 +341,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No test notices when "choose" or the answer by SAML loses its colour and links | A test each | PR 201 |
 | The log says that an agent "asked to open the app to another organization" where it asked for open sign-up; the page of the yes says it right | Words of its own in `crates/api/src/log.rs`; they are made when the log is read, so entries that are there are mended too | PR 195 |
 | Whoever types an app's name and presses Enter before the list of apps has come: nothing happens and nothing is said | Remember the press and go on when the list is there (`Picker.tsx`) | PR 196 |
+| No test notices when `nobody_stays()` is taken out of the last `else` of `sign_with_saml_key` (`crates/store/src/saml_keys.rs`); the code is right | Apps staying, all to the former key, then all to the other: `staying` is empty | PR 199 |
+| The note `saml_app_stays` says that the certificate which signs now "is the last here"; when that key cannot be opened only the old one is listed (by reading) | A sentence of its own for that case | PR 199 |
