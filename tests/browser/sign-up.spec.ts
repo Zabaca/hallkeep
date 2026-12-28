@@ -167,10 +167,17 @@ test("somebody signed in signs up as who they are, from the page that turned the
   await looksRight(page, "known");
   await page.getByText("I am not Robin Vega").press("Enter");
   await looksRight(page, "known-not-them");
-  await page.getByRole("button", { name: "Sign up as Robin Vega" }).press("Enter");
+  // The other address gets somebody in as them too, and they have not said that it is theirs.
+  const signsUp = page.getByRole("button", { name: "Sign up as Robin Vega" });
+  await signsUp.press("Enter");
+  await expect(heading(page)).toHaveText("This stops working");
+  await looksRight(page, "known-stops");
+  await page.getByRole("button", { name: "Back" }).press("Enter");
+  const other = page.getByRole("checkbox", { name: "vega@example.com" });
+  await expect(other).not.toBeChecked();
+  await other.press("Space");
+  await signsUp.press("Enter");
   await expect(page.getByText("Hello Robin Vega, on the first page.")).toBeVisible();
-
-  // The app's own button, when they have it already.
-  await page.goto(`${app.address}`);
-  await expect(page.getByText("Hello Robin Vega, on the first page.")).toBeVisible();
+  const [left] = await hallkeep.database`SELECT count(verified_at)::int AS shown FROM person_emails`;
+  expect(left?.shown).toBe(2);
 });

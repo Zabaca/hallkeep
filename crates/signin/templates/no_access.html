@@ -7,7 +7,8 @@
 <p class="big">You are signed in as <b>{{ name }}</b>. That worked. {% if said_yes %}You asked for {{ app }}, and the answer is yes. {% endif %}{% match why %}{% when NoAccess::NotGiven %}{% if takes_new %}You can sign up to {{ app }} by yourself.{% else %}{{ app }} is only open to people an admin has chosen.{% endif %}{% when NoAccess::AppOff %}An admin turned {{ app }} off, so it opens for nobody.{% when NoAccess::AppGone %}{{ app }} was removed, so it opens for nobody.{% when NoAccess::Next(next, _) %}{{ app }} also asks for {{ NoAccess::words(next).asks }}{% if NoAccess::words(next).is_made_now %}, and then it opens{% endif %}.{% when NoAccess::AnotherProof %}Your organization does not take a sign-in like yours for {{ app }}.{% endmatch %}</p>
 {% if let Some(own) = to_show %}<p>{{ app }} will be told no address of yours, because {% if own.is_said %}nothing has shown yet{% else %}you have not said yet{% endif %} that <b class="address">{{ own.address }}</b> is yours. If it lets nobody in without one, {% if own.is_said %}look at <a href="{{ frame.issuer }}/ways-in">how you sign in</a>{% else %}<a href="{{ frame.issuer }}/address?through={{ own.organization }}">say whether it is yours</a>{% endif %}.</p>
 {% endif %}{% if takes_new %}<div class="stack"><a class="b yes" href="{{ frame.issuer }}/sign-up?request={{ request }}">Sign up to {{ app }}</a></div>
-{% endif %}{% include "asking.html" %}<div class="stack">
+{% if self.can_ask() %}<p>Or ask an admin to open it to you.</p>
+{% endif %}{% endif %}{% include "asking.html" %}<div class="stack">
 {% if let NoAccess::Next(next, address) = why %}<a class="b yes" href="{{ address }}">{{ NoAccess::words(next).button }}</a>
 <a class="b" href="{{ frame.issuer }}/apps">Go to my apps</a>
 {% else %}<a class="b{% if !self.can_ask() && !takes_new %} yes{% endif %}" href="{{ frame.issuer }}/apps">Go to my apps</a>
