@@ -178,6 +178,14 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_app: Option<Mention<AppId>>,
     },
+    /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
+    OrganizationEnded {
+        organization: Mention<OrganizationId>,
+    },
+    /// Whoever runs Hallkeep took its end back.
+    OrganizationBroughtBack {
+        organization: Mention<OrganizationId>,
+    },
     /// Somebody signed up to an app, and belongs here since.
     SignedUp {
         member: Named<MembershipId>,
@@ -840,6 +848,8 @@ impl Event {
             // 32b. The one before signs no more.
             | Self::SamlKeyActivated { .. }
             | Self::SamlKeyEnded { .. }
+            // 40
+            | Self::OrganizationEnded { .. }
             // 12
             | Self::RecoveryStopped { .. } => true,
             Self::SessionStarted { .. }
@@ -850,6 +860,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
             | Self::LookChanged { .. }
             | Self::RecoveryLinkMade { .. }
@@ -1017,6 +1028,8 @@ impl Event {
         "signed_up",
         // 43
         "look_changed",
+        "organization_ended",
+        "organization_brought_back",
     ];
 }
 
@@ -1879,6 +1892,18 @@ mod tests {
                     changes: changes(),
                 },
                 json!({ "kind": "look_changed", "app": wiki, "changes": changed }),
+            ),
+            (
+                Event::OrganizationEnded {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_ended", "organization": northwind }),
+            ),
+            (
+                Event::OrganizationBroughtBack {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_brought_back", "organization": northwind }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

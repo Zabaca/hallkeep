@@ -15,6 +15,9 @@ use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open};
 /// ended, that member joining A (which adds only what neither may do alone), and the system scopes
 /// that may do anything at all.
 ///
+/// The end of an organization is in no row here, since it would shut the others: `ending` shows who writes and
+/// reads it. Every scope reads which organizations have ended, by id.
+///
 /// Every system scope also writes to the audit log, for what concerns no organization. And `new_customer`
 /// reads the organization that it has just made and opens an app to it, which no row here is about: see
 /// `customers::nobody_says_that_an_organization_was_made_for_an_app_but_by_making_it`.
@@ -73,6 +76,7 @@ named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
 offers_taken_back | sid  |      |      |      |
 oidc_connections  | siud |      |      |      | find_app s
+organization_ends |      |      |      |      | operator s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_editions  | sid  | s    |      |      |
 outside_logins    | siud |      |      |      |
@@ -140,7 +144,7 @@ fn joining(organization: OrganizationId, person: PersonId) -> Settings {
     Settings {
         organization: Some(organization.as_uuid()),
         person: Some(person.as_uuid()),
-        system: None,
+        ..Settings::default()
     }
 }
 
@@ -1449,17 +1453,17 @@ async fn keys_do_not_reach_across_organizations() {
     assert_eq!(foreign, ["access_app_id_role_id_fkey"]);
 
     // The numbers of a sequence would count what other organizations do. A function with raised
-    // rights is a door in the wall, and there is one.
+    // rights is a door in the wall, and there are two: each removes entries of the log.
     let doors = text(
         &mut superuser,
         "SELECT relname::text FROM pg_class
         WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'S'
         UNION ALL SELECT proname::text FROM pg_proc
-        WHERE pronamespace = 'hallkeep'::regnamespace AND prosecdef"
+        WHERE pronamespace = 'hallkeep'::regnamespace AND prosecdef ORDER BY 1"
             .to_owned(),
     )
     .await;
-    assert_eq!(doors, ["purge_audit_log"]);
+    assert_eq!(doors, ["purge_audit_log", "remove_audit_log_of_ended"]);
 }
 
 #[tokio::test]

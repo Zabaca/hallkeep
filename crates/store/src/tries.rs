@@ -684,7 +684,7 @@ impl Store {
             });
             return noted.await;
         };
-        self.in_organization(organization, |mut tx: Tx<InOrganization>| async move {
+        self.in_one_that_may_have_ended(organization, |mut tx: Tx<InOrganization>| async move {
             let app = match tx.app_here(&Ref::Id(app)).await {
                 Ok(app) => Some(app.name),
                 // It can have been removed since.

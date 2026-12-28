@@ -170,6 +170,10 @@ impl Tx<InOrganization> {
     }
 }
 
+/// Of an organization that has ended nothing is shown, until it is brought back.
+const NOT_ENDED: &str = "NOT EXISTS (SELECT FROM organization_ends e
+    WHERE e.organization_id = o.id AND e.taken_back_at IS NULL)";
+
 impl Store {
     /// Whose each of these apps is, and how it looks. An organization is seen from inside it alone, so
     /// each is gone into in turn.
@@ -200,7 +204,7 @@ impl Store {
                     "SELECT o.id, o.title::text AS title, l.app_id, {COLUMNS}
                     FROM organizations o LEFT JOIN looks l ON l.organization_id = o.id
                         AND (l.app_id IS NULL OR l.app_id = ANY('{{{apps}}}'))
-                    WHERE o.id = '{id}'"
+                    WHERE o.id = '{id}' AND {NOT_ENDED}"
                 )
             };
             let organizations = of_one.keys().copied().collect();
@@ -229,9 +233,11 @@ impl Store {
     /// The look of the only organization there is, if there is one alone.
     pub(crate) async fn only_looks(self, _: Vec<()>) -> Result<HashMap<(), Look>> {
         self.system(System::Setup, |mut tx| async move {
-            let two: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM organizations LIMIT 2")
-                .fetch_all(tx.connection())
-                .await?;
+            let two: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT o.id FROM organizations o WHERE {NOT_ENDED} LIMIT 2"
+            )))
+            .fetch_all(tx.connection())
+            .await?;
             let &[only] = two.as_slice() else {
                 return Ok((tx.anywhere(), HashMap::new()));
             };

@@ -41,6 +41,8 @@ impl Customers for Store {
                 FROM keys k
                 LEFT JOIN (app_organizations o JOIN apps a ON a.organization_id = $1 AND a.id = o.app_id)
                     ON o.organization_id = $1 AND o.app_id = $3 AND o.served_organization_id = $4
+                        AND NOT EXISTS (SELECT FROM organization_ends e
+                            WHERE e.organization_id = $4 AND e.taken_back_at IS NULL)
                 WHERE k.organization_id = $1 AND k.id = $2",
             )
             .bind(tx.organization())
@@ -134,7 +136,7 @@ impl Customers for Store {
         address: &str,
     ) -> Result<std::result::Result<ToJoin, SignedUp>> {
         let person = by.person();
-        match to {
+        let asked = match to {
             SignsUpTo::Customer(id) => {
                 self.in_organization(*id, |mut tx| async move {
                     if tx.app_of_customer(app).await?.is_none() {
@@ -165,6 +167,11 @@ impl Customers for Store {
                 })
                 .await
             }
+        };
+        match asked {
+            // No other answer than for one that never was.
+            Err(Error::Ended) => Ok(Err(SignedUp::NotOpen)),
+            asked => asked,
         }
     }
 
@@ -212,6 +219,7 @@ impl Customers for Store {
         match done {
             // Somebody else has shown at the same moment that it is theirs.
             Err(Error::Taken(Taken::Address)) => Ok(SignedUp::Not(Accepted::IsKnown)),
+            Err(Error::Ended) => Ok(SignedUp::NotOpen),
             // They signed out meanwhile, or were disabled.
             Err(Error::NotAllowed(NotAllowed::Permission)) => {
                 Ok(SignedUp::Not(Accepted::SignedOut))

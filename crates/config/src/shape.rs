@@ -714,6 +714,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "change_mail",
         "Only a letter shows whether a mail server, its login and its password work together, so they are set and tried by hand. An exported file says when there are such settings.",
     ),
+    (
+        "end_organization",
+        "Nobody ends an organization because a line is missing in a file. An owner does it by hand.",
+    ),
     ("remove_mail", "As for changing it."),
     ("test_mail", "It sends a letter and sets nothing."),
     ("make_plan", "It is how a file is used."),

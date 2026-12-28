@@ -552,6 +552,8 @@ async fn no_route_reaches_another_organization() {
             assert_eq!(said.status, 404, "{place}: {}", said.text);
             let code = said.problem();
             assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
+        } else if route.id == "end_organization" {
+            assert_eq!(said.problem(), "ended_by_owner", "{place}");
         } else if said.status == 409 {
             // The key made the same before.
             assert!(console, "{place}: {}", said.text);
@@ -1500,6 +1502,11 @@ async fn the_description_is_true() {
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
         let said = api.ask(&route.method, &right, &admin).await;
+        // The one thing that no key does. `ending.rs` does it as an owner.
+        if route.id == "end_organization" {
+            assert_eq!(said.json()["code"], "ended_by_owner");
+            continue;
+        }
         assert_eq!(
             said.status,
             if route.creates { 201 } else { 200 },
@@ -1541,6 +1548,8 @@ async fn the_description_is_true() {
             "organization_made",
             json!({ "organization": wiki, "for_app": wiki }),
         ),
+        ("organization_ended", json!({ "organization": wiki })),
+        ("organization_brought_back", json!({ "organization": wiki })),
         ("signed_up", json!({ "member": robin, "app": wiki })),
         ("recovery_link_made", json!({ "owner": robin })),
         ("app_opened", json!({ "app": wiki })),
