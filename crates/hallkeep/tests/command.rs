@@ -370,8 +370,10 @@ async fn whoever_gets_it_wrong_is_told_what_to_do() {
     owner
         .types("app new-secret wiki --if-version 7")
         .bad(6, "version_old");
+    let is = &owner.types("app show wiki --json").json()["version"];
     let said = owner.types("app remove wiki --if-version 7");
-    assert!(said.bad(6, "version_old").contains("--if-version 1"));
+    let fix = format!("--if-version {is}.");
+    assert!(said.bad(6, "version_old").contains(&fix));
     owner.types("access grant --app wiki --group staff").good();
     owner
         .types("access grant --app wiki --group staff")
@@ -1033,10 +1035,9 @@ async fn an_organization_is_looked_after_with_the_command_alone() {
         &["Reader"],
     );
     good("group add staff --title Staff --external-id s-1");
-    has(
-        &good("group change staff --title Everyone --if-version 1"),
-        &["Everyone", "s-1"],
-    );
+    let is = &owner.types("group show staff --json").json()["version"];
+    let change = format!("group change staff --title Everyone --if-version {is}");
+    has(&good(&change), &["Everyone", "s-1"]);
     let said = good("group change staff --external-id=");
     assert!(!said.contains("s-1"), "{said}");
     good("group add-member staff --person robin@example.com");
