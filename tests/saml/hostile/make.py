@@ -182,9 +182,9 @@ def cases(theirs, before, stranger):
     refuses("wrapped-5", "signature", "A forged assertion with the signature, the signed one behind it", one(evil_signed + unsigned))
     refuses("wrapped-6", "signature", "The signed assertion inside the signature of a forged one",
             one(evil_signed.replace("</ds:Signature>", unsigned + "</ds:Signature>")))
-    # The standard lets anything stand in Extensions, so passing over it is right too.
-    whole_or_no("wrapped-7", "A forged assertion in Extensions, before the signed one",
-                one(ok, before=f"<samlp:Extensions>{evil}</samlp:Extensions>"), ROBIN)
+    # The standard lets anything stand in Extensions. An answer with a second assertion there is turned away all the same.
+    refuses("wrapped-7", "one-assertion", "A forged assertion in Extensions, before the signed one",
+            one(ok, before=f"<samlp:Extensions>{evil}</samlp:Extensions>"))
     refuses("wrapped-8", "signature", "The signed assertion in an Object of the signature of a forged one",
             one(evil_signed.replace("</ds:Signature>", f"<ds:Object>{unsigned}</ds:Object></ds:Signature>")))
 

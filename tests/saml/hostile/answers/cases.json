@@ -77,8 +77,7 @@
   {
    "name": "wrapped-7",
    "what": "A forged assertion in Extensions, before the signed one",
-   "refuses": "form",
-   "or_reads": "robin@northwind.example"
+   "refuses": "one-assertion"
   },
   {
    "name": "wrapped-8",

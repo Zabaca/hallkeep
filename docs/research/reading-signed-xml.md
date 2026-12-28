@@ -21,7 +21,7 @@ Robin is whom the customer's server signed. Olive is an owner whom nobody signed
 | XML | DOCTYPE six ways; two roots; an attribute twice; a prefix that nobody declared; cut off; wrong names; an encoding that lies; encrypted, alone and beside a signed one |
 | Not for here | Audience, address, issuer, request, time, status, version |
 
-**One expectation was changed after the trial, and this is it:** `wrapped-7`, a forged assertion in `Extensions` before the signed one, had to be refused. Now it may also be read as Robin, because the standard lets anything stand there. Before the first run three slips in the script were mended, found with `xmlsec1`: a name that differed only in capitals, and two digests of the wrong text.
+**One expectation was loosened after the trial and is strict again:** `wrapped-7`, a forged assertion in `Extensions` before the signed one. The standard lets anything stand there, and all four candidates pass over it to Robin. But an answer with two assertions is refused wherever the second one stands, so this one is too, now for the reason `one-assertion`. Before the first run three slips in the script were mended, found with `xmlsec1`: a name that differed only in capitals, and two digests of the wrong text.
 
 **`tests/saml/sent`:** eight answers from servers that ran here, with the certificate and what each was sent to.
 
@@ -43,12 +43,12 @@ All use RSA with SHA-256 and exclusive canonicalization.
 | Read Olive | never | never | never | has no opinion on who is read |
 | The 7 good ones | 7 | 7 | 7 | 7 |
 | The 8 real ones | 8 | 8 | not tried | 8 |
-| Let through against `cases.json` | 6 | 6 | not its task | not its task |
+| Let through against `cases.json` | 7 | 7 | not its task | not its task |
 | Bytes the same as `xmlsec1`'s | 41 of 41 | gives none back | 42 of 42 | |
 
-**The 6 of `samael`:** `wrapped-3` and `unsigned-behind` (it reads the signed one and passes over the other), `sent-to-another-address`, `issuer-of-the-answer` and `they-said-no` (all in the part that nobody signed), and `no-name` (signed, and empty). It never looks at the unsigned part, and its documentation says so. Reading the whole answer once more with `Response::from_xml`, only to refuse, settles the first five, and one line the sixth. Then none is left.
+**The 7 of `samael`:** `wrapped-3`, `wrapped-7` and `unsigned-behind` (it reads the signed one and passes over the other), `sent-to-another-address`, `issuer-of-the-answer` and `they-said-no` (all in the part that nobody signed), and `no-name` (signed, and empty). It never looks at the unsigned part, and its documentation says so. Reading the whole answer once more with `Response::from_xml`, only to refuse, settles five of them. It counts only the assertions directly in the answer, so `wrapped-7` needs a count over all elements, which finds a second one there and none in the 7 good and 8 real answers. One line settles the empty name. Then none is left.
 
-**The 6 of `saml-rs`:** SHA-1 twice, no audience, two signed assertions twice (it takes the first), and an empty name. Its settings were left as they come; some of these may be a switch.
+**The 7 of `saml-rs`:** `wrapped-7`, SHA-1 twice, no audience, two signed assertions twice (it takes the first), and an empty name. Its settings were left as they come; some of these may be a switch.
 
 `saml-rs` checks the signature with one XML reader and reads the assertion with another, both from the document as it arrived (`src/flow/embedded.rs`).
 
@@ -66,6 +66,12 @@ All use RSA with SHA-256 and exclusive canonicalization.
 - **Altered answers:** pieces of all the answers put into each other, exchanged, cut, and small things such as comments, namespaces and IDs strewn in. 13.7 million in two runs of 150 seconds, 392,000 of them taken. Everything read from each was compared with what the signed originals say, not the name alone. **None differed, and none panicked.**
 - The first run found 1,059 that seemed to differ. They were Kim, who is the second signed person in `two-signed`, and whom the comparison did not know.
 - **400 altered ones that `samael` took, against `xmlsec1`:** the same bytes 399 times. In the last one a namespace name outside of the signed part had got a space, and libxml2 gave up.
+
+**A second reader, as an attacker,** put 132 answers of their own and 100,000 altered ones to `samael`. Nothing was read that was not signed. What they found around it:
+
+- A forged assertion in `StatusDetail`, in a foreign element, in an answer inside the answer or in `KeyInfo` gets past `Response::from_xml`. Robin is read each time.
+- No `NameID` and an `EncryptedID` both give no name. Spaces alone, spaces or line breaks around a name, and zero-width characters come through as they are, and so does a name of 250 KB. `attribute()` gives the first of an address that stands there twice.
+- Two certificates at once work, and so does an EC key. RSA-PSS is refused. **A certificate whose date has passed is taken.**
 
 ## 4. Too large, too deep, twice
 
@@ -121,8 +127,5 @@ let read = sp.parse_xml_response_at(&answer, ExpectedRequest::One(asked), at)?;
 ## Not checked
 
 - Entra ID, Okta, Google and AD FS as the customer's server. None was signed in to.
-- Keys other than RSA, and two certificates at once.
-- A certificate whose date has passed. By its documentation `samael` takes one unless told otherwise, since the trust comes from the admin who gave it.
-- The cookie, in a browser. That a `Lax` one is left out of a POST from another site is the browsers' documented rule.
-- `bergshamra` by itself. `saml-rs` uses it.
+- `bergshamra` by itself. `saml-rs` uses it, and `samael` does not.
 - Eight hours of altered answers. That belongs to the ticket.
