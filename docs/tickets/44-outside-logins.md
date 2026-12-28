@@ -11,10 +11,15 @@
 - **An outside login belongs to one organization,** or to an app for its sign-ups. Google and GitHub ready made; any other by its address, its document read by the client of 31 and checked (issuer, addresses, algorithms).
 - **Matched on their issuer and subject alone.** An address, even one they say is verified, links nothing by itself: someone who is here already proves that they are, once, and then it is linked. An organization's own login may bring in people of a domain that it has proven (42), as members of that organization only.
 - **State, nonce, PKCE, `iss`, audience, the browser that began it:** each is checked, each has a test that swaps it. Finishing in another browser is refused. Their tokens are used once and not kept.
+- **Whoever was ended there is not brought back by it.** Joining by a login asks what signing up asks (`takes_in` in `customers.rs`), and looks beside the address at the subject as well: another address at the same login is the same person. Test: ended, their address changed at the other server, and back.
 - **What it proves** counts for that organization alone, and never for changing the person's own ways in. A second step they did counts only if the organization says that it trusts this login for it.
 - **Their server is away, or says no:** a page that says whose fault it is and offers another way.
 - Trying it before it is switched on: what came, how it would be read, who it would be.
 - A rule that all must come through the outside login leaves the owners another way in, by name.
+
+**Rules from 40-1:**
+
+- **Whatever turns a login off, changes it or removes it holds the organization** while it writes (`Tx::hold`, or by way of `change` or `take_away`). Every change by a person looks once more, under that hold, whether what they came in by still counts; without it on this side a key could be made in the moment in which the login goes. A test in which a key waits meanwhile.
 
 **Rules from 44a:**
 

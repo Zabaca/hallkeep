@@ -10,7 +10,7 @@ export function goOn(list: Schemas["AppListedList"]): string | null {
 }
 
 export function secret(app: Schemas["AppInFull"]): string | null {
-  return app.settings.client_secret;
+  return app.settings?.client_secret ?? null;
 }
 
 export function holder(access: Schemas["Access"]): string {

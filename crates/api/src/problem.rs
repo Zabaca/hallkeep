@@ -115,6 +115,7 @@ codes! {
     OutlivesOwnKey "outlives_own_key" FORBIDDEN "The key would outlive the caller's own",
     TooManyKeys "too_many_keys" CONFLICT "There are too many keys that work",
     VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
+    GoesForGood "goes_for_good" CONFLICT "Something goes with it that nobody can make again",
     RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
     IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
     MadeAndRemoved "made_and_removed" CONFLICT "This was done before, and what it made was removed since",
@@ -209,6 +210,7 @@ codes! {
 
     // 32c
     AppNotSaml "app_not_saml" CONFLICT "The app does not use SAML",
+    AppNotOidc "app_not_oidc" CONFLICT "The app does not use OpenID Connect",
     SamlAddressTaken "saml_address_taken" CONFLICT "The address belongs to another app",
     SamlPersonIdTaken "saml_person_id_taken" CONFLICT "Somebody else has this id at the app",
     SamlPersonIdWasTaken "saml_person_id_was_taken" CONFLICT "This id at the app belonged to somebody",
@@ -329,6 +331,8 @@ impl From<Fault> for Problem {
 }
 
 const NOT_PERMITTED_FIX: &str = "Ask for a key with a role that has it, from someone who has that role: a key does no more than whoever made it may now. \"GET /api/v1/me\" says what this caller may do and where.";
+const NOT_ANY_MORE: &str =
+    "The caller may not do this any more. Its role was changed or taken a moment ago.";
 const TRY_AGAIN: &str = "Nothing was changed. Try again in a moment.";
 
 impl Problem {
@@ -384,6 +388,19 @@ impl Problem {
             Code::Failed,
             "This is a fault in Hallkeep, and nothing you did.",
             "Look whether it was done, then try again. If it goes on, give the reference to whoever runs Hallkeep.",
+        )
+    }
+
+    /// The same for somebody who is signed in, whom a key does not help. What the store finds when it looks once more
+    /// is that their role is another one or that their session is not enough any more, and it does not say which.
+    pub fn for_a_person(self) -> Self {
+        if self.code != Code::NotPermitted || self.detail != NOT_ANY_MORE {
+            return self;
+        }
+        Self::new(
+            Code::NotPermitted,
+            "You may not do this any more, and nothing was changed. You were signed out, how you signed in does not count here any more, or your role was changed a moment ago.",
+            "Sign in again and try once more. If you still may not, ask an admin or an owner of the organization.",
         )
     }
 
@@ -579,11 +596,9 @@ impl From<KeyRefused> for Problem {
 impl From<NotAllowed> for Problem {
     fn from(why: NotAllowed) -> Self {
         match why {
-            NotAllowed::Permission => Self::new(
-                Code::NotPermitted,
-                "The caller may not do this any more. Its role was changed or taken a moment ago.",
-                NOT_PERMITTED_FIX,
-            ),
+            NotAllowed::Permission => {
+                Self::new(Code::NotPermitted, NOT_ANY_MORE, NOT_PERMITTED_FIX)
+            }
             NotAllowed::AboveOwnRole => Self::new(
                 Code::RoleAboveOwn,
                 "Nobody can hand out, change or take away a role above their own.",
@@ -680,6 +695,11 @@ impl From<Failure> for Problem {
                 "The app was added as one that cannot keep a secret, so it has none and uses PKCE.",
                 "Connect it without a secret. If it can keep one, remove it and add it again without \"public\".",
             ),
+            Failure::AppUsesSaml => Self::new(
+                Code::AppNotOidc,
+                "The app signs people in with SAML, and this belongs to OpenID Connect: it has no client id, no secret and no front check.",
+                "Read the app to see how it is connected. To connect it with OpenID Connect, add it again under another name.",
+            ),
             Failure::PublicNeedsPkce => Fault::new(
                 "oidc.pkce_required",
                 Code::ValueWrong,
@@ -730,6 +750,14 @@ impl From<Failure> for Problem {
                 format!("It is at version {now} now. Nothing was changed."),
                 format!(
                     "Read it again, see whether your change still fits, and send that with If-Match: \"{now}\"."
+                ),
+            ),
+            Failure::GoesForGood(goes) => Self::new(
+                Code::GoesForGood,
+                format!("Nothing was removed.{}", crate::approvals::words::lost(&goes)),
+                format!(
+                    "If that is what you want, send it again with \"for_good={}\".",
+                    crate::log::kinds_of(&goes)
                 ),
             ),
             Failure::Gone => Self::new(
@@ -845,5 +873,27 @@ impl IntoResponse for Problem {
             headers.insert(HeaderName::from_static("retry-after"), seconds.into());
         }
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key does not help whoever is signed in, and a sign-in does not help an agent.
+    #[test]
+    fn a_person_whom_the_last_look_refuses_is_told_to_sign_in_again() {
+        let refused = || Problem::from(NotAllowed::Permission);
+        let to_person = refused().for_a_person();
+        assert_eq!(to_person.code, Code::NotPermitted);
+        assert!(
+            to_person.fix.starts_with("Sign in again"),
+            "{}",
+            to_person.fix
+        );
+        assert!(!to_person.fix.contains("key"), "{}", to_person.fix);
+        assert!(refused().fix.starts_with("Ask for a key"));
+        let other = || Problem::not_permitted(Role::Member, Permission::ManageApps);
+        assert_eq!(other().for_a_person().detail, other().detail);
     }
 }

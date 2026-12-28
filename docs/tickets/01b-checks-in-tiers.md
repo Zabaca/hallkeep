@@ -42,3 +42,53 @@
 - The minutes of machines for a pull request before and after stand here.
 
 **Owns:** `.github/workflows/`, `scripts/check`, `scripts/touched`, the four documents above.
+
+## Result
+
+Built 2026-12-28. `scripts/touched` says what a change needs and runs it, `scripts/check` has the parts, `scripts/test-touched` holds the places. `touched.yml` runs on pull requests, `sweep.yml` on `main`, `judges.yml` has the nine programs of others for both. Seven workflows are gone.
+
+**The limit of 3 minutes is not met.** Measured on trial pull requests with up to 12 machines each, on GitHub's machines, without the wait for one:
+
+| A change of | What ran | Longest machine | All machines |
+|---|---|---|---|
+| A document | what always runs | 5.7 min | 5.9 min |
+| One page | that, `console/`, and 6 files of pages, 99 tests | 6.5 min | 13.0 min |
+| `keys` | that, and the tests of all that is built on it, on 6 machines | 6.0 min | 34.8 min |
+| `store` | that, its whole suite on 4 machines, `busy`, and all that is built on it on 6 | 6.8 min | 53.9 min |
+| Before, whatever changed | nearly everything | 19.6 min on average | 107 min on average |
+
+**With eight machines at most, as it runs now: the first three real pull requests** (2026-12-28, each changes `store` and what is built on it):
+
+| Pull request | Longest machine | All machines | From the push to `verdict` |
+|---|---|---|---|
+| 165, begun together with 154, no cache yet | 10.0 min | 64.3 min | 13.5 min |
+| 154 | 9.5 min | 62.4 min | 14.6 min |
+| 170, alone, with the cache of `main` | 8.7 min | 61.3 min | 12.5 min |
+
+- **So about 9 minutes and not 6:** the limit of eight holds the last part back by 4.6 to 5.9 min. The cache took `source` from 5.6 to 3.2 min, and compiling from 4.0 to 2.2 (crates) and 2.1 to 1.0 (`store`).
+- **The first whole sweep of `main` is green** (52278478762, 261c707): 37.5 min from the push, 147 min of machines, five at a time, the longest 19.9 (authentik 2026.8). It started the large database by itself, green too.
+- **170 was red for a fault of its own** that no reader had seen, found by a test of a page.
+
+- **Compiling is a quarter to a third of it:** on the longest machines 1.5 min for `store` and 2.1 min for the other crates, with the cache, and then 4 min of tests. More machines would not help much, since each compiles for itself and GitHub gives 20 to all of the owner's repositories.
+- **What always runs takes 4 to 6 min and had no cache in any of the trials.** GitHub keeps 10 GB and held 10.9. From now on only `main` writes, so it should have one; not measured.
+- **The wait for a machine was longer than the work:** up to 47 min that morning, behind the old workflows of the other pull requests.
+- **The first tier:** `oidc` 4 s, `core` 8 s, `store` 10 s on the builder's machine at a load of 50.
+- **A whole sweep:** 149 min of machines, the longest 21, with `conformance` cut short (below).
+
+**Shown:**
+
+- *A fault in one crate is found by the one above it.* In `oidc`, an app without a secret could ask about tokens. The 46 tests of `oidc` stayed green, and `ended::an_app_gives_back_and_asks_about_its_own_tokens_only` of `hallkeep` turned the pull request red.
+- *What has no place runs everything.* `scripts/test-touched` says so, and turned red with that rule taken out, and with the rule taken out that reaches the crates above.
+- *Two pushes within 23 seconds led to one sweep, of the second.* The first ended as cancelled. All parts of that sweep were green but `conformance`, for which Docker Hub answered 502, and its summary named what had come in.
+
+**Decided here:**
+
+- *No list of crates that decide who gets in.* All that is built on a changed crate runs in full, whichever it is. So a new crate needs no word from anybody, and point 4 holds for the ordinary ones too.
+- *`keys` does not run the suite of `store`,* against the table above: `store` neither uses it nor reads it, so nothing there could turn red. `sign-up` does not run `hallkeep`'s for the same reason, since the program does not use it yet. That follows the workspace by itself: `scim` came into the program while this was built, and has run them since.
+- *`walls.rs` does not run always,* but with each change of `store` or `core`: it takes minutes, and reads only the tables of `store`.
+- *The judges of SAML, SCIM and outside sign-ins also run before a merge* when their crate changes: 2 to 4 min each.
+- *A page's test that is named after no folder of the console goes with every page.*
+
+**Not seen at work yet,** because it happens only on `main`: that the sweep starts the mutants. It has given way when only documents came in, and started the large database.
+
+**A possible saving, not built:** seven tests of `store` (`changes::`) opened 5,151 connections of their own, at about 12 ms of Postgres each.

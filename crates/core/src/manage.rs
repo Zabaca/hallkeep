@@ -12,10 +12,10 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
-    EntryId, ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
-    MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId,
-    PlanFailure, Role, RoleId, SamlFailure, SamlKeyFailure, Session, Storage,
-    provisioning::ProvisioningFailure,
+    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, InvitationFailure, KeyId,
+    MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
+    OrganizationId, PlanFailure, Role, RoleId, SamlConnection, SamlFailure, SamlKeyFailure,
+    Session, Storage, provisioning::ProvisioningFailure,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -162,7 +162,15 @@ pub struct App {
     pub launch_address: Option<String>,
     /// Whether it cannot do without a first and a last name. Nobody is kept out by it: see [`Lacking`].
     pub needs_full_name: bool,
-    pub oidc: OidcConnection,
+    pub connection: AppConnection,
+}
+
+/// How an app signs people in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppConnection {
+    /// With OpenID Connect, or behind a front check, which signs people in by it.
+    Oidc(OidcConnection),
+    Saml(Box<SamlConnection>),
 }
 
 /// Those of one organization who have access to an app that needs a first and a last name, and lack one of
@@ -235,8 +243,38 @@ pub struct AppChange {
     pub needs_full_name: Option<bool>,
 }
 
+impl AppChange {
+    /// Whether it sets how an app uses OpenID Connect. One that uses SAML has nothing of this.
+    pub fn is_of_oidc(&self) -> bool {
+        let of_any_app = Self {
+            name: self.name.clone(),
+            title: self.title.clone(),
+            enabled: self.enabled,
+            launch_address: self.launch_address.clone(),
+            needs_full_name: self.needs_full_name,
+            ..Self::default()
+        };
+        *self != of_any_app
+    }
+}
+
 impl App {
-    /// The app as it becomes, and each setting that differs from what it is now.
+    pub fn oidc(&self) -> Option<&OidcConnection> {
+        match &self.connection {
+            AppConnection::Oidc(oidc) => Some(oidc),
+            AppConnection::Saml(_) => None,
+        }
+    }
+
+    pub fn oidc_mut(&mut self) -> Option<&mut OidcConnection> {
+        match &mut self.connection {
+            AppConnection::Oidc(oidc) => Some(oidc),
+            AppConnection::Saml(_) => None,
+        }
+    }
+
+    /// The app as it becomes, and each setting that differs from what it is now. Of one that uses SAML
+    /// nothing changes here that is of OpenID Connect: see [`AppChange::is_of_oidc`].
     pub fn changed(&self, change: &AppChange) -> (Self, Vec<Change>) {
         let mut becomes = self.clone();
         let mut changes = Vec::new();
@@ -248,7 +286,9 @@ impl App {
         set.switch("needs_full_name", needs, change.needs_full_name);
         let address = &mut becomes.launch_address;
         set.maybe("launch_address", address, &change.launch_address);
-        let oidc = &mut becomes.oidc;
+        let Some(oidc) = becomes.oidc_mut() else {
+            return (becomes, changes);
+        };
         let pkce = &mut oidc.pkce_required;
         set.switch("oidc.pkce_required", pkce, change.pkce_required);
         let addresses = &mut oidc.redirect_addresses;
@@ -519,10 +559,15 @@ pub enum Failure {
     Gone,
     /// The change was meant for an earlier version than this one.
     VersionOld(i64),
+    /// So much goes for good with an app that is to be removed, and not all of it is of a kind that whoever removes
+    /// it knew of.
+    GoesForGood(ForGood),
     /// The app cannot keep a secret.
     AppIsPublic,
     /// An app without a secret has to use PKCE.
     PublicNeedsPkce,
+    /// It is something of OpenID Connect, and the app uses SAML.
+    AppUsesSaml,
     /// There is no agent with this name, so it needs a role.
     AgentNeedsRole,
     /// There is an agent with this name, and it has this role.
@@ -669,6 +714,13 @@ pub trait Management: Storage<Error: Into<Failure>> {
         app: &Ref<AppId>,
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
 
+    /// What goes with this app when it is removed and cannot be made again.
+    fn lost_with_app(
+        &self,
+        by: &Acting,
+        app: AppId,
+    ) -> impl Future<Output = Result<ForGood, Self::Error>> + Send;
+
     /// Adds an app that is open to the organization's own members, none of whom has access yet.
     fn add_app(
         &self,
@@ -694,6 +746,18 @@ pub trait Management: Storage<Error: Into<Failure>> {
         by: &Acting,
         app: &Ref<AppId>,
         version: Option<i64>,
+    ) -> impl Future<Output = Result<App, Self::Error>> + Send {
+        self.remove_app_knowing(by, app, version, None)
+    }
+
+    /// The same for whoever knows what goes for good with it. When something of another kind goes too, nothing is
+    /// removed, and it is [`Failure::GoesForGood`]. An agent that has to ask asks for all of it.
+    fn remove_app_knowing(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        known: Option<&ForGood>,
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
 
     /// Puts another secret in the place of the app's, which stops working.
@@ -790,7 +854,7 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             launch_address: None,
             needs_full_name: false,
-            oidc: OidcConnection {
+            connection: AppConnection::Oidc(OidcConnection {
                 client_id: "wiki".to_owned(),
                 public: false,
                 pkce_required: true,
@@ -802,27 +866,28 @@ mod tests {
                 offline_access: false,
                 outlasts_sign_out: false,
                 tell_sign_out_address: Some("https://a.example.com/out".to_owned()),
-            },
+            }),
         }
     }
 
     #[test]
     fn a_change_touches_what_it_names_and_says_what_differs() {
         let app = app();
+        let oidc = app.oidc().unwrap().clone();
         assert_eq!(app.changed(&AppChange::default()), (app.clone(), vec![]));
         let same = AppChange {
             name: Some("wiki".to_owned()),
             title: Some("Wiki".to_owned()),
             enabled: Some(true),
             pkce_required: Some(true),
-            redirect_addresses: Some(app.oidc.redirect_addresses.clone()),
+            redirect_addresses: Some(oidc.redirect_addresses.clone()),
             logout_addresses: Some(vec![]),
             groups_in_id_token: Some(false),
             profile_in_id_token: Some(false),
             launch_address: Some(None),
             offline_access: Some(false),
             outlasts_sign_out: Some(false),
-            tell_sign_out_address: Some(app.oidc.tell_sign_out_address.clone()),
+            tell_sign_out_address: Some(oidc.tell_sign_out_address.clone()),
             needs_full_name: Some(false),
         };
         assert_eq!(app.changed(&same), (app.clone(), vec![]));
@@ -849,7 +914,7 @@ mod tests {
             enabled: false,
             needs_full_name: true,
             launch_address: Some("https://b.example.com/".to_owned()),
-            oidc: OidcConnection {
+            connection: AppConnection::Oidc(OidcConnection {
                 pkce_required: false,
                 redirect_addresses: two.to_vec(),
                 logout_addresses: two.to_vec(),
@@ -858,8 +923,8 @@ mod tests {
                 offline_access: true,
                 outlasts_sign_out: true,
                 tell_sign_out_address: None,
-                ..app.oidc.clone()
-            },
+                ..oidc
+            }),
             ..app
         };
         assert_eq!(becomes, expected);

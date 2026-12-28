@@ -13,7 +13,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::Store;
 use crate::error::{Error, Result, Taken};
-use crate::invitations::{Brings, Settles, To};
+use crate::invitations::{Brings, Holder as AddressOf, Settles, To};
 use crate::manage::mention;
 use crate::scope::{Anywhere, AsPerson, InOrganization, System, Tx};
 
@@ -80,8 +80,8 @@ impl Customers for Store {
                 tx.may_write_to_more_customers(self.letters_a_day, now)
                     .await?;
             }
-            // What is done over there is not done to this organization, so an agent of it does not wait for a
-            // person's word because there is an owner there now.
+            // What is done over there is not done to this organization: nobody becomes an owner here. That the app
+            // is opened to them is, and for that an agent waits for a person's word.
             let (word, watched) = (
                 std::mem::take(&mut tx.word),
                 std::mem::take(&mut tx.watched),
@@ -106,16 +106,20 @@ impl Customers for Store {
                 for_app: Some(app.app),
             };
             tx.record(by.actor(), &event).await?;
+            // Whoever is asked is told who gets in there, and says yes to them alone.
+            let owner = Event::InvitationMade {
+                invitation,
+                address: new.owner.clone(),
+                role: Role::Owner,
+                groups: Vec::new(),
+                by_hand: new.link.letter.is_none(),
+                handed: new.link.handed,
+            };
             if new.link.handed {
                 // This much of it is the maker's own: whoever has the link gets in there as the owner.
-                tx.watched.saw(&Event::InvitationMade {
-                    invitation,
-                    address: new.owner.clone(),
-                    role: Role::Owner,
-                    groups: Vec::new(),
-                    by_hand: new.link.letter.is_none(),
-                    handed: true,
-                });
+                tx.watched.saw(&owner);
+            } else {
+                tx.watched.saw_elsewhere(&[(new.id, owner)], true);
             }
             Ok((tx, invitation))
         });
@@ -139,7 +143,11 @@ impl Customers for Store {
                     if let Some(why_not) = tx.stays_out(person).await? {
                         return Ok((tx.anywhere(), Err(why_not)));
                     }
-                    let (tx, joins) = tx.joins_with(person, Some(by), address).await?;
+                    let (mut tx, joins) = tx.joins_with(person, Some(by), address).await?;
+                    // Only of an address that is theirs, or they would learn who was there.
+                    if joins.is_theirs && tx.who_left(address).await?.is_some() {
+                        return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
+                    }
                     Ok((tx.anywhere(), Ok(joins)))
                 })
                 .await
@@ -340,6 +348,23 @@ impl Tx<InOrganization> {
         })
     }
 
+    /// Whether somebody left with this address, or with another one while this was theirs as well. Only for whoever
+    /// has shown that it is theirs now.
+    async fn was_here_with(mut self, address: &str) -> Result<(Self, bool)> {
+        if self.who_left(address).await?.is_some() {
+            return Ok((self, true));
+        }
+        let here = OrganizationId::from_uuid(self.organization());
+        let finding = self.enter(System::FindPerson).await?;
+        let (finding, holder) = finding.holder(address).await?;
+        let mut tx = finding.in_organization(here).await?;
+        let was_here = match holder {
+            AddressOf::Left(person) => tx.place_of(person).await?.is_some(),
+            AddressOf::Nobody | AddressOf::Stays => false,
+        };
+        Ok((tx, was_here))
+    }
+
     /// Has whoever signs up belong here, and gives them access to the app. With the role `owner` they are the first
     /// one here, and otherwise a plain member.
     async fn takes_in(
@@ -352,6 +377,10 @@ impl Tx<InOrganization> {
         let here = OrganizationId::from_uuid(self.organization());
         let (mut tx, member) = match &new.who {
             WhoSignsUp::New { person, means } => {
+                let (tx, was_here) = self.was_here_with(&new.address).await?;
+                if was_here {
+                    return Ok((tx, SignedUp::HasLeft));
+                }
                 let brings = Brings {
                     person: *person,
                     name: &new.name,
@@ -360,7 +389,7 @@ impl Tx<InOrganization> {
                     address: &new.address,
                     has_shown_address: true,
                 };
-                let (tx, member) = self.new_person(&brings, now).await?;
+                let (tx, member) = tx.new_person(&brings, now).await?;
                 let Some(member) = member else {
                     return Ok((tx, SignedUp::Not(Accepted::IsKnown)));
                 };
@@ -385,7 +414,12 @@ impl Tx<InOrganization> {
                 if !own.counts_as_theirs(&new.address).await? {
                     return Ok((own.in_organization(here).await?, SignedUp::NotTheirAddress));
                 }
-                let mut joining = own.joining(here, person).await?;
+                // Whoever belonged nowhere any more and signed up elsewhere is somebody new since then.
+                let mut inside = own.in_organization(here).await?;
+                if inside.who_left(&new.address).await?.is_some() {
+                    return Ok((inside, SignedUp::HasLeft));
+                }
+                let mut joining = inside.joining(here, person).await?;
                 let id = joining.join_as(&new.name, &new.address, true).await?;
                 joining.set_name_parts(id, &new.parts).await?;
                 let name = new.name.clone();
@@ -476,15 +510,16 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        ActingForApp, ApprovalFailure, Decision, Failure, ForCustomer, Invitations, Keeps,
-        KeyRefused, Management, NameParts, NewKey, NewLink, NewMeans, NewPasskey, NewPerson,
-        NotForCustomer, Opens, Organizations, decide_access, decide_for_customer,
-        decide_fully_signed_in, decide_key,
+        ActingForApp, ApprovalFailure, Approvals, Decision, Departures, Failure, ForCustomer,
+        Invitations, Keeps, KeyRefused, Management, NameParts, NewInvitation, NewKey, NewLink,
+        NewMeans, NewPasskey, NewPerson, NotForCustomer, Opens, Organizations, Risk, Sessions,
+        SignedInBy, Yes, decide_access, decide_for_customer, decide_fully_signed_in, decide_key,
     };
     use hallkeep_core::{JobId, Letter, MailRoute, NewJob, SessionId, Whose, Work};
     use sqlx::{AssertSqlSafe, Executor};
 
     use super::*;
+    use crate::approvals::{to_ask, waits};
     use crate::manage::tests::inside;
     use crate::scope::Settings;
     use crate::testing::{Fixture, Side};
@@ -713,6 +748,14 @@ mod tests {
             .await;
         let not_permitted = Err(Error::NotAllowed(NotAllowed::Permission));
         assert_eq!(done, not_permitted);
+        for role in [Role::Auditor, Role::Helper] {
+            has_role(&fixture, a, role).await;
+            let by = inside(store, a, &a.member).await;
+            let before = all(&fixture).await;
+            let done = store.make_customer(&by, &customer(a.app, 1), now()).await;
+            assert_eq!(done, not_permitted, "{role:?}");
+            assert_eq!(all(&fixture).await, before, "{role:?}");
+        }
         // An app of another organization is not there, whether this one has it open or not.
         let by = inside(store, a, &a.admin).await;
         fixture
@@ -961,6 +1004,114 @@ mod tests {
         assert_eq!(all(&fixture).await, before);
     }
 
+    /// Whoever was ended and belongs nowhere any more has an address that is free, and is somebody new with it.
+    #[tokio::test]
+    async fn whoever_was_ended_comes_back_by_no_sign_up_of_their_address() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let id = made(store, &by, a.app, 1).await;
+        let (to, address) = (SignsUpTo::Customer(id), "robin@example.com");
+        let joined = stranger(store, a.app, &to, address).await;
+        assert_eq!(joined, SignedUp::Joined(id));
+        let here = format!("FROM memberships WHERE organization_id = '{id}'");
+        let value = async |sql: String| fixture.database.value(sql).await;
+        let member = value(format!("SELECT id {here}")).await.parse().unwrap();
+        // They have shown another one that is theirs too, and the organization does not write it down.
+        let also = format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), person_id, 'robin@example.org', now() {here}"
+        );
+        fixture.database.run(also).await;
+        let operator = Acting::operator(id);
+        let ended = store.end_membership(&operator, member, now()).await;
+        ended.unwrap();
+
+        let before = all(&fixture).await;
+        for shown in [address, "Robin@Example.com", "robin@example.org"] {
+            let back = stranger(store, a.app, &to, shown).await;
+            assert_eq!(back, SignedUp::HasLeft, "{shown}");
+        }
+        assert_eq!(all(&fixture).await, before);
+        // Nor does somebody else learn that they were there.
+        let other = full(store, b.member.person, b.member.session).await;
+        let named = async |address: &str| {
+            let asked = store.asked_at_sign_up(&other, a.app, &to, address).await;
+            let done = known(store, a.app, &to, &other, address).await;
+            (asked.unwrap().map(|joins| joins.is_theirs), done.unwrap())
+        };
+        let not_theirs = (Ok(false), SignedUp::NotTheirAddress);
+        assert_eq!(named(address).await, not_theirs);
+        assert_eq!(named("nobody@example.com").await, not_theirs);
+
+        // Nor by a customer of their own, which makes them somebody new.
+        let own = stranger(store, a.app, &another(), address).await;
+        assert!(matches!(own, SignedUp::Joined(_)));
+        let person = "SELECT person_id FROM person_emails
+            WHERE address = 'robin@example.com' AND verified_at IS NOT NULL";
+        let person = PersonId::from_uuid(value(person.to_owned()).await.parse().unwrap());
+        let session = store.start_session(person, SignedInBy::EmailCode, [77; 32], now());
+        let theirs = full(store, person, session.await.unwrap().unwrap()).await;
+        let before = all(&fixture).await;
+        let asked = store.asked_at_sign_up(&theirs, a.app, &to, address).await;
+        assert_eq!(asked.unwrap().err(), Some(SignedUp::HasLeft));
+        let who = WhoSignsUp::Known {
+            by: &theirs,
+            keeps: &Keeps::default(),
+            passkey: None,
+        };
+        let back = store.sign_up(&signs(a.app, &to, address, who), now()).await;
+        assert_eq!(back, Ok(SignedUp::HasLeft));
+        assert_eq!(all(&fixture).await, before);
+    }
+
+    /// Refusal: an invitation that was open beside a sign-up does not bring back whoever was ended since. One that is
+    /// made after that does.
+    #[tokio::test]
+    async fn an_invitation_from_before_brings_nobody_back() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        // The first owner signs up before they open their invitation.
+        let new = customer(a.app, 1);
+        store.make_customer(&by, &new, now()).await.unwrap();
+        let to = SignsUpTo::Customer(new.id);
+        let joined = stranger(store, a.app, &to, &new.owner).await;
+        assert_eq!(joined, SignedUp::Joined(new.id));
+        let here = format!("FROM memberships WHERE organization_id = '{}'", new.id);
+        let member = fixture.database.value(format!("SELECT id {here}")).await;
+        let operator = Acting::operator(new.id);
+        let ended = store.end_membership(&operator, member.parse().unwrap(), now());
+        ended.await.unwrap();
+
+        let comes = async |link: u8| {
+            let new = NewPerson {
+                id: PersonId::new(),
+                name: "Robin Vega".to_owned(),
+                parts: NameParts::default(),
+                means: NewMeans::Passkey(NewPasskey {
+                    credential_id: vec![link; 16],
+                    credential: r#"{"counter": 1}"#.to_owned(),
+                    name: "First".to_owned(),
+                }),
+            };
+            store.join_as_new([link; 32], &new, now()).await.unwrap()
+        };
+        let before = all(&fixture).await;
+        assert!(store.invited([1; 32], now()).await.unwrap().is_none());
+        assert_eq!(comes(1).await, Accepted::LinkOver);
+        assert_eq!(all(&fixture).await, before);
+        let again = NewInvitation {
+            address: new.owner.clone(),
+            name: None,
+            role: Role::Member,
+            groups: Vec::new(),
+            link: customer(a.app, 2).link,
+        };
+        store.invite(&operator, &again, None, now()).await.unwrap();
+        assert_eq!(comes(2).await, Accepted::Joined);
+    }
+
     #[tokio::test]
     async fn an_address_is_signed_up_with_once_however_many_try_at_once() {
         let fixture = Fixture::create().await;
@@ -1179,11 +1330,12 @@ mod tests {
             by.unwrap().unwrap()
         };
         let (of_app, of_all) = (agent(10).await, agent(11).await);
-        // It waits for nobody's word: that there is an owner now is so over there.
-        store
-            .make_customer(&of_app, &by_letter(customer(a.app, 1)), now())
-            .await
-            .unwrap();
+        // That it is for this app alone makes no difference: whoever is invited there opens the app.
+        waits(
+            store
+                .make_customer(&of_app, &by_letter(customer(a.app, 1)), now())
+                .await,
+        );
 
         let before = all(&fixture).await;
         let other = store
@@ -1197,17 +1349,75 @@ mod tests {
         let done = store.make_customer(&of_app, &handed, now()).await;
         let elsewhere = ApprovalFailure::OtherApps;
         assert_eq!(done, Err(elsewhere.into()));
-        let waits = store.make_customer(&of_all, &handed, now()).await;
+        waits(store.make_customer(&of_all, &handed, now()).await);
+        assert_eq!(all(&fixture).await, before);
+    }
+
+    /// Refusal: whoever is invited there opens the app, as after an offer. A person sees who that is, and their yes
+    /// is to this customer and this owner.
+    #[tokio::test]
+    async fn an_agent_opens_an_app_to_strangers_only_with_a_word() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        key(store, &by, Role::Admin, None, 11).await;
+        let agent = decide_key(store, [11; 32], now()).await.unwrap().unwrap();
+        let app = Ref::Id(a.app);
+        let offer = store.offer_app(&agent, &app, b.organization, None, now());
+        let offer = waits(offer.await);
+        let new = by_letter(customer(a.app, 1));
+        let before = all(&fixture).await;
+        let asked = waits(store.make_customer(&agent, &new, now()).await);
+        assert_eq!(all(&fixture).await, before);
+        let opens = std::collections::BTreeSet::from([Risk::OpensToOthers]);
+        assert_eq!((&asked.risks, &offer.risks), (&opens, &opens));
+        assert!(
+            matches!(&asked.elsewhere[..], [Event::InvitationMade { address, role: Role::Owner, .. }]
+                if *address == new.owner),
+            "{asked:?}"
+        );
+
+        // Said no to, and asked for once more, by another id.
+        let wanted = to_ask(asked.clone());
+        let first = store.ask(&agent, &wanted, now()).await.unwrap();
+        assert!(first.said_no_before.is_none());
+        store.refuse(&by, first.id, None, now()).await.unwrap();
+        for (owner, is_same) in [(1, true), (2, false)] {
+            let again = by_letter(customer(a.app, owner));
+            let asked = waits(store.make_customer(&agent, &again, now()).await);
+            let asks = store.ask(&agent, &to_ask(asked), now()).await.unwrap();
+            assert_eq!(asks.said_no_before.is_some(), is_same, "{owner}");
+        }
+
+        let wanted = to_ask(asked.clone());
+        let asks = store.ask(&agent, &wanted, now()).await;
+        let approval = asks.unwrap().id;
+        let yes = || {
+            store.with_yes(Yes {
+                approval,
+                by: by.clone(),
+                seen: asked.seen.clone(),
+            })
+        };
+        let other = NewCustomer {
+            owner: "other@example.com".to_owned(),
+            ..new.clone()
+        };
+        let before = all(&fixture).await;
+        let done = yes().make_customer(&agent, &other, now()).await;
         assert!(
             matches!(
-                &waits,
+                done,
                 Err(Error::Management(Failure::Approval(
-                    ApprovalFailure::Waits(_)
+                    ApprovalFailure::Changed(_)
                 )))
             ),
-            "{waits:?}"
+            "{done:?}"
         );
         assert_eq!(all(&fixture).await, before);
+        yes().make_customer(&agent, &new, now()).await.unwrap();
+        let there = format!("SELECT count(*) FROM organizations WHERE id = '{}'", new.id);
+        assert_eq!(fixture.database.value(there).await, "1");
     }
 
     /// Each customer counts its own letters, so whoever makes many would write to as many people.
@@ -1229,6 +1439,19 @@ mod tests {
         assert_eq!(all(&fixture).await, before);
         // A link that somebody passes on themselves sends nothing.
         make(customer(a.app, 4)).await.unwrap();
+    }
+
+    async fn has_role(fixture: &Fixture, side: &Side, role: Role) {
+        let member = side.member.membership;
+        let sql = format!(
+            "DELETE FROM membership_roles WHERE membership_id = '{member}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT organization_id, '{member}', id FROM roles
+                WHERE organization_id = '{}' AND app_id IS NULL AND key = '{}'",
+            side.organization,
+            role.as_str()
+        );
+        fixture.database.run(sql).await;
     }
 
     async fn second_app(fixture: &Fixture, side: &Side) -> AppId {

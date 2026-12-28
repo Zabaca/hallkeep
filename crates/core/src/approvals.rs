@@ -51,6 +51,8 @@ pub enum Risk {
     TakesInApp,
     /// The entries of the audit log that are older go for good.
     ShortensLog,
+    /// An app is removed, and something with it that nobody can make again.
+    LosesForGood,
     /// More than [`MOST_LOSE_ACCESS`] people cannot open an app any more, counting whom agents took it
     /// from within a day.
     TakesFromMany,
@@ -88,6 +90,7 @@ impl Risk {
             Self::OpensToOthers => "opens_to_others",
             Self::TakesInApp => "takes_in_app",
             Self::ShortensLog => "shortens_log",
+            Self::LosesForGood => "loses_for_good",
             Self::TakesFromMany => "takes_from_many",
             Self::TakesFromOthers => "takes_from_others",
             Self::StopsSignIn => "stops_sign_in",
@@ -133,6 +136,70 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
 /// The setting of an organization that says whether what its agents do waits.
 pub const NEED_APPROVAL: &str = "agents_need_approval";
 
+/// What goes with an app that is removed and that nobody can make again, also not by adding the app again. What
+/// else goes, such as who has access, an admin or an agent can give again.
+///
+/// Whatever is kept with an app from now on and is lost with it gets a field here. Each place that takes this
+/// apart names all of them, so none is forgotten where it is counted, asked about or told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForGood {
+    /// How many people the app knows by an id of their own: one that an admin gave them there, or that they had
+    /// before the app came to Hallkeep.
+    pub ids: usize,
+    /// How it signs people in by SAML, its addresses and its certificates, once somebody came to it so or has an
+    /// id of their own there. Before that, whoever set it up can do so again.
+    pub saml: bool,
+    /// Of how many people an account there is known, or an address by which there can be one. People said yes to
+    /// it, or it is found again only for those who are still here: nobody closes the account of whoever has left.
+    pub accounts: usize,
+    /// Whether one of these accounts is known by its id. Only with that a yes to it is kept, which goes too.
+    pub accounts_known: bool,
+}
+
+impl ForGood {
+    pub fn is_nothing(&self) -> bool {
+        let Self {
+            ids,
+            saml,
+            accounts,
+            accounts_known,
+        } = *self;
+        ids == 0 && !saml && accounts == 0 && !accounts_known
+    }
+
+    /// Whether something goes of a kind that is not among these. How much of each is no matter.
+    pub fn has_more_than(&self, known: &Self) -> bool {
+        let Self {
+            ids,
+            saml,
+            accounts,
+            accounts_known,
+        } = known.kinds();
+        let goes = self.kinds();
+        goes.ids > ids
+            || goes.saml && !saml
+            || goes.accounts > accounts
+            || goes.accounts_known && !accounts_known
+    }
+
+    /// Of what there is something, without how much.
+    pub fn kinds(self) -> Self {
+        let Self {
+            ids,
+            saml,
+            accounts,
+            accounts_known,
+        } = self;
+        Self {
+            ids: ids.min(1),
+            saml,
+            accounts: accounts.min(1),
+            accounts_known,
+        }
+    }
+}
+
 impl Event {
     /// Why a change that writes this can be risky. Whom it is about is judged beside this, in
     /// [`Did::risk_of`], and so is how many people lose something.
@@ -160,7 +227,10 @@ impl Event {
                 changes.then_some(Risk::MakesKey)
             }
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
-            Self::AppOffered { .. } => Some(Risk::OpensToOthers),
+            Self::AppOffered { .. }
+            | Self::OrganizationMade {
+                for_app: Some(_), ..
+            } => Some(Risk::OpensToOthers),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -184,6 +254,9 @@ impl Event {
                 address.then_some(Risk::ChangesWayIn)
             }
             Self::RecoveryStarted { .. } => Some(Risk::ChangesWayIn),
+            Self::AppRemoved { for_good, .. } => {
+                (!for_good.is_nothing()).then_some(Risk::LosesForGood)
+            }
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
@@ -214,7 +287,7 @@ impl Event {
             | Self::AppOpened { .. }
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
-            | Self::OrganizationMade { .. }
+            | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -222,7 +295,6 @@ impl Event {
             | Self::GroupMemberAdded { .. }
             | Self::GroupMemberRemoved { .. }
             | Self::AppAdded { .. }
-            | Self::AppRemoved { .. }
             | Self::AccessGiven { .. }
             | Self::AccessTaken { .. }
             | Self::AgentAdded { .. }
@@ -326,10 +398,15 @@ impl Event {
     /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
     pub fn without_counts(&self) -> Self {
         let mut same = self.clone();
-        if let Self::SamlIdShared { others, .. } = &mut same {
-            for one in others {
-                one.people = 0;
+        match &mut same {
+            Self::SamlIdShared { others, .. } => {
+                for one in others {
+                    one.people = 0;
+                }
             }
+            // People come to the app until it goes, and the yes is to what it takes along.
+            Self::AppRemoved { for_good, .. } => *for_good = for_good.kinds(),
+            _ => {}
         }
         if let Self::AppChanged { changes, .. } = &mut same {
             for change in changes.iter_mut().filter(|one| provisioning::is_count(one)) {
@@ -496,7 +573,7 @@ impl Event {
     fn about_app(&self) -> Option<&Mention<AppId>> {
         match self {
             Self::AppChanged { app, .. }
-            | Self::AppRemoved { app }
+            | Self::AppRemoved { app, .. }
             | Self::AppSecretMade { app }
             | Self::AccessGiven { app, .. }
             | Self::AccessTaken { app, .. }
@@ -544,6 +621,7 @@ impl Event {
             Self::AgentAdded { agent, .. } => Some(agent.id.as_uuid()),
             Self::KeyMade { key, .. } => Some(key.as_uuid()),
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
+            Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
             _ => None,
@@ -566,6 +644,8 @@ pub struct Did {
     pub reach: BTreeMap<AppId, Reach>,
     /// Whether somebody was ever given an app that uses SAML. None when nobody looked.
     pub saml_given: Option<bool>,
+    /// What whoever it invites is to be called, where that was given. The log does not have it.
+    pub names_given: Vec<String>,
 }
 
 /// Who has an app, and where it sent them until now.
@@ -764,6 +844,9 @@ pub struct Asked {
     /// Whom all of it is about, also what is not among `events`.
     #[serde(default)]
     pub about: BTreeSet<MembershipId>,
+    /// [`Did::names_given`], by which one that invites is told from another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names_given: Vec<String>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
@@ -808,6 +891,7 @@ impl Asked {
             not_known: 0,
             alone_at: Vec::new(),
             about: BTreeSet::new(),
+            names_given: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -993,6 +1077,24 @@ pub struct Approval {
     pub done_already: bool,
     /// Who did it meanwhile, as they were called then. None when the audit log does not say that one alone did.
     pub done_by: Option<EntryActor>,
+    /// Of one that waits: that a person said no to the same before. Nothing is refused by it.
+    pub said_no_before: Option<Box<SaidNo>>,
+}
+
+/// That a person said no to what an agent asks for again: the same act on the same thing with the same values,
+/// asked by the same agent with any of its keys. It is known for as long as that no is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaidNo {
+    /// The last time.
+    pub at: OffsetDateTime,
+    /// Who said it then.
+    pub by: Option<Named<MembershipId>>,
+    /// Why, when they said why, in their own words.
+    pub reason: Option<String>,
+    /// How often it was said this week, the last time among them: a no is kept for about that long.
+    pub times: usize,
+    /// Only the newest were looked at, so it may have been said more often.
+    pub or_more: bool,
 }
 
 /// What whoever reads an approval can do about it, by the check that their yes goes through.
@@ -2039,7 +2141,11 @@ mod tests {
         let (plan, file) = (PlanId::new(), "main".to_owned());
         let applied = Event::PlanApplied { plan, file };
         assert_eq!(applied.made(), Some(plan.as_uuid()));
-        assert_eq!(Event::AppRemoved { app }.made(), None);
+        let removed = Event::AppRemoved {
+            app,
+            for_good: ForGood::default(),
+        };
+        assert_eq!(removed.made(), None);
     }
 
     #[test]

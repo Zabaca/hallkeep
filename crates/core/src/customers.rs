@@ -284,8 +284,9 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
     ) -> impl Future<Output = Result<CustomerRow, Self::Error>> + Send;
 
     /// Makes an organization with its roles, opens the app to it and invites its first owner, all in one step. For
-    /// whoever manages the apps of the organization that the app belongs to. An agent that is handed the link could
-    /// be that owner, so it waits for a person's word, and a key for named apps is refused it.
+    /// whoever manages the apps of the organization that the app belongs to. It opens an app of theirs to people
+    /// outside, as an offer does, so an agent waits for a person's word, whatever its key may do. One that is handed
+    /// the link could be that owner, and a key for named apps is refused that.
     fn make_customer(
         &self,
         by: &Acting,

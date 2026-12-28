@@ -1,5 +1,6 @@
 # One night a week: does a call read more of a large database than it did? Rows are compared and not times, which
-# are others on every machine. What it makes and measures: scripts/large. Actions are pinned by commit, as in ci.yml.
+# are others on every machine. What it makes and measures: scripts/large. The sweep (sweep.yml) starts it too, when
+# the timer has not come for a week. Actions are pinned by commit, as in touched.yml.
 name: large
 
 on:
@@ -9,10 +10,10 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: large-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   large:
@@ -22,6 +23,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Give way when the sweep has begun one
+        if: github.event_name == 'schedule'
+        run: |
+          # Less than a week, since the timer does not come at the same minute.
+          scripts/due large.yml 144 || { gh run cancel "$GITHUB_RUN_ID"; sleep 300; }
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: rustup toolchain install
       - run: scripts/large make
       - run: scripts/large check

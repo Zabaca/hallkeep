@@ -109,6 +109,7 @@ impl Tx<InOrganization> {
         self.ask_as(whom.person, hold(whom.person)).await?;
         // Before it ends, since whoever left has nothing any more.
         let has = self.what_ends(by, &whom, Done::Ends).await?;
+        self.end_those_of(by, id, now).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -167,8 +168,8 @@ impl Tx<InOrganization> {
     /// which role they have at this moment. Every change that someone asks for begins with this.
     ///
     /// It refuses who was let in to another organization, and whose session or key has ended since,
-    /// whose membership has, whose session is not enough here any more, or who was disabled. A key is asked about its makers as well, and does no
-    /// more than they may now.
+    /// whose membership has, whose session is not enough here any more, or who was disabled. A key is
+    /// asked about its makers as well, and does no more than they may now.
     ///
     /// What it found holds until the change is saved, because the changes in an organization are made
     /// one at a time. So whoever has been told that a key, a role or a membership ended knows that

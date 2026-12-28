@@ -1,19 +1,19 @@
-# Each night: do the tests notice when a line that came to main is broken? Eight machines judge until
-# the night is over, and the next night goes on where this one stopped. What there is to know is in the
+# Each night: do the tests notice when a line that came to main is broken? Four machines judge for
+# three hours each, and the next night goes on where this one stopped. What there is to know is in the
 # run's summary, survivors by name. A run is red only when something could not be judged. How it is kept:
-# scripts/mutants-night. Actions are pinned by commit, as in ci.yml.
+# scripts/mutants-night. The sweep (sweep.yml) starts it too, when the timer has not come for a day. Actions
+# are pinned by commit, as in touched.yml.
 name: mutants
 
 on:
   schedule:
     - cron: '7 1 * * *'
-  # By hand it takes five and a half hours at most, on few machines, since pull requests need them by day.
   workflow_dispatch:
     inputs:
       machines:
         description: On how many machines at most
         type: number
-        default: 2
+        default: 4
 
 concurrency:
   # One after the other, since each begins with what the last one left.
@@ -31,14 +31,21 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
     outputs:
       machines: ${{ steps.plan.outputs.machines }}
-      until: ${{ steps.plan.outputs.until }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Give way when the sweep has begun one
+        if: github.event_name == 'schedule'
+        run: |
+          # Less than a day, since the timer does not come at the same minute.
+          scripts/due mutants.yml 20 || { gh run cancel "$GITHUB_RUN_ID"; sleep 300; }
       - run: rustup toolchain install
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
@@ -55,13 +62,9 @@ jobs:
             unzip -q "$RUNNER_TEMP/state.zip" -d target/night/state
           fi
       - id: plan
-        run: |
-          scripts/mutants-night plan "$MOST" >>"$GITHUB_OUTPUT"
-          # The owner's morning begins at seven, and other checks need the machines then.
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then until="$(date -u -d 06:40 +%s)"; else until=$(($(date +%s) + 330 * 60)); fi
-          echo "until=$until" >>"$GITHUB_OUTPUT"
+        run: scripts/mutants-night plan "$MOST" >>"$GITHUB_OUTPUT"
         env:
-          MOST: ${{ inputs.machines || 8 }}
+          MOST: ${{ inputs.machines || 4 }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-plan
@@ -73,11 +76,12 @@ jobs:
     needs: plan
     if: needs.plan.outputs.machines != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 210
     strategy:
       fail-fast: false
-      # GitHub gives the owner twenty machines at once, for all repositories together.
-      max-parallel: 8
+      # GitHub gives the owner twenty machines at once, for all repositories together, and it may be day by
+      # the time that it starts this.
+      max-parallel: 4
       matrix:
         machine: ${{ fromJSON(needs.plan.outputs.machines) }}
     env:
@@ -109,7 +113,7 @@ jobs:
       - run: scripts/mutants-night share "$MACHINE" "$MACHINES"
         env:
           MACHINES: ${{ strategy.job-total }}
-          UNTIL: ${{ needs.plan.outputs.until }}
+          MINUTES: 180
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-found-${{ matrix.machine }}

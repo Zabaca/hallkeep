@@ -939,6 +939,9 @@ impl Tx<InOrganization> {
             by_hand: link.letter.is_none(),
             handed: link.handed,
         };
+        if let Some(name) = to.name {
+            self.watched.saw_named(name);
+        }
         self.record(by, &event).await
     }
 
@@ -974,7 +977,7 @@ impl Tx<InOrganization> {
 
     /// Whoever belonged here with this address last, of those who have left. As with
     /// [`Self::may_be_invited`], it is what the organization itself wrote down.
-    async fn who_left(&mut self, address: &str) -> Result<Option<Named<MembershipId>>> {
+    pub(crate) async fn who_left(&mut self, address: &str) -> Result<Option<Named<MembershipId>>> {
         let left: Option<(Uuid, Called)> = sqlx::query_as(
             "SELECT id, name::text FROM memberships WHERE organization_id = $1
                 AND ended_at IS NOT NULL
@@ -1140,6 +1143,33 @@ impl Tx<InOrganization> {
             address: was.address.clone(),
         };
         self.record(by.actor(), &event).await
+    }
+
+    /// An invitation at the address of a member whose membership ends now. They were in when it was made, or came in
+    /// beside it, as by signing up. It would bring them back without anybody having said so since.
+    pub(crate) async fn end_those_of(
+        &mut self,
+        by: &Acting,
+        member: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let open: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT i.id FROM invitations i
+            JOIN memberships m ON m.organization_id = i.organization_id AND m.address_key = i.address_key
+            WHERE i.organization_id = $1 AND m.id = $2
+                AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > $3
+            ORDER BY i.id",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .bind(now)
+        .fetch_all(self.connection())
+        .await?;
+        for id in open {
+            let was = self.invitation(InvitationId::from_uuid(id), now).await?;
+            self.end_one(by, &was, now).await?;
+        }
+        Ok(())
     }
 
     /// A letter that waits is not sent any more. One that is being sent goes, with a link that does not
@@ -1501,7 +1531,7 @@ fn read(row: &PgRow) -> Result<Invitation> {
 
 /// Who has shown that an address is theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Holder {
+pub(crate) enum Holder {
     Nobody,
     /// Somebody who belongs to an organization, or whom whoever runs the machine disabled.
     Stays,
@@ -1511,7 +1541,7 @@ enum Holder {
 
 impl Tx<System> {
     /// Only in [`System::FindPerson`], and only whoever has shown that the address is theirs may be told.
-    async fn holder(mut self, address: &str) -> Result<(Self, Holder)> {
+    pub(crate) async fn holder(mut self, address: &str) -> Result<(Self, Holder)> {
         let Some(person) = self.person_at(address).await? else {
             return Ok((self, Holder::Nobody));
         };

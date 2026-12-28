@@ -31,6 +31,7 @@
 {% block note %}An agent is a program. This one works at {{ organization }} with a key{% if let Some(word) = &approval.on_word_of %} that {{ word.name }} answers for{% endif %}, and asked {{ self.asked() }}.{% endblock %}
 {% block answer %}
 {% if let Some((detail, fix)) = trouble %}<div class="trouble" role="alert"><b>{{ detail }}</b>{{ fix }}</div>
+{% endif %}{% if let Some((said, why)) = &no_before %}<div class="trouble"><b>{{ said }}</b>{% if let Some(why) = why %} The reason then: <q>{{ why }}</q>{% endif %}</div>
 {% endif %}
 {% match can %}
 {% when CanAnswer::Yes %}
