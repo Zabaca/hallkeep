@@ -10,12 +10,13 @@ use hallkeep_core::{
     AppSignIn, CameAs, ClaimsAsked, CodeOf, ConnectedApp, Event, Refreshed, RequestFault,
 };
 use hallkeep_keys::{RandomToken, TokenKind, new_reference, new_salt};
+use hallkeep_visits::Failed;
 use serde_json::Value;
 use time::OffsetDateTime;
 
 use crate::claims::within;
 use crate::parameters::Parameters;
-use crate::problem::{AppProblem, Failed, Wrong};
+use crate::problem::{AppProblem, Wrong};
 use crate::token::{Given, tokens};
 use crate::wanted::elsewhere;
 use crate::{App, Pages, Storage};
@@ -176,7 +177,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             .storage
             .app_request_refused(owner, came_as, &event, &reference, self.from)
             .await;
-        let reference = self.noted(noted, reference);
+        let reference = self.visits().noted(noted, reference);
         Ok(AppProblem::Wrong {
             status: StatusCode::BAD_REQUEST,
             error: "invalid_grant",

@@ -15,6 +15,7 @@ on:
       - crates/hallkeep/src/server.rs
       - crates/keys/**
       - crates/oidc/**
+      - crates/visits/**
       - crates/signin/**
       - tests/browser/device.ts
   pull_request:

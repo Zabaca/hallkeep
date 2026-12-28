@@ -6,11 +6,12 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::OidcAddresses;
 use hallkeep_keys::Algorithm;
+use hallkeep_visits::Failed;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::claims::{ACR_VALUES, ALL, SCOPES};
-use crate::problem::{AppProblem, Failed};
+use crate::problem::AppProblem;
 use crate::token::GRANTS;
 use crate::wanted::PROMPTS;
 use crate::{App, Pages, Storage};

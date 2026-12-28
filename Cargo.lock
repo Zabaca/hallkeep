@@ -1358,6 +1358,7 @@ dependencies = [
  "hallkeep-saml-sign-in",
  "hallkeep-signin",
  "hallkeep-store",
+ "hallkeep-visits",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -1547,6 +1548,7 @@ dependencies = [
  "base64 0.23.1",
  "hallkeep-core",
  "hallkeep-keys",
+ "hallkeep-visits",
  "proptest",
  "serde",
  "serde_json",
@@ -1646,6 +1648,20 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "hallkeep-visits"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

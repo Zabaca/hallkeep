@@ -4,8 +4,9 @@
 use axum::http::HeaderMap;
 use axum::response::Response;
 use hallkeep_core::Outage;
-use hallkeep_oidc::{Choosing, PageProblem, Pages, SignedOut, Trial};
+use hallkeep_oidc::{PageProblem, Pages, SignedOut, Trial};
 use hallkeep_signin::{ChoosePage, Problem, SignedOutPage, TrialFault, TrialPage};
+use hallkeep_visits::Choosing;
 use time::Duration;
 
 #[derive(Clone, Copy)]

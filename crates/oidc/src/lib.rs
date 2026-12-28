@@ -25,12 +25,12 @@
 //! elsewhere that their access is gone: whatever is asked after that is not decided by what was
 //! read before it.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use axum::Extension;
-use axum::extract::{DefaultBodyLimit, Request};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
-use axum::middleware::{Next, from_fn, from_fn_with_state};
+use axum::extract::DefaultBodyLimit;
+use axum::http::HeaderMap;
+use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, routing::post};
@@ -39,6 +39,7 @@ use hallkeep_core::{
     SignIns, Tokens, Tries, Waiting,
 };
 use hallkeep_keys::{Keys, KeysNow, new_reference};
+use hallkeep_visits::{Choosing, Failed, Issuer, Visits, no_head, protect};
 use time::{Duration, OffsetDateTime};
 
 mod authorize;
@@ -55,17 +56,14 @@ mod refresh;
 mod sign_out;
 mod token;
 mod trial;
-mod tries;
 mod userinfo;
 mod wanted;
 
-pub use authorize::{Choose, Choosing};
 pub use problem::PageProblem;
 pub use sign_out::SignedOut;
 pub use trial::{Trial, TrialFault};
 
-use authorize::no_head;
-use problem::{Failed, Wrong};
+use problem::Wrong;
 
 /// Where a person comes back to from the sign-in pages.
 pub const CONTINUE: &str = "/oauth/continue";
@@ -132,7 +130,7 @@ struct App<S, P> {
     pages: P,
     keys: KeysNow,
     /// Read once: it never changes after setup.
-    issuer: Arc<OnceLock<Arc<str>>>,
+    issuer: Issuer,
     /// Where the app came with what is being answered, for what is written down of it.
     asked_at: AskedAt,
     /// Where that came from, because there is an end to what is written down for one network.
@@ -203,27 +201,6 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Rout
         .with_state(app)
 }
 
-/// None of this is kept, but for what says so itself, and no address is told to where someone goes
-/// next: ours can hold what an app sent.
-async fn protect(request: Request, next: Next) -> Response {
-    const PROTECTION: [(HeaderName, HeaderValue); 3] = [
-        (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-        (
-            header::X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        ),
-        (
-            header::REFERRER_POLICY,
-            HeaderValue::from_static("no-referrer"),
-        ),
-    ];
-    let mut response = next.run(request).await;
-    for (name, value) in PROTECTION {
-        response.headers_mut().entry(name).or_insert(value);
-    }
-    response
-}
-
 impl<S: Storage, P: Pages> App<S, P> {
     fn at(self, asked_at: AskedAt) -> Self {
         Self { asked_at, ..self }
@@ -234,16 +211,15 @@ impl<S: Storage, P: Pages> App<S, P> {
         Self { from, ..self }
     }
 
-    /// The stored one, whatever the request says it was sent to (refusal R14). None before setup.
     async fn issuer(&self) -> Result<Option<Arc<str>>, Failed> {
-        if let Some(issuer) = self.issuer.get() {
-            return Ok(Some(issuer.clone()));
+        self.visits().issuer().await
+    }
+
+    fn visits(&self) -> Visits<'_, S> {
+        Visits {
+            storage: &self.storage,
+            issuer: &self.issuer,
         }
-        let installation = self.storage.installation().await;
-        let Some(made) = installation.map_err(Failed::stored::<S>)? else {
-            return Ok(None);
-        };
-        Ok(Some(self.issuer.get_or_init(|| made.issuer.into()).clone()))
     }
 
     /// The same, for what is asked by an app or with a token of its. With a secret it is the app that asks,
@@ -302,16 +278,6 @@ impl<S: Storage, P: Pages> App<S, P> {
                 self.from,
             )
             .await;
-        Ok(self.noted(noted, reference))
-    }
-
-    /// The reference to tell. What is wrong was found out before it is written down, so it is said also
-    /// when the database went away in between. The reference then finds the line in the program's own
-    /// log.
-    fn noted(&self, noted: Result<(), S::Error>, reference: String) -> String {
-        match noted {
-            Ok(()) => reference,
-            Err(error) => Failed::stored::<S>(error).reference.unwrap_or(reference),
-        }
+        Ok(self.visits().noted(noted, reference))
     }
 }
