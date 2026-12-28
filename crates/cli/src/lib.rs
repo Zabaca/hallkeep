@@ -10,6 +10,7 @@ mod config_files;
 mod departures;
 mod explain;
 mod front_check;
+mod look;
 mod import;
 mod mcp;
 mod organization;
