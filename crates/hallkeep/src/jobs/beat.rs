@@ -81,8 +81,9 @@ impl Letters {
         loop {
             beats.tick().await;
             self.beat += 1;
-            self.take().await;
+            // First, or one that has ended since the last moment would count as late.
             self.look_what_ended();
+            self.take().await;
             self.write_down(self.beat.saturating_sub(WRITTEN_AFTER))
                 .await;
             self.told.say_what_was_counted();
