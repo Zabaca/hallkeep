@@ -207,37 +207,62 @@ impl Reading {
             all.sort_by(|a, b| (b.at, &a.person).cmp(&(a.at, &b.person)));
             all
         };
-        let was_before = |id: &TheirPerson, person: &Person| {
-            !self.changed.signed_up.contains_key(id)
-                && self
-                    .changed
-                    .since
-                    .is_none_or(|since| person.made_at < since)
-        };
         let before = self.moving.people.iter();
-        let before = before.filter(|(id, person)| was_before(id, person));
+        let before = before.filter(|(id, person)| self.was_before(**id, person));
+        let logins = self.moving.people.keys();
+        let logins = logins.filter(|id| self.wrote_login(**id));
         ChangedThere {
             since: self.changed.since,
+            logins: logins.filter_map(comes).collect(),
             people: newest(&self.changed.last),
             signed_up: newest(&self.changed.signed_up),
             before: before.filter_map(|(id, _)| comes(id)).collect(),
         }
     }
 
-    /// Whether an id made of what is written there of them can be one that they chose. What their address is, does
-    /// not count: whoever can write that does not come.
-    fn wrote_themselves(&self, id: TheirPerson, person: &Person) -> bool {
-        person.changes_login
-            || person.changes_name
-            || self.moving.writes_attributes
-            || self.changed.signed_up.contains_key(&id)
+    /// Whether they were made there before anything is known, so that nobody can tell what they wrote themselves.
+    fn was_before(&self, id: TheirPerson, person: &Person) -> bool {
+        let since = self.changed.since;
+        !self.changed.signed_up.contains_key(&id)
+            && since.is_none_or(|since| person.made_at < since)
     }
 
-    /// Whose id an app gets out of something that they can write.
-    fn written(&self, app: &App, told: Option<&Told>, id: TheirPerson, person: &Person) -> bool {
+    fn wrote_login(&self, id: TheirPerson) -> bool {
+        self.changed.signed_up.contains_key(&id)
+            || self.changed.wrote.get(&id).is_some_and(|wrote| wrote.login)
+    }
+
+    /// Whether the id that an app has of them can be one that they chose. It counts who can write what it is made
+    /// of, and also who did: to turn that off takes nothing back that was written before.
+    fn chose(&self, app: &App, told: Option<&Told>, id: TheirPerson, person: &Person) -> Chose {
+        let signed_up = self.changed.signed_up.contains_key(&id);
+        let wrote = self.changed.wrote.get(&id);
         let by_code = told.is_some_and(|told| !told.otherwise.is_empty());
-        (by_code && self.wrote_themselves(id, person))
-            || (app.known_by == Some(KnownBy::Upn) && self.moving.writes_attributes)
+        let chose = if by_code {
+            // The code can read all of it. Whoever can write their address now does not come.
+            signed_up
+                || wrote.is_some()
+                || person.changes_login
+                || person.changes_name
+                || self.moving.writes_attributes
+        } else {
+            match app.known_by {
+                // Whoever has none is known by an id that nobody writes.
+                Some(KnownBy::Upn) if person.known_as.upn.is_some() => {
+                    signed_up || wrote.is_some_and(|wrote| wrote.upn) || self.moving.writes_upn
+                }
+                // Whether somebody can write it now is asked for the whole app: `ids`.
+                Some(KnownBy::Login) => self.wrote_login(id),
+                _ => return Chose::No,
+            }
+        };
+        if chose {
+            Chose::Yes
+        } else if self.was_before(id, person) {
+            Chose::NobodyKnows
+        } else {
+            Chose::No
+        }
     }
 
     fn let_past(&self) -> Vec<LetPast> {
@@ -290,7 +315,7 @@ impl Reading {
             app: id.0.clone(),
             name,
             title: app.title.clone(),
-            open_there: opens.map_or(0, BTreeSet::len),
+            open_there: opens.into_iter().flatten().filter_map(come).count(),
             open_here: here.iter().filter_map(come).count(),
             only_there: opens
                 .into_iter()
@@ -307,16 +332,31 @@ impl Reading {
             ids,
             tells_login,
             without: BTreeMap::new(),
+            lose_nothing: Vec::new(),
+            nobody_knows: Vec::new(),
         };
-        let mut without = without(&list.ids_of(&comes));
-        let people = self.moving.people.iter();
-        for (_, person) in people.filter(|(id, one)| self.written(app, told, **id, one)) {
-            let person = person.known_as.uuid.to_string();
-            if list.ids_of(&comes).contains_key(person.as_str()) {
-                without.insert(person, WhyNoId::Written);
+        let ids = list.ids_of(&comes);
+        let mut without = without(&ids);
+        let mut nobody_knows = Vec::new();
+        for (id, person) in &self.moving.people {
+            let named = person.known_as.uuid.to_string();
+            if !ids.contains_key(named.as_str()) {
+                continue;
+            }
+            match self.chose(app, told, *id, person) {
+                Chose::Yes => {
+                    without.insert(named, WhyNoId::Written);
+                }
+                Chose::NobodyKnows if !without.contains_key(&named) => nobody_knows.push(named),
+                Chose::NobodyKnows | Chose::No => {}
             }
         }
+        let opens_it = |id: &TheirPerson| opens.is_some_and(|opens| opens.contains(id));
+        let others = self.moving.people.keys().filter(|id| !opens_it(id));
+        let others = others.filter_map(come);
+        comes.lose_nothing = others.filter(|one| without.contains_key(one)).collect();
         comes.without = without;
+        comes.nobody_knows = nobody_knows;
         comes
     }
 
@@ -342,6 +382,13 @@ impl Reading {
         };
         Ok((ids, tells_login))
     }
+}
+
+/// Whether somebody wrote themselves what an app knows them by.
+enum Chose {
+    Yes,
+    NobodyKnows,
+    No,
 }
 
 /// Whose id cannot be kept. Of two that are alike it is neither: nobody here knows which of them has what is in the

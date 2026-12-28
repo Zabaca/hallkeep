@@ -96,8 +96,26 @@ pub(super) struct Item {
     pub then: Vec<String>,
     pub names: Vec<Line>,
     pub is_open: bool,
-    /// Whether it is better put right before a yes. The page counts these beside the button.
-    pub is_better_first: bool,
+    /// The page counts these beside the button.
+    pub mark: Option<Mark>,
+}
+
+/// Until when something has to be right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mark {
+    /// By a yes an id is kept that may be another person's, and that is for good.
+    BeforeYes,
+    /// A yes makes it no worse. It would do harm once an app is switched.
+    BeforeSwitch,
+}
+
+impl Mark {
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::BeforeYes => "Look at this before you say yes",
+            Self::BeforeSwitch => "To put right before the switch",
+        }
+    }
 }
 
 impl Item {
@@ -138,16 +156,35 @@ impl Read {
         self.first.into_iter().chain(owner).chain(self.helper)
     }
 
-    pub fn better_first(&self) -> Option<String> {
-        let owner = self.owner.iter().flat_map(|one| &one.items);
-        let all = self.first.iter().chain(owner);
-        match all.filter(|item| item.is_better_first).count() {
-            0 => None,
-            1 => Some("1 thing on this page is better put right first. It is marked.".to_owned()),
-            count => Some(format!(
-                "{count} things on this page are better put right first. They are marked."
-            )),
+    /// Beside the button: what a yes would do in spite of what is marked, and what of it can wait.
+    pub fn marked(&self) -> Vec<String> {
+        let count = |mark| {
+            let owner = self.owner.iter().flat_map(|one| &one.items);
+            let all = self.first.iter().chain(owner);
+            all.filter(|item| item.mark == Some(mark)).count()
+        };
+        let (yes, switch) = (count(Mark::BeforeYes), count(Mark::BeforeSwitch));
+        let marked = |count, mark: Mark| {
+            let is = if count == 1 { "It is" } else { "They are" };
+            format!("{is} marked \"{}\".", mark.says())
+        };
+        let mut says = Vec::new();
+        if yes > 0 {
+            says.push(format!(
+                "{} to be right before you say yes, since a yes settles it for good. {}",
+                many(yes, "thing on this page has", "things on this page have"),
+                marked(yes, Mark::BeforeYes)
+            ));
         }
+        if switch > 0 {
+            says.push(format!(
+                "{} to be put right before the apps are switched. A yes makes {} no worse: it copies people and switches no app. {}",
+                many(switch, "thing on this page has", "things on this page have"),
+                if switch == 1 { "it" } else { "them" },
+                marked(switch, Mark::BeforeSwitch)
+            ));
+        }
+        says
     }
 }
 
@@ -225,9 +262,9 @@ impl Item {
         }
     }
 
-    fn better_first(self) -> Self {
+    fn mark(self, mark: Mark) -> Self {
         Self {
-            is_better_first: true,
+            mark: Some(mark),
             ..self
         }
     }
@@ -284,7 +321,7 @@ fn knows_nobody(list: &MoveList, app: &AppComes) -> bool {
             why,
             WhyNoIds::Fails | WhyNoIds::LoginCanChange | WhyNoIds::LoginNotTold
         ),
-        _ => !app.without.is_empty() && list.ids_of(app).is_empty(),
+        _ => app.open_there > 0 && list.who_loses(app).count() == app.open_there,
     }
 }
 
@@ -298,7 +335,7 @@ fn first(list: &MoveList, around: &Around) -> Vec<Item> {
                 ..Item::default()
             }
             .then("It would take each of them for somebody new. Nobody would find there what they have in it today. It must not be switched to the new login before this is put right: whoever runs the move finds below what to do.")
-            .better_first()
+            .mark(Mark::BeforeSwitch)
         })
         .collect();
     let stuck = those(list, |one| {
@@ -316,7 +353,7 @@ fn first(list: &MoveList, around: &Around) -> Vec<Item> {
         item.then(why)
             .then("Have that put right before any app is switched. Until then the old login goes on working for them.")
             .open()
-            .better_first()
+            .mark(Mark::BeforeSwitch)
     }));
     first
 }
@@ -545,7 +582,8 @@ fn who_stays(list: &MoveList) -> Chapter {
             names,
             is_open: true,
             // Whoever is switched off is mostly gone, and a person here is asked, not mended.
-            is_better_first: why.is_mended_there() && why != WhyStays::Disabled,
+            mark: (why.is_mended_there() && why != WhyStays::Disabled)
+                .then_some(Mark::BeforeSwitch),
         }
     });
     let warns = "If one of them should come, have it put right at the old login and have the list read again. Do not invite them here by hand in place of that: their apps would take them for somebody new, and they would start from nothing.";
@@ -725,11 +763,17 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
     }
 }
 
+fn who_may(count: usize) -> String {
+    who(count, "may have", "may have")
+}
+
 fn why_no_id(why: WhyNoId) -> &'static str {
     match why {
         WhyNoId::Alike => "it could not tell them from somebody else",
         WhyNoId::Invalid => "what it knows them by has a letter that it cannot be told",
-        WhyNoId::Written => "what it knows them by is something that they can write themselves",
+        WhyNoId::Written => {
+            "what it knows them by is something that they wrote themselves, or can write"
+        }
     }
 }
 
@@ -750,7 +794,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         // Where code makes the ids, only those are kept that it made, and it was asked for whoever can open it.
         let is_opened_by_none = match &app.ids {
             IdsOf::Nobody(why) => *why == WhyNoIds::NobodyOpensIt,
-            _ => ids.is_empty() && app.without.is_empty(),
+            _ => ids.is_empty() && list.who_loses(app).next().is_none(),
         };
         let left_out = if is_opened_by_none {
             Some("nobody who comes can open it today")
@@ -781,7 +825,8 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 titles(but)
             ),
         };
-        if !ids.is_empty() && app.without.is_empty() {
+        let loses_nobody = list.who_loses(app).next().is_none();
+        if !ids.is_empty() && loses_nobody && app.nobody_knows.is_empty() {
             good.push(Line {
                 name: title.clone(),
                 more: vec![opens.clone()],
@@ -789,6 +834,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
             });
         }
         items.extend(without(list, app));
+        items.extend(nobody_knows(list, app));
         if matches!(app.ids, IdsOf::Nobody(WhyNoIds::Proxy | WhyNoIds::Saml)) {
             items.push(
                 Item {
@@ -813,7 +859,9 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 .then(format!(
                     "On the way to it the old login checks something more ({}), and can turn people away there. The new login does not: {opens}.",
                     titles(&past)
-                )),
+                ))
+                .then("If that is too many, have whoever runs the move close it to the others before it is switched.")
+                .mark(Mark::BeforeSwitch),
             );
         }
     }
@@ -824,16 +872,34 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         )
     });
     let logins = logins.into_iter().enumerate().filter_map(|(at, (who, apps))| {
-        let lines = who.iter().filter_map(|id| list.people.get(*id)).map(|one| Line {
-            name: one.name.clone(),
-            more: vec![format!("goes on being {} there", one.login)],
-            ..Line::default()
+        let wrote = |id: &str| list.changed.logins.iter().any(|one| one == id);
+        let lines = who.iter().filter_map(|id| Some((*id, list.people.get(*id)?)));
+        let lines = lines.map(|(id, one)| {
+            let mut more = vec![format!("goes on being {} there", one.login)];
+            if wrote(id) {
+                more.push("may have written that themselves".to_owned());
+            }
+            Line {
+                name: one.name.clone(),
+                more,
+                ..Line::default()
+            }
         });
+        let count = who.iter().filter(|id| wrote(id)).count();
         let is = if apps.len() == 1 { "is" } else { "are" };
         let item = item(&format!("logins-{at}"), sorted(lines.collect()), |_| {
             format!("{} {is} also told a sign-in name", titles(&apps))
         })?;
-        Some(item.then("For each person it stays the one from the old login, for good. An app can know people by it, so it has to be their own."))
+        let item = item.then("For each person it stays the one from the old login, for good. An app can know people by it, so it has to be their own.");
+        Some(if count == 0 {
+            item
+        } else {
+            item.then(format!(
+                "{} written it themselves. Look whether it is another person's: with that they could find that person's things.",
+                who_may(count)
+            ))
+            .mark(Mark::BeforeYes)
+        })
     });
     let not_in_it = item("not-in-it", not_in_it, |count| {
         format!(
@@ -855,10 +921,8 @@ fn without(list: &MoveList, app: &AppComes) -> Option<Item> {
     if knows_nobody(list, app) {
         return None;
     }
-    let names = app.without.iter().filter_map(|(person, why)| {
-        let person = list.people.get(person)?;
-        Some(Line::of(person).and(why_no_id(*why)))
-    });
+    let names = list.who_loses(app);
+    let names = names.map(|(person, why)| Line::of(person).and(why_no_id(why)));
     let item = item(
         &format!("without-{}", app.app),
         sorted(names.collect()),
@@ -873,7 +937,33 @@ fn without(list: &MoveList, app: &AppComes) -> Option<Item> {
     Some(
         item.then("The app would take them for somebody new, and they would not find there what they have in it today. Everybody else finds their own things again.")
             .open()
-            .better_first(),
+            .mark(Mark::BeforeSwitch),
+    )
+}
+
+/// Those whose id is kept, though it may be one that they chose. The id stands beside each, for whoever knows them.
+fn nobody_knows(list: &MoveList, app: &AppComes) -> Option<Item> {
+    let ids = list.ids_of(app);
+    let names = app.nobody_knows.iter().filter_map(|person| {
+        let id = ids.get(person.as_str())?;
+        let line = Line::of(list.people.get(person)?);
+        Some(line.and(&format!("is {id} in {}", app.title)))
+    });
+    let item = item(
+        &format!("nobody-knows-{}", app.app),
+        sorted(names.collect()),
+        |count| {
+            format!(
+                "What {} knows {} by may be something that they wrote themselves",
+                app.title,
+                people(count)
+            )
+        },
+    )?;
+    Some(
+        item.then("They were added before the old login's record begins, so nobody can look it up. Whoever wrote another person's there would find that person's things in this app, for good.")
+            .then("Look whether what stands beside each name is their own. If one is not, do not say yes, and tell whoever runs the move.")
+            .mark(Mark::BeforeYes),
     )
 }
 
@@ -891,7 +981,7 @@ fn cannot_open(list: &MoveList, app: &AppComes) -> Option<Item> {
         return Some(
             item.then("Should they? Whoever runs the move can give it to them.")
                 .open()
-                .better_first(),
+                .mark(Mark::BeforeSwitch),
         );
     }
     let is_flow = |why: &WhyShut| matches!(why, WhyShut::Flow(_));
@@ -910,7 +1000,7 @@ fn cannot_open(list: &MoveList, app: &AppComes) -> Option<Item> {
         }
         .then(format!("{} of those who come can open it today.", count))
         .then(why)
-        .better_first(),
+        .mark(Mark::BeforeSwitch),
     )
 }
 
@@ -987,7 +1077,7 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
         if has(WhyNoId::Written) {
             add(
                 format!("{title}: its ids are made out of something that people can write"),
-                vec!["Somebody's code there makes them, or they are the attribute upn. Turn off under System, Settings that people change their name and their username, and take fields that write to attributes off the pages there. Whoever signed themselves up there starts from nothing all the same.".to_owned()],
+                vec!["Somebody's code there makes them, or they are the username or the attribute upn. Whoever wrote theirs, by authentik's log, or signed themselves up starts from nothing in it, and turning anything off does not change that: it could be another person's id. Whoever only could write it keeps theirs once they cannot. So turn off under System, Settings that people change their name and their username, take fields that write to attributes off the pages there, and have the list read again.".to_owned()],
             );
         }
         for why in &app.shut {

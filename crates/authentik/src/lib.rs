@@ -37,7 +37,7 @@ pub use left::{About, Condition, Gate, Left, NotRead, Turns, Why, seen};
 pub use list::Reading;
 pub use moving::{
     Access, App, Connection, Difference, Differs, Frozen, Group, KnownAs, KnownBy, Moving, Oidc,
-    OwnChanges, Person, Said, Saml, TheirApp, TheirGroup, TheirPerson,
+    OwnChanges, Person, Said, Saml, TheirApp, TheirGroup, TheirPerson, Wrote,
 };
 pub use secret::Secret;
 pub use told::{SecondStep, SignsIn, Told, ToldTo};

@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use url::{Host, Url};
 
 use crate::theirs::{
-    Device, Event, Listed, Me, Oldest, Page, Passing, Preview, Settings, Theirs, Version,
+    Device, Event, Listed, Me, Oldest, Page, Passing, Preview, Settings, Theirs, Version, is_upn,
 };
 use crate::told::ToldOf;
 use crate::{
@@ -200,13 +200,23 @@ impl Authentik {
                 }
                 back_to = Some(event.created);
                 let wrote = &event.context;
-                let is_detail =
-                    wrote.username.is_some() || wrote.name.is_some() || wrote.email.is_some();
+                let login = wrote.has("username");
+                let is_detail = login || wrote.has("name") || wrote.has("email");
+                let mut attributes = wrote.attributes().peekable();
+                let is_more = attributes.peek().is_some();
+                let upn = attributes.any(is_upn);
                 let person = event.user.whose().map(TheirPerson);
                 let person = person.filter(|person| moving.people.contains_key(person));
-                let is_own = event.action == "user_write" && (wrote.created || is_detail);
-                if let Some(person) = person.filter(|_| is_own) {
-                    let of = if wrote.created {
+                let Some(person) = person.filter(|_| event.action == "user_write") else {
+                    continue;
+                };
+                if is_detail || is_more {
+                    let all = changed.wrote.entry(person).or_default();
+                    all.login |= login;
+                    all.upn |= upn;
+                }
+                if is_detail || wrote.created() {
+                    let of = if wrote.created() {
                         &mut changed.signed_up
                     } else {
                         &mut changed.last
@@ -230,17 +240,19 @@ impl Authentik {
     }
 
     /// Before this its log tells nothing. An entry can be older than it is kept for now, and then others of its
-    /// time are gone already.
+    /// time are gone already. None when there is no entry: somebody emptied it, and nobody can say when.
     async fn log_begins(&self, kept: &str) -> Result<Option<OffsetDateTime>, NotRead> {
         let query = [
             ("ordering", "created".to_owned()),
             ("page_size", "1".to_owned()),
         ];
         let page: Page<Oldest> = self.get(&["events", "events"], &query).await?;
-        let oldest = page.results.first().map(|event| event.created);
+        let Some(oldest) = page.results.first().map(|event| event.created) else {
+            return Ok(None);
+        };
         let kept = length(kept);
         let kept = kept.and_then(|kept| OffsetDateTime::now_utc().checked_sub(kept));
-        Ok(oldest.max(kept))
+        Ok(Some(oldest).max(kept))
     }
 
     /// What each app with OpenID Connect is told of those who can open it there. authentik makes it as when

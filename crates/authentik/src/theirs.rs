@@ -169,17 +169,54 @@ impl EventUser {
     }
 }
 
+/// The fields of the page, each by its key as a [`Prompt`] has it, and what else authentik puts beside them.
 #[derive(Debug, Deserialize)]
-pub struct EventContext {
+#[serde(transparent)]
+pub struct EventContext(BTreeMap<String, Part>);
+
+/// What was written is passed over, but for the names of what is in it.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Part {
+    Is(bool),
+    Of(BTreeMap<String, IgnoredAny>),
+    Else(IgnoredAny),
+}
+
+impl EventContext {
     /// Whether they were made by it.
-    #[serde(default)]
-    pub created: bool,
-    #[serde(default)]
-    pub username: Option<IgnoredAny>,
-    #[serde(default)]
-    pub name: Option<IgnoredAny>,
-    #[serde(default)]
-    pub email: Option<IgnoredAny>,
+    pub fn created(&self) -> bool {
+        matches!(self.0.get("created"), Some(Part::Is(true)))
+    }
+
+    pub fn has(&self, field: &str) -> bool {
+        self.0.contains_key(field)
+    }
+
+    /// The attributes that count. Code of somebody's can write several at once.
+    pub fn attributes(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().flat_map(|(field, part)| {
+            let of = match part {
+                Part::Of(all) if field == "attributes" => Some(all.keys().map(String::as_str)),
+                _ => None,
+            };
+            of.into_iter().flatten().chain(attribute(field))
+        })
+    }
+}
+
+/// Which attribute a field is written to, when somebody's code may make an id of it. authentik takes both ways of
+/// writing it. The language of its pages is a field of every authentik.
+fn attribute(field: &str) -> Option<&str> {
+    let field = field
+        .strip_prefix("attributes.")
+        .or_else(|| field.strip_prefix("attributes_"))?;
+    (field != "settings.locale").then_some(field)
+}
+
+/// authentik itself can make an id of this one.
+pub fn is_upn(attribute: &str) -> bool {
+    attribute == "upn" || attribute.starts_with("upn.")
 }
 
 /// Its answer on whether somebody can open an app.
@@ -392,10 +429,9 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    /// Whether people write something with it that somebody's code may make an id of. The language of its pages
-    /// is a field of every authentik.
-    pub fn writes_attribute(&self) -> bool {
-        self.field_key.starts_with("attributes.") && self.field_key != "attributes.settings.locale"
+    /// None when somebody's code can make no id of it.
+    pub fn attribute(&self) -> Option<&str> {
+        attribute(&self.field_key)
     }
 }
 

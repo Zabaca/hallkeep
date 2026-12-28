@@ -11,7 +11,7 @@
 <p>This yes puts these people on the new login too, as people of {{ organization }}: their name{% if read.copies_passwords %}, their address and, where it can be copied, the password that they have now{% else %} and their address{% endif %}. From then on both logins know them.</p>
 <p>Your apps are switched to the new login later, one by one. That is not part of this yes: agree with whoever runs the move when it happens and who tells your people. Until then, whoever leaves has to be shut out at both.</p>
 <p><b>{{ read.adds_up }}</b></p>
-{% if !read.first.is_empty() %}<section class="loud"><h2>Put this right first</h2>
+{% if !read.first.is_empty() %}<section class="loud"><h2>Put this right before any app is switched</h2>
 {% let items = &read.first %}{% include "move_items.html" %}</section>
 {% endif %}<h2>What only you can say</h2>
 {% for chapter in &read.owner %}<h3>{{ chapter.title }}</h3>
@@ -20,7 +20,7 @@
 {% endfor %}{% endfor %}{% if !read.helper.is_empty() %}<h2>For whoever runs the move</h2>
 <p>This part is technical, and you need not understand it. Have them read it before you say yes.</p>
 {% let items = &read.helper %}{% include "move_items.html" %}{% endif %}<h2>What cannot be undone</h2>
-<p>An app finds what belongs to somebody by an id that the login tells it. The new login goes on telling each app the id that the old one tells it now, and after an app is switched that is never changed again. If it is wrong for somebody, they find another person's things in that app, or none of their own.</p>
+<p>An app finds what belongs to somebody by an id that the login tells it. The new login goes on telling each app the id that the old one tells it now, and once that is copied it is never changed again. If it is wrong for somebody, they find another person's things in that app once it is switched, or none of their own.</p>
 <p>All else can be undone. You can remove anybody from the new login at any time, and the old one stays as it is.</p>
 </div>
 {% endblock %}
@@ -29,8 +29,9 @@
 {% if let Some((who, at)) = &shown.agreed %}
 <p class="big">{{ who.name }} said yes {{ self::ago(now - *at) }}. Whoever runs the move can copy them now, for {{ self.left() }} more.</p>
 {% else %}
-<p class="big">{% if lately %}{% if let Some(better) = read.better_first() %}{{ better }}{% else %}Are these your people, and are the addresses theirs?{% endif %}{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
-<p class="hint">If an app takes somebody for the wrong person, that cannot be undone once the app is switched. All else can.</p>
+{% for one in read.marked() %}<p class="big">{{ one }}</p>
+{% endfor %}<p class="big">{% if lately %}Are these your people, and are the addresses theirs?{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
+<p class="hint">As whom an app takes somebody cannot be changed once it is copied. All else can.</p>
 <div class="stack">
 {% if lately %}<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="seen" value="{{ print }}"><button class="b yes">{{ self.yes() }}</button></form>
 {% else %}<a class="b yes" href="{{ here }}/sign-in">Sign in again</a>

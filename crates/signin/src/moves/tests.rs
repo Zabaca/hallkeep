@@ -8,6 +8,7 @@ use hallkeep_core::{
 use time::Duration;
 use time::macros::datetime;
 
+use super::words::Mark;
 use super::*;
 
 const NOW: OffsetDateTime = datetime!(2026-12-27 09:00 UTC);
@@ -59,6 +60,8 @@ fn list(count: usize) -> MoveList {
             ids: IdsOf::Kind("hashed_user_id".to_owned()),
             tells_login: false,
             without: BTreeMap::new(),
+            lose_nothing: Vec::new(),
+            nobody_knows: Vec::new(),
         }],
         let_past: Vec::new(),
         unused_days: 90,
@@ -123,7 +126,7 @@ fn a_small_firm_with_nothing_odd_has_little_to_read() {
     let titles: Vec<_> = read.owner.iter().map(|one| one.title).collect();
     assert_eq!(titles, [COMES, FIRST_TIME, APPS]);
     assert!(read.first.is_empty() && read.helper.is_empty(), "{read:?}");
-    assert_eq!(read.better_first(), None);
+    assert_eq!(read.marked(), [""; 0]);
     assert_eq!(
         read.adds_up,
         "12 people are in the old login, and all of them come."
@@ -266,7 +269,9 @@ fn whoever_could_open_nothing_here_is_named_at_the_top() {
     let stuck = of(&without, "stuck");
     assert_eq!(stuck.names.len(), 2);
     assert!(stuck.opens() && stuck.then[0].contains("cannot send mail"));
-    assert!(without.better_first().unwrap().starts_with("1 thing "));
+    assert!(
+        without.marked()[0].starts_with("1 thing on this page has to be put right before the apps")
+    );
     assert_eq!(
         keys(&without, FIRST_TIME),
         [("digits", 1), ("stuck-too", 2)]
@@ -309,7 +314,7 @@ fn whoever_stays_is_named_for_the_owner_and_mended_by_the_other() {
     let read = read_with_mail(&list);
     let chapter = read.owner.iter().find(|one| one.title == STAYS).unwrap();
     assert!(chapter.after.is_empty() && read.helper.is_empty());
-    assert_eq!(read.better_first(), None);
+    assert_eq!(read.marked(), [""; 0]);
 }
 
 /// Refusal: an app that would know nobody is not one thing among others, and one that knows some says who it
@@ -351,13 +356,16 @@ fn an_app_that_takes_people_for_new_ones_is_not_among_those_that_know_them() {
         keys(&read, APPS),
         [("apps", 1), ("without-notes", 2), ("", 0), ("not-in-it", 2)]
     );
+    // Nothing is kept of those, so a yes now does no harm.
     assert_eq!(
-        read.better_first().unwrap(),
-        "3 things on this page are better put right first. They are marked."
+        read.marked(),
+        [
+            "3 things on this page have to be put right before the apps are switched. A yes makes them no worse: it copies people and switches no app. They are marked \"To put right before the switch\"."
+        ]
     );
     assert_eq!(
         of(&read, "without-notes").names[1].more,
-        ["what it knows them by is something that they can write themselves"]
+        ["what it knows them by is something that they wrote themselves, or can write"]
     );
     let helper = says(&read.helper).join("\n");
     for app in ["Vault", "Notes", "Books", "Photos"] {
@@ -412,6 +420,67 @@ fn whoever_opens_an_app_there_and_not_here_is_named_and_the_reason_said() {
         "More people than today may be able to open Wiki"
     );
     assert_eq!(read.helper[0].then[0], "It asks for a group.");
+    // It counts as much as an app that is closed to somebody.
+    assert_eq!(apps[1].mark, Some(Mark::BeforeSwitch));
+    assert_eq!(read.marked().len(), 1);
+}
+
+/// Refusal: nobody says yes to an id that may be another person's without seeing it. That is for good.
+#[test]
+fn an_id_that_somebody_may_have_written_is_shown_and_comes_before_the_yes() {
+    let mut list = list(4);
+    list.apps[0].nobody_knows = vec![id(1), id(2)];
+    let read = read_with_mail(&list);
+    assert_eq!(keys(&read, APPS), [("nobody-knows-wiki", 2)]);
+    let unsure = of(&read, "nobody-knows-wiki");
+    assert_eq!(unsure.names[0].more, ["is hash-1 in Wiki"]);
+    assert_eq!(unsure.mark, Some(Mark::BeforeYes));
+    assert_eq!(
+        read.marked(),
+        [
+            "1 thing on this page has to be right before you say yes, since a yes settles it for good. It is marked \"Look at this before you say yes\"."
+        ]
+    );
+    // The same of what it is told that they sign in as.
+    list.apps[0].nobody_knows.clear();
+    list.apps[0].tells_login = true;
+    list.changed.logins = vec![id(3)];
+    let read = read_with_mail(&list);
+    let logins = of(&read, "logins-0");
+    assert_eq!(logins.mark, Some(Mark::BeforeYes));
+    let more = [
+        "goes on being person3 there",
+        "may have written that themselves",
+    ];
+    assert_eq!(logins.names[3].more, more);
+    assert_eq!(logins.names[2].more.len(), 1);
+}
+
+/// Refusal: nobody is said to lose what they do not have.
+#[test]
+fn whoever_cannot_open_an_app_loses_nothing_in_it() {
+    let mut list = list(4);
+    let wiki = &mut list.apps[0];
+    wiki.open_there = 2;
+    wiki.without = (0..4).map(|one| (id(one), WhyNoId::Written)).collect();
+    wiki.lose_nothing = vec![id(2), id(3)];
+    let all = read_with_mail(&list);
+    assert_eq!(
+        says(&all.first),
+        ["In Wiki everybody would start from nothing"]
+    );
+    list.apps[0].without.remove(&id(1));
+    let read = read_with_mail(&list);
+    assert_eq!(keys(&read, APPS), [("without-wiki", 1)]);
+    // Of those who come nobody opens it, and nobody is told anything of it.
+    let wiki = &mut list.apps[0];
+    wiki.open_there = 0;
+    wiki.lose_nothing = vec![id(0), id(2), id(3)];
+    let read = read_with_mail(&list);
+    assert!(
+        read.first.is_empty() && read.marked().is_empty(),
+        "{read:?}"
+    );
 }
 
 /// Refusal: a yes covers nothing that the page does not show: what an app goes on being told of each person.

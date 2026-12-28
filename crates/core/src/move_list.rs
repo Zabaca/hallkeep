@@ -273,6 +273,8 @@ pub struct ChangedThere {
     /// Those who come and were made there before anything is known. Nobody can tell of them whether they wrote
     /// their own address.
     pub before: Vec<String>,
+    /// Those who come and wrote what they sign in as there themselves, or saved a page that had it.
+    pub logins: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +291,7 @@ pub struct AppComes {
     /// Its short name here, when a file brings it.
     pub name: Option<String>,
     pub title: String,
+    /// Of those who come, today.
     pub open_there: usize,
     /// Of those who come, once its file is applied.
     pub open_here: usize,
@@ -303,6 +306,10 @@ pub struct AppComes {
     pub tells_login: bool,
     /// Those of whom no id is kept, though they come. The app takes them for somebody new.
     pub without: BTreeMap<String, WhyNoId>,
+    /// Those of `without` who cannot open it there, so that they have nothing in it.
+    pub lose_nothing: Vec<String>,
+    /// Those whose id is kept though nobody can tell whether they wrote it there themselves. An owner has to.
+    pub nobody_knows: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,8 +339,7 @@ pub enum WhyNoId {
     /// Somebody else has the same, or one that differs only in capitals.
     Alike,
     Invalid,
-    /// It is made of something that they can write there, or wrote when they signed themselves up. So it may be
-    /// somebody else's.
+    /// It is made of something that they can write there, or wrote at some time. So it may be somebody else's.
     Written,
 }
 
@@ -368,8 +374,8 @@ impl WhyNoIds {
                 "Its own log says why. Mend that there, and look again.",
             ),
             Self::LoginCanChange => (
-                "It knows people by what they sign in as there, and some can write that themselves.",
-                "Turn that off in authentik: under System, Settings, or the attribute goauthentik.io/user/can-change-username. Then look again.",
+                "It knows people by what they sign in as there, or is told it, and some can write that themselves.",
+                "Turn that off in authentik: under System, Settings, or the attribute goauthentik.io/user/can-change-username. Then look again. It does not take back what somebody wrote before: whoever did, by authentik's log, is named then.",
             ),
             Self::LoginNotTold => (
                 "authentik does not say whether it is told what people sign in as there.",
@@ -397,6 +403,16 @@ pub struct LoginThere {
 }
 
 impl MoveList {
+    /// Who would find nothing any more in an app that they can open today.
+    pub fn who_loses<'a>(
+        &'a self,
+        app: &'a AppComes,
+    ) -> impl Iterator<Item = (&'a PersonComes, WhyNoId)> {
+        let loses = app.without.iter();
+        let loses = loses.filter(|(person, _)| !app.lose_nothing.contains(person));
+        loses.filter_map(|(person, why)| Some((self.people.get(person)?, *why)))
+    }
+
     /// As whom an app knows each of those who come, by their ids there.
     pub fn ids_of<'a>(&'a self, app: &'a AppComes) -> BTreeMap<&'a str, &'a str> {
         let is_kept =

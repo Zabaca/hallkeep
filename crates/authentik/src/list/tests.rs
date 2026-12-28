@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::database::{DigitsKey, Hash};
-use crate::{Access, Gate, KnownAs, Left, Oidc, Password, Turns};
+use crate::{Access, Gate, KnownAs, Left, Oidc, Password, Turns, Wrote};
 
 const DAY: OffsetDateTime = datetime!(2026-12-01 09:00 UTC);
 const GOOD: &str = "pbkdf2_sha256$1000000$salt$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -89,6 +89,7 @@ fn reading(count: i64, known_by: KnownBy) -> Reading {
             left: Vec::new(),
             log_kept: "days=365".to_owned(),
             writes_attributes: false,
+            writes_upn: false,
         },
         said: Said {
             opens: BTreeMap::from([(wiki.clone(), opens)]),
@@ -185,7 +186,8 @@ fn whoever_stays_behind_is_in_no_part_of_what_comes() {
     );
     let wiki = &list.apps[0];
     assert!(list.ids_of(wiki).keys().eq([&there(1), &there(8)]));
-    assert_eq!((wiki.open_there, wiki.open_here), (2, 1));
+    // Of the two who open it there, one stays behind.
+    assert_eq!((wiki.open_there, wiki.open_here), (1, 1));
     let changed: Vec<_> = list.changed.people.iter().map(|one| &one.person).collect();
     assert_eq!(changed, [&there(1), &there(8)]);
 }
@@ -382,16 +384,114 @@ fn an_id_that_code_makes_out_of_what_somebody_writes_is_not_kept() {
     let attribute = by_code(&|reading| reading.moving.writes_attributes = true);
     assert_eq!(attribute, written(&[1, 2]));
 
-    // authentik itself makes this one out of an attribute.
+    // authentik itself makes this one out of one attribute, and of nothing else. Whoever has none is known by an
+    // id that nobody writes.
     let mut by_upn = reading(2, KnownBy::Upn);
-    assert_eq!(listed(&by_upn).apps[0].without, written(&[]));
+    of(&mut by_upn, 1).known_as.upn = Some("kim@corp".to_owned());
     by_upn.moving.writes_attributes = true;
-    assert_eq!(listed(&by_upn).apps[0].without, written(&[1, 2]));
+    assert_eq!(listed(&by_upn).apps[0].without, written(&[]));
+    by_upn.moving.writes_upn = true;
+    assert_eq!(listed(&by_upn).apps[0].without, written(&[1]));
     // And this one out of nothing that anybody can write.
     let mut hashed = reading(2, KnownBy::Hashed);
     hashed.moving.writes_attributes = true;
     of(&mut hashed, 1).changes_name = true;
     assert_eq!(listed(&hashed).apps[0].without, written(&[]));
+}
+
+/// Refusal: to turn off that people write something gives nobody the id that they wrote before.
+#[test]
+fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
+    let wrote = |known_by, by_code: bool, wrote: Wrote| {
+        let mut reading = reading(3, known_by);
+        // Everybody was made after its log began.
+        reading.changed.since = Some(DAY - time::Duration::days(9));
+        reading.changed.wrote.insert(TheirPerson(1), wrote);
+        for one in reading.moving.people.values_mut() {
+            one.known_as.upn = Some(format!("{}@corp", one.known_as.login));
+        }
+        if by_code {
+            let told = reading.told.values_mut().next().unwrap().as_mut().unwrap();
+            told.otherwise.insert(TheirPerson(1));
+        }
+        let list = listed(&reading);
+        let app = &list.apps[0];
+        assert!(app.nobody_knows.is_empty(), "{app:?}");
+        let without: Vec<_> = app.without.keys().cloned().collect();
+        (without, list.changed.logins.clone())
+    };
+    let (login, upn) = (true, true);
+    let name = Wrote::default();
+    let login = Wrote { login, ..name };
+    let upn = Wrote { upn, ..name };
+    let one = || vec![there(1)];
+    // Code can read all of it.
+    assert_eq!(wrote(KnownBy::Hashed, true, name), (one(), vec![]));
+    assert_eq!(wrote(KnownBy::Hashed, true, upn), (one(), vec![]));
+    assert_eq!(wrote(KnownBy::Login, false, login), (one(), one()));
+    assert_eq!(wrote(KnownBy::Upn, false, upn), (one(), vec![]));
+    // An id that is made of something else stays, and what they sign in as is named for the apps that are told it.
+    assert_eq!(wrote(KnownBy::Login, false, name), (vec![], vec![]));
+    assert_eq!(wrote(KnownBy::Upn, false, login), (vec![], one()));
+    assert_eq!(wrote(KnownBy::Hashed, false, login), (vec![], one()));
+}
+
+/// Refusal: nobody's id is kept without a word when nobody can know whether they wrote it.
+#[test]
+fn an_id_from_before_the_log_begins_is_kept_and_named() {
+    let named = |known_by, change: &dyn Fn(&mut Reading)| {
+        let mut reading = reading(3, known_by);
+        for one in reading.moving.people.values_mut() {
+            one.known_as.upn = Some(format!("{}@corp", one.known_as.login));
+        }
+        reading.changed.since = Some(DAY);
+        of(&mut reading, 2).made_at = DAY + time::Duration::DAY;
+        change(&mut reading);
+        let list = listed(&reading);
+        let app = &list.apps[0];
+        let kept = list.ids_of(app);
+        assert!(app.nobody_knows.iter().all(|one| kept.contains_key(&**one)));
+        app.nobody_knows.clone()
+    };
+    let by_code = |reading: &mut Reading| {
+        let told = reading.told.values_mut().next().unwrap().as_mut().unwrap();
+        told.otherwise.insert(TheirPerson(1));
+    };
+    assert_eq!(named(KnownBy::Hashed, &|_| ()), [""; 0]);
+    assert_eq!(named(KnownBy::Address, &|_| ()), [""; 0]);
+    assert_eq!(named(KnownBy::Login, &|_| ()), [there(1), there(3)]);
+    assert_eq!(named(KnownBy::Upn, &|_| ()), [there(1), there(3)]);
+    // Only of those whom authentik was asked about does anybody know what the code makes.
+    assert_eq!(named(KnownBy::Hashed, &by_code), [there(1)]);
+    let none = named(KnownBy::Upn, &|reading| of(reading, 1).known_as.upn = None);
+    assert_eq!(none, [there(3)]);
+    // Its log is empty, so nothing is known of anybody.
+    let empty = named(KnownBy::Login, &|reading| reading.changed.since = None);
+    assert_eq!(empty, [there(1), there(2), there(3)]);
+    // Somebody of whom it is known is in no doubt.
+    let known = named(KnownBy::Login, &|reading| {
+        let login = Wrote {
+            login: true,
+            ..Wrote::default()
+        };
+        reading.changed.wrote.insert(TheirPerson(1), login);
+    });
+    assert_eq!(known, [there(3)]);
+}
+
+#[test]
+fn whoever_cannot_open_an_app_there_is_not_said_to_lose_anything() {
+    let mut reading = reading(4, KnownBy::Upn);
+    reading.moving.writes_upn = true;
+    for one in reading.moving.people.values_mut() {
+        one.known_as.upn = Some("same".to_owned());
+    }
+    let list = listed(&reading);
+    let app = &list.apps[0];
+    // None of the four is kept, in case somebody is given the app later.
+    assert_eq!((app.without.len(), list.ids_of(app).len()), (4, 0));
+    assert_eq!(app.lose_nothing, [there(3), there(4)]);
+    assert_eq!((app.open_there, list.who_loses(app).count()), (2, 2));
 }
 
 #[test]

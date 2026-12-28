@@ -67,6 +67,7 @@ fn there() -> (Moving, TheySay) {
         left: Vec::new(),
         log_kept: "days=365".to_owned(),
         writes_attributes: false,
+        writes_upn: false,
     };
     let said = TheySay {
         opens: BTreeMap::from([(wiki(), set([TheirPerson(1), TheirPerson(2)]))]),

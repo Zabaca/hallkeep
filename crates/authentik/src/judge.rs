@@ -10,7 +10,7 @@ use hallkeep_core::Holder;
 use uuid::Uuid;
 
 use crate::theirs::{
-    Application, Attributes, Binding, Flow, OAuth2, Prompt, StageBinding, Theirs, User,
+    Application, Attributes, Binding, Flow, OAuth2, Prompt, StageBinding, Theirs, User, is_upn,
 };
 use crate::{
     About, Access, App, Condition, Connection, Frozen, Gate, Group, KnownAs, KnownBy, Left, Moving,
@@ -421,6 +421,8 @@ impl<'a> Judge<'a> {
             return Err(NotRead::NoSuchGate(seen(name)));
         }
         self.installation(&gates, &used);
+        let prompts = &self.theirs.prompts;
+        let attributes = || prompts.iter().filter_map(Prompt::attribute);
         Ok(Moving {
             version: seen(&self.theirs.version),
             people: self.people,
@@ -430,7 +432,8 @@ impl<'a> Judge<'a> {
             gates: gates.into_values().collect(),
             left: self.left,
             log_kept: seen(&self.theirs.settings.event_retention),
-            writes_attributes: self.theirs.prompts.iter().any(Prompt::writes_attribute),
+            writes_attributes: attributes().next().is_some(),
+            writes_upn: attributes().any(is_upn),
         })
     }
 

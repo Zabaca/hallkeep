@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use super::*;
-use crate::{SignsIn, Told};
+use crate::{SignsIn, Told, Wrote};
 
 const TOKEN: &str = "open-sesame";
 
@@ -743,6 +743,25 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
             17,
             own.clone(),
         ),
+        // More than who they are. The language that they read is none of it.
+        event(
+            12,
+            whose(5),
+            14,
+            json!({ "attributes.settings.locale": "de" }),
+        ),
+        event(
+            13,
+            whose(4),
+            13,
+            json!({ "attributes.upn": "d@corp", "password": "***" }),
+        ),
+        event(
+            14,
+            whose(2),
+            12,
+            json!({ "attributes": { "phone": "1", "upn": "b@corp" } }),
+        ),
         // Somebody who is not among those who come, and nobody.
         event(4, whose(9), 17, own.clone()),
         event(5, json!({}), 16, own.clone()),
@@ -782,6 +801,14 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
         .collect();
     let expected = vec![(1, 20), (3, 1), (4, 17)];
     assert_eq!(last, expected);
+    let wrote = |login, upn| Wrote { login, upn };
+    let expected = [
+        (TheirPerson(1), wrote(true, false)),
+        (TheirPerson(2), wrote(false, true)),
+        (TheirPerson(3), wrote(false, false)),
+        (TheirPerson(4), wrote(true, true)),
+    ];
+    assert_eq!(changed.wrote, BTreeMap::from(expected));
     let signed_up: Vec<_> = changed.signed_up.iter().collect();
     assert_eq!(signed_up.len(), 1);
     assert_eq!(
@@ -813,7 +840,8 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
 async fn a_log_begins_where_it_is_kept_from() {
     for (kept, oldest, days) in [
         ("days=30", Some("2020-01-01T09:00:00Z"), Some(30)),
-        ("weeks=1;hours=48", None, Some(9)),
+        ("weeks=1;hours=48", None, None),
+        ("weeks=1;hours=48", Some("2020-01-01T09:00:00Z"), Some(9)),
         ("some=1", None, None),
     ] {
         let set = json!({
@@ -840,15 +868,18 @@ async fn a_log_begins_where_it_is_kept_from() {
 #[tokio::test]
 async fn a_page_where_people_write_more_than_who_they_are_is_known() {
     for (field, writes) in [
-        ("attributes.settings.locale", false),
-        ("email", false),
-        ("attributes.upn", true),
+        ("attributes.settings.locale", (false, false)),
+        ("email", (false, false)),
+        ("attributes.phone", (true, false)),
+        ("attributes.upn", (true, true)),
+        ("attributes_upn", (true, true)),
     ] {
         let field = json!([{ "pk": uuid::Uuid::nil(), "field_key": field, "label": "x" }]);
         let (authentik, _) = server(empty_but(move |path, _| {
             (path == "stages/prompt/prompts/").then(|| page(1, field.clone()))
         }))
         .await;
-        assert_eq!(authentik.read(&[]).await.unwrap().writes_attributes, writes);
+        let moving = authentik.read(&[]).await.unwrap();
+        assert_eq!((moving.writes_attributes, moving.writes_upn), writes);
     }
 }

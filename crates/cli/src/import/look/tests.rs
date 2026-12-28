@@ -103,6 +103,7 @@ fn there(title: &str) -> Seen {
             gates: vec![gate],
             log_kept: "days=365".to_owned(),
             writes_attributes: false,
+            writes_upn: false,
             left: vec![
                 left(About::Person(TheirPerson(7)), "person7", Why::Disabled),
                 left(About::Person(TheirPerson(8)), title, Why::Disabled),

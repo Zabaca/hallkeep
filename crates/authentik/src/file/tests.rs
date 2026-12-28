@@ -70,6 +70,7 @@ fn moving(apps: Vec<(&str, App)>) -> Moving {
         left: Vec::new(),
         log_kept: "days=365".to_owned(),
         writes_attributes: false,
+        writes_upn: false,
     }
 }
 

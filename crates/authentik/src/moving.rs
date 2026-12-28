@@ -35,6 +35,8 @@ pub struct Moving {
     pub log_kept: String,
     /// Whether a page there has people write something of their own that somebody's code may make an id of.
     pub writes_attributes: bool,
+    /// The same of the attribute `upn`, of which authentik itself can make one.
+    pub writes_upn: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,8 +223,20 @@ pub struct OwnChanges {
     pub last: BTreeMap<TheirPerson, OffsetDateTime>,
     /// Those who were made by a page there, and wrote on it who they are.
     pub signed_up: BTreeMap<TheirPerson, OffsetDateTime>,
-    /// Nothing is known of what was before. None when its log is empty and nobody can read how long it is kept.
+    /// Whoever wrote something of their own that an app can know them by, also when it is long ago and nobody can
+    /// write it any more.
+    pub wrote: BTreeMap<TheirPerson, Wrote>,
+    /// Nothing is known of what was before. None when its log is empty, and then nothing is known at all.
     pub since: Option<OffsetDateTime>,
+}
+
+/// What was on the page that they saved. authentik does not say what of it was new.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wrote {
+    /// What they sign in as there.
+    pub login: bool,
+    /// The attribute `upn`.
+    pub upn: bool,
 }
 
 /// What authentik itself answered, for every person who comes and every app: who can open it. It asks
