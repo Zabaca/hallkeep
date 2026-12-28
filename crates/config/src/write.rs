@@ -37,7 +37,7 @@ pub fn write(setup: &Setup) -> String {
 /// What stands in the beginning of a file that no plan takes.
 fn too_long() -> String {
     format!(
-        "#\n# It is longer than the {} MiB that a plan takes, so it cannot be planned as it is. Split it into several\n# files, each with groups or apps of its own, and plan each under its own name. The list of one group\n# can be too long by itself: leave out its \"members\", and whoever is in it stays.\n",
+        "#\n# It is longer than the {} MiB that a plan takes, so it cannot be planned as it is. Split it into several\n# files, each with groups, apps or [people] of its own, and plan each under its own name. The list of one group\n# can be too long by itself: leave out its \"members\", and whoever is in it stays.\n",
         LONGEST / 1024 / 1024
     )
 }

@@ -39,10 +39,10 @@ COPY --from=build /hallkeep/target/release/hallkeep /usr/local/bin/hallkeep
 # A volume that is mounted here belongs to the same person as this folder.
 COPY --from=build --chown=65532:65532 /key-ring /var/lib/hallkeep
 USER 65532:65532
-# The C library keeps what is freed for each thread by itself, up to eight times as many as there are processors.
-# After ten exports of 38,000 people that was half of all memory. With one heap for all, signing in and
-# the front check take as long (docs/numbers.md, "Memory").
-ENV MALLOC_ARENA_MAX=1
+# What the C library keeps of memory that is free again (docs/numbers.md, "Memory"). One heap for all threads, not eight
+# for each processor. What is longer than 1 MiB, as the 19 MB for a password, is outside of it and goes back at once,
+# or it would leave holes in the heap that nothing else fits. In large pages, or a password takes longer.
+ENV GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=1048576:glibc.malloc.hugetlb=1
 # In a container, 127.0.0.1 is the container itself.
 ENV HALLKEEP_LISTEN=0.0.0.0:8080
 EXPOSE 8080

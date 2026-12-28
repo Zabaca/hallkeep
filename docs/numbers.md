@@ -128,27 +128,43 @@ It is the same with counts that are missing or old. In a small database a person
 
 ## Memory
 
-What the image holds (2026-12-28), with an organization of 38,352 people, 400 groups and 640 apps, asked by agents with keys, on Linux with 28 processors. The most that it held at any moment, in MB, with the program's own files. At rest it is 35. Each was measured once.
+What the image holds (2026-12-28), with an organization of 40,000 people, 400 groups and 640 apps, asked by agents with keys, on Linux with 28 processors (arm64). The most that it held at any moment, in MB, with the program's own files. At rest it is 38. Each was measured once, with a connection for each that asked. "Without" is without the image's `GLIBC_TUNABLES`.
 
-| | One | Ten at once | Ten, without `MALLOC_ARENA_MAX=1` |
+| | One | Ten at once | Ten, without |
 |---|---|---|---|
-| Export (8 MB) | 79 | 92 | 172 |
-| Plan of a file of 75 bytes | 81 | 117 | 236 |
-| Plan of 1 MiB that changes nothing | not by itself | 115 | 246 |
-| Plan of 1 MiB: a new group of everybody and a new app for it | 155 to 174 | 238, one or two answered and the rest told to come again | 382 |
-| A file of 1 MiB made to be hard to read (tables in tables), refused | 562 | 570 | not measured |
+| Export (8 MB) | 81 | 90 | 172 |
+| Plan of a file of 75 bytes | 79 | 111 | 232 |
+| Plan of 1 MiB that changes nothing | 90 | 114 | 195 |
+| Plan of 1 MiB: a new group of everybody and a new app for it | 156 | 232 | 364 |
+| A file of 1 MiB made to be hard to read, refused | 567 | 576 | not measured |
 
-Ten at once are not ten times one, since one file of an organization is worked on at a time. Of different organizations two are read or planned at once, and four applied. So two of the last kind can come together, from two organizations.
+Ten at once are not ten times one. One file of an organization is worked on at a time, so of the ten large plans one or two were answered and the rest told to come again, and two or three were not taken in at all, since one address may have 8 MB on the way. Of different organizations two are read or planned at once, and four applied.
 
-**It comes to rest.** 500 exports one after another held 92 at most and 76 at the end, 500 plans of the small file 88 and 62; from the first 50 on the most did not grow. Without the setting 249 and 250, and about as much stayed taken. With `MALLOC_ARENA_MAX=2` it was 144 and 132.
+**With passwords beside it.** Each password that is checked needs 19 MB, four at once. All of these asked again as soon as they were answered, for 15 to 25 seconds, two to six times:
 
-**Signing in gets no slower by it.** Two copies at the same moment on the same database, one with the setting and one without, each with 4 processors and 50 at once: 20,000 questions of the front check that let somebody through, and 2,000 sign-ins with a passkey from the page to the session, three times each. The 95th percentile in ms:
+| People in the organization | Sign-ins with a password, exports, lists, plans at once (as many connections) | The most, in MB | Without |
+|---|---|---|---|
+| none asked for | 50, 0, 0, 0 | 113 | 192 |
+| 40,000 | 100, 10, 0, 0 | 171 | 528 |
+| 40,000 | 50, 5, 5, 2 | 264 | 788 |
+| 40,000, limit 512 MB | 200, 8, 10, 2 | 182 | ended in the second round |
+| 1,566, limit 256 MB | 50, 2, 5, 2 | 128 | 261 |
+| 1,566, limit 256 MB | 200, 4, 10, 2 | 142 | ended in the second round |
+
+Not in it: connections that are open and ask nothing, and more of them than these.
+
+**It comes to rest.** 500 exports one after another held 93 at most and 61 at the end, 500 plans of the small file 97 and 62; from the first 50 on the most did not grow. Without the settings it was 249 and 250, and about as much stayed taken.
+
+**All three settings are needed.** One heap for all threads (`arena_max`) keeps what many exports leave from being kept for each thread. Alone it made passwords worse: the C library puts large blocks into the heap once one was freed, small ones come to lie between them, and the next 19 MB fit nowhere. 50 sign-ins at once then held 388 MB, and with 1,566 people the program was ended at 256 MB in each of three tries. `mmap_threshold` keeps those blocks out of the heap, so they go back at once. But then each password gets its memory anew, in 4,900 pages of 4 KB, which takes some 3 ms more of a processor, and 7 to 27 % fewer signed in each second. `hugetlb` asks for pages of 2 MB, and that is gone. It needs `madvise` or `always` in `/sys/kernel/mm/transparent_hugepage/enabled`, which is how Linux comes; with `never` passwords take those 3 ms longer. Two heaps in place of one were no quicker, and held 185 where one held 171.
+
+**What it does to signing in.** Two copies at the same moment on the same database, one with the settings and one without, each with 4 processors and 50 at once. Sign-ins with a password in a second, five rounds and four for those alone:
 
 | | Without | With |
 |---|---|---|
-| Front check | 177, 159, 200 | 175, 162, 202 |
-| Sign-in with a passkey | 400, 551, 1795 | 424, 544, 1803 |
+| Alone | 191, 173, 112, 86 | 183, 172, 110, 95 |
+| Beside 10 that ask for lists | 169, 75, 111, 126, 152 | 163, 77, 123, 119, 154 |
+| Beside 5 exports of 40,000 people and 5 lists | 64, 107, 106, 105, 143 | 58, 92, 89, 100, 124 |
 
-The machine was busy with other work (a load of 27 to 46 on 28 processors), which is why the two ran side by side: what is to be compared is each pair and not the times. In the slow third round 39 of the 2,000 sign-ins without the setting and 18 with it were told to wait, as whoever tries too often is.
+So they are as quick alone and beside lists, and 5 to 16 % fewer while somebody exports 40,000 people again and again without a pause. The exports themselves are then 14 to 35 % fewer: all threads wait for the one heap. The 95th percentile of 20,000 questions of the front check was 323 and 200 ms without and 314 and 194 with, and of 2,000 sign-ins with a passkey 875 and 866 (one round; in the second the trial itself went wrong).
 
-**While somebody exports 38,000 people again and again without a pause, it does.** Then all threads wait for the one heap: in five such pairs the front check took 6 to 15 % longer at the 95th percentile, and signing in between 18 % less and 67 % longer. Two heaps were hardly better, so it is one.
+The machine was busy with other work (a load of 27 to 61 on 28 processors), which is why the two ran side by side: what is to be compared is each pair and not the numbers. Not measured: the same on x86-64, whose C library is the same version and knows the three settings, and on a machine with `always` or `never`.

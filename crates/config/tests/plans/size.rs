@@ -370,9 +370,16 @@ fn an_export_that_is_too_long_says_how_to_plan_it() {
         let members = half.clone();
         is.groups.insert(group.id, GroupThere { group, members });
     }
+    for person in is.people.values_mut().take(3) {
+        person.given_name = Some("Robin".to_owned());
+    }
     let whole = hallkeep_config::write(&is);
     let first: Vec<_> = whole.lines().take(12).collect();
-    assert!(first.join("\n").contains(says), "{first:?}");
+    let first = first.join("\n");
+    assert!(
+        first.contains(says) && first.contains("[people]"),
+        "{first}"
+    );
     let faults = read_within_time(&whole).unwrap_err();
     assert_eq!(faults.first[0].code, Code::TooLong);
 
@@ -390,7 +397,7 @@ fn an_export_that_is_too_long_says_how_to_plan_it() {
         );
         parts += 1;
     }
-    assert!(parts >= 5, "{parts}");
+    assert!(parts >= 8, "{parts}");
 }
 
 fn read_within_time(text: &str) -> Result<File, Faults> {
