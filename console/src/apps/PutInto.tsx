@@ -27,7 +27,7 @@ export const PutInto = ({ told, secret }: { told: Told; secret: string | undefin
                 {optional && <span className="soft">{words.optional}</span>}
               </p>
               {value === null ? (
-                <p className="soft">{words.gone}</p>
+                <p className="soft">{secret === undefined ? words.gone : words.above}</p>
               ) : (
                 <div className="put-value">
                   <code>

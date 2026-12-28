@@ -3,6 +3,7 @@ export const words = {
   list: (app: string) => `What to put into ${app}`,
   optional: "Optional",
   gone: "The secret, which is not shown again",
+  above: "The client secret, which stands above",
   tried: (app: string, version: string | null) =>
     version === null
       ? `Signing in to ${app} this way was tried.`

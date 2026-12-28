@@ -30,7 +30,7 @@ export const Connect = ({
   const [back] = app.oidc.redirect_addresses;
   const command = `hallkeep app add ${app.name} --public --redirect '${back ?? "ADDRESS"}'`;
   // What the app's template said, when it was added by one on this visit.
-  const told = toldOf(app.id);
+  const told = toldOf(app);
   if (told !== undefined) {
     const put = (secret: string | undefined) => <PutInto told={told} secret={secret} />;
     return (
@@ -38,7 +38,14 @@ export const Connect = ({
         {app.oidc.public ? (
           put(undefined)
         ) : (
-          <ClientSecret read={read} app={app} users={users} inside={put} />
+          <ClientSecret
+            read={read}
+            app={app}
+            users={users}
+            inside={put}
+            // An answer that was lost told the settings without the place of the secret in them.
+            holds={told.settings.every((one) => one.parts !== null)}
+          />
         )}
         <PutNotes told={told} />
       </>

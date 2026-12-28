@@ -7,6 +7,9 @@
 import type { Answer } from "../api/client.ts";
 
 type InTheApp = NonNullable<Answer<"post", "/apps">["in_the_app"]>;
+type Addressed = Pick<Answer<"get", "/apps/{app}">, "id" | "launch_address"> & {
+  oidc: { redirect_addresses: string[] };
+};
 
 export interface Told {
   title: string;
@@ -49,10 +52,17 @@ export const standing = (parts: string[] | null, secret: string | undefined): st
   return secret === undefined ? null : parts.join(secret);
 };
 
-export const keepTold = (app: string, told: Told): void =>
-  sessionStorage.setItem(nameOf(app), JSON.stringify(told));
+/** What the list was made of. Of an app with other addresses it says what is no longer so. */
+const addressesOf = (app: Addressed) =>
+  JSON.stringify([app.launch_address, [...app.oidc.redirect_addresses].sort()]);
 
-export const toldOf = (app: string): Told | undefined => {
-  const kept = sessionStorage.getItem(nameOf(app));
-  return kept === null ? undefined : (JSON.parse(kept) as Told);
+export const keepTold = (app: Addressed, told: Told): void =>
+  sessionStorage.setItem(nameOf(app.id), JSON.stringify({ of: addressesOf(app), told }));
+
+/** None once an address of the app was changed: its page then shows the settings of any app. */
+export const toldOf = (app: Addressed): Told | undefined => {
+  const kept = sessionStorage.getItem(nameOf(app.id));
+  if (kept === null) return undefined;
+  const { of, told } = JSON.parse(kept) as { of: string; told: Told };
+  return of === addressesOf(app) ? told : undefined;
 };

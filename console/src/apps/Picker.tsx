@@ -36,7 +36,12 @@ export const Picker = ({ onChoose }: { onChoose: (typed: string) => void }) => {
               noValidate
               onSubmit={(event) => {
                 event.preventDefault();
-                if (searched) choose(offered[0]?.name ?? ANY);
+                // Nothing happens before it is known what there is, nor on one that cannot be added:
+                // why it cannot stands in the list. A name that no template has goes on as any app.
+                if (!searched || read.load.state !== "ready") return;
+                const [first] = offered;
+                if (first !== undefined) choose(first.name);
+                else if (not.length === 0) choose(ANY);
               }}
             >
               <Field name="which" label={words.which} value={typed} onChange={setTyped} />

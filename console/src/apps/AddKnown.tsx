@@ -109,7 +109,7 @@ const Known = ({ template, fills }: { template: Template; fills: Fills }) => {
       // Without it in the answer, one was made all the same, and nobody saw it.
       if (secret === null && !app.oidc.public) unseen(app.id, "secret");
       keep(app.id, "secret", secret);
-      if (app.in_the_app !== undefined) keepTold(app.id, toldFrom(app.in_the_app, secret));
+      if (app.in_the_app !== undefined) keepTold(app, toldFrom(app.in_the_app, secret));
       if (mayGive) await letIn(api, app.id, values.who, caller.id, once);
       return made;
     },

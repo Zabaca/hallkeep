@@ -81,7 +81,7 @@ What needs nothing of 32e: an app is added from its file by the command (`hallke
 
 **Decided while building:**
 - The list of templates tells what each fills in (`fills`), so it can be said before the app is made.
-- What a template said to put where is kept in the browser's tab for that visit, with the secret cut out of it: nothing ties an app to its template, and on a later visit its page shows the settings of any app.
+- What a template said to put where is kept in the browser's tab for that visit, with the secret cut out of it: nothing ties an app to its template, and on a later visit its page shows the settings of any app. So it does at once when an address of the app is changed, since the list would still say the old one.
 - The page of an app made this way does not ask for an address that the app shows: the template has given the ways back.
 - `needs_full_name` is set by `Template::app` for every way, so the console does nothing about it.
 

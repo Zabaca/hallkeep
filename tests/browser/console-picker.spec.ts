@@ -94,6 +94,42 @@ test("an app is found by typing, added with its address, and what to put where i
   // Loaded again on the same visit, it still says what goes where.
   await page.reload();
   await expect(settings(page, "Grafana")).toBeVisible();
+  // With its address corrected, the list would say the old one: it gives way to the usual settings.
+  await ask(page, hallkeep, "PATCH", "/apps/metrics", {
+    launch_address: "https://graphs.example.com",
+    oidc: { redirect_addresses: ["https://graphs.example.com/login/generic_oauth"] },
+  });
+  await page.reload();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Metrics");
+  await expect(page.locator('dl[aria-label="Issuer address"]')).toBeVisible();
+  await expect(settings(page, "Grafana")).toHaveCount(0);
+});
+
+test("Enter does nothing on an app that cannot be added, nor before the list has come", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  let come = () => {};
+  const held = new Promise<void>((resolve) => {
+    come = resolve;
+  });
+  await page.route("**/api/v1/organizations/*/templates", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`${home}/apps?open=new-app`);
+  await find(page).fill("grafana");
+  await find(page).press("Enter");
+  await expect(title(page)).toHaveText("Add an app");
+  await expect(page).toHaveURL(`${home}/apps?open=new-app`);
+  come();
+  await find(page).fill("slack");
+  await expect(rows(page)).toHaveCount(2);
+  await find(page).press("Enter");
+  await expect(page).toHaveURL(`${home}/apps?open=new-app`);
+  await expect(rows(page).filter({ hasText: "Slack" })).toContainText("Cannot be added yet.");
 });
 
 test("a name that no template has is kept for the app of any kind", async ({ hallkeep, device: _, page }) => {
@@ -162,3 +198,31 @@ test("picking an app fits a phone and a desk, light and dark, and works by keybo
   await see("put");
   await byKeyboard(page, "what to put where", "main");
 });
+
+for (const [lost, path] of [
+  ["the answer to adding it", "apps"],
+  ["the answer to letting somebody in", "access"],
+] as const)
+  test(`the client secret is seen after ${lost} was lost`, async ({ hallkeep, device: _, page }) => {
+    const { home } = await northwind(hallkeep, page);
+    await page.goto(`${home}/apps?open=new-app.immich`);
+    await page.getByLabel("Immich's address").fill("https://photos.example.com");
+    let sent = 0;
+    await page.route(`**/api/v1/organizations/*/${path}`, async (route) => {
+      if (route.request().method() !== "POST" || sent++ > 0) return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    await page.getByRole("button", { name: "Add Immich" }).click();
+    await expect(page.getByText("Hallkeep did not answer")).toBeVisible();
+    await page.getByRole("button", { name: "Add Immich" }).click();
+    await expect(title(page)).toHaveText("Immich");
+    await expect(settings(page, "Immich")).toBeVisible();
+    // After the first of the two nobody has it any more, and another one is made.
+    if (path === "apps") {
+      await page.getByRole("button", { name: "Make a new one" }).click();
+      await page.getByRole("button", { name: "Yes, make a new secret" }).click();
+    }
+    await expect(page.getByRole("heading", { name: "Copy the client secret now" })).toBeVisible();
+    await expect(beside(page).getByText(/^hk_app_[\w-]{20,}$/)).toBeVisible();
+  });

@@ -139,12 +139,15 @@ const Place = ({
   what,
   renew,
   inside,
+  holds = inside !== undefined,
 }: {
   app: string;
   what: "secret" | "key";
   renew: React.ReactNode;
   /** Where the secret goes, shown around it while it is here and without it afterwards. */
   inside?: ((secret: string | undefined) => React.ReactNode) | undefined;
+  /** Whether what is around it shows the secret. If not, the secret stands by itself above it. */
+  holds?: boolean | undefined;
 }) => {
   const { value, known } = useMade(app, what);
   const text = words[what];
@@ -162,7 +165,7 @@ const Place = ({
       saved(app, what);
     };
     return (
-      <SecretOnce label={text.name} value={value} onKept={onKept} inside={inside !== undefined}>
+      <SecretOnce label={text.name} value={value} onKept={onKept} inside={holds}>
         {inside?.(value)}
       </SecretOnce>
     );
@@ -191,13 +194,23 @@ const Place = ({
 
 export const ClientSecret = ({
   inside,
+  holds,
   ...props
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
   users: Users;
   inside?: ((secret: string | undefined) => React.ReactNode) | undefined;
-}) => <Place app={props.app.id} what="secret" renew={<NewSecret {...props} />} inside={inside} />;
+  holds?: boolean | undefined;
+}) => (
+  <Place
+    app={props.app.id}
+    what="secret"
+    renew={<NewSecret {...props} />}
+    inside={inside}
+    holds={holds}
+  />
+);
 
 export const ProxyKeyPlace = (props: {
   read: Read<Check>;
