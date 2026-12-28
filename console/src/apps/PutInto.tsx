@@ -18,7 +18,7 @@ export const PutInto = ({ told, secret }: { told: Told; secret: string | undefin
         )}
       </p>
       <ol className="put" aria-label={words.list(told.title)}>
-        {told.settings.map(({ field, parts, optional, note }) => {
+        {told.settings.map(({ field, parts, secret: holds, optional, note }) => {
           const value = standing(parts, secret);
           return (
             <li key={field}>
@@ -27,14 +27,11 @@ export const PutInto = ({ told, secret }: { told: Told; secret: string | undefin
                 {optional && <span className="soft">{words.optional}</span>}
               </p>
               {value === null ? (
-                <p className="soft">{secret === undefined ? words.gone : words.above}</p>
+                <p className="soft">
+                  {!holds ? words.notYet : secret === undefined ? words.gone : words.above}
+                </p>
               ) : (
-                <div className="put-value">
-                  <code>
-                    <Breakable text={value} />
-                  </code>
-                  <CopyButton text={value} what={field} />
-                </div>
+                <Value field={field} value={value} />
               )}
               {note !== null && <p className="help">{note}</p>}
             </li>
@@ -44,6 +41,25 @@ export const PutInto = ({ told, secret }: { told: Told; secret: string | undefin
     </div>
   );
 };
+
+/** Longer than this, or in lines, and it is folded: a certificate would hide the settings around it. */
+const FOLDED = 200;
+
+const Value = ({ field, value }: { field: string; value: string }) => (
+  <div className="put-value">
+    {value.length > FOLDED || value.trimEnd().includes("\n") ? (
+      <details className="put-long">
+        <summary>{words.show(field)}</summary>
+        <code>{value}</code>
+      </details>
+    ) : (
+      <code>
+        <Breakable text={value} />
+      </code>
+    )}
+    <CopyButton text={value} what={field} />
+  </div>
+);
 
 /** What else its template says of it, and how far that has been tried. */
 export const PutNotes = ({ told }: { told: Told }) => (
