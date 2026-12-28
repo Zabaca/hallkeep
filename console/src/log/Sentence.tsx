@@ -56,14 +56,22 @@ const joined = (all: string[]): string =>
 
 /** Each thing that a sentence can name, when the entry has it. */
 const namedIn = (details: Details, by: string | null): Record<string, ReactNode> => {
-  const { app, group, organization, member, owner, agent, to, from, role, changes, reason } =
-    details;
+  const { app, for_app, group, organization, member, owner, agent, to, from, role } = details;
+  const { changes, reason } = details;
   const why = reason === undefined ? undefined : words.reasons[reason];
   const changed = changes?.map(({ field }) => settings[field] ?? field);
   return {
     app: app && <Handle kind="app" id={app.id} name={app.title} />,
     group: group && <Group of={group} />,
     organization: organization?.title,
+    for_app: for_app ? (
+      <>
+        {words.forApp}
+        <Handle kind="app" id={for_app.id} name={for_app.title} />
+      </>
+    ) : (
+      ""
+    ),
     member: member && <Person of={member} />,
     owner: owner && <Person of={owner} />,
     agent: agent && <Handle kind="agent" id={agent.id} name={agent.name} />,

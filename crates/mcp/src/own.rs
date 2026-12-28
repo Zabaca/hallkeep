@@ -582,6 +582,7 @@ const WORDS: &[&str] = &[
     "signed_in",
     "signed_out",
     "signed_out_elsewhere",
+    "signed_up",
     "signing_key_activated",
     "signing_key_added",
     "signing_key_removed",

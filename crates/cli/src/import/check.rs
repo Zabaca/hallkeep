@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use hallkeep_authentik::{
     Access, Authentik, Moving, Said as TheySay, TheirApp, TheirPerson, Why, seen,
 };
+use hallkeep_core::plain_or;
 use serde_json::{Value, json};
 
 use super::{IDS, many, not_read, some, with};
 use crate::problem::{Exit, Problem};
 use crate::run::{ALL, Done, Said};
 use crate::server::{Ask, Server};
-use crate::shown::{flag, is_plain, items, joined, text};
+use crate::shown::{flag, items, joined, text};
 
 /// What Hallkeep has. People are named by their addresses in small letters, as they are compared.
 #[derive(Default)]
@@ -320,12 +321,6 @@ fn not_compared(value: &Value) -> Vec<String> {
 
 fn names(value: &Value, at: &str) -> Vec<String> {
     items(value, at).iter().map(|one| text(one, "")).collect()
-}
-
-/// A word of a command that is there to be copied. People can write their own address in authentik, so what a shell
-/// could read in another way is not in it: they stand in the line above.
-fn plain_or(word: &str, instead: &str) -> String {
-    if is_plain(word) { word } else { instead }.to_owned()
 }
 
 fn words(answer: &Value) -> String {
