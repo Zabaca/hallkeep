@@ -485,7 +485,13 @@ fn holder(holder: &Holder<Named<MembershipId>, Mention<GroupId>>) -> String {
 }
 
 fn fields(changes: &[Change]) -> String {
-    let fields: Vec<_> = changes.iter().map(|one| one.field.as_str()).collect();
+    let word = |one: &Change| match one.field.as_str() {
+        "given_name" => "first name".to_owned(),
+        "family_name" => "last name".to_owned(),
+        "needs_full_name" => "whether it needs a first and a last name".to_owned(),
+        other => other.to_owned(),
+    };
+    let fields: Vec<_> = changes.iter().map(word).collect();
     fields.join(", ")
 }
 

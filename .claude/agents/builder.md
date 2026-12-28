@@ -11,7 +11,7 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 
 1. Make your worktree from the main checkout: `git worktree add ../hallkeep-wt/<ticket> -b <branch> origin/main`. Work only there, with absolute paths. If the branch exists, someone was here before you: continue from its commits.
 2. Read `CLAUDE.md`, `CONTEXT.md`, your ticket, and the ADRs and research it names. Read the code you will touch and its nearest sibling, and copy the sibling's shape.
-3. Write the refusal tests first, then the code. `docs/refusals.md` lists what must be refused; add the test's name to the rows you cover.
+3. Write the refusal tests first, then the code. `docs/refusals.md` lists what must be refused; add the test's name to the rows you cover. When it conflicts as you join `main`, run `scripts/join-refusals` in the merge.
 4. Commit at every working step. An agent can be lost at any moment, and only commits survive.
 5. Run `scripts/check` until it is clean. Then use what you built the way its user would: start the program, call the API, open the page. Tests alone do not show that something works.
 6. Read your own diff once as a hostile reviewer.

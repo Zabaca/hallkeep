@@ -50,6 +50,7 @@ profile_in_id_token = false        # For an app that reads the name and the addr
 offline_access = false             # Whether it gets a refresh token when it asks for one.
 outlasts_sign_out = false          # Whether that goes on working when the person signs out.
 tell_sign_out_address = ""         # Where it is told of a sign-out (back-channel logout). "" for none.
+needs_full_name = false            # Whether whoever lacks a first or a last name is named on its page.
 # Where the secret is kept, and never the secret itself. "hallkeep plan" reads it on your machine:
 # a variable, or { file = "grafana.secret" }, from this file's folder. Without this line a new app gets
 # a secret that nobody knows, and "hallkeep app new-secret grafana" makes one that is shown to you.
@@ -77,6 +78,12 @@ host = "wiki.example.com"
 proxy_networks = ["192.0.2.0/24"]  # From where the proxy has to ask. [] when that does not matter.
 refuse_sent_headers = true         # Whether a visitor who sends Hallkeep's own headers is refused.
 proxy_key = { file = "/run/secrets/wiki-proxy-key" }
+
+# The first and last name of somebody who belongs here, by their address or their id, for apps that
+# want the two. Nobody is added or removed by this. "" takes one away.
+[people."ada@example.com"]
+given_name = "Ada"
+family_name = "Lovelace"
 
 # Who here can open an app of another organization that is open to this one, by the app's id.
 [opened_apps.0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e]

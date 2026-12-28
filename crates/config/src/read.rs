@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     AppId, At, Effort, Holder, MembershipId, Method, NoAddress, Role, RulesChange, Spot, Wanted,
     WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
-    WantedOrganization, WantedRole, WantedRules, Who, mail_address,
+    WantedOrganization, WantedPerson, WantedRole, WantedRules, Who, mail_address,
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -423,7 +423,13 @@ impl<'t> Reader<'t> {
             }
             opened_apps.push(app);
         }
+        let people = self.named(&mut file, "people", "people.*");
+        let people = people
+            .into_iter()
+            .filter_map(|(name, part)| self.person(name, part));
+        let mut people: Vec<_> = people.collect();
         self.done(file);
+        people.sort_by_key(|one| one.spot);
         // The parser has them by name, and whoever reads a plan has the file beside it.
         groups.sort_by_key(|one| one.spot);
         apps.sort_by_key(|one| one.spot);
@@ -439,7 +445,23 @@ impl<'t> Reader<'t> {
             groups,
             apps,
             opened_apps,
+            people,
         }
+    }
+
+    /// Somebody's first and last name. The heading says who.
+    fn person(&mut self, name: &str, mut part: Part<'_>) -> Option<WantedPerson> {
+        let who = self.read_who(&part.at, part.spot, name)?;
+        let given_name = self.or_none(&mut part, "given_name", values::title);
+        let family_name = self.or_none(&mut part, "family_name", values::title);
+        let spot = part.spot;
+        self.done(part);
+        Some(WantedPerson {
+            spot,
+            who,
+            given_name: given_name.map(|one| one.is),
+            family_name: family_name.map(|one| one.is),
+        })
     }
 
     fn part<'a>(
@@ -1005,6 +1027,7 @@ impl<'t> Reader<'t> {
                 .flag(&mut part, "outlasts_sign_out")
                 .map(|flag| flag.is),
             tell_sign_out_address: self.address(&mut part, "tell_sign_out_address"),
+            needs_full_name: self.flag(&mut part, "needs_full_name").map(|flag| flag.is),
             secret: None,
             unknown_secret: [0; 32],
             roles: self.app_roles(&mut part),

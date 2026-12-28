@@ -14,7 +14,7 @@ const CSS: &str = "text/css; charset=utf-8";
 const FONT: &str = "font/woff2";
 
 /// Folder, file, kind and content. The folders are those that the styles name the fonts by.
-const FILES: [(&str, &str, &str, &[u8]); 9] = [
+const FILES: [(&str, &str, &str, &[u8]); 10] = [
     (
         "styles",
         "tokens.css",
@@ -44,6 +44,12 @@ const FILES: [(&str, &str, &str, &[u8]); 9] = [
         "times.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/times.js"),
+    ),
+    (
+        "scripts",
+        "focus.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/focus.js"),
     ),
     (
         "scripts",

@@ -82,6 +82,10 @@ words!(
         /// As in [`SamlNameFrom::Address`].
         Address = "address",
         Name = "name",
+        /// Their first name as the organization has it. An attribute of it is left out where there is none,
+        /// and so with the last name.
+        GivenName = "given_name",
+        FamilyName = "family_name",
         /// The short names of their groups.
         Groups = "groups",
         /// The keys of their roles in the app.

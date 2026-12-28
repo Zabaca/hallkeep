@@ -42,7 +42,7 @@ When there is no copy, [docs/signing-key.md](docs/signing-key.md) says how to go
 
 An app that has no sign-in of its own can be closed too: the proxy in front of it asks Hallkeep about each request. [docs/front-check](docs/front-check/README.md) has the configuration for nginx, Caddy, Traefik and Envoy.
 
-Without Docker you need Rust and an empty Postgres (16 or later):
+Without Docker you need Rust and an empty Postgres (18 or later; it is tried with 18 and 19):
 
 ```sh
 cargo build
