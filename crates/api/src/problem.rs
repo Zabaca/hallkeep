@@ -217,6 +217,10 @@ codes! {
     SamlIdFixed "saml_id_fixed" CONFLICT "The app keeps its id",
     SamlPersonIdUnfit "saml_person_id_unfit" UNPROCESSABLE_ENTITY "This cannot be an id",
 
+    // 33
+    AppNotProvisioned "app_not_provisioned" CONFLICT "Hallkeep does not look after the accounts in the app",
+    TokenNeededAgain "token_needed_again" UNPROCESSABLE_ENTITY "The app's token is needed again",
+
     // The end.
 }
 
@@ -811,6 +815,7 @@ impl From<Failure> for Problem {
             Failure::Asking(why) => why.into(),
             Failure::SamlKey(why) => why.into(),
             Failure::Saml(why) => why.into(),
+            Failure::Provisioning(why) => why.into(),
         }
     }
 }

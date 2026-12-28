@@ -3,23 +3,27 @@
 import type { Page } from "@playwright/test";
 import { expect } from "./hallkeep.ts";
 
-export async function byKeyboard(page: Page, where: string) {
-  const all = await page.evaluate(() => {
+/** `within` leaves out what stands around the part that is looked at, as the console's frame does. */
+export async function byKeyboard(page: Page, where: string, within = "body") {
+  const { all, pressed } = await page.evaluate((within) => {
     const controls = "a[href], button, input:not([type=hidden]), select, textarea, summary";
     const shown = [...document.querySelectorAll<HTMLElement>(controls)].filter((one) =>
       one.checkVisibility(),
     );
     // Tab stops once in a group of radio buttons, and the arrows go on from there.
-    return shown.map((one, at) => {
-      const radio = one instanceof HTMLInputElement && one.type === "radio";
-      one.dataset.reach = radio ? `group ${one.name}` : `${at} ${one.outerHTML.slice(0, 80)}`;
-      return one.dataset.reach;
-    });
-  });
+    const all = shown
+      .filter((one) => one.closest(within) !== null)
+      .map((one, at) => {
+        const radio = one instanceof HTMLInputElement && one.type === "radio";
+        one.dataset.reach = radio ? `group ${one.name}` : `${at} ${one.outerHTML.slice(0, 80)}`;
+        return one.dataset.reach;
+      });
+    return { all, pressed: shown.length };
+  }, within);
   const reached = new Set<string>();
   const unseen: string[] = [];
   // Twice around, wherever the page had put the focus.
-  for (let tabs = 0; tabs < 2 * all.length + 4; tabs++) {
+  for (let tabs = 0; tabs < 2 * pressed + 4; tabs++) {
     await page.keyboard.press("Tab");
     const focused = await page.evaluate(() => {
       const one = document.activeElement as HTMLElement | null;

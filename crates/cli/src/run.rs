@@ -581,7 +581,6 @@ fn lacking_names(said: &Value) -> String {
     )
 }
 
-/// The names are those that settings pages use.
 /// What "--blank" was given, each by its name.
 fn filled_in(blanks: &[String]) -> Result<Value, Problem> {
     let mut filled = Map::new();
@@ -613,7 +612,12 @@ fn in_the_app(app: &Value, begins: &str) -> String {
         .map(|one| {
             let mut value = text(one, "/value");
             if value.is_empty() && flag(one, "/secret") {
-                "(the secret is not shown again)".clone_into(&mut value);
+                if flag(app, "/oidc/public") {
+                    "(none: this app has no secret)"
+                } else {
+                    "(the secret is not shown again)"
+                }
+                .clone_into(&mut value);
             }
             let optional = if flag(one, "/optional") {
                 "  (optional)"
@@ -678,6 +682,7 @@ fn templates_shown(templates: &Value) -> String {
     )
 }
 
+/// The names are those that settings pages use.
 fn in_full(app: &Value, begins: &str) -> String {
     let at = |name: &str| text(app, &format!("/settings/{name}"));
     let secret = if flag(app, "/oidc/public") {

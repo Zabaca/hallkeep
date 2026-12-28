@@ -31,8 +31,8 @@ pub const MOST_SAML_ATTRIBUTES: usize = 50;
 /// Something with a few values, each with a word of its own in the database, the log and the API.
 macro_rules! words {
     ($(#[$doc:meta])* $name:ident { $($(#[$of:meta])* $value:ident = $word:literal,)+ }) => {
-        $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        $(#[$doc])*
         pub enum $name {
             $($(#[$of])* $value,)+
         }
@@ -52,6 +52,7 @@ macro_rules! words {
         }
     };
 }
+pub(crate) use words;
 
 words!(
     /// What kind of name an app is told that it gets.

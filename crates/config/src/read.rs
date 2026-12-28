@@ -236,7 +236,6 @@ fn one_line(message: &str) -> String {
 
 type Value<'a> = &'a Spanned<DeValue<'a>>;
 
-/// One table of the file.
 /// A value that a template says, at the place where the template is named.
 trait Says {
     fn says<T>(&self, is: T) -> At<T>;
@@ -251,6 +250,7 @@ impl<F> Says for At<F> {
     }
 }
 
+/// One table of the file.
 struct Part<'a> {
     /// Where it is, such as `apps.wiki`.
     at: String,
