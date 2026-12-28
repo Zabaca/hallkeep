@@ -135,7 +135,7 @@ What the image holds (2026-12-28), with an organization of 38,352 people, 400 gr
 | Export (8 MB) | not by itself | 92 | 172 |
 | Plan of a file of 75 bytes | 81 | 117 | 236 |
 | Plan of 1 MiB that changes nothing | not by itself | 115 | 246 |
-| Plan of 1 MiB: a new group of everybody and a new app for it | 155 | 238, one or two answered and the rest told to come again | 382 |
+| Plan of 1 MiB: a new group of everybody and a new app for it | 155 to 174 | 238, one or two answered and the rest told to come again | 382 |
 | A file of 1 MiB made to be hard to read (tables in tables), refused | 562 | 570 | not measured |
 
 Ten at once are not ten times one, since one file of an organization is worked on at a time. Of different organizations two are read or planned at once, and four applied. So two of the last kind can come together, from two organizations.
