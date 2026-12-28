@@ -15,13 +15,14 @@ use uuid::Uuid;
 use super::broken;
 use crate::access::role;
 use crate::apps::{read_app, read_here};
-use crate::called::{if_name_in, name_in};
+use crate::called::{if_name_in, name_in, name_part_in};
 use crate::error::Result;
 use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
 
 /// The people whose membership has not ended.
-const PEOPLE: &str = "SELECT id, name::text, address::text, last_ended_at
+const PEOPLE: &str = "SELECT id, name::text, given_name::text, family_name::text, address::text,
+        last_ended_at
     FROM memberships WHERE organization_id = $1 AND ended_at IS NULL";
 /// Who has which role inside Hallkeep, put together with the people here and not by Postgres. Before that has
 /// counted an organization it takes it for one person, and would go through all roles again for each.
@@ -154,6 +155,8 @@ impl Rows {
             let id: Uuid = row.try_get("id")?;
             let person = PersonThere {
                 name: name_in(row, "name")?,
+                given_name: name_part_in(row, "given_name")?,
+                family_name: name_part_in(row, "family_name")?,
                 address: row.try_get("address")?,
                 roles: held.remove(&id).unwrap_or_default(),
                 came_back: row.try_get("last_ended_at")?,

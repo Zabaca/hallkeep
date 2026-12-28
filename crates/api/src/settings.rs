@@ -83,9 +83,12 @@ fn one(change: &Change) -> (String, Option<String>) {
             "It is told the name and address of whoever signs in with the sign-in itself"
         }
         "offline_access" => "It may stay signed in while nobody uses it",
+        "needs_full_name" => "It needs a first and a last name of each person",
         "outlasts_sign_out" => "Its access outlasts a sign-out",
         "refuse_sent_headers" => "A request that brings one of Hallkeep's own headers is refused",
         "name" => "The name",
+        "given_name" => "The first name",
+        "family_name" => "The last name",
         "title" => "The title",
         "address" => "The address",
         "launch_address" => "The address that it opens at",
@@ -119,12 +122,20 @@ fn told(from: &str, to: &str) -> (String, Option<String>) {
     (now, Some(before))
 }
 
+/// An attribute, as `name=source`: what of a person the app is told, and as what.
+pub fn attribute(one: &str) -> String {
+    let (name, of) = one.rsplit_once('=').unwrap_or((one, ""));
+    format!("{} as {}", source(of), quoted(name))
+}
+
 /// What of a person an app that uses SAML is told.
 fn source(word: &str) -> String {
     match word {
         "permanent_id" => "an id that never changes".to_owned(),
         "address" => "their address".to_owned(),
         "name" => "their name".to_owned(),
+        "given_name" => "their first name".to_owned(),
+        "family_name" => "their last name".to_owned(),
         "groups" => "their groups".to_owned(),
         "roles" => "their roles in it".to_owned(),
         other => quoted(other),

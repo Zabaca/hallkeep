@@ -74,7 +74,9 @@ pub enum SetupError {
         "Postgres does not let Hallkeep in: {reason}. The role or the password in the database's address is wrong, or this role may not log in from here."
     )]
     Login { reason: String },
-    #[error("This is Postgres {found}, and Hallkeep needs 16 or later. Use a newer Postgres.")]
+    #[error(
+        "This is Postgres {found}, and Hallkeep needs 18 or later. Nothing was changed. Use a newer Postgres."
+    )]
     TooOld { found: String },
     #[error(
         "Hallkeep would work as the database role {role}, which {why}, so Postgres would not keep organizations apart. {fix}"
@@ -354,9 +356,10 @@ async fn connect(
     }
 }
 
-/// Before 16, Postgres has no separate right to switch to a role, which this asks for and gives.
+/// Names are compared with `casefold` and `pg_unicode_fast`, which Postgres has since 18. A migration that
+/// fails at them would say so in Postgres' words.
 fn is_too_old(version: i32) -> bool {
-    version < 160_000
+    version < 180_000
 }
 
 /// Who sets up, for the messages. The names are quoted as SQL needs them.
@@ -1046,10 +1049,10 @@ mod tests {
     }
 
     #[test]
-    fn postgres_16_is_new_enough() {
-        assert!(is_too_old(159_999));
-        assert!(!is_too_old(160_000));
-        assert!(!is_too_old(180_007));
+    fn postgres_18_is_new_enough() {
+        assert!(is_too_old(170_010));
+        assert!(!is_too_old(180_000));
+        assert!(!is_too_old(190_000));
     }
 
     /// Two installations on one Postgres server: `hallkeep_app` is the other one's.
@@ -2137,6 +2140,10 @@ mod tests {
     #[tokio::test]
     async fn no_transaction_compiles_its_statements() {
         let database = TestDatabase::create().await;
+        // Until 18 it does so unless it is told not to, and since 19 only when it is told to.
+        let compiles = "DO $$ BEGIN
+            EXECUTE format('ALTER DATABASE %I SET jit = on', current_database()); END $$";
+        database.run(compiles).await;
         let store = open(&database.url()).await.unwrap();
         let ask = "SHOW jit";
         let outside = sqlx::query_scalar::<_, String>(ask).fetch_one(&store.pool);

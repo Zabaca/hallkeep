@@ -11,6 +11,7 @@
 {% macro make_passkey() %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">
 <div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}" required></div>
+{% include "name_parts.html" %}
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>{% if invited.takes_passkey() %}Then you have joined and are signed in{% else %}Then you have joined{% endif %}</small></span></button>
 </form>{% endmacro %}

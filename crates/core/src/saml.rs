@@ -81,6 +81,10 @@ words!(
         /// As in [`SamlNameFrom::Address`].
         Address = "address",
         Name = "name",
+        /// Their first name as the organization has it. An attribute of it is left out where there is none,
+        /// and so with the last name.
+        GivenName = "given_name",
+        FamilyName = "family_name",
         /// The short names of their groups.
         Groups = "groups",
         /// The keys of their roles in the app.
@@ -159,6 +163,8 @@ pub struct SamlChange {
     pub naming: Option<SamlNaming>,
     pub attributes: Option<Vec<SamlAttribute>>,
     pub signed: Option<SamlSigned>,
+    /// See [`NewSamlApp::another_account`]. It is said once, and never taken back.
+    pub another_account: bool,
 }
 
 /// What the settings are called where a change is written down. What a change to one means is judged by these
@@ -276,7 +282,7 @@ fn both_of(addresses: &[SamlAddress]) -> [String; 2] {
 }
 
 impl SamlAttribute {
-    fn shown(&self) -> String {
+    pub fn shown(&self) -> String {
         format!("{}={}", self.name, self.from.as_str())
     }
 }
@@ -307,6 +313,54 @@ pub struct NewSamlApp {
     pub title: String,
     pub launch_address: Option<String>,
     pub connection: SamlConnection,
+    /// Whether it is another account at the same service than every app with its id that there is or was, with
+    /// people of its own. Until a person says so, all of them count as one app, and ask about each other's
+    /// names. It is said of those and of the addresses that all of them have, so it is over when one gets
+    /// another address, and says nothing of an app that comes later.
+    pub another_account: bool,
+}
+
+/// An app that somebody could take another one for: one that has or had its id, which to the real app is the
+/// same one, or that has or had one of its addresses with another id. Also what an app was itself until it got
+/// another id, when it was told of people by then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlAppBefore {
+    #[serde(flatten)]
+    pub app: Mention<AppId>,
+    pub now: SamlAppNow,
+    /// The id that it had, or has, of which the rest is said.
+    pub saml_id: String,
+    /// How many people it was told a name of.
+    pub people: u32,
+    /// What it was told last of people beside that, while it had the id, each as `name=source`.
+    pub attributes: Vec<String>,
+    /// Every address where it ever took answers while it had the id.
+    pub addresses: Vec<String>,
+    pub account: SamlAccount,
+}
+
+/// Whose people the names of two apps with one id are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SamlAccount {
+    /// The same people's, since nobody said otherwise.
+    Same,
+    /// A person said that they are two accounts, or says so with this.
+    Another,
+    /// A person had said so, and one of the two gets an address of which it was not said.
+    SameAgain,
+    /// Nobody's of the other one, since the two have two ids. Only an app that does not look at whom an answer
+    /// is for takes the one for the other.
+    AnotherId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SamlAppNow {
+    There,
+    /// It is there and calls itself something else by now.
+    AnotherId,
+    Removed,
 }
 
 /// What a person is called at one app because they were called so there before Hallkeep.
@@ -336,8 +390,8 @@ pub struct SamlIdWas {
     pub app: Mention<AppId>,
     /// Who is to have it.
     pub member: MembershipId,
-    /// Who had it last. It can be the same person.
-    pub was: SamlIdHolder,
+    /// Everybody who had it, the last one last. The same person can be among them.
+    pub was: Vec<SamlIdHolder>,
 }
 
 impl SamlPersonId {
@@ -361,9 +415,15 @@ pub enum SamlFailure {
     AddressTaken,
     /// Somebody else is called so at the app, or could be, by what an app might take for the same letters.
     PersonIdTaken,
-    /// Somebody was called so at the app until it was taken from them, and whoever asks did not say that they
-    /// know who.
+    /// Others were called so at the app before, and whoever asks did not say that they know who.
     PersonIdWas(Box<SamlIdWas>),
+    /// The app was told this of somebody of another organization, whom nobody here can see. More is not said,
+    /// to nobody, and nothing that is said back changes it. Whoever runs the app is told by it who signs in,
+    /// so they learn nothing new. It is never said of what somebody elsewhere merely has.
+    PersonIdElsewhere,
+    /// The app gets no other id, since what an admin said of its people would come along: which ids they have
+    /// there, or that it is another account.
+    IdFixed,
     /// Nobody can be called so.
     PersonIdUnfit,
 }
@@ -377,6 +437,8 @@ pub struct SamlOpening<'a> {
     pub request: Option<&'a str>,
     /// Where the answer goes, when the request said so.
     pub address: Option<&'a str>,
+    /// What the person is shown if they are not let in, by which the log is found.
+    pub reference: &'a str,
 }
 
 /// What came of it.
@@ -395,7 +457,8 @@ pub enum SamlOpened {
     /// They are to be called by their address, and have not shown that they have one, or not said to the
     /// organization that the one which it shows is theirs. Which of the two it is, is told to nobody.
     NoAddress,
-    /// Somebody else is called at the app what this person would be.
+    /// What they would be called at the app was somebody else's there. It is in the log for whoever can say
+    /// that it is theirs now, and they are told only that somebody has to.
     AnothersName,
     /// What they came by was taken away meanwhile.
     Changed,
@@ -453,15 +516,15 @@ pub trait SamlApps: Storage {
     ) -> impl Future<Output = Result<Listed<SamlPersonId>, Self::Error>> + Send;
 
     /// From now on the person is called this at the app, or again what everybody is called. `id` is one that
-    /// `saml-sign-in` finds fit. When it was taken from somebody before, whoever asks has to say from whom
-    /// in `was`, also when it was the same person: whoever has it opens there what was theirs.
+    /// `saml-sign-in` finds fit. When others were called so there before, whoever asks has to name all of them
+    /// in `was`, also when one of them is the same person: whoever has it opens there what was theirs.
     fn set_saml_person_id(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         member: MembershipId,
         id: Option<&str>,
-        was: Option<MembershipId>,
+        was: &[MembershipId],
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Writes down that somebody who was let in opens the app, and says what it is to be told of them. Of any
@@ -529,6 +592,7 @@ mod tests {
         let was = connection();
         assert_eq!(was.changed(&SamlChange::default()), (was.clone(), vec![]));
         let same = SamlChange {
+            another_account: false,
             id: Some(was.id.clone()),
             addresses: Some(was.addresses.clone()),
             certificates: Some(Vec::new()),
@@ -574,6 +638,7 @@ mod tests {
             signed: SamlSigned::Assertion,
         };
         let change = SamlChange {
+            another_account: false,
             id: Some(becomes.id.clone()),
             addresses: Some(becomes.addresses.clone()),
             certificates: Some(becomes.certificates.clone()),

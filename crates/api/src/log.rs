@@ -9,8 +9,8 @@ use futures_util::stream;
 use hallkeep_core::{
     Actor, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId, Event,
     Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed,
-    OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal,
-    Thing, Through, ToldApp, decide_inside,
+    OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SamlAccount, SecondStep,
+    SignInRefusal, Thing, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -321,10 +321,50 @@ pub struct Details {
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     since: Option<OffsetDateTime>,
     // 32c
-    /// Who was called so at the app until it was taken from them. The member opens there what was theirs. It is
-    /// the member when they got back what they were called.
+    /// Who was called so at the app before, the last one last. The member opens there what was theirs, and is
+    /// among them when they got back what they were called. Of somebody who could not open the app, it is who
+    /// is called there what they would be.
     #[schema(nullable = false)]
-    was: Option<WasCalled>,
+    was: Option<Vec<WasCalled>>,
+    // 32d
+    /// Whether somebody of another organization is called so too, whom nobody here can see.
+    #[schema(nullable = false)]
+    elsewhere: Option<bool>,
+    /// What an app calls itself that can be taken for another, where it has people sent after signing in, and
+    /// what it is told of them, as `name=source`.
+    #[schema(nullable = false, example = "https://wiki.example.com")]
+    saml_id: Option<String>,
+    #[schema(nullable = false)]
+    answers_to: Option<Vec<String>>,
+    #[schema(nullable = false, example = json!(["role=groups"]))]
+    attributes: Option<Vec<String>>,
+    /// Those others: they have or had the same id, which to the real app is the same app, or one of the
+    /// addresses. This app itself is among them when it got another id than the one that it had people under.
+    #[schema(nullable = false)]
+    others: Option<Vec<AppBefore>>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct AppBefore {
+    id: Uuid,
+    name: String,
+    title: String,
+    /// `there`, `another_id` when it calls itself something else by now, or `removed`.
+    #[schema(example = "there")]
+    now: String,
+    /// The id of which the rest is said. It can have another one by now.
+    saml_id: String,
+    /// How many people it was told a name of.
+    people: u32,
+    /// What it was told last while it had the id, and every address where it took answers then.
+    attributes: Vec<String>,
+    addresses: Vec<String>,
+    /// `same` when its names count for the app too, `another` when a person said that the two are two accounts
+    /// with people of their own, `same_again` when that is over because one of them got another address, or
+    /// `another_id` when its id is another one, so that only an address is the same.
+    #[schema(example = "same")]
+    account: String,
 }
 
 #[derive(ToSchema)]
@@ -485,7 +525,13 @@ fn holder(holder: &Holder<Named<MembershipId>, Mention<GroupId>>) -> String {
 }
 
 fn fields(changes: &[Change]) -> String {
-    let fields: Vec<_> = changes.iter().map(|one| one.field.as_str()).collect();
+    let word = |one: &Change| match one.field.as_str() {
+        "given_name" => "first name".to_owned(),
+        "family_name" => "last name".to_owned(),
+        "needs_full_name" => "whether it needs a first and a last name".to_owned(),
+        other => other.to_owned(),
+    };
+    let fields: Vec<_> = changes.iter().map(word).collect();
     fields.join(", ")
 }
 
@@ -727,15 +773,66 @@ pub fn did(event: &Event) -> String {
         Event::SamlPersonIdChanged {
             app, member, was, ..
         } => {
-            let was = match was {
-                Some(was) if was.id == member.id => ", back to who they were there".to_owned(),
-                Some(was) => format!(", to who {} was there", was.name),
-                None => String::new(),
+            let others = was.iter().filter(|was| was.id != member.id);
+            let others: Vec<_> = others.map(|was| was.name.as_str()).collect();
+            let was = if was.is_empty() {
+                String::new()
+            } else if others.is_empty() {
+                ", back to who they were there".to_owned()
+            } else {
+                format!(", to who {} was there", others.join(" and then "))
             };
             format!(
                 "changed who {} is in the app {}{was}",
                 member.name, app.title
             )
+        }
+        // 32d
+        Event::SamlNameRefused {
+            app: one,
+            was,
+            elsewhere,
+        } => {
+            let mut whose: Vec<_> = was.iter().map(|was| was.name.as_str()).collect();
+            if *elsewhere {
+                whose.push("somebody of another organization");
+            }
+            let whose = if whose.is_empty() {
+                "somebody else".to_owned()
+            } else {
+                whose.join(" and ")
+            };
+            format!(
+                "could not open {}, which knows {whose} by what they would be called there",
+                app(one)
+            )
+        }
+        Event::SamlIdShared {
+            app: one, others, ..
+        } => {
+            let each = others.iter().filter(|other| other.app.id != one.id);
+            let each = each.map(|other| {
+                let other_account = match other.account {
+                    SamlAccount::Same => "",
+                    SamlAccount::Another => ", as another account there",
+                    SamlAccount::SameAgain => ", no longer as another account there",
+                    SamlAccount::AnotherId => ", which has another id",
+                };
+                app(&other.app) + other_account
+            });
+            let each: Vec<_> = each.collect();
+            if each.is_empty() {
+                format!(
+                    "gave {} another id than the one that it had people under",
+                    app(one)
+                )
+            } else {
+                format!(
+                    "set up {}, which can be taken for {}",
+                    app(one),
+                    each.join(" and ")
+                )
+            }
         }
         // 10b
         Event::TriesRefused {
@@ -746,7 +843,9 @@ pub fn did(event: &Event) -> String {
             let at = one.as_ref().map(|one| format!(" at {}", app(one)));
             let did = match what.as_str() {
                 // Each of them was looked at, and has no entry of its own.
-                "app_request" | "app_refused" => format!("counted {count} more refusals"),
+                "app_request" | "app_refused" | "saml_name" => {
+                    format!("counted {count} more refusals")
+                }
                 _ => format!("did not look at {count} tries"),
             };
             let what = what.replace('_', " ");
@@ -1215,7 +1314,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::AgentId;
+    use hallkeep_core::{AgentId, SamlIdHolder};
 
     use super::*;
 
@@ -1283,6 +1382,41 @@ mod tests {
         let same = new.clone();
         tell_no_more_of_the_address(&mut new);
         assert_eq!(new, same);
+    }
+
+    /// Whoever reads it is told whose name it was only where they can see them.
+    #[test]
+    fn a_name_that_was_refused_says_whose_it_was() {
+        let kim = SamlIdHolder {
+            id: MembershipId::new(),
+            name: "Kim Park".to_owned(),
+            left_at: None,
+        };
+        for (was, elsewhere, whose) in [
+            (vec![], false, "somebody else"),
+            (vec![kim.clone()], false, "Kim Park"),
+            (vec![], true, "somebody of another organization"),
+            (
+                vec![kim],
+                true,
+                "Kim Park and somebody of another organization",
+            ),
+        ] {
+            let app = Mention {
+                id: AppId::new(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
+            };
+            let refused = Event::SamlNameRefused {
+                app,
+                was,
+                elsewhere,
+            };
+            let words = format!(
+                "could not open the app Wiki, which knows {whose} by what they would be called there"
+            );
+            assert_eq!(did(&refused), words);
+        }
     }
 
     #[test]

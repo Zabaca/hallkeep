@@ -63,7 +63,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "grant_access",
             "Lets a person or everyone in a group open an app.",
             Permission::ManageAccess,
-            Shape::of::<Access>(),
+            Shape::of::<AccessGiven>(),
             grant,
         )
         .more("The app can be one of another organization that is open to this one. With a role, the app is told that they have it. To change the role of access that was given, remove it and give it again.")
@@ -151,6 +151,48 @@ pub fn at_its_field(problem: Problem) -> Problem {
         Code::RoleNotFound => problem.at("role"),
         _ => problem,
     }
+}
+
+/// Those of this organization who may open an app that needs a first and a last name, and lack one. They
+/// are let in all the same: what happens then is for the app to decide. Each is given theirs with
+/// `PATCH` on `people/{person}`.
+#[derive(Serialize, ToSchema)]
+pub struct LackingNames {
+    /// How many there are. Only people of this organization are counted and named, also for an app that
+    /// is open to others.
+    #[schema(example = 1)]
+    total: u64,
+    /// The first of them by name, at most 20.
+    people: Vec<Who>,
+}
+
+/// None also when it cannot be found out: it is said beside an answer, which stands without it.
+pub(crate) async fn lacking_names<S: Storage>(call: &Call<S>, app: AppId) -> Option<LackingNames> {
+    match call.storage.lacking_names(&call.by, app).await {
+        Ok(lacking) => lacking.map(|lacking| LackingNames {
+            total: lacking.total,
+            people: lacking
+                .first
+                .into_iter()
+                .map(|person| Who::of(person, MembershipId::as_uuid))
+                .collect(),
+        }),
+        Err(error) => {
+            tracing::warn!(code = "lacking_names_not_read", %error, "Who lacks a first or a last name could not be found out, so the answer does not say.");
+            None
+        }
+    }
+}
+
+/// Access that was just given.
+#[derive(Serialize, ToSchema)]
+pub struct AccessGiven {
+    #[serde(flatten)]
+    access: Access,
+    /// Who here lacks a first or a last name that the app needs, of all who may open it. Null when it
+    /// needs none, and when nobody lacks one.
+    #[schema(required = true)]
+    lacking_names: Option<LackingNames>,
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -250,7 +292,13 @@ async fn grant<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         at_its_field(failed(error)).filled_in(&[("app".to_owned(), app)].into())
     })?;
     let before = matches!(made, Made::Before(_));
-    Ok(Answer::made(&Access::from(made.into_inner()), before))
+    let grant = made.into_inner();
+    let app = grant.app.id;
+    let given = AccessGiven {
+        access: Access::from(grant),
+        lacking_names: lacking_names(&call, app).await,
+    };
+    Ok(Answer::made(&given, before))
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

@@ -49,7 +49,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 27 | Private trial with a real Grafana (its files are written and reviewed, outside this repository, and the owner has said yes) | 24b, 26, 15b | doing |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
-| 31 | Contract for stage 4, what is left of it | 27, 30 | todo |
+| 31 | Contract for stage 4, what is left of it | 27, 30 | doing |
 | 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
 | 32 | SAML sign-in, checked by outside judges (32b and 32c are in, then 32d-1 to 32h) | 32a | doing |
 | 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | merged fe6ca66 |
@@ -57,17 +57,17 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 34 | Offboarding with its report | 33 | todo |
 | 35a | The data of the templates, ahead of 35, ten of them tried with the real app | 22 | merged b6a3bbf |
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | merged 58ca771 |
-| 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | doing |
+| 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | merged d0fdfaa |
 | 35 | Templates: 25 apps and two general ones, picked and tried | 32, 35a | todo |
 | 36a | Reading an authentik, ahead of 31 | 16 | merged 2b698a6 |
 | 36 | Importer from authentik | 31, 36a | doing |
 | | **5. App login** | | |
 | 40a | The large database, ahead of 40 | 17 | merged 7de643f |
-| 40b | The wall on apps, written so that it reads only what is asked for | 40a | doing |
+| 40b | The wall on apps, written so that it reads only what is asked for | 40a | merged ff4ae82 |
 | 40c | The rest of what is slow in a large organization, or fails there | 40a | doing |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | merged 06019c3 |
 | 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), its shape is written | 34, 40a | todo |
-| 41a | A sum for the browser against sign-ups by machines, and throwaway domains, ahead of 40 | 11 | doing |
+| 41a | Throwaway domains, ahead of 40 (a sum for the browser was measured and left out) | 11 | doing |
 | 43a | Pictures made harmless, and the shades of a colour, ahead of 40 | 25 | doing |
 | 45a | The decision on reading a customer's signed XML, by trying, ahead of 40 | 32a | doing |
 | 46a | The TypeScript library over what 11 has, ahead of 40 | 11 | doing |
