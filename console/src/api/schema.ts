@@ -1236,7 +1236,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of the sign-in rules, and leaves the rest as it is.
-         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization. Needs the permission `change_organization`.
+         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.
          */
         patch: operations["change_rules"];
         trace?: never;
