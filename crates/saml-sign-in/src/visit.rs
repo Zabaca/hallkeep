@@ -377,10 +377,13 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                     person,
                     through: granted.place().organization,
                 };
-                if !is_name_as_asked(&turn.app.connection, request) {
+                let connection = &turn.app.connection;
+                // Only the app's own wishes are left aside then. Who gets in was decided above.
+                let anyway = connection.answers_anyway;
+                if !anyway && !is_name_as_asked(connection, request) {
                     return self.is_not_as_asked(turn, WhyNot::AnotherName, by).await;
                 }
-                if !Decided::of(&granted).is_as_asked(request) {
+                if !anyway && !Decided::of(&granted, connection).is_as_asked(request) {
                     let can_be = request.wants.way.as_ref().is_some_and(is_possible);
                     if !just_now && !request.quietly && can_be {
                         return self.sign_in(headers, turn).await;
@@ -411,7 +414,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         by: CameAs,
     ) -> Result<Response, PageProblem> {
         let app = &turn.app;
-        let wrong = Wrong::not_as_asked(why);
+        let wrong = Wrong::not_as_asked(why, &turn.request, &app.connection);
         self.note(app.owner, Some(&app.app), wrong, Some(by))
             .await?;
         self.no_answer(turn, why)
@@ -463,7 +466,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
     ) -> Result<Response, PageProblem> {
         let request = &turn.request;
         let signer = self.signer(turn)?;
-        let decided = Decided::of(&granted);
+        let connection = &turn.app.connection;
+        let decided = Decided::of(&granted, connection);
         let reference = new_reference().map_err(Failed::new)?;
         let too_much = decided.is_too_much(&turn.app, request, &signer, turn.now);
         if too_much.map_err(Failed::new)? {
@@ -487,6 +491,12 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         }
         if request.wants.attributes.is_some() {
             not_kept.push(NotKept::AttributeSet);
+        }
+        if !decided.is_as_asked(request) {
+            not_kept.push(NotKept::Way);
+        }
+        if !is_name_as_asked(connection, request) {
+            not_kept.push(NotKept::Name);
         }
         let opening = SamlOpening {
             answers: turn

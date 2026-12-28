@@ -12,6 +12,7 @@ use hallkeep_keys::KeyRing;
 use hallkeep_saml::{AppMetadata, Certificate, Refusal};
 use time::OffsetDateTime;
 
+use crate::answer::kind_of;
 use crate::{Unfit, certificate, certificates, fits, is_person_id, new_key};
 
 /// What reaches the address where an app has its metadata. It says why there is none in words for an admin, and
@@ -87,6 +88,7 @@ impl<R: ReadsMetadata> SamlSetup for Setup<R> {
                 })
                 .collect(),
             signs: said.signs,
+            names: said.names.iter().map(kind_of).collect(),
         })
     }
 
@@ -169,6 +171,7 @@ mod tests {
             },
             attributes: Vec::new(),
             signed: SamlSigned::Both,
+            answers_anyway: false,
         }
     }
 

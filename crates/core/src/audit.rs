@@ -610,6 +610,10 @@ pub enum NotKept {
     Limits,
     /// Which of the sets of attributes that its metadata has. It gets those that are set up here.
     AttributeSet,
+    /// How they sign in, such as with a second step. Only of an app that is answered anyway, and so with the next.
+    Way,
+    /// Which kind of name they have. It gets the one that it is set up to get.
+    Name,
 }
 
 /// What an app was told of somebody's address, as far as the log says it.

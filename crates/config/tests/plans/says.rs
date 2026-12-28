@@ -1497,6 +1497,7 @@ fn by_saml() -> Setup {
         },
         attributes: Vec::new(),
         signed: SamlSigned::Both,
+        answers_anyway: false,
     }));
     setup
 }

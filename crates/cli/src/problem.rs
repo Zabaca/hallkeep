@@ -328,6 +328,7 @@ fn given(field: &str) -> String {
         "saml.addresses" => "--address",
         "saml.certificates" => "--certificate",
         "saml.checks_requests" => "--checks-requests",
+        "saml.answers_anyway" => "--answers-anyway",
         "saml.naming.from" => "--name-from",
         "saml.naming.format" => "--name-format",
         "saml.naming.within" => "--name-within",
@@ -393,6 +394,14 @@ pub(crate) fn with_commands(text: &str) -> String {
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
     let text = text.replace("\"another_account\": true", "--another-account");
+    let text = text.replace("\"saml.answers_anyway\": true", "--answers-anyway true");
+    let text = text.replace("\"answers_anyway\": true", "--answers-anyway true");
+    let text = ["from", "format"].iter().fold(text, |text, part| {
+        text.replace(
+            &format!("\"saml.naming.{part}\": \""),
+            &format!("\"--name-{part} "),
+        )
+    });
     let text = text.replace(", with \"saml\"", ", with \"hallkeep saml add\"");
     let text = text.replace("in `was`", "with --was");
     let parts: Vec<_> = text
@@ -426,6 +435,9 @@ fn command_for(request: &str) -> Option<String> {
             | "password"
             | "sender"
     ) {
+        return Some(given(request));
+    }
+    if matches!(request, "saml.answers_anyway" | "saml.naming.meant_for") {
         return Some(given(request));
     }
     if matches!(request, "saml.checks_requests" | "checks_requests") {
@@ -602,6 +614,14 @@ mod tests {
             (
                 "If it posts its requests, change \"saml.checks_requests\" to false.",
                 "If it posts its requests, change \"--checks-requests\" to false.",
+            ),
+            (
+                "If it cannot be told to, \"saml.answers_anyway\": true lets people in all the same.",
+                "If it cannot be told to, --answers-anyway true lets people in all the same.",
+            ),
+            (
+                "Give it those with \"saml.naming.from\": \"permanent_id\", or set \"saml.naming.meant_for\".",
+                "Give it those with \"--name-from permanent_id\", or set \"--name-for\".",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             (

@@ -160,6 +160,11 @@ pub struct Connection {
     /// Which parts of an answer are signed: both, answer or assertion. A new app without it gets both
     #[arg(long, value_name = "WHICH")]
     signed: Option<String>,
+    /// With true, let people in also where the app asks for a second step, for another way to sign in or for
+    /// another kind of name than they have. For an app that cannot be told to ask for less. Whom your own rules
+    /// let in stays the same
+    #[arg(long, value_name = "true|false")]
+    answers_anyway: Option<bool>,
     /// Say that this is another account at the service than that of the other app with the same id, with
     /// people of its own. It cannot be taken back
     #[arg(long)]
@@ -339,6 +344,7 @@ impl Connection {
             ("naming", (!naming.is_empty()).then(|| naming.into())),
             ("attributes", list(&self.attributes, attribute)?),
             ("signed", some(&self.signed)),
+            ("answers_anyway", self.answers_anyway.map(Value::Bool)),
             (
                 "another_account",
                 self.another_account.then_some(Value::Bool(true)),
@@ -432,10 +438,19 @@ fn metadata(said: &Value) -> String {
     } else {
         "no"
     };
+    let names: Vec<_> = items(said, "/name_formats")
+        .iter()
+        .map(|one| text(one, ""))
+        .collect();
+    let names = match names.as_slice() {
+        [] => "not said".to_owned(),
+        names => names.join(", "),
+    };
     let about = pairs(&[
         ("It calls itself", text(said, "/id")),
         ("It takes answers at", addresses.join(", ")),
         ("It signs its requests", signs.to_owned()),
+        ("It takes names that are", names),
     ]);
     let mut shown = format!("What the metadata says of the app:\n\n{about}");
     for one in items(said, "/certificates") {
@@ -452,6 +467,10 @@ fn metadata(said: &Value) -> String {
         ));
     }
     shown.push_str("\n\nNothing shows that this is the app's own. People are sent to these addresses with who they are, so look whether they are the app's.");
+    shown.push_str(&notes(said));
+    if !items(said, "/notes").is_empty() {
+        shown.push_str("\n\n");
+    }
     match adds(said) {
         Some(command) => {
             shown.push_str(" Then add it under a short name.");
@@ -481,6 +500,10 @@ fn adds(said: &Value) -> Option<String> {
             address = format!("{number}={address}");
         }
         command.push_str(&format!(" --address={}", quoted(&address)?));
+    }
+    // A new app gets their address without it.
+    if text(said, "/naming/from") == "permanent_id" {
+        command.push_str(" --name-from permanent_id");
     }
     Some(command)
 }

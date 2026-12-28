@@ -1128,6 +1128,14 @@ impl<'a> Teller<'a> {
                 ),
             )),
             Cause::Request(why, _) if self.has_saml() && *why != RequestFault::AppUnknown => {
+                // What is wrong between what it asks for and what it is set up to get is said where that was found.
+                if let Some(Event::AppRequestRefused {
+                    told_app: Some(told),
+                    ..
+                }) = attempt.map(|attempt| &attempt.event)
+                {
+                    return keeper(told.detail.clone());
+                }
                 keeper(format!(
                     "How to mend this for an app that uses SAML is not explained yet. \"GET {}/apps/{}\" shows what Hallkeep has of {app}, and what {app} has to have in its settings: hold the two against each other.",
                     self.at(),

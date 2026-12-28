@@ -1,8 +1,8 @@
 //! What an app is told of somebody who was let in, from how it is set up and what there is to tell.
 
 use hallkeep_core::{
-    Granted, Profile, Proven, SamlApp, SamlConnection, SamlNameFormat, SamlSigned, SamlSource,
-    SignInTells,
+    Granted, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat, SamlSigned,
+    SamlSource, SignInTells,
 };
 use hallkeep_saml::{
     Answer, App, Attribute, Called, Ids, NameFormat, Posted, Refusal, Signed, Signer, WantedFormat,
@@ -18,29 +18,38 @@ use crate::ways::classes;
 /// opened whether they do.
 const SURELY_FIT: usize = 200;
 
+/// How the standard calls a name that is new at each sign-in.
+const TRANSIENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
+
 /// What the decision found, which is over once the app counts as opened.
 pub struct Decided {
     tells: SignInTells,
     taken: Vec<Proven>,
+    /// How the app was set up in that moment: whether it is answered also where it does not get what it asks for.
+    anyway: bool,
 }
 
 impl Decided {
-    pub fn of(granted: &Granted) -> Self {
+    pub fn of(granted: &Granted, connection: &SamlConnection) -> Self {
         Self {
             tells: granted.tells().clone(),
             taken: granted.taken().to_vec(),
+            anyway: connection.answers_anyway,
         }
     }
 
     /// Whether they signed in as the app asked, by what the organization's own rules took.
     pub fn is_as_asked(&self, request: &KeptRequest) -> bool {
-        self.way(request, &classes(&self.taken)).class().is_some()
+        as_asked(request, &classes(&self.taken)).class().is_some()
     }
 
+    /// What the answer says of how they signed in. What was asked for is named only where it was met.
     fn way<'a>(&self, request: &'a KeptRequest, proven: &'a [&'a str]) -> Way<'a> {
+        let way = as_asked(request, proven);
+        let is_left_open = self.anyway && way.class().is_none();
         Way {
-            asked: request.wants.way.as_ref(),
-            proven,
+            asked: way.asked.filter(|_| !is_left_open),
+            ..way
         }
     }
 
@@ -136,18 +145,32 @@ impl Decided {
     }
 }
 
+fn as_asked<'a>(request: &'a KeptRequest, proven: &'a [&'a str]) -> Way<'a> {
+    Way {
+        asked: request.wants.way.as_ref(),
+        proven,
+    }
+}
+
+/// In our own words. What an app calls a kind that is not made here is told to nobody.
+pub fn kind_of(asked: &WantedFormat) -> SamlNameAsked {
+    match asked {
+        WantedFormat::Any | WantedFormat::One(NameFormat::Unspecified) => {
+            SamlNameAsked::Unspecified
+        }
+        WantedFormat::One(NameFormat::Email) => SamlNameAsked::Email,
+        WantedFormat::One(NameFormat::Persistent) => SamlNameAsked::Persistent,
+        WantedFormat::Another(kind) if kind == TRANSIENT => SamlNameAsked::Transient,
+        WantedFormat::Another(_) => SamlNameAsked::Other,
+    }
+}
+
 /// Whether the app is set up to get the kind of name that it asks for (refusal R48).
 pub fn is_name_as_asked(connection: &SamlConnection, request: &KeptRequest) -> bool {
     let Some(wanted) = &request.wants.name else {
         return true;
     };
     let naming = &connection.naming;
-    let is_format = match &wanted.format {
-        // `unspecified` leaves it to us as well.
-        WantedFormat::Any | WantedFormat::One(NameFormat::Unspecified) => true,
-        WantedFormat::One(NameFormat::Email) => naming.format == SamlNameFormat::Email,
-        WantedFormat::One(NameFormat::Persistent) => naming.format == SamlNameFormat::Persistent,
-        WantedFormat::Another(_) => false,
-    };
-    is_format && (wanted.meant_for.is_none() || wanted.meant_for == naming.meant_for)
+    kind_of(&wanted.format).is_met_by(naming.format)
+        && (wanted.meant_for.is_none() || wanted.meant_for == naming.meant_for)
 }

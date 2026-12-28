@@ -5908,6 +5908,11 @@
             },
             "type": "array"
           },
+          "answers_anyway": {
+            "description": "Whether people get in also where the app asks for a way to sign in, or for a kind of name, that it does\nnot get. The answer says of both what is so.",
+            "example": false,
+            "type": "boolean"
+          },
           "attributes": {
             "description": "What the app is told of a person beside their name.",
             "items": {
@@ -5949,7 +5954,8 @@
           "checks_requests",
           "naming",
           "attributes",
-          "signed"
+          "signed",
+          "answers_anyway"
         ],
         "type": "object"
       },
@@ -6215,6 +6221,27 @@
             "example": "https://notes.example.com",
             "type": "string"
           },
+          "name_formats": {
+            "description": "The kinds of name that it says it takes: `unspecified`, `email`, `persistent`, `transient` (a new one at\neach sign-in) or `other`. Some apps ask for the first.",
+            "example": [
+              "email"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "naming": {
+            "$ref": "#/components/schemas/SamlNamingToAdd",
+            "description": "What to add it with, so that it gets the first of those that there is here."
+          },
+          "notes": {
+            "description": "Whether what it asks for could keep everybody out. Often there is nothing.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
+          },
           "same_id": {
             "description": "The apps here that call themselves the same. Added beside them it counts as the same app, unless\n`another_account` says that it has people of its own.",
             "items": {
@@ -6233,7 +6260,10 @@
           "addresses",
           "certificates",
           "signs_requests",
-          "same_id"
+          "name_formats",
+          "naming",
+          "same_id",
+          "notes"
         ],
         "type": "object"
       },
@@ -6272,6 +6302,26 @@
           "from",
           "within",
           "meant_for"
+        ],
+        "type": "object"
+      },
+      "SamlNamingToAdd": {
+        "description": "What people are to be called at an app, as its metadata wants it.",
+        "properties": {
+          "format": {
+            "description": "`email` or `persistent`.",
+            "example": "email",
+            "type": "string"
+          },
+          "from": {
+            "description": "`address`, or `permanent_id`: the one that never changes.",
+            "example": "address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "from"
         ],
         "type": "object"
       },
@@ -6397,6 +6447,10 @@
             "description": "Another app has or had this id, and this one is another account at the service, with people of its own,\nsuch as a second workspace. Without this the two count as one: whoever has a name at the one is the same\nperson at the other. It cannot be taken back. It is over when one of the two gets another address.",
             "type": "boolean"
           },
+          "answers_anyway": {
+            "description": "For an app that cannot be told to ask for less: with true, people get in also where it asks for a second\nstep, for another way to sign in or for another kind of name than they have. Whom your own rules let in\nstays the same. Without this, false.",
+            "type": "boolean"
+          },
           "attributes": {
             "description": "What the app is told of a person beside their name.",
             "items": {
@@ -6457,6 +6511,10 @@
           },
           "another_account": {
             "description": "With true, it is another account at its service than every app that has or had its id, with people of\nits own. It cannot be taken back.",
+            "type": "boolean"
+          },
+          "answers_anyway": {
+            "description": "For an app that cannot be told to ask for less: with true, people get in also where it asks for a second\nstep, for another way to sign in or for another kind of name than they have. Whom your own rules let in\nstays the same. False counts from the next sign-in on.",
             "type": "boolean"
           },
           "attributes": {
@@ -8943,6 +9001,7 @@
                             "number": null
                           }
                         ],
+                        "answers_anyway": false,
                         "attributes": [
                           {
                             "from": "address",
@@ -9094,6 +9153,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -9238,6 +9298,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -9622,6 +9683,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -9808,6 +9870,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -10018,6 +10081,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -12088,6 +12152,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -12585,6 +12650,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -19160,6 +19226,20 @@
                     }
                   ],
                   "id": "https://notes.example.com",
+                  "name_formats": [
+                    "email"
+                  ],
+                  "naming": {
+                    "format": "email",
+                    "from": "address"
+                  },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "same_id": [
                     {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
