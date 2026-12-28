@@ -6,6 +6,8 @@
 
 mod support;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{AppId, Mention};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -15,6 +17,10 @@ const LOOK: &str = "/api/v1/organizations/northwind-dental/look";
 const HELP: &str = "https://help.example.com/sign-in";
 const TERMS: &str = "https://example.com/terms?v=2#people";
 const PRIVACY: &str = "https://example.com/privacy";
+/// 240 by 72, with a note in the file.
+const NOTED: &str = "iVBORw0KGgoAAAANSUhEUgAAAPAAAABIAQMAAADyAurJAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAADUExURRp/ZFSz2wQAAAAYdEVYdGNvbW1lbnQAbWFkZS1hdC10aGUtZGVza0iDNugAAAAZSURBVEjHY2AYBaNgFIyCUTAKRsEoGBoAAAi4AAG7G+6bAAAAAElFTkSuQmCC";
+/// 100 by 40, another one.
+const PALE: &str = "iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoAQMAAAAyts0AAAAAA1BMVEX09PDY2jBzAAAAD0lEQVQoz2NgGAWjgHgAAAIwAAEse+c0AAAAAElFTkSuQmCC";
 
 async fn app(owner: &mut Browser, name: &str) -> Mention<AppId> {
     let short = name.to_lowercase();
@@ -345,6 +351,179 @@ async fn an_agent_changes_where_a_sign_in_page_links_only_with_a_persons_yes() {
     assert_eq!(status, 200, "{said}");
     let page = guest.get("/sign-in").await;
     assert!(!page.body.contains("example.com/terms"), "{}", page.body);
+}
+
+fn file(of: &str) -> Vec<u8> {
+    STANDARD.decode(of).unwrap()
+}
+
+/// As anybody fetches it, without a cookie: the status, the headers that matter, and the bytes.
+async fn fetch(server: &Server, address: &str) -> (u16, [String; 4], Vec<u8>) {
+    let answer = reqwest::get(format!("{}{address}", server.base))
+        .await
+        .unwrap();
+    let status = answer.status().as_u16();
+    let headers = [
+        "content-type",
+        "content-security-policy",
+        "cache-control",
+        "cross-origin-resource-policy",
+    ]
+    .map(|name| {
+        let value = answer.headers().get(name);
+        value.map_or_else(String::new, |value| value.to_str().unwrap().to_owned())
+    });
+    (status, headers, answer.bytes().await.unwrap().to_vec())
+}
+
+#[tokio::test]
+async fn a_picture_is_on_the_question_side_and_is_given_out_drawn_anew() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let wiki = app(&mut owner, "Wiki").await;
+    let own = format!("{LOOK}/picture");
+    let said = owner.put_file(&own, "image/png", file(NOTED)).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let shown = said.json()["shown"]["picture"].clone();
+    let address = shown["address"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (&shown["width"], &shown["height"]),
+        (&json!(240), &json!(72))
+    );
+    // In JSON too, and for a dark screen.
+    let said = owner
+        .put(&format!("{own}-dark"), &json!({ "picture": PALE }))
+        .await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let dark = said.json()["shown"]["picture_dark"]["address"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let mut browser = server.browser();
+    let id = pending(&server, &mut browser, Some(wiki)).await;
+    let page = browser.get(&format!("/sign-in?request={id}")).await;
+    let (question, answer) = halves(&page);
+    let light =
+        format!("<img class=\"mark\" src=\"{address}\" width=\"240\" height=\"72\" alt=\"\">");
+    assert!(question.contains(&light), "{question}");
+    let source = format!("<source media=\"(prefers-color-scheme: dark)\" srcset=\"{dark}\"");
+    assert!(question.contains(&source), "{question}");
+    assert!(
+        !answer.contains("<img") && !answer.contains("/look/"),
+        "{answer}"
+    );
+    let policy = page.header("content-security-policy");
+    assert!(policy.contains("img-src 'self';"), "{policy}");
+
+    // Given to anybody who knows both, as a picture that no browser runs, without what the file said.
+    let (status, headers, png) = fetch(&server, &address).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers,
+        [
+            "image/png",
+            "default-src 'none'; sandbox",
+            "public, max-age=86400",
+            "same-origin"
+        ]
+    );
+    assert!(png.starts_with(b"\x89PNG"));
+    assert!(!png.windows(16).any(|some| some == b"made-at-the-desk"));
+    // Where there is nothing, nobody learns whether there is such an organization.
+    let parts: Vec<_> = address.split('/').collect();
+    let (organization, name) = (parts[3], parts[4]);
+    let nobody = "01890a5d-ac96-774b-bcce-b302099a8057";
+    let none = format!("{}.png", "0".repeat(64));
+    let mut said = Vec::new();
+    for address in [
+        format!("/look/picture/{organization}/{none}"),
+        format!("/look/picture/{nobody}/{name}"),
+        format!("/look/picture/{nobody}/{none}"),
+        format!("/look/picture/northwind-dental/{name}"),
+        format!(
+            "/look/picture/{organization}/{}",
+            name.trim_end_matches(".png")
+        ),
+    ] {
+        let (status, headers, body) = fetch(&server, &address).await;
+        assert_eq!(status, 404, "{address}");
+        // Each says its own number, and nothing else differs.
+        let body = String::from_utf8(body).unwrap();
+        said.push((headers, body.len()));
+    }
+    said.dedup();
+    assert_eq!(said.len(), 1, "{said:?}");
+
+    // Once no look names it, it is gone.
+    let gone = owner.delete(&own).await;
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    assert_eq!(fetch(&server, &address).await.0, 404);
+    let page = browser.get("/sign-in").await;
+    assert!(
+        page.body.contains("class=\"mark dark-only\""),
+        "{}",
+        page.body
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_picture_that_is_taken_is_refused_and_nothing_is_kept() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let own = format!("{LOOK}/picture");
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".to_vec();
+    let mut cut = file(NOTED);
+    cut.truncate(60);
+    let mut huge = file(NOTED);
+    huge.resize(513 * 1024, 0);
+    let mut wide = file(NOTED);
+    // The width in the header, far over what is taken.
+    wide[16..20].copy_from_slice(&40_000_u32.to_be_bytes());
+    for (kind, sent, code) in [
+        ("image/svg+xml", svg.clone(), "content_type_wrong"),
+        ("text/html", file(NOTED), "content_type_wrong"),
+        (
+            "multipart/form-data; boundary=x",
+            file(NOTED),
+            "content_type_wrong",
+        ),
+        ("image/png", svg.clone(), "picture_refused"),
+        (
+            "image/jpeg",
+            b"GIF89a\x01\0\x01\0".to_vec(),
+            "picture_refused",
+        ),
+        ("image/png", cut, "picture_refused"),
+        ("image/png", wide, "picture_refused"),
+        ("image/png", huge, "picture_refused"),
+        ("image/png", vec![0; 800 * 1024], "body_too_long"),
+    ] {
+        let said = owner.put_file(&own, kind, sent).await;
+        assert!((400..500).contains(&said.status), "{kind}: {}", said.body);
+        assert_eq!(said.json()["code"], code, "{kind}: {}", said.body);
+    }
+    let said = owner.put(&own, &json!({ "picture": "not base64!" })).await;
+    assert_eq!(said.json()["field"], "picture", "{}", said.body);
+    let is = owner.get(LOOK).await;
+    assert_eq!(is.json()["set"]["picture"], Value::Null, "{}", is.body);
+
+    // Another site cannot send one, and neither can somebody who is not signed in.
+    let request = reqwest::Client::new()
+        .put(format!("{}{own}", server.base))
+        .header("content-type", "image/png")
+        .body(file(NOTED));
+    assert_eq!(request.send().await.unwrap().status().as_u16(), 401);
+
+    // Each file is read and drawn anew, so there are only so many in an hour.
+    let mut last = None;
+    for _ in 0..31 {
+        let said = owner.put_file(&own, "image/png", svg.clone()).await;
+        last = Some(said);
+    }
+    let last = last.unwrap();
+    assert_eq!(last.status, 429, "{}", last.body);
+    assert!(last.header("retry-after").parse::<u32>().unwrap() > 0);
 }
 
 fn shows_nothing_of_a_sheet(page: &Page) {

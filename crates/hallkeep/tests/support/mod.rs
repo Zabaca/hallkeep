@@ -520,6 +520,23 @@ impl Browser {
             .await
     }
 
+    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PUT, path, body).await
+    }
+
+    /// As a page of ours sends a file.
+    pub async fn put_file(&mut self, path: &str, kind: &str, file: Vec<u8>) -> Page {
+        let request = self
+            .http
+            .put(format!("{}{path}", self.base))
+            .header("origin", ISSUER)
+            .header("sec-fetch-site", "same-origin")
+            .header("accept", "application/json")
+            .header("content-type", kind)
+            .body(file);
+        self.send(request).await
+    }
+
     async fn send_json(&mut self, method: reqwest::Method, path: &str, body: &Value) -> Page {
         let request = self
             .http

@@ -200,6 +200,29 @@ code {
   font-size: 3rem;
   line-height: 1.08;
 }
+/* The organization's picture, over the name of the place. Its own, or the app's. */
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.mark {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(15rem, 100%);
+  max-height: 4.5rem;
+}
+/* One that was made for a dark screen alone. */
+.mark.dark-only {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  .mark.dark-only {
+    display: block;
+  }
+}
 /* A title can be 200 characters. The last line of the question says it whole, so above that line it is
    cut short, and the answer stays near. */
 .door .place,
@@ -931,6 +954,18 @@ noscript .trouble {
   }
   .door h1 + .lede {
     margin-top: var(--space-4);
+  }
+  /* Beside the name, so that the answer stays near. */
+  .brand {
+    flex-direction: row;
+    align-items: center;
+  }
+  .brand .place {
+    min-width: 0;
+  }
+  .mark {
+    max-width: 9rem;
+    max-height: 2.5rem;
   }
   /* With links under it, a heading that names much gives up a line, and the answer stays near. */
   .ask:has(.links) h1.named {
