@@ -1,6 +1,6 @@
 //! From what a file asks for and what is there to what has to be done.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write;
 
 use time::OffsetDateTime;
@@ -1378,7 +1378,8 @@ impl Work<'_> {
         }
     }
 
-    /// Says of each app that gets an id which other apps have it in the end, and count as the same one.
+    /// Says of each app that gets an id which other apps have it in the end, and count as the same one. Two are
+    /// two accounts when either says so.
     fn same_ids(&mut self) {
         self.effort.spend(self.is.apps.len());
         let mut by_id: HashMap<&str, Vec<(AppId, &str)>> = HashMap::new();
@@ -1389,18 +1390,27 @@ impl Work<'_> {
                 apps.push((*id, &there.row.name.title));
             }
         }
+        let apart: HashSet<AppId> = self
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::AddSamlApp(id, new) if new.another_account => Some(*id),
+                Step::ChangeSaml(id, change) if change.another_account => Some(*id),
+                _ => None,
+            })
+            .collect();
         let mut told: HashMap<&str, Vec<String>> = HashMap::new();
         for step in &self.steps {
             let (id, saml_id) = match step {
-                Step::AddSamlApp(id, new) if !new.another_account => (id, &new.connection.id),
-                Step::ChangeSaml(id, change) if !change.another_account => match &change.id {
+                Step::AddSamlApp(id, new) if !apart.contains(id) => (id, &new.connection.id),
+                Step::ChangeSaml(id, change) if !apart.contains(id) => match &change.id {
                     Some(saml_id) => (id, saml_id),
                     None => continue,
                 },
                 _ => continue,
             };
             let others = by_id.get(saml_id.as_str()).into_iter().flatten();
-            let others = others.filter(|(other, _)| other != id);
+            let others = others.filter(|(other, _)| other != id && !apart.contains(other));
             let size = others.clone().map(|(_, title)| AROUND + title.len()).sum();
             // Each of many apps with one id would name all the others.
             if !self.room.take(size) {

@@ -163,6 +163,9 @@ fn by_saml(file: &mut String, saml: &SamlConnection, said: SamlSaid) {
     if said.another_account {
         file.push_str("# It was said to be another account than other apps with its id. Where a file makes the app, that has to be\n# said again: another_account = true\n");
     }
+    if said.another_says_so {
+        file.push_str("# Another app with its id was said to be another account than this one. What says so is at that app.\n");
+    }
     if said.has_own_ids {
         file.push_str("# Some people have an id of their own at it, which no file has: \"hallkeep saml people\" lists them.\n");
     }

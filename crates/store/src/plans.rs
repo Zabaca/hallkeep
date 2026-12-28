@@ -1,7 +1,7 @@
 //! Plans, and which file sets what (ticket 16).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::mem::discriminant;
+use std::mem::{self, discriminant};
 use std::time::Duration;
 
 use hallkeep_core::{
@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{ByPlan, app_named, each, group_named, id_and_name, missing};
+use crate::saml::SamlShares;
 use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 use crate::tokens::{Ended, Gives};
 
@@ -56,7 +57,7 @@ impl Plans for Store {
                 Some(names) if *names == planned.named => NamesThen::Same,
                 Some(_) => NamesThen::Others,
             };
-            let to_count = planned.to_count();
+            let to_count = (planned.to_count(), planned.say_again());
             // Those who are named beside them.
             let mut named = planned.named;
             named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
@@ -73,10 +74,10 @@ impl Plans for Store {
             Ok(((plan, planned.seen, named, asked, tells), to_count))
         });
         let ((mut plan, seen, named, saved, mut tells), to_count) = made.await?;
-        if !to_count.is_empty() {
-            let (changes, told) = (&to_count, &plan.tells.saml);
+        if !to_count.0.is_empty() {
+            let ((changes, say_again), told) = (&to_count, &plan.tells.saml);
             let saml = self.read(by, |mut tx| async move {
-                let saml = tx.count_saml(changes, told.clone()).await?;
+                let saml = tx.count_saml(changes, say_again, told.clone()).await?;
                 Ok((tx, saml))
             });
             plan.tells.saml = saml.await?;
@@ -233,7 +234,7 @@ impl Store {
             let (was, wanted, mut planned, seen, tells) = again;
             // Whom the file named before changes nothing of what this does.
             planned.tells.names = tells.names;
-            let to_count = planned.to_count();
+            let (to_count, say_again) = (planned.to_count(), planned.say_again());
             planned.tells.counted_as(&tells);
             let is = tx.digests(&planned.seen).await?;
             let differs = |at: &&String| seen.get(*at) != is.get(*at);
@@ -247,7 +248,9 @@ impl Store {
                 let names = names.into_iter().cloned().collect();
                 return Err(PlanFailure::Changed(names).into());
             }
-            let saml = tx.count_saml(&to_count, planned.tells.saml).await?;
+            let saml = tx
+                .count_saml(&to_count, &say_again, planned.tells.saml)
+                .await?;
             // Before anything of these apps is held: whoever is on their way in holds this first.
             let connects: Vec<_> = planned.steps.iter().filter_map(connects).collect();
             tx.hold_saml_sign_ins(&connects).await?;
@@ -266,6 +269,7 @@ impl Store {
                     tx = work.run(tx, run).await?;
                 }
             }
+            work.tell_shared(&mut tx).await?;
             // Nothing is risked with it, so a plan that is only tried needs none.
             if tells.adds_saml() && !only_tried {
                 tx.begin_saml(by, key.ok_or_else(|| broken("no key"))?, now)
@@ -383,6 +387,8 @@ struct Work<'a> {
     roles: HashMap<RoleId, String>,
     /// What each step that takes something away shows for the sign-ins to apps.
     ended: Vec<Ended>,
+    /// The apps with SAML of which nobody was told yet who else has their id.
+    shares: Vec<SamlShares>,
 }
 
 impl<'a> Work<'a> {
@@ -401,6 +407,7 @@ impl<'a> Work<'a> {
                 .collect(),
             roles: roles.map(|role| (role.id, role.name.clone())).collect(),
             ended: Vec::new(),
+            shares: Vec::new(),
         }
     }
 
@@ -440,6 +447,9 @@ impl<'a> Work<'a> {
         {
             return Err(NotAllowed::Permission.into());
         }
+        if !steps.first().is_some_and(may_share) {
+            self.tell_shared(&mut tx).await?;
+        }
         for some in steps.chunks(ROWS_AT_ONCE) {
             if !self.adding(&mut tx, some).await?
                 && !self.taking_ways(&mut tx, some).await?
@@ -451,6 +461,12 @@ impl<'a> Work<'a> {
             }
         }
         Ok(tx)
+    }
+
+    /// Once all apps have the ids that the plan gives them, whichever of them came first.
+    async fn tell_shared(&mut self, tx: &mut Tx<InOrganization>) -> Result<()> {
+        tx.tell_shared_ids(self.by, &mem::take(&mut self.shares))
+            .await
     }
 
     /// False, and nothing is done, when these are of another kind.
@@ -484,7 +500,7 @@ impl<'a> Work<'a> {
             }
             Some(Step::AddSamlApp(..)) => {
                 for (id, new) in of_kind!(steps, Step::AddSamlApp(id, new) => (*id, new)) {
-                    tx.add_saml(by, id, new).await?;
+                    self.shares.push(tx.add_saml(by, id, new).await?);
                     let app = Mention {
                         id,
                         name: new.name.clone(),
@@ -704,7 +720,8 @@ impl<'a> Work<'a> {
                 self.apps.insert(id, app_named(&app));
             }
             Step::ChangeSaml(id, change) => {
-                tx.change_saml(by, &Ref::Id(id), None, &change).await?;
+                let (_, shares) = tx.change_saml(by, &Ref::Id(id), None, &change).await?;
+                self.shares.extend(shares);
             }
             Step::ChangeAppRole(app, id, change) => {
                 let was = self.was.apps.get(&app).and_then(|app| app.roles.get(&id));
@@ -754,6 +771,14 @@ fn connects(step: &Step) -> Option<AppId> {
     }
 }
 
+/// Whether an app can get an id that another has with it, or with a step beside it.
+fn may_share(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::AddSamlApp(..) | Step::ChangeApp(..) | Step::ChangeSaml(..)
+    )
+}
+
 /// Whether it takes a way in to an app, see [`Tx::hold_ways`].
 fn takes_ways(step: &Step) -> bool {
     matches!(
@@ -781,10 +806,12 @@ impl Tx<InOrganization> {
     async fn count_saml(
         &mut self,
         changes: &[(AppId, SamlChange)],
+        apart: &[AppId],
         mut told: Vec<SamlPlanned>,
     ) -> Result<Vec<SamlPlanned>> {
         for (id, change) in changes {
-            let does = self.saml_change_would(&Ref::Id(*id), change).await?;
+            let app = Ref::Id(*id);
+            let does = self.saml_change_would(&app, change, apart).await?;
             for one in told.iter_mut().filter(|one| one.app == Some(*id)) {
                 one.does.moves = does.moves;
                 one.does.renamed = does.renamed;

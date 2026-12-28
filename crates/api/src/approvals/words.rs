@@ -125,11 +125,11 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
         Event::SamlIdShared { app, others, .. } => {
             let app = short(&app.title);
-            if others
-                .iter()
-                .any(|one| one.account != SamlAccount::AnotherId)
-            {
+            let is = |account| others.iter().any(|one| one.account == account);
+            if is(SamlAccount::Same) || is(SamlAccount::SameAgain) {
                 format!("Let {app} be the same as an app before it")
+            } else if is(SamlAccount::Another) {
+                format!("Let {app} have the id of an app before it, as another account")
             } else {
                 format!("Let {app} get its answers at the server of another app")
             }
@@ -1556,6 +1556,21 @@ mod tests {
                 SamlAccount::SameAgain,
             ),
         ];
+        // One that is the same goes before another that is not.
+        for (which, title) in [
+            (&others[..], "be the same as an app before it"),
+            (&others[1..], "be the same as an app before it"),
+            (
+                &others[..1],
+                "have the id of an app before it, as another account",
+            ),
+        ] {
+            let asked = shared(&[], which.to_vec());
+            assert_eq!(
+                in_short(&asked, Risk::ChangesWhoIsWho, &[]),
+                format!("Let \"Wiki\" {title}")
+            );
+        }
         assert_eq!(
             will(&shared(&[], others), &[]),
             format!(

@@ -326,7 +326,7 @@ answers_anyway = false
 - With it a new app is made, and `id` and `addresses` have to be there. In an app that is there, what the file does not say stays. Beside a field of OpenID Connect or a template it is refused, and an app never goes from the one way to the other.
 - An export writes all of it. Applied again it changes nothing; elsewhere it makes the app, whose own settings page then needs the values of that Hallkeep.
 - A plan says and refuses what `saml/check` does, from the same code, and waits for a person where the API waits.
-- **`another_account = true`** counts only in a plan that makes the app or changes its id or addresses. It is a word about a moment: if it held for good, a third app with the same id would be set apart without anybody saying so. An export leaves it out and has a comment where it was said.
+- **`another_account = true`** counts only in a plan that makes the app or changes its id or addresses. It is a word about a moment: if it held for good, a third app with the same id would be set apart without anybody saying so. An export leaves it out and has a comment where it was said, and one at the other app.
 - Not in a file: the organization's keys, and the ids that people have at an app.
 
 **`answers_anyway`, "do not hold this app to what it asks for".** Some apps ask for a way of signing in, or for a kind of name, that nobody here can meet, and cannot be told not to. Today such an app is told no and nobody gets in. With this on:
@@ -381,6 +381,8 @@ Built 2026-12-28, on part one. No migration.
 - **An address that moves between two apps with one id takes two plans.** Each step is done by itself, so the plan names the app that still has it.
 
 **Found on the way:** a yes to an agent's plan that made the organization's first key for SAML did nothing, since that key has another id each time and so the change was never the one that was shown. The key now counts among what is made (`Event::made`), and `approvals::an_app_with_saml_from_a_file_is_made_by_a_persons_yes` holds it.
+
+**From the first round:** the word of two accounts was kept only against apps that were there already, so it was lost when the app that says it came first by its name, or when the other one got the id in the same plan. A plan now says it once all of its apps have their ids, and only then writes down who shares an id with whom. No note says "the same app" of two of which either says otherwise, nor that a word ends that the plan says again. The question on the approval page says "have the id of an app before it, as another account" where that is so.
 
 **Tried:** the model of `config` with files by chance that have apps with SAML (`any_file`), against Postgres (`saml::in_a_plan`), and through the API from export to export (`api::parts::plans`).
 

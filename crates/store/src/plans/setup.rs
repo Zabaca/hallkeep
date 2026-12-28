@@ -44,7 +44,12 @@ const APPS: &str =
             AS has_own_ids,
         EXISTS (SELECT FROM saml_other_accounts o JOIN saml_connections l
             ON l.organization_id = $1 AND l.app_id = o.app_id AND l.entity_id = o.entity_id
-            WHERE o.organization_id = $1 AND o.app_id = a.id) AS another_account
+            WHERE o.organization_id = $1 AND o.app_id = a.id) AS another_account,
+        EXISTS (SELECT FROM saml_other_accounts o JOIN saml_connections l
+            ON l.organization_id = $1 AND l.app_id = o.other_app_id AND l.entity_id = o.entity_id
+            JOIN saml_connections says ON says.organization_id = $1 AND says.app_id = o.app_id
+                AND says.entity_id = o.entity_id
+            WHERE o.organization_id = $1 AND o.other_app_id = a.id) AS another_says_so
     FROM apps a
     LEFT JOIN app_organizations s ON s.app_id = a.id AND s.served_organization_id = $1
     LEFT JOIN oidc_connections c ON c.organization_id = $1 AND c.app_id = a.id
@@ -203,6 +208,7 @@ impl Rows {
                         said: SamlSaid {
                             has_own_ids: row.try_get("has_own_ids")?,
                             another_account: row.try_get("another_account")?,
+                            another_says_so: row.try_get("another_says_so")?,
                         },
                         open_to: Vec::new(),
                     }),

@@ -2,8 +2,10 @@
 //! its own id, the organization's key and the names of people. So whoever sets up another one with an id that was
 //! there before says what the first one is told, and an agent waits for a person with that (ticket 32d).
 
+use std::collections::HashSet;
+
 use hallkeep_core::{
-    Acting, AppId, Event, Mention, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow,
+    Acting, AppId, Event, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow,
     SamlAttribute, SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove, SamlNaming,
     saml_server,
 };
@@ -15,6 +17,8 @@ use crate::called::name_in;
 use crate::error::Result;
 use crate::manage::{each, mention};
 use crate::scope::{InOrganization, Tx};
+
+use super::SamlShares;
 
 impl Tx<InOrganization> {
     /// What the app calls itself and where it takes answers stays as it is until this transaction ends, and
@@ -138,6 +142,7 @@ impl Tx<InOrganization> {
         &mut self,
         app: &SamlApp,
         change: &SamlChange,
+        apart: &[AppId],
     ) -> Result<SamlDoes> {
         let (id, was) = (app.app.id, &app.connection);
         let (becomes, _) = was.changed(change);
@@ -146,7 +151,7 @@ impl Tx<InOrganization> {
         // When it says in the same breath that they are two accounts, that goes on.
         if !change.another_account {
             let addresses = each(&becomes.addresses, |one| one.address.clone());
-            does.moves = self.saml_move(id, &addresses).await?;
+            does.moves = self.saml_move(id, &addresses, apart).await?;
             if becomes.id != was.id {
                 does.same_id = self.apps_called(id, &becomes.id).await?;
             }
@@ -205,13 +210,20 @@ impl Tx<InOrganization> {
     /// other organizations are called stays there, so of them it is only said that they came to two of the apps, or can come to one now.
     /// Whoever belongs here can come through another organization too, under the address that they have there.
     /// That is not looked up: it would tell where else somebody belongs.
-    pub(super) async fn saml_move(&mut self, app: AppId, addresses: &[String]) -> Result<SamlMove> {
+    /// Of those in `apart` it is said again at once, so nothing ends.
+    pub(super) async fn saml_move(
+        &mut self,
+        app: AppId,
+        addresses: &[String],
+        apart: &[AppId],
+    ) -> Result<SamlMove> {
         let (apps, people, of_others): (i64, i64, bool) = sqlx::query_as(
             "WITH word AS MATERIALIZED (
                 SELECT o.entity_id, CASE WHEN o.app_id = $2 THEN o.other_app_id ELSE o.app_id END AS app_id
                 FROM saml_other_accounts o JOIN saml_connections c ON c.organization_id = $1
                     AND c.app_id = $2 AND c.entity_id = o.entity_id
                 WHERE o.organization_id = $1 AND (o.app_id = $2 OR o.other_app_id = $2)
+                    AND o.app_id <> ALL ($4) AND o.other_app_id <> ALL ($4)
                     AND EXISTS (SELECT FROM unnest($3::text[]) AS new WHERE new <> ALL (ARRAY(
                         SELECT address FROM saml_addresses WHERE organization_id = $1 AND app_id = $2)))
             ), both_apps AS MATERIALIZED (
@@ -260,6 +272,7 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(addresses)
+        .bind(each(apart, |one| one.as_uuid()))
         .fetch_one(self.connection())
         .await?;
         let number = |count: i64| u32::try_from(count).unwrap_or(u32::MAX);
@@ -317,18 +330,34 @@ impl Tx<InOrganization> {
         Ok(said.rows_affected() > 0)
     }
 
-    /// Says in the log for which others this app can be taken: those that have or had its id, or that
-    /// are or were at a server where it is, with another id. Of those in `over` it was said until now that they
-    /// are other accounts. Of what the app itself was, only the id `had` that it gives up with this, if it was
-    /// told of people under it.
-    pub(super) async fn tell_shared_id(
+    /// Says in the log for which others each of these can be taken, once all of them are what they become. Of
+    /// two that get one id together either can say that it is another account, so that is said first, and then
+    /// told once: at the later one.
+    pub(crate) async fn tell_shared_ids(&mut self, by: &Acting, all: &[SamlShares]) -> Result<()> {
+        if all.len() > 1 {
+            for one in all.iter().filter(|one| one.another_account) {
+                self.say_another_account(one.app.id).await?;
+            }
+        }
+        let gets_it = |one: &&SamlShares| one.had.as_ref() != Some(&one.is.id);
+        let gets = all.iter().filter(gets_it);
+        let mut later: HashSet<_> = gets.map(|one| (one.app.id, &*one.is.id)).collect();
+        for one in all {
+            later.remove(&(one.app.id, &*one.is.id));
+            self.tell_shared_id(by, one, &later).await?;
+        }
+        Ok(())
+    }
+
+    /// Those that have or had its id, or that are or were at a server where it is, with another id. Of what the
+    /// app itself was, only the id that it gives up with this, if it was told of people under it.
+    async fn tell_shared_id(
         &mut self,
         by: &Acting,
-        app: Mention<AppId>,
-        is: &SamlConnection,
-        had: Option<&str>,
-        over: &[AppId],
+        shares: &SamlShares,
+        later: &HashSet<(AppId, &str)>,
     ) -> Result<()> {
+        let SamlShares { app, is, over, .. } = shares;
         let addresses = each(&is.addresses, |one| one.address.clone());
         let same = self.at_the_same_server(app.id, &addresses).await?;
         let rows = sqlx::query(
@@ -354,16 +383,19 @@ impl Tx<InOrganization> {
         .bind(app.id.as_uuid())
         .bind(&is.id)
         .bind(same)
-        .bind(had)
+        .bind(&shares.had)
         .fetch_all(self.connection())
         .await?;
-        if rows.is_empty() {
+        let mut others = rows
+            .iter()
+            .map(|row| before(row, &is.id, over))
+            .collect::<Result<Vec<_>>>()?;
+        others.retain(|one| !later.contains(&(one.app.id, &*one.saml_id)));
+        if others.is_empty() {
             return Ok(());
         }
-        let others = rows.iter().map(|row| before(row, &is.id, over));
-        let others = others.collect::<Result<_>>()?;
         let event = Event::SamlIdShared {
-            app,
+            app: app.clone(),
             saml_id: is.id.clone(),
             answers_to: addresses,
             attributes: each(&is.attributes, SamlAttribute::shown),

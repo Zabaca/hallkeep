@@ -3,8 +3,8 @@
 
 use hallkeep_core::{
     Acting, AppId, At, Holder, Management, Mention, Misfit, Plan, PlanFailure, Plans, Ref, Risk,
-    SamlAddress, SamlApps, SamlChange, SamlDoes, SamlFailure, SamlLogins, SamlMove, Spot, Wanted,
-    WantedApp, WantedSaml,
+    SamlAccount, SamlAddress, SamlAppBefore, SamlApps, SamlChange, SamlDoes, SamlFailure,
+    SamlLogins, SamlMove, Spot, Wanted, WantedApp, WantedSaml,
 };
 
 use super::tests::{ANSWERS, add, admin, connection, key, new, now, shown, waits};
@@ -241,6 +241,168 @@ async fn an_app_that_is_another_account_keeps_its_id_in_a_plan() {
     };
     let why: Vec<_> = faults.first.iter().map(|fault| &fault.why).collect();
     assert_eq!(why, [&Misfit::SamlIdFixed]);
+}
+
+/// Refusal R44. A plan does one app after the other, and either of two can say that they are two accounts: the one
+/// that is made first too, and the one that is there and gets the id only now.
+#[tokio::test]
+async fn two_accounts_are_two_whichever_of_them_says_so() {
+    const OTHER: &str = "https://other.example.com";
+    // How each is there before, by its id, and then what the plan says of it.
+    for (was, first_says, second_says) in [
+        ([None, None], true, false),
+        ([None, None], false, true),
+        ([None, None], true, true),
+        ([None, Some(OTHER)], true, false),
+        ([None, Some(OTHER)], false, true),
+        ([Some(OTHER), Some(OTHER)], true, false),
+        ([Some(OTHER), Some(OTHER)], false, true),
+        // It has the id, and moves to another address.
+        ([None, Some(ID)], true, false),
+        ([None, Some(ID)], false, true),
+        ([Some(ID), Some(ID)], true, false),
+        ([Some(ID), Some(ID)], false, true),
+    ] {
+        let how = format!("{was:?} {first_says} {second_says}");
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let mut wanted = made("https://first.example.com");
+        wanted.apps.extend(made("https://second.example.com").apps);
+        for (at, (id, says)) in was.into_iter().zip([first_says, second_says]).enumerate() {
+            let name = ["first", "second"][at];
+            if let Some(id) = id {
+                let mut is = new(
+                    name,
+                    connection(id, &format!("https://{name}.example.com/was")),
+                );
+                is.another_account = at == 1;
+                add(store, &by, &is).await.unwrap();
+            }
+            let app = &mut wanted.apps[at];
+            app.name = name.to_owned();
+            app.title = Some(name.to_owned());
+            app.saml.as_mut().unwrap().another_account = says;
+        }
+        // What was said while they had another id is about that one.
+        fixture
+            .database
+            .run(format!(
+                "DELETE FROM saml_other_accounts WHERE entity_id = '{OTHER}'"
+            ))
+            .await;
+        let robot = agent(store, a, "caller", [5; 32]).await.0;
+        let plan = store.make_plan(&robot, &wanted, now()).await.unwrap();
+        for one in &plan.tells.saml {
+            assert_eq!(one.does, SamlDoes::default(), "{how}: {}", one.name);
+        }
+        let asked = waits(apply(store, &robot, &plan).await);
+        let accounts = |events: &[Event]| -> Vec<SamlAccount> {
+            let others = events.iter().filter_map(|event| match event {
+                Event::SamlIdShared { others, .. } => Some(others),
+                _ => None,
+            });
+            let others = others.flatten().filter(|one| one.saml_id == ID);
+            others.map(|one| one.account).collect()
+        };
+        let told = accounts(&asked.events);
+        assert!(!told.is_empty(), "{how}");
+        assert!(
+            told.iter().all(|one| *one == SamlAccount::Another),
+            "{how}: {told:?}"
+        );
+
+        apply(store, &by, &plan).await.unwrap();
+        let pairs = format!(
+            "SELECT string_agg(DISTINCT least(a.name, b.name) || ' ' || greatest(a.name, b.name), ',')
+            FROM saml_other_accounts o JOIN apps a ON a.id = o.app_id JOIN apps b ON b.id = o.other_app_id
+            WHERE o.entity_id = '{ID}'"
+        );
+        assert_eq!(fixture.database.value(pairs).await, "first second", "{how}");
+    }
+}
+
+/// What an app says under another id that it gets does not go on under the one that it gives up.
+#[tokio::test]
+async fn a_word_under_another_id_does_not_hold_the_one_from_before() {
+    let fixture = shown().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let by = admin(&fixture, a).await;
+    add(
+        store,
+        &by,
+        &new("goes", connection(ID, "https://goes.example.com")),
+    )
+    .await
+    .unwrap();
+    let mut stays = new("stays", connection(ID, "https://stays.example.com"));
+    stays.another_account = true;
+    add(store, &by, &stays).await.unwrap();
+
+    let mut wanted = made("https://goes.example.com");
+    wanted
+        .apps
+        .extend(made("https://stays.example.com/new").apps);
+    for (app, name) in wanted.apps.iter_mut().zip(["goes", "stays"]) {
+        app.name = name.to_owned();
+        app.title = Some(name.to_owned());
+    }
+    let goes = wanted.apps[0].saml.as_mut().unwrap();
+    goes.id = Some(at("https://other.example.com".to_owned()));
+    goes.another_account = true;
+    let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
+    let moves = plan
+        .tells
+        .saml
+        .iter()
+        .map(|one| (&*one.name, one.does.moves.apps));
+    assert_eq!(moves.collect::<Vec<_>>(), [("goes", 0), ("stays", 1)]);
+}
+
+/// Refusal R44. What one app says is said of itself alone, so two others that get the id with it are one.
+#[tokio::test]
+async fn a_word_of_one_app_in_a_plan_is_none_of_two_others() {
+    let fixture = shown().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let mut wanted = Wanted::default();
+    for name in ["first", "second", "third"] {
+        let mut one = made(&format!("https://{name}.example.com"));
+        one.apps[0].name = name.to_owned();
+        one.apps[0].title = Some(name.to_owned());
+        one.apps[0].saml.as_mut().unwrap().another_account = name == "first";
+        wanted.file = one.file;
+        wanted.apps.extend(one.apps);
+    }
+    let robot = agent(store, a, "caller", [5; 32]).await.0;
+    let plan = store.make_plan(&robot, &wanted, now()).await.unwrap();
+    let same = |name: &str| {
+        let one = plan.tells.saml.iter().find(|one| one.name == name);
+        one.unwrap().does.same_id.clone()
+    };
+    assert_eq!(same("first"), [""; 0]);
+    assert_eq!(
+        (same("second"), same("third")),
+        (vec!["third".to_owned()], vec!["second".to_owned()])
+    );
+    // Each two of them are told once, at the later one.
+    let asked = waits(apply(store, &robot, &plan).await);
+    let told = asked.events.iter().filter_map(|event| match event {
+        Event::SamlIdShared { app, others, .. } => Some((app, others)),
+        _ => None,
+    });
+    let told = told.flat_map(|(app, others)| {
+        let of = move |one: &SamlAppBefore| (app.name.clone(), one.app.name.clone(), one.account);
+        others.iter().map(of)
+    });
+    let is = |app: &str, other: &str, account| (app.to_owned(), other.to_owned(), account);
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [
+            is("second", "first", SamlAccount::Another),
+            is("third", "first", SamlAccount::Another),
+            is("third", "second", SamlAccount::Same)
+        ]
+    );
 }
 
 /// Whoever is on their way in holds the sign-ins of the app first and the app after that, so a plan that waits

@@ -1699,10 +1699,12 @@ fn an_app_of_which_something_was_said_keeps_its_id() {
         SamlSaid {
             has_own_ids: true,
             another_account: false,
+            another_says_so: false,
         },
         SamlSaid {
             has_own_ids: false,
             another_account: true,
+            another_says_so: false,
         },
     ] {
         let mut was = by_saml();
@@ -1777,6 +1779,18 @@ fn apps_that_get_the_id_of_others_are_told() {
     assert_eq!(same(&by_saml(), &titled), [one("notes", &["The wiki"])]);
     let another = format!("{new}another_account = true\n");
     assert_eq!(same(&by_saml(), &another), [one("notes", &[])]);
+    // Either of two can say it, whichever is made first.
+    let beside = |name: &str, more: &str| {
+        let text = new.replace("notes", name);
+        format!("{text}{more}")
+    };
+    let says = "another_account = true\n";
+    for (archive, notes) in [(says, ""), ("", says), (says, says)] {
+        let both = beside("archive", archive) + &beside("notes", notes);
+        let none = [one("archive", &[]), one("notes", &[])];
+        let was = small();
+        assert_eq!(same(&was, &both), none, "{archive:?} {notes:?}");
+    }
     // One that gets it later. What had it before says nothing of that.
     let other = new.replace("//wiki.", "//other.");
     let was = apply(&by_saml(), &wanted(&other));
