@@ -344,3 +344,49 @@ async fn what_was_read_before_a_change_is_not_kept() {
         assert_eq!(store.keep_preview(of, &with, &by_itself).await, Ok(false));
     }
 }
+
+/// Each statement has four seconds. An app can have 20,000 accounts, and as many can be nobody's here. Nothing says to
+/// Postgres how many rows there are, since they were written a moment ago.
+#[tokio::test]
+async fn a_yes_for_twenty_thousand_is_in_time() {
+    let setup = Setup::new().await;
+    let (store, a) = (&setup.fixture.store, setup.a());
+    let fill = format!(
+        "CREATE TABLE public.many AS SELECT gen_random_uuid() AS person, gen_random_uuid() AS member
+            FROM generate_series(1, 20000);
+        INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT member, '{0}', person, 'Many', member || '@example.com' FROM public.many;
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT '{0}', '{1}', member FROM public.many",
+        a.organization, a.group
+    );
+    setup.fixture.database.run(&fill).await;
+    let of = (a.organization, a.app);
+    let there = store.who_is_to_read(of.0, of.1).await.unwrap();
+    assert!(there.len() > 20_000);
+    let line = |member| Line {
+        member,
+        kind: member.map_or(Kind::OfNobody, |_| Kind::Match),
+        step: Some("{}".to_owned()),
+    };
+    let theirs = there
+        .iter()
+        .map(|one| line(Some((one.known.member, one.side))));
+    let new = NewPreview {
+        print: [7; 32],
+        asked_by: None,
+        unread: 0,
+        left_out: Vec::new(),
+        lines: theirs
+            .chain(std::iter::repeat_n(line(None), 20_000))
+            .collect(),
+    };
+    let with = store.connection_of(of.0, of.1).await.unwrap().unwrap();
+    assert_eq!(store.keep_preview(of, &with, &new).await, Ok(true));
+    let look = store.last_look(&setup.by, &setup.app).await.unwrap();
+    let id = look.last.unwrap().id;
+    assert_eq!(setup.agree(id, Part::Usual).await, Ok(()));
+    let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
+    assert_eq!(setup.value(agreed).await, there.len().to_string());
+}

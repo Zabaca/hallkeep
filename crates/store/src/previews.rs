@@ -138,16 +138,20 @@ impl Tx<InOrganization> {
         while let Some(after) = last {
             last = sqlx::query_scalar(
                 "WITH these AS MATERIALIZED (
-                    SELECT place, membership_id, step -> 'step' AS step,
+                    SELECT membership_id, step -> 'step' AS step,
                         step ->> 'kind' = ANY ($4) AS is_covered
                     FROM provisioning_steps
                     WHERE organization_id = $1 AND preview_id = $2 AND membership_id > $3
                         AND (step ->> 'kind' = ANY ($4) OR step ->> 'kind' = ANY ($5))
                     ORDER BY membership_id LIMIT $6),
+                -- With the end of these and not with each: a table that was just filled is thought to be
+                -- empty, and then each row of the preview is held against each of these.
                 agreed AS (
-                    UPDATE provisioning_steps s SET agreed_by = $7, agreed_at = $8 FROM these
-                    WHERE s.organization_id = $1 AND s.preview_id = $2 AND s.place = these.place
-                        AND these.is_covered),
+                    UPDATE provisioning_steps SET agreed_by = $7, agreed_at = $8
+                    WHERE organization_id = $1 AND preview_id = $2 AND membership_id > $3
+                        AND membership_id <= (SELECT membership_id FROM these
+                            ORDER BY membership_id DESC LIMIT 1)
+                        AND step ->> 'kind' = ANY ($4)),
                 -- How `Waits` of the crate `scim` is written, which reads this.
                 beside AS (
                     INSERT INTO app_accounts AS k

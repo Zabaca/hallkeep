@@ -41,7 +41,11 @@ impl World {
         let asked = self.store().ask_for_preview(&self.by, &self.app()).await;
         asked.unwrap();
         self.does_kind(sends, "read_accounts").await;
-        self.look().await.last.unwrap().id
+        let look = self.look().await;
+        let Some(last) = look.last else {
+            panic!("{:?}, {}", look.under_way, self.stopped().await)
+        };
+        last.id
     }
 
     /// Only the work of one kind that can be done now.
@@ -545,4 +549,50 @@ async fn everybody_who_is_there_already_is_matched_from_one_list() {
     world.works(&peer).await;
     assert_eq!(world.waits().await, []);
     assert_eq!(peer.all().await.len(), 3);
+}
+
+/// How many people a large organization has here. Whatever is written for each is written in several portions.
+const MANY: usize = 2_500;
+
+/// Each statement has seconds, however many people there are. Half of them have an account in the app already.
+#[tokio::test]
+async fn a_yes_for_thousands_is_one_yes() {
+    let quirks = Quirks {
+        page: 100,
+        ..STRICT
+    };
+    let peer = StandIn::new(quirks);
+    let world = World::before(&quirks).await;
+    let (org, group) = (world.fixture.a.organization, world.fixture.a.group);
+    let fill = format!(
+        "CREATE TABLE public.many AS SELECT n, gen_random_uuid() AS person, gen_random_uuid() AS member
+            FROM generate_series(1, {MANY}) n;
+        INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
+        INSERT INTO memberships (id, organization_id, person_id, name, address_said, address)
+            SELECT member, '{org}', person, 'Many ' || n, true, 'many-' || n || '@example.com' FROM public.many;
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT '{org}', '{group}', member FROM public.many;
+        ANALYZE"
+    );
+    world.run(&fill).await;
+    for n in 1..=MANY / 2 {
+        peer.put_there(there(&format!("many-{n}@example.com")))
+            .await;
+        peer.put_there(there(&format!("nobody-{n}@example.org")))
+            .await;
+    }
+
+    let id = world.reads(&peer).await;
+    let last = world.look().await.last.unwrap();
+    let counted = [Kind::Match, Kind::OfNobody].map(|kind| last.counts[&kind]);
+    assert_eq!(counted.map(|many| many as usize), [MANY / 2; 2]);
+    world.agrees(id, Part::Usual).await;
+    let written = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
+    let written: usize = world.value(written).await.parse().unwrap();
+    assert!(written >= MANY, "{written}");
+
+    world.does_kind(&peer, "find_accounts").await;
+    let jobs = "SELECT count(*) FROM jobs WHERE kind = 'settle_account'";
+    let jobs: usize = world.value(jobs).await.parse().unwrap();
+    assert!(jobs >= MANY, "{jobs}");
 }
