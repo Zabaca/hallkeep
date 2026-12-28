@@ -187,3 +187,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `group remove` and `group remove-member` do not say that people stay in an app with SAML | The other four places say it | PR 169 |
 | With 100 accounts under one id and 20,000 people no address of an app with SAML can be changed: `too_much_to_read`, "Try again in a moment", each time | 2 accounts and 100,000 people take 0.6 s | PR 169 |
 | `POST /apps` with neither `oidc` nor `saml` names only `oidc`; a file with a SAML app that is gone asks for `redirect_addresses`; 100 addresses are allowed and 64 KiB hold about 60 of full length | Words; files are 32e-4's | PR 169 |
+| At an app with SAML the note on a template beside it goes on "Write into the file what it is to keep", and whoever then writes the addresses is refused | With a clear reason. 32e-4 brings files for SAML | PR 153 |
