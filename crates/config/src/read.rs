@@ -317,7 +317,7 @@ enum OfTemplate {
 
 /// What a template says of an app that uses SAML, as a file would say it. It is held to the rules of
 /// one that is written, by the server, where those rules are.
-fn of_saml_template(spot: Spot, of: &FilledSaml<'_>) -> Box<WantedApp> {
+pub(crate) fn of_saml_template(spot: Spot, of: &FilledSaml<'_>) -> Box<WantedApp> {
     let SamlConnection {
         id,
         addresses,
@@ -357,6 +357,7 @@ fn of_saml_template(spot: Spot, of: &FilledSaml<'_>) -> Box<WantedApp> {
     };
     Box::new(WantedApp {
         spot,
+        template: Some(of.template.name.clone()),
         title: Some(of.template.title.clone()),
         launch_address: of.launch_address.clone(),
         needs_full_name: of.needs_full_name.then_some(true),
@@ -1199,6 +1200,7 @@ impl<'t> Reader<'t> {
             front_check,
             saml,
             of_template,
+            template: None,
         };
         self.done(part);
         good.then_some(wanted)
@@ -1223,6 +1225,7 @@ impl<'t> Reader<'t> {
         });
         Box::new(WantedApp {
             spot: of.spot,
+            template: Some(of.is.template.name.clone()),
             title: Some(of.is.template.title.clone()),
             launch_address: of.is.launch_address.clone(),
             public: Some(of.says(add.public)),

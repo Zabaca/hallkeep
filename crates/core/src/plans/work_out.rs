@@ -1281,6 +1281,24 @@ impl Work<'_> {
         let others = others.into_iter();
         changes.extend(others.filter(|one| is_numbered || one.field != saml::field::NUMBERS));
         changes.extend(another_account(saml.another_account));
+        // Where a file takes another kind of name than the template says, that is told, also when it is the
+        // usual one.
+        let of_template = wanted.of_template.as_deref();
+        let said_there = of_template
+            .and_then(|of| of.saml.as_deref())
+            .and_then(|saml| saml.naming.as_ref()?.is.format);
+        let format = new.connection.naming.format;
+        if let Some(there) = said_there.filter(|there| *there != format)
+            && !changes
+                .iter()
+                .any(|one| one.field == saml::field::NAME_FORMAT)
+        {
+            changes.push(Change {
+                field: saml::field::NAME_FORMAT.to_owned(),
+                from: there.as_str().to_owned(),
+                to: format.as_str().to_owned(),
+            });
+        }
         let entry = PlanEntry {
             changes: as_in_file(changes),
             by_saml: true,
@@ -1290,6 +1308,7 @@ impl Work<'_> {
             app: None,
             name: new.name.clone(),
             title: new.title.clone(),
+            template: of_template.and_then(|of| of.template.clone()),
             does: SamlDoes::default(),
         });
         let organization = self.was.settings.organization.id;
@@ -1568,6 +1587,7 @@ impl Work<'_> {
                 app: Some(id),
                 name: name.clone(),
                 title: title.clone(),
+                template: None,
                 does: SamlDoes::default(),
             });
             becomes.connection = AppConnection::Saml(Box::new(is));

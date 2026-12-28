@@ -2,13 +2,13 @@
 
 use hallkeep_core::{
     At, Holder, Method, Role, SamlAddress, SamlCertificate, SamlNameFormat, SamlNameFrom,
-    SamlSigned, SamlSource, WantedApp, WantedSaml, Who,
+    SamlSigned, SamlSource, Spot, WantedApp, WantedSaml, Who,
 };
 use serde_json::Value;
 use toml::de::{DeTable, DeValue};
 
 use super::*;
-use crate::read::saml;
+use crate::read::{self, saml};
 use crate::shape::{COVERED, LEFT_OUT, SECTIONS, Section};
 
 const ISSUER: &str = "https://login.example.com";
@@ -974,6 +974,45 @@ checks_requests = false
         both.attributes.map(|one| one.is),
         template.attributes.map(|one| one.is)
     );
+}
+
+/// What a template says stands for what a file leaves unsaid, also in a table that says a part.
+#[test]
+fn what_a_file_leaves_unsaid_of_a_saml_template_is_as_the_template_says() {
+    let own = "[apps.chat.saml]\nnaming = { meant_for = \"https://chat.example.com\" }\n";
+    let app = good(&format!("{BY_SLACK}{own}")).wanted.apps.remove(0);
+    let naming = app
+        .when_made()
+        .into_owned()
+        .saml
+        .unwrap()
+        .naming
+        .unwrap()
+        .is;
+    assert_eq!(
+        naming.within,
+        Some(Some("northwind-dental.slack.com".to_owned()))
+    );
+
+    // No template asks for both names today.
+    let given = [
+        ("entity_id", "https://a.example.com"),
+        ("acs_address", "https://a.example.com/acs"),
+    ];
+    let given = given.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let template = templates::find("any-saml").unwrap();
+    let mut filled = template
+        .saml_app(&given.into_iter().collect(), |_| Ok(()))
+        .unwrap();
+    filled.needs_full_name = true;
+    let of_template = Some(read::of_saml_template(Spot::default(), &filled));
+    let mut app = WantedApp {
+        of_template,
+        ..WantedApp::default()
+    };
+    assert_eq!(app.when_made().needs_full_name, Some(true));
+    app.needs_full_name = Some(false);
+    assert_eq!(app.when_made().needs_full_name, Some(false));
 }
 
 /// Refusal: something of OpenID Connect beside a template of an app that uses SAML, or a table of

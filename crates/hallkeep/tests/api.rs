@@ -2111,9 +2111,105 @@ async fn an_app_with_saml_is_the_same_by_a_file() {
     assert_eq!(changed["saml"]["signed"], "assertion");
     let again = applied(&text.replace("northwind-dental", "other")).await;
     assert_eq!(again["empty"], true, "{again}");
+    let notes = again["notes"].to_string();
+    assert!(
+        notes.contains("template_left") && notes.contains("is there already"),
+        "{notes}"
+    );
     let is = api.get(&at, &b).await.good();
     assert_eq!(is["saml"], changed["saml"]);
     assert_eq!(is["launch_address"], by_api["launch_address"]);
+}
+
+/// Once a file has added apps with SAML, it says where each is told what it has to be told: of an app
+/// that a template makes, the template says what has to be so there first.
+#[tokio::test]
+async fn a_file_says_where_to_read_what_each_new_app_with_saml_has_to_be_told() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let fix = async |file: &str, text: &str| {
+        let plan = json!({ "file": file, "text": text });
+        let plan = api
+            .post(&format!("{HERE}/plans"), plan, &admin)
+            .await
+            .good();
+        let apply = format!("{HERE}/plans/{}/apply", plan["id"].as_str().unwrap());
+        let done = api.post(&apply, json!({}), &admin).await.good();
+        let notes = done["notes"].as_array().unwrap().iter();
+        let mut told = notes.filter(|note| note["code"] == "saml_app_to_be_told");
+        told.next().unwrap()["fix"].as_str().unwrap().to_owned()
+    };
+    let chat = "[apps.chat]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+    let one = fix("a.toml", chat).await;
+    assert!(
+        one.ends_with(
+            "/templates/slack\" says what has to be so in the app first, and what to put where."
+        ),
+        "{one}"
+    );
+    let two = "[apps.design]\ntemplate = \"figma\"\nblanks = { entity_id = \"https://f.example.com\", acs_address = \"https://f.example.com/acs\" }\n[apps.old.saml]\nid = \"https://old.example.com\"\naddresses = [{ address = \"https://old.example.com/acs\" }]\n";
+    let two = fix("b.toml", two).await;
+    for part in [
+        "/templates/figma\" says what has to be so",
+        "For an app that no template made",
+        "saml_settings",
+    ] {
+        assert!(two.contains(part), "{part}: {two}");
+    }
+}
+
+/// Names that come from elsewhere than a template says are of the kind that goes with that, by a file as
+/// by the API, and the plan says so.
+#[tokio::test]
+async fn a_file_takes_the_kind_of_name_that_goes_with_where_names_come_from() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    for (name, template, blanks, from, format) in [
+        (
+            "notes",
+            "notion",
+            json!({ "entity_id": "https://n.example.com", "acs_address": "https://n.example.com/acs" }),
+            "permanent_id",
+            "persistent",
+        ),
+        (
+            "code",
+            "github",
+            json!({ "organization": "northwind-dental" }),
+            "address",
+            "email",
+        ),
+        (
+            "chat",
+            "slack",
+            json!({ "workspace": "northwind-dental" }),
+            "permanent_id",
+            "persistent",
+        ),
+    ] {
+        let said: Vec<_> = blanks.as_object().unwrap().iter().collect();
+        let said: Vec<_> = said
+            .iter()
+            .map(|(name, value)| format!("{name} = {value}"))
+            .collect();
+        let text = format!(
+            "[apps.{name}]\ntemplate = \"{template}\"\nblanks = {{ {} }}\n[apps.{name}.saml]\nnaming = {{ from = \"{from}\" }}\n",
+            said.join(", ")
+        );
+        let file = json!({ "file": format!("{name}.toml"), "text": text });
+        let plan = api
+            .post(&format!("{HERE}/plans"), file, &admin)
+            .await
+            .good();
+        let says = plan["changes"][0]["says"].as_str().unwrap();
+        let is_told = says.contains(&format!("saml.naming.format is \"{format}\""));
+        // Slack's own kind is not told when nothing about it differs from what is usual.
+        assert!(is_told || template == "slack", "{says}");
+        let apply = format!("{HERE}/plans/{}/apply", plan["id"].as_str().unwrap());
+        api.post(&apply, json!({}), &admin).await.good();
+        let is = api.get(&format!("{APPS}/{name}"), &admin).await.good();
+        assert_eq!(is["saml"]["naming"]["format"], format, "{is}");
+    }
 }
 
 /// Refusal: what is filled into a template in a file is held to the checks of an app that is written

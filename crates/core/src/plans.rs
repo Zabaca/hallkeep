@@ -97,6 +97,31 @@ pub struct Wanted {
     pub people: Vec<WantedPerson>,
 }
 
+impl Wanted {
+    /// The same file with each app that `then` was to add said in full, as it would have been made. None when
+    /// it was to add none that a template makes.
+    ///
+    /// A template says nothing of an app that is there. So a plan that was to add one is done already only
+    /// when the app that is there by now is all that it would have made.
+    pub fn as_made(&self, then: &Tells) -> Option<Self> {
+        let added = then.changes.iter();
+        let added = added.filter(|one| (one.does, one.kind) == (Does::Add, Kind::App));
+        let added: BTreeSet<&str> = added.map(|one| one.name.as_str()).collect();
+        let is_due =
+            |app: &WantedApp| app.of_template.is_some() && added.contains(app.name.as_str());
+        self.apps.iter().any(is_due).then(|| {
+            let mut made = self.clone();
+            for app in made.apps.iter_mut().filter(|app| is_due(app)) {
+                *app = WantedApp {
+                    of_template: None,
+                    ..app.when_made().into_owned()
+                };
+            }
+            made
+        })
+    }
+}
+
 /// What a file says of one person. It says their first and last name and nothing else of them, and makes
 /// nobody.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +199,8 @@ pub struct WantedApp {
     /// for one that is there it changes nothing and is compared with nothing.
     #[serde(default)]
     pub of_template: Option<Box<WantedApp>>,
+    /// The name of the template, in what a template says of an app.
+    pub template: Option<String>,
 }
 
 impl WantedApp {
@@ -246,7 +273,11 @@ impl WantedSaml {
             (Some(said), Some(of)) => Some(At {
                 spot: said.spot,
                 is: SamlNamingChange {
-                    format: said.is.format.or(of.is.format),
+                    // Names that come from elsewhere are of the kind that goes with that, unless said.
+                    format: said.is.format.or_else(|| {
+                        let as_there = said.is.from.is_none_or(|from| Some(from) == of.is.from);
+                        of.is.format.filter(|_| as_there)
+                    }),
                     from: said.is.from.or(of.is.from),
                     within: either(said.is.within, &of.is.within),
                     meant_for: either(said.is.meant_for, &of.is.meant_for),
@@ -727,6 +758,9 @@ pub struct SamlPlanned {
     pub app: Option<AppId>,
     pub name: String,
     pub title: String,
+    /// The name of the template that a new one is made from.
+    #[serde(default)]
+    pub template: Option<String>,
     /// How many people it is about only the database knows, and that changes with everybody who signs in.
     pub does: SamlDoes,
 }
