@@ -14,6 +14,8 @@ When Hallkeep does not start at all and says `key_ring_wrong`, its whole key rin
 
 There is no command for what follows yet. Both ways are SQL for whoever owns the tables, or for a superuser. Make a backup of the database first. With the `compose.yaml` of this repository, `docker compose exec postgres psql -U hallkeep hallkeep` opens the database.
 
+Each organization with apps that use SAML has a key of its own for those. When that one does not open, the log says `saml_key_closed` or `saml_key_unfit` with the id of the organization, and nobody there can sign in to an app with SAML. `hallkeep saml show` says so too. The same two causes in the table are to be looked at first, a ring key that is missing and a row that was changed: with the right ring key everything goes on as it was.
+
 ## A new signing key
 
 **What stops:** whatever Hallkeep has signed for apps so far is not taken any more. People may have to sign in to their apps again. Those who are signed in to Hallkeep stay so.
@@ -40,6 +42,12 @@ COMMIT;
 ```
 
 Then make a new key ring with `hallkeep key-ring new <file>`, give it to every copy, and start them. Copy it to a safe place that is not the database or its backups.
+
+**Organizations with apps that use SAML** each need another key for those, and until every app has its certificate nobody signs in to that app:
+
+1. `hallkeep saml show` lists the keys. If there is one beside the one that signs, end it first: `hallkeep saml end-key <id>`.
+2. `hallkeep saml new-key` makes the next one and prints its certificate. Give that to each app.
+3. `hallkeep saml sign-with <id>` goes over to it, and `hallkeep saml end-key <id>` ends the one that does not open.
 
 The audit log says that a new signing key was added. It does not say that the old ones were taken out, so write that down where you keep such things.
 

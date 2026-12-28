@@ -90,7 +90,11 @@ pub fn router(
         .route("/healthz", get(async || health(StatusCode::OK, "ok\n")))
         .route("/readyz", get(ready))
         .with_state((store.clone(), keys.clone()));
-    let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post.clone());
+    let saml = hallkeep_saml_sign_in::Setup {
+        ring: ring.clone(),
+        reads: outgoing.clone(),
+    };
+    let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post.clone(), Arc::new(saml));
     let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),

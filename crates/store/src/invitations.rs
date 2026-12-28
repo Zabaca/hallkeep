@@ -10,8 +10,9 @@ use hallkeep_core::{
     LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
     NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed,
     NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, OfLink, Once, Opens,
-    OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending,
-    SessionId, Sorted, Thing, Through, ToJoin, highest, may_invite, still_invites, within_makers,
+    OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, Rules, SENT_AGAIN_AFTER,
+    Sending, SessionId, Sorted, Thing, Through, ToJoin, highest, may_invite, still_invites,
+    within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -116,8 +117,15 @@ impl Invitations for Store {
                 role: new.role,
                 groups: &groups,
             };
-            tx.make_invitation(id, by, &to, &new.link, self.letters_a_day, now)
-                .await?;
+            tx.make_invitation(
+                id,
+                (by.actor(), by.through()),
+                &to,
+                &new.link,
+                self.letters_a_day,
+                now,
+            )
+            .await?;
             let made = tx.invitation(id, now).await?;
             Ok((tx, Made::Now(made)))
         })
@@ -143,8 +151,15 @@ impl Invitations for Store {
                 groups: &groups,
             };
             let id = InvitationId::new();
-            tx.make_invitation(id, by, &to, link, self.letters_a_day, now)
-                .await?;
+            tx.make_invitation(
+                id,
+                (by.actor(), by.through()),
+                &to,
+                link,
+                self.letters_a_day,
+                now,
+            )
+            .await?;
             let made = tx.invitation(id, now).await?;
             Ok((tx, made, Ended::no_access()))
         })
@@ -281,28 +296,17 @@ impl Invitations for Store {
             if new.means.is_password() && !used.by_mail {
                 return Ok((tx.anywhere(), Accepted::NeedsPasskey));
             }
-            let mut finding = tx.enter(System::FindPerson).await?;
-            if used.by_mail {
-                let is_free;
-                (finding, is_free) = finding.let_go(&used.address, now).await?;
-                if !is_free {
-                    return Ok((finding.anywhere(), Accepted::IsKnown));
-                }
-            }
-            let mut tx = finding.joining(id, new.id).await?;
-            let verified_at = used.by_mail.then_some(now);
-            let made = tx.join_as_new_person(&new.name, &used.address, true, verified_at, now);
-            let membership = made.await?;
-            tx.set_name_parts(membership, &new.parts).await?;
-            let mut tx = tx.as_person(new.id).await?;
-            match &new.means {
-                NewMeans::Passkey(passkey) => tx.add_own_passkey(passkey, now).await?,
-                NewMeans::Password(hash) => tx.set_password(hash, now).await?,
-            }
-            let mut tx = tx.in_organization(id).await?;
-            let member = Named {
-                id: membership,
-                name: new.name.clone(),
+            let brings = Brings {
+                person: new.id,
+                name: &new.name,
+                parts: &new.parts,
+                means: Some(&new.means),
+                address: &used.address,
+                has_shown_address: used.by_mail,
+            };
+            let (mut tx, member) = tx.new_person(&brings, now).await?;
+            let Some(member) = member else {
+                return Ok((tx.anywhere(), Accepted::IsKnown));
             };
             tx.use_up(&used, member, now).await?;
             Ok((tx.anywhere(), Accepted::Joined))
@@ -343,35 +347,10 @@ impl Invitations for Store {
                 }
                 _ => {}
             }
-            let mut own = tx.as_person(person).await?;
-            // Whoever vouches for an address at this moment is done before, or sees that they belong here.
-            // Nor is a way in of theirs removed until this is done.
-            hold(person).fetch_optional(own.connection()).await?;
-            let tx = own.in_organization(id).await?;
-            let (tx, joins) = tx.joins_with(person, Some(by), &used.address).await?;
-            if joins.is_unseen(keeps) {
-                return Ok((tx, Accepted::Unseen));
-            }
-            let needs_passkey = joins.needs_passkey(keeps);
-            if needs_passkey && passkey.is_none() {
-                return Ok((tx, Accepted::NeedsPasskey));
-            }
-            // Whoever else has it would get into this organization too. So would whoever is signed in as
-            // them, and what they got in with can be gone by now.
-            let lost = joins.lost(keeps);
-            let mut own = tx.as_person(person).await?;
-            if own.end_other_sessions(Some(by.session()), now).await? {
-                own.record(None, None, &Event::SignedOutElsewhere).await?;
-            }
-            let mut own = own.lose(&lost, by.session(), now).await?;
-            if let Some(passkey) = passkey.filter(|_| needs_passkey) {
-                own.add_own_passkey(passkey, now).await?;
-            }
-            own.gives(&used.address).await?;
-            for one in &lost {
-                if let Opens::Address { address, .. } = one {
-                    own.record_given_up(address).await?;
-                }
+            let settles = Settles { by, keeps, passkey };
+            let (mut own, why_not) = tx.settle(&settles, &used.address, now).await?;
+            if let Some(why_not) = why_not {
+                return Ok((own.in_organization(id).await?, why_not));
             }
             let name = match &used.name {
                 Some(name) => name.clone(),
@@ -402,6 +381,25 @@ impl Invitations for Store {
             joined => joined,
         }
     }
+}
+
+/// What somebody new brings along.
+pub(crate) struct Brings<'a> {
+    pub person: PersonId,
+    pub name: &'a str,
+    pub parts: &'a NameParts,
+    /// None for whoever signs in by a code to their address.
+    pub means: Option<&'a NewMeans>,
+    pub address: &'a str,
+    /// Whether something came back that went there by the installation's own mail server.
+    pub has_shown_address: bool,
+}
+
+/// What somebody says who signs in here already and begins to belong to one more organization.
+pub(crate) struct Settles<'a> {
+    pub by: &'a FullySignedIn,
+    pub keeps: &'a Keeps,
+    pub passkey: Option<&'a NewPasskey>,
 }
 
 /// Whom to invite.
@@ -865,13 +863,13 @@ impl Tx<InOrganization> {
     pub(crate) async fn make_invitation(
         &mut self,
         id: InvitationId,
-        by: &Acting,
+        (by, through): (Actor, Through),
         to: &To<'_>,
         link: &NewLink,
         letters_a_day: i64,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let is_operator = by.through() == Through::Machine;
+        let is_operator = through == Through::Machine;
         self.may_be_invited(to.address, now).await?;
         let by_mail = link
             .letter
@@ -883,12 +881,12 @@ impl Tx<InOrganization> {
             let letters_a_day = counted.then_some(letters_a_day);
             self.within_limits(to.address, letters_a_day, now).await?;
         }
-        let (membership, agent) = match by.actor() {
+        let (membership, agent) = match by {
             Actor::Person(id) => (Some(id.as_uuid()), None),
             Actor::Agent(id) => (None, Some(id.as_uuid())),
             Actor::Operator | Actor::System => (None, None),
         };
-        let with = match by.through() {
+        let with = match through {
             Through::Key(key) => Some(key.as_uuid()),
             Through::Session { .. } | Through::Machine => None,
         };
@@ -944,7 +942,7 @@ impl Tx<InOrganization> {
         if let Some(name) = to.name {
             self.watched.saw_named(name);
         }
-        self.record(by.actor(), &event).await
+        self.record(by, &event).await
     }
 
     /// Looks only at what the organization itself wrote down.
@@ -979,7 +977,7 @@ impl Tx<InOrganization> {
 
     /// Whoever belonged here with this address last, of those who have left. As with
     /// [`Self::may_be_invited`], it is what the organization itself wrote down.
-    async fn who_left(&mut self, address: &str) -> Result<Option<Named<MembershipId>>> {
+    pub(crate) async fn who_left(&mut self, address: &str) -> Result<Option<Named<MembershipId>>> {
         let left: Option<(Uuid, Called)> = sqlx::query_as(
             "SELECT id, name::text FROM memberships WHERE organization_id = $1
                 AND ended_at IS NOT NULL
@@ -1273,6 +1271,83 @@ impl Tx<InOrganization> {
         self.record(actor, &event).await
     }
 
+    /// Makes somebody new, who belongs here from then on. None when somebody signs in already with the address
+    /// that they have shown.
+    pub(crate) async fn new_person(
+        self,
+        new: &Brings<'_>,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Option<Named<MembershipId>>)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut finding = self.enter(System::FindPerson).await?;
+        if new.has_shown_address {
+            let is_free;
+            (finding, is_free) = finding.let_go(new.address, now).await?;
+            if !is_free {
+                return Ok((finding.in_organization(here).await?, None));
+            }
+        }
+        let mut tx = finding.joining(here, new.person).await?;
+        let verified_at = new.has_shown_address.then_some(now);
+        let made = tx.join_as_new_person(new.name, new.address, true, verified_at, now);
+        let id = made.await?;
+        tx.set_name_parts(id, new.parts).await?;
+        let mut tx = tx.as_person(new.person).await?;
+        match new.means {
+            Some(NewMeans::Passkey(passkey)) => tx.add_own_passkey(passkey, now).await?,
+            Some(NewMeans::Password(hash)) => tx.set_password(hash, now).await?,
+            None => {}
+        }
+        let name = new.name.to_owned();
+        let tx = tx.in_organization(here).await?;
+        Ok((tx, Some(Named { id, name })))
+    }
+
+    /// Before somebody who signs in here already belongs to this organization too: what they do not say is theirs
+    /// stops working, and whoever else is signed in as them is out. Otherwise says why they stay out, and has
+    /// changed nothing.
+    pub(crate) async fn settle(
+        self,
+        settles: &Settles<'_>,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<(Tx<AsPerson>, Option<Accepted>)> {
+        let Settles { by, keeps, passkey } = settles;
+        let here = OrganizationId::from_uuid(self.organization());
+        let person = by.person();
+        let mut own = self.as_person(person).await?;
+        // Whoever vouches for an address at this moment is done before, or sees that they belong here.
+        // Nor is a way in of theirs removed until this is done.
+        hold(person).fetch_optional(own.connection()).await?;
+        let tx = own.in_organization(here).await?;
+        let (tx, joins) = tx.joins_with(person, Some(by), address).await?;
+        let mut own = tx.as_person(person).await?;
+        if joins.is_unseen(keeps) {
+            return Ok((own, Some(Accepted::Unseen)));
+        }
+        let needs_passkey = joins.needs_passkey(keeps);
+        if needs_passkey && passkey.is_none() {
+            return Ok((own, Some(Accepted::NeedsPasskey)));
+        }
+        // Whoever else has it would get into this organization too. So would whoever is signed in as
+        // them, and what they got in with can be gone by now.
+        let lost = joins.lost(keeps);
+        if own.end_other_sessions(Some(by.session()), now).await? {
+            own.record(None, None, &Event::SignedOutElsewhere).await?;
+        }
+        let mut own = own.lose(&lost, by.session(), now).await?;
+        if let Some(passkey) = passkey.filter(|_| needs_passkey) {
+            own.add_own_passkey(passkey, now).await?;
+        }
+        own.gives(address).await?;
+        for one in &lost {
+            if let Opens::Address { address, .. } = one {
+                own.record_given_up(address).await?;
+            }
+        }
+        Ok((own, None))
+    }
+
     /// Someone's place here, and when they left it, if they did.
     pub(crate) async fn place_of(
         &mut self,
@@ -1292,7 +1367,7 @@ impl Tx<InOrganization> {
 
     /// What joining here with this address does to somebody. What they showed when `by` was judged is not
     /// asked about.
-    async fn joins_with(
+    pub(crate) async fn joins_with(
         mut self,
         person: PersonId,
         by: Option<&FullySignedIn>,
@@ -1301,25 +1376,37 @@ impl Tx<InOrganization> {
         let organization = OrganizationId::from_uuid(self.organization());
         let rules = self.rules(None).await?.rules;
         let mut own = self.as_person(person).await?;
+        let joins = own.joins_by(rules, by, address).await?;
+        Ok((own.in_organization(organization).await?, joins))
+    }
+}
+
+impl Tx<AsPerson> {
+    /// What it does to them to belong to one more organization, which has these rules.
+    pub(crate) async fn joins_by(
+        &mut self,
+        rules: Rules,
+        by: Option<&FullySignedIn>,
+        address: &str,
+    ) -> Result<ToJoin> {
         let shown = match by {
-            Some(by) => own.just_shown(by).await?,
+            Some(by) => self.just_shown(by).await?,
             None => Vec::new(),
         };
-        let ways = own.ways_in().await?;
+        let ways = self.ways_in().await?;
         let mut addresses = ways.addresses.iter();
-        let joins = ToJoin {
+        Ok(ToJoin {
             is_theirs: addresses.any(|(_, one)| one.eq_ignore_ascii_case(address)),
             opens: ways.besides(&shown, address),
-            has: own.has().await?,
+            has: self.has().await?,
             rules,
-            belongs_to: own.belongs_to().await?,
+            belongs_to: self.belongs_to().await?,
             signed_in_elsewhere: match by {
-                Some(by) => own.signed_in_elsewhere(by.session()).await?,
+                Some(by) => self.signed_in_elsewhere(by.session()).await?,
                 None => false,
             },
             used_passkey: shown.iter().any(|proof| proof.passkey.is_some()),
-        };
-        Ok((own.in_organization(organization).await?, joins))
+        })
     }
 }
 
@@ -1417,7 +1504,7 @@ fn read(row: &PgRow) -> Result<Invitation> {
 
 /// Who has shown that an address is theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Holder {
+pub(crate) enum Holder {
     Nobody,
     /// Somebody who belongs to an organization, or whom whoever runs the machine disabled.
     Stays,
@@ -1427,7 +1514,7 @@ enum Holder {
 
 impl Tx<System> {
     /// Only in [`System::FindPerson`], and only whoever has shown that the address is theirs may be told.
-    async fn holder(mut self, address: &str) -> Result<(Self, Holder)> {
+    pub(crate) async fn holder(mut self, address: &str) -> Result<(Self, Holder)> {
         let Some(person) = self.person_at(address).await? else {
             return Ok((self, Holder::Nobody));
         };
@@ -1617,7 +1704,11 @@ impl Tx<Joining> {
     }
 
     /// What they said their first and last name are, or that they said neither.
-    async fn set_name_parts(&mut self, id: MembershipId, parts: &NameParts) -> Result<()> {
+    pub(crate) async fn set_name_parts(
+        &mut self,
+        id: MembershipId,
+        parts: &NameParts,
+    ) -> Result<()> {
         let (organization, person) = self.both();
         sqlx::query(
             "UPDATE memberships SET given_name = $4, family_name = $5

@@ -53,18 +53,18 @@
     {
       "type": "saml",
       "hallkeep": "not_yet",
-      "why": "Hallkeep does not sign in by SAML yet. GitLab can be connected by OpenID Connect today, but SCIM wants SAML.",
-      "app": {
-        "acs_address": "{app_url}/users/auth/saml/callback",
-        "entity_id": "{app_url}"
+      "why": "Hallkeep does not set SAML up from a template yet. GitLab can be connected by OpenID Connect today, but SCIM wants SAML.",
+      "add": {
+        "id": "{app_url}",
+        "addresses": ["{app_url}/users/auth/saml/callback"],
+        "naming": { "format": "persistent", "from": "permanent_id" },
+        "attributes": [
+          { "name": "email", "from": "address", "required": true },
+          { "name": "name", "from": "name" },
+          { "name": "first_name", "from": "given_name" },
+          { "name": "last_name", "from": "family_name" }
+        ]
       },
-      "name_id": { "format": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent", "value": "An identifier of the person that never changes." },
-      "attributes": [
-        { "name": "email", "value": "email", "required": true },
-        { "name": "name", "value": "name", "required": false },
-        { "name": "first_name", "value": "first_name", "required": false },
-        { "name": "last_name", "value": "last_name", "required": false }
-      ],
       "where": { "text": "A provider named saml in gitlab_rails['omniauth_providers'], in /etc/gitlab/gitlab.rb." },
       "settings": [
         { "field": "assertion_consumer_service_url", "value": "{app_url}/users/auth/saml/callback" },

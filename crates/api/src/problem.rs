@@ -207,6 +207,7 @@ codes! {
     SamlKeyExists "saml_key_exists" CONFLICT "There is a second key for SAML already",
     SamlKeySigns "saml_key_signs" CONFLICT "The key for SAML is in use",
     SamlKeyOver "saml_key_over" CONFLICT "The certificate has ended",
+    SamlKeyClosed "saml_key_closed" CONFLICT "The key for SAML does not open",
 
     // 32c
     AppNotSaml "app_not_saml" CONFLICT "The app does not use SAML",
@@ -333,6 +334,8 @@ impl From<Fault> for Problem {
 }
 
 const NOT_PERMITTED_FIX: &str = "Ask for a key with a role that has it, from someone who has that role: a key does no more than whoever made it may now. \"GET /api/v1/me\" says what this caller may do and where.";
+const NOT_ANY_MORE: &str =
+    "The caller may not do this any more. Its role was changed or taken a moment ago.";
 const TRY_AGAIN: &str = "Nothing was changed. Try again in a moment.";
 
 impl Problem {
@@ -388,6 +391,19 @@ impl Problem {
             Code::Failed,
             "This is a fault in Hallkeep, and nothing you did.",
             "Look whether it was done, then try again. If it goes on, give the reference to whoever runs Hallkeep.",
+        )
+    }
+
+    /// The same for somebody who is signed in, whom a key does not help. What the store finds when it looks once more
+    /// is that their role is another one or that their session is not enough any more, and it does not say which.
+    pub fn for_a_person(self) -> Self {
+        if self.code != Code::NotPermitted || self.detail != NOT_ANY_MORE {
+            return self;
+        }
+        Self::new(
+            Code::NotPermitted,
+            "You may not do this any more, and nothing was changed. You were signed out, how you signed in does not count here any more, or your role was changed a moment ago.",
+            "Sign in again and try once more. If you still may not, ask an admin or an owner of the organization.",
         )
     }
 
@@ -583,11 +599,9 @@ impl From<KeyRefused> for Problem {
 impl From<NotAllowed> for Problem {
     fn from(why: NotAllowed) -> Self {
         match why {
-            NotAllowed::Permission => Self::new(
-                Code::NotPermitted,
-                "The caller may not do this any more. Its role was changed or taken a moment ago.",
-                NOT_PERMITTED_FIX,
-            ),
+            NotAllowed::Permission => {
+                Self::new(Code::NotPermitted, NOT_ANY_MORE, NOT_PERMITTED_FIX)
+            }
             NotAllowed::AboveOwnRole => Self::new(
                 Code::RoleAboveOwn,
                 "Nobody can hand out, change or take away a role above their own.",
@@ -862,5 +876,27 @@ impl IntoResponse for Problem {
             headers.insert(HeaderName::from_static("retry-after"), seconds.into());
         }
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key does not help whoever is signed in, and a sign-in does not help an agent.
+    #[test]
+    fn a_person_whom_the_last_look_refuses_is_told_to_sign_in_again() {
+        let refused = || Problem::from(NotAllowed::Permission);
+        let to_person = refused().for_a_person();
+        assert_eq!(to_person.code, Code::NotPermitted);
+        assert!(
+            to_person.fix.starts_with("Sign in again"),
+            "{}",
+            to_person.fix
+        );
+        assert!(!to_person.fix.contains("key"), "{}", to_person.fix);
+        assert!(refused().fix.starts_with("Ask for a key"));
+        let other = || Problem::not_permitted(Role::Member, Permission::ManageApps);
+        assert_eq!(other().for_a_person().detail, other().detail);
     }
 }

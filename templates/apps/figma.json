@@ -7,25 +7,40 @@
     "needs": "Organization, Enterprise, Government or Education (K-12).",
     "from": ["guide", "custom-saml"]
   },
-  "blanks": [],
+  "blanks": [
+    {
+      "name": "entity_id",
+      "title": "SP entity ID",
+      "find": "Figma shows it under Your configuration details are.",
+      "example": "https://app.example.com/saml/figma",
+      "pattern": "^[!-~]{1,1024}$"
+    },
+    {
+      "name": "acs_address",
+      "title": "ACS URL",
+      "find": "Figma shows it beside the SP entity ID.",
+      "example": "https://app.example.com/saml/acs"
+    }
+  ],
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "Figma takes SAML only here, and Hallkeep does not sign in by SAML yet.",
-      "app": {},
-      "name_id": {
-        "format": "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
-        "value": "The person's email address."
-      },
-      "attributes": [
-        { "name": "givenName", "value": "first_name", "required": false },
-        { "name": "familyName", "value": "last_name", "required": false },
-        { "name": "displayName", "value": "name", "required": false },
-        { "name": "title", "value": "title", "required": false }
+      "hallkeep": "ready",
+      "first": [
+        "Each of your email domains registered in Figma. People at other domains are guests and cannot use SAML."
       ],
+      "add": {
+        "id": "{entity_id}",
+        "addresses": ["{acs_address}"],
+        "naming": { "format": "email", "from": "address" },
+        "attributes": [
+          { "name": "givenName", "from": "given_name" },
+          { "name": "familyName", "from": "family_name" },
+          { "name": "displayName", "from": "name" }
+        ]
+      },
       "where": {
-        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider. Register each of your email domains first. Let members log in by any method while you set it up: making SAML SSO mandatory comes last, once you have signed in through Hallkeep."
+        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider. Let members log in by any method while you set it up: making SAML SSO mandatory comes last, once you have signed in through Hallkeep."
       },
       "settings": [
         { "field": "IdP Entity ID", "value": "{saml_issuer}" },
@@ -62,9 +77,9 @@
     }
   ],
   "sources": [
-    { "id": "guide", "url": "https://help.figma.com/hc/en-us/articles/360040532333", "read": "2026-12-27" },
-    { "id": "custom-saml", "url": "https://help.figma.com/hc/en-us/articles/360040047774", "read": "2026-12-27" },
+    { "id": "guide", "url": "https://help.figma.com/hc/en-us/articles/360040532333", "read": "2026-12-28" },
+    { "id": "custom-saml", "url": "https://help.figma.com/hc/en-us/articles/360040047774", "read": "2026-12-28" },
     { "id": "scim", "url": "https://help.figma.com/hc/en-us/articles/360048514653", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+  "checked": { "kind": "read", "date": "2026-12-28", "version": null }
 }

@@ -32,9 +32,15 @@ export interface AsText {
   access: readonly Given[] | undefined;
 }
 
-/** As a shell reads it as it stands. */
-const shell = (value: string): string =>
-  /^[a-z0-9_./:-]+$/i.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+/**
+ * One word of a command that is there to be copied. Undefined unless a Unix shell and PowerShell both read it as it
+ * stands.
+ */
+export const oneWord = (value: string): string | undefined => {
+  if (/^[a-z0-9/._][a-z0-9_./:@+=-]*$/i.test(value)) return value;
+  const isTheSame = /^[\p{L}\p{M}\p{N}\x20-\x7e]*$/u.test(value) && !/['"\\!]/.test(value);
+  return isTheSame ? `'${value}'` : undefined;
+};
 
 /** As TOML reads it as it stands: its strings are those of JSON. */
 const toml = (value: string): string => JSON.stringify(value);
@@ -42,7 +48,14 @@ const list = (values: readonly string[]): string => `[${values.map(toml).join(",
 
 const holder = (to: Given["to"]): string => ("group" in to ? to.group : to.person);
 
-export const commandOf = (app: AsText): string => {
+/** Undefined when something in it is not the same to every shell. The file has all of it. */
+export const commandOf = (app: AsText): string | undefined => {
+  let isWhole = true;
+  const shell = (value: string): string => {
+    const word = oneWord(value);
+    isWhole &&= word !== undefined;
+    return word ?? "";
+  };
   const lines = [`hallkeep app add ${app.name} --title ${shell(app.title)}`];
   for (const address of app.redirect_addresses) lines.push(`--redirect ${shell(address)}`);
   for (const address of app.logout_addresses) lines.push(`--logout ${shell(address)}`);
@@ -74,7 +87,7 @@ export const commandOf = (app: AsText): string => {
     commands.push(`hallkeep access grant --app ${app.name} ${who}${as}`);
   }
   if (!app.enabled) commands.push(`hallkeep app change ${app.name} --enabled false`);
-  return commands.join("\n");
+  return isWhole ? commands.join("\n") : undefined;
 };
 
 export const fileOf = (app: AsText): string => {

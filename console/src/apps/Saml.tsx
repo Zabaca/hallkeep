@@ -96,6 +96,7 @@ const connectionOf = ({ id, addresses, naming, attributes, ...saml }: Saml) => {
     { label: words.attributes, value: told === "" ? words.nothing : told },
     { label: words.signed, value: words.parts(saml.signed) },
     { label: words.checks, value: saml.checks_requests ? words.yes : words.no },
+    { label: words.anyway, value: saml.answers_anyway ? words.yes : words.no },
     ...saml.certificates.map((one) => exact(words.certificate, one)),
   ];
 };

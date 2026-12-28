@@ -1,8 +1,29 @@
-//! What tickets 31, 32b to 32d and 33d write to the log. Their routes come with 32e, 36d and 33e.
+//! What tickets 31 and 32 have in the API, and what 33d writes to the log. The routes of 31 come with 36d, those of 33 with
+//! 33e.
 
 use super::Part;
+use crate::saml_set_up::METADATA;
 
 pub const PART: Part = Part {
+    needs: "
+GET    /api/v1/organizations/{organization}/saml                           read
+POST   /api/v1/organizations/{organization}/saml/keys                      manage_apps
+POST   /api/v1/organizations/{organization}/saml/keys/{saml_key}/sign      manage_apps
+DELETE /api/v1/organizations/{organization}/saml/keys/{saml_key}           manage_apps
+POST   /api/v1/organizations/{organization}/saml/metadata                  manage_apps
+POST   /api/v1/organizations/{organization}/apps/{app}/saml/check          manage_apps
+GET    /api/v1/organizations/{organization}/apps/{app}/saml/people         read
+POST   /api/v1/organizations/{organization}/apps/{app}/saml/people         manage_apps
+DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} manage_apps
+",
+    held: 6,
+    ids: &[(
+        "saml_key",
+        "SELECT id::text FROM saml_keys WHERE organization_id = '{organization}' AND signs",
+    )],
+    instead: &[("read_saml_metadata", "text", METADATA)],
+    last: &["end_saml_person_id", "end_saml_key"],
+    left: &["saml_key_signs"],
     entries: &[
         ("saml_key_added", r#"{ "key": "{id}" }"#),
         (

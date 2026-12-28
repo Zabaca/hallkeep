@@ -367,6 +367,10 @@ pub struct Details {
     part: Option<String>,
     #[schema(nullable = false)]
     counts: Option<AgreedCounts>,
+    // 40
+    /// The app that an organization was made for, as a customer of whoever has the app.
+    #[schema(nullable = false)]
+    for_app: Option<Short>,
     /// What went with an app that was removed and that nobody can make again. Absent when there was nothing.
     #[schema(nullable = false)]
     for_good: Option<GoneForGood>,
@@ -705,6 +709,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             let agent = agent.as_ref();
             agent.map(|agent| format!("give the agent {} a key", agent.name))
         }
+        ("changes_sign_in_rules", _, _, Some(app)) => Some(format!(
+            "let people in to {app} who do not sign in as it asks"
+        )),
         ("changes_sign_in_rules", ..) => Some("change how everyone signs in".to_owned()),
         ("opens_to_others", _, _, app) => {
             let app = app.unwrap_or_else(|| "an app".to_owned());
@@ -725,6 +732,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("stops_sign_in", _, _, Some(app)) => Some(format!(
             "change {app} so that nobody can sign in to it until something is changed there too"
         )),
+        ("stops_sign_in", ..) if about.saml_key.is_some() => Some(
+            "sign with another key for SAML, whose certificate each app has to have".to_owned(),
+        ),
         ("sends_elsewhere", _, _, Some(app)) => {
             Some(format!("send people who open {app} elsewhere"))
         }
@@ -861,6 +871,8 @@ pub fn did(event: &Event) -> String {
                 .map(|one| match one {
                     NotKept::Limits => "limits on the answer",
                     NotKept::AttributeSet => "one set of attributes of several",
+                    NotKept::Way => "another way to sign in",
+                    NotKept::Name => "another kind of name",
                 })
                 .collect();
             let not_kept = if not_kept.is_empty() {
@@ -910,9 +922,20 @@ pub fn did(event: &Event) -> String {
             app(one),
             reason.code().replace('_', " ")
         ),
-        Event::OrganizationMade { organization } => {
-            format!("made the organization {}", organization.title)
-        }
+        Event::OrganizationMade {
+            organization,
+            for_app: None,
+        } => format!("made the organization {}", organization.title),
+        Event::OrganizationMade {
+            organization,
+            for_app: Some(one),
+        } => format!(
+            "made the organization {} as a customer of {}",
+            organization.title,
+            app(one)
+        ),
+        // Whoever did it is who joined.
+        Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
         Event::RecoveryLinkMade { owner } => {
             format!("made a link for {} to add a new passkey", owner.name)
         }
@@ -1596,6 +1619,14 @@ mod tests {
             (
                 json!({ "approval": id, "what": "makes_admin" }),
                 "asked for an approval (makes admin)",
+            ),
+            (
+                json!({ "approval": id, "what": "stops_sign_in" }),
+                "asked for an approval (stops sign in)",
+            ),
+            (
+                json!({ "approval": id, "what": "stops_sign_in", "saml_key": id }),
+                "asked to sign with another key for SAML, whose certificate each app has to have",
             ),
             (
                 json!({ "approval": id, "what": "of_tomorrow", "member": ana, "more": 2 }),

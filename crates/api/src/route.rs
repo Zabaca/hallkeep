@@ -19,7 +19,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::{
-    Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, Thing, Words, without_marks,
+    Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, SamlSetup, Thing, Words,
+    json_takes, without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
 use serde::Serialize;
@@ -43,6 +44,9 @@ use crate::{App, Storage, approvals, json, me, plans, rules};
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
 /// For whatever is no configuration file.
 const LONGEST_BODY: usize = 64 * 1024;
+/// Bytes that the values in a body may take once they are read, beside its texts. The secrets of a file are
+/// the most that anybody sends, and take 1 MB.
+const MOST_TAKEN: usize = 20 * LONGEST_BODY;
 const LONGEST_ONCE: usize = 200;
 const LONGEST_SEARCH: usize = 200;
 const USUAL_LIMIT: u16 = 50;
@@ -367,6 +371,7 @@ impl<S: Storage> Route<S> {
             storage: app.storage.clone(),
             ring: app.ring.clone(),
             post: app.post.clone(),
+            saml: app.saml.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -382,8 +387,13 @@ impl<S: Storage> Route<S> {
             asked_at: now,
             secrets: secrets.clone(),
         };
+        let is_person = matches!(call.by.actor(), Actor::Person(_));
+        let for_them = move |problem: Problem| match is_person {
+            true => problem.for_a_person(),
+            false => problem,
+        };
         if self.method == Method::GET {
-            return run(call).await;
+            return run(call).await.map_err(for_them);
         }
         let by = call.by.clone();
         let warning = plans::warning(self.id, &call).await?;
@@ -402,7 +412,7 @@ impl<S: Storage> Route<S> {
             (Err(problem), Some(request)) => {
                 approvals::keep(app, &by, request, secrets, problem, &issuer).await
             }
-            (Err(problem), None) => Err(problem),
+            (Err(problem), None) => Err(for_them(problem)),
         }
     }
 
@@ -426,6 +436,7 @@ impl<S: Storage> Route<S> {
             storage,
             ring: app.ring.clone(),
             post: app.post.clone(),
+            saml: app.saml.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -604,6 +615,16 @@ fn parsed(parts: &Parts, bytes: &[u8]) -> Result<Map<String, Value>, Problem> {
             "Send the body as JSON, with the header \"Content-Type: application/json\".",
         ));
     }
+    if json_takes(bytes) > MOST_TAKEN {
+        return Err(Problem::new(
+            Code::BodyTooLong,
+            format!(
+                "There are too many objects and values in the body: they would take more than {} KiB once they are read. Nothing was changed.",
+                MOST_TAKEN / 1024
+            ),
+            "Send less at once.",
+        ));
+    }
     match json::read(bytes) {
         Ok((Value::Object(sent), twice)) if twice.count == 0 => Ok(sent),
         Ok((Value::Object(_), twice)) => {
@@ -642,6 +663,7 @@ pub struct Call<S> {
     /// For what is kept sealed, such as the password of a mail server.
     pub ring: Arc<KeyRing>,
     pub post: Arc<dyn Postbox>,
+    pub saml: Arc<dyn SamlSetup>,
     pub tests: Arc<Tests>,
     pub by: Acting,
     pub exports: Arc<Exports>,

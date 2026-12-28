@@ -85,6 +85,115 @@ What needs nothing of 32e: an app is added from its file by the command (`hallke
 - The page of an app made this way does not ask for an address that the app shows: the template has given the ways back.
 - `needs_full_name` is set by `Template::app` for every way, so the console does nothing about it.
 
+## 35b-2. The ten with SAML, on paper (2026-12-28)
+
+Branch `35-saml`, on 32e-4's first part. The pages named below were read on 2026-12-28, but where another day is given.
+
+**Decided by the lead (2026-12-28),** both as proposed at the end: Microsoft 365 stays not offered, with its reason in the file and in the picker, and no SHA-1 is added. `GET .../templates/{template}` tells what to put where before the app is there; it only reads and never makes the certificate's key. For the parts that follow, also:
+
+- A blank that stands in an address decides where people's sign-ins are sent: one label of a host, one step of a path, and the finished address is read again.
+- While a key is being replaced, the values shown are those that will sign for a new app, and it says so.
+- A template opens nothing that adding by hand would not: the same permissions, the same waiting for a person when an agent does it, nobody chosen beforehand.
+- Where the app's page does not say that it takes an answer that was not asked for, the person adding it reads that this was not checked.
+- What costs money there, or needs people there first, is said before the first step.
+
+### What a template with SAML sets
+
+- **The app's id and address:** fixed, made from a blank, or asked for, where the app shows them itself. A blank can take several addresses, the usual one first (AWS gives several).
+- **The kind of name** (`naming`) and **the attributes,** each by the app's name for it and filled from one of Hallkeep's sources. Each template sets at least one, since python3-saml and apps like it refuse an answer with none. None sets `groups` or `roles`: an app gives rights by them, and whoever adds it chooses.
+- **Signed:** both parts, as usual, for all. None refuses either. `checks_requests` stays off.
+- **`answers_anyway`:** none of the ten. No page says that its app asks for a way of signing in or a kind of name that it does not get. The schema has no field for it, so no template can turn it on.
+- **`needs_full_name`:** none. (An earlier reading here said Atlassian; its page marks only the internal id as required.)
+- **Where it opens:** GitHub, Slack and HubSpot have a page that begins signing in. The others are opened from my apps by an answer that was not asked for; that each takes one is not checked.
+
+| App | What somebody gives | Id and address | Name, from | Attributes |
+|---|---|---|---|---|
+| Slack | workspace's name | `https://slack.com`, `https://{workspace}.slack.com/sso/saml` | persistent, `permanent_id`, within `{workspace}.slack.com`, meant for `https://slack.com` | `User.Email`, `first_name`, `last_name` |
+| GitHub | organization's name | `https://github.com/orgs/{organization}`, `.../saml/consume` | persistent, `permanent_id` | `emails` |
+| Atlassian | its two addresses | asked | email, address | `.../claims/name` (`permanent_id`), `.../claims/givenname`, `.../claims/surname` |
+| Notion | its ACS URL | `https://notion.com/sso/saml` unless it shows another; asked | email, address | `emailAddress`, `firstName`, `lastName` |
+| Zoom | vanity name, then what its metadata says | asked | email, address | `urn:oid:0.9.2342.19200300.100.1.3`, `urn:oid:2.5.4.42`, `urn:oid:2.5.4.4` |
+| Figma | its two addresses | asked | email, address | `givenName`, `familyName`, `displayName` |
+| Linear | its ACS URL and entity ID | asked | email, address | `name`, `firstName`, `lastName` |
+| HubSpot | "Audience URI" and "Sign on URL" | asked | email, address | `email` |
+| AWS IAM Identity Center | what its metadata file says | asked, several | email, address | `email` |
+| Microsoft 365 | the domain | `urn:federation:MicrosoftOnline`, `https://login.microsoftonline.com/login.srf` | persistent, `permanent_id` | `IDPEmail` (the address) |
+| Any app with SAML | its two addresses, or its metadata | asked | email, address | `email`, `name` |
+
+Nothing fills Slack's `User.Username`, Notion's `profilePhoto` or Figma's `title`: they are left out.
+
+### Whose metadata, and how ours goes in
+
+| App | Theirs | Ours |
+|---|---|---|
+| Slack, Figma, HubSpot | none | three values by hand (HubSpot also takes a file) |
+| GitHub | at `.../saml/metadata`, not needed | by hand |
+| Atlassian | none; it shows its addresses **after ours are saved** | by hand |
+| Notion, Linear | none; the ACS URL stands on the setup page | by our metadata's address, or its text |
+| Zoom | at `https://{vanity}.zoom.us/saml/metadata/sp`, **after ours are saved** | by hand, the certificate without its first and last line |
+| AWS | a file that it gives first | by file: what is at our address, saved |
+| Microsoft 365 | published, not needed | by hand, in PowerShell |
+
+So **our values are shown before the app is added.** They are the same for every app of an organization. The certificate is there only once there is a key: where there is none yet, the list says so and offers to make it (`hallkeep saml new-key`).
+
+### What is put where, in the app's order
+
+| App | Settings | Page |
+|---|---|---|
+| Slack | SSO & authentication > Configure SAML: "SAML 2.0 Endpoint URL", "Identity Provider Issuer URL", "Service Provider Issuer URL", "x.509 Certificate" | [custom SAML](https://slack.com/help/articles/205168057-Custom-SAML-single-sign-on); of these labels today's page names the certificate alone, the rest were read 2026-12-27 |
+| GitHub | Authentication security > Enable SAML: "Sign on URL", "Issuer", "Public Certificate", "Signature Method and Digest Method" (RSA-SHA256, SHA256) | [reference](https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/iam-configuration-reference/saml-configuration-reference); labels read 2026-12-27 |
+| Atlassian | "Identity provider Entity ID", "Identity provider SSO URL", "Public x509 Certificate", Save; then "Service provider entity URL" and "Service provider assertion consumer service URL" come back to Hallkeep | [page](https://support.atlassian.com/security-and-access-policies/docs/configure-saml-single-sign-on-with-an-identity-provider/) |
+| Notion | Settings > Identity > Enable SAML SSO: copy "ACS URL", then "IdP metadata URL" | [page](https://www.notion.com/help/saml-sso-configuration), [values](https://www.notion.com/help/set-up-identity-provider-for-saml-sso) |
+| Zoom | "Sign-in page URL", "Identity Provider Certificate", "Issuer (IDP Entity ID)", "Binding" (HTTP Redirect), "Signature Hash Algorithm" (SHA-256) | [page](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060673) |
+| Figma | copy the two under "Your configuration details are"; "IdP Entity ID", "IdP SSO Target URL", "Signing certificate" | [custom SAML](https://help.figma.com/hc/en-us/articles/360040047774), [guide](https://help.figma.com/hc/en-us/articles/360040532333) |
+| Linear | Security > SAML & SCIM > Configure: copy what it shows, then the metadata URL | [page](https://linear.app/docs/saml-and-access-control) |
+| HubSpot | copy "Audience URI" and "Sign on URL"; "Identity Provider Identifier or Issuer URL", "Identity Provider Single Sign-On URL", "X.509 Certificate" with its first and last lines | [page](https://knowledge.hubspot.com/account-security/set-up-single-sign-on-sso) |
+| AWS | Settings > Identity source > Change > External identity provider: "Download metadata file", upload ours under "Identity provider metadata", then ACCEPT | [steps](https://docs.aws.amazon.com/singlesignon/latest/userguide/how-to-connect-idp.html), [rules](https://docs.aws.amazon.com/singlesignon/latest/userguide/other-idps.html) |
+| Microsoft 365 | `New-MgDomainFederationConfiguration`: `DomainId`, `IssuerUri`, `PassiveSignInUri`, `SigningCertificate`, `PreferredAuthenticationProtocol` saml | [page](https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-fed-saml-idp) |
+
+What turns single sign-on on, or requires it, stays last, with the way back, as the templates say now.
+
+### Said before somebody begins
+
+| App | Besides SAML |
+|---|---|
+| Slack | Business+ or Enterprise. A name that never changes: Hallkeep's permanent id. |
+| GitHub | Enterprise Cloud. Download the recovery codes. A name that never changes: the permanent id. |
+| Atlassian | Guard Standard. A domain proved to be yours. An id that never changes: the permanent id. |
+| Notion | Business or Enterprise. A verified domain. |
+| Zoom | Business, Education or Enterprise, with an approved vanity URL. |
+| Figma | Organization, Enterprise, Government or Education. Your email domains registered: others cannot use SAML. |
+| Linear | Enterprise. The domain proved with a TXT record. |
+| HubSpot | Professional or Enterprise, a super admin. People there already, by the same address. |
+| AWS | **Everybody has to be there first,** with their address as the Username (33e makes them). Changing the identity source can remove who was assigned to what. |
+| Microsoft 365 | A domain of your own. **Everybody has to be there first,** with their address as userPrincipalName and an ImmutableID that Hallkeep is given for each (`hallkeep saml give-id`). Web programs and a few mail programs only. Turning it back gives everybody a new password. |
+
+### The parts, each under 1,500 lines without tests
+
+| | What | About |
+|---|---|---|
+| 1 | The schema, the eleven files and their reading: `naming`, attributes with their sources, what is said before (`first`), a blank's usual value (Notion) and several addresses in one (AWS), `{saml_certificate_base64}`. A test makes of each ready one the connection that the API would be given. Nothing is offered yet. | 600, and the files |
+| 2 | Adding by the command, the API and the agents' tool: `template` and `blanks` make `saml`. A new `GET .../templates/{template}` says what to put where before the app is there, and `hallkeep app templates NAME` prints it. No migration, no refusal number. | 900 |
+| 3 | The console's picker: ours first, the certificate made where there is none, theirs, then the last step; their metadata read into the fields. | 700 |
+| 4 | Files, on 32e-4's second part: a template counts when the app is made and never after. | 200 |
+
+### How each is tried, with no account anywhere
+
+- **A stand-in for each of the ten:** the python3-saml app of `scripts/test-saml`, set up from a table in the test that is written from their pages and not from the template: id, address, kind of name, qualifiers, attribute names, what is signed, with what. It shows that our answer is what their page asks for. It shows nothing of the real service, its screens or its labels: **all ten stay `read`** and say so.
+- **Any app with SAML** is signed in to for real, in containers: mod_auth_mellon and GitLab's SAML. That one can say `tried`.
+
+### For the lead to decide
+
+- **Microsoft 365:** its page says that SHA-1 alone is accepted, and in the same place to use something stronger. Hallkeep signs with SHA-256 alone. Proposed: it stays not offered, with this as its reason, until somebody has tried it with a domain that may be lost for two hours. Offered untried, a wrong guess locks a whole domain out.
+
+### Result, part 1 (2026-12-28): the data and its reading
+
+- `templates/schema.json` has one shape for SAML: `add` (`id`, `addresses`, `naming`, `attributes` by their sources, `launch_address`), `first`, `metadata_address`; a blank can have a `usual` value or take `several` addresses. It has no field for `answers_anyway`, `checks_requests` or `signed`, and takes no `groups` or `roles`; the reading in Rust refuses those two as well.
+- Ten templates are `ready`: the nine and any app with SAML. Microsoft 365 is `no`, and its reason is what a picker shows. GitLab, Nextcloud and Google Workspace take the new shape and stay `not_yet`: OpenID Connect is their way.
+- `Template::saml_app` in `crates/config` makes the connection and `FilledSaml::told` the settings. **Nothing calls them yet:** adding from these templates answers as before.
+- **The addresses:** a blank in a host is one label and one in a path one step, by its pattern. The finished address is then read again (`astray` in `templates.rs`), for OpenID Connect too, whose templates had the patterns and no second reading.
+- Each ready one is held, from its examples, to the same `fits` as an app that is typed. **All stay `read`:** nothing was tried with any app.
+
 ## Build
 
 - **One data file for an app,** with a JSON Schema: name, how it connects, address patterns with what has to be filled in, its attribute names, what our values are called on its settings page and where that page is, the plan it needs, provisioning and its habits (33), links to its own docs, when it was last checked, against which version and by which kind of check.

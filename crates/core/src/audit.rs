@@ -169,6 +169,14 @@ pub enum Event {
 
     OrganizationMade {
         organization: Mention<OrganizationId>,
+        /// The app that it was made for, as a customer. Written in the log of whoever owns the app as well.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        for_app: Option<Mention<AppId>>,
+    },
+    /// Somebody signed up to an app, and belongs here since.
+    SignedUp {
+        member: Named<MembershipId>,
+        app: Mention<AppId>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
@@ -624,6 +632,10 @@ pub enum NotKept {
     Limits,
     /// Which of the sets of attributes that its metadata has. It gets those that are set up here.
     AttributeSet,
+    /// How they sign in, such as with a second step. Only of an app that is answered anyway, and so with the next.
+    Way,
+    /// Which kind of name they have. It gets the one that it is set up to get.
+    Name,
 }
 
 /// What an app was told of somebody's address, as far as the log says it.
@@ -744,6 +756,9 @@ pub struct Gravest {
     /// The one that they would get or lose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
+    /// The key for SAML that every app would have to know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saml_key: Option<SamlKeyId>,
     /// How many people would lose something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
@@ -816,6 +831,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::SignedUp { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -977,6 +993,8 @@ impl Event {
         "saml_answer_too_long",
         "saml_id_shared",
         "accounts_agreed",
+        // 40
+        "signed_up",
     ];
 }
 
@@ -1115,8 +1133,16 @@ mod tests {
             (
                 Event::OrganizationMade {
                     organization: organization(),
+                    for_app: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind }),
+            ),
+            (
+                Event::OrganizationMade {
+                    organization: organization(),
+                    for_app: Some(app.clone()),
+                },
+                json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki }),
             ),
             (
                 Event::RecoveryLinkMade {
@@ -1809,6 +1835,14 @@ mod tests {
                     "counts": { "make": 40, "turn_off": 2 },
                 }),
             ),
+            // 40
+            (
+                Event::SignedUp {
+                    member: member.clone(),
+                    app: app.clone(),
+                },
+                json!({ "kind": "signed_up", "member": robin, "app": wiki }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
@@ -1844,7 +1878,7 @@ mod tests {
             let is_person =
                 has("member") || person(&stored["owner"]) || holder.iter().any(|one| person(one));
             for (kind, expected) in [
-                (KnownKind::App, has("app") || has("apps")),
+                (KnownKind::App, has("app") || has("apps") || has("for_app")),
                 (KnownKind::AppRole, has("app") && has("role")),
                 (
                     KnownKind::Group,

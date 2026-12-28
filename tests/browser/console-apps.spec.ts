@@ -1039,7 +1039,7 @@ test("that an app can do without a secret is said, with the command for it", asy
   await page.getByText("It asks for more addresses").click();
   await expect(page.getByText("where no secret can be kept")).toBeVisible();
   expect(await copy(page, "The command")).toBe(
-    "hallkeep app add wiki --public --redirect 'https://wiki.example.com/callback'",
+    "hallkeep app add wiki --public --redirect https://wiki.example.com/callback",
   );
 });
 
