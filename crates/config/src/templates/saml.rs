@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
     SamlAddress, SamlAttribute, SamlConnection, SamlNameFormat, SamlNameFrom, SamlNaming,
-    SamlSigned, SamlSource,
+    SamlSigned, SamlSource, SamlUnfit,
 };
 use serde::{Deserialize, Deserializer};
 
@@ -195,7 +195,13 @@ impl Template {
     }
 
     /// The app with SAML that this template makes of what was filled in, by the names of its blanks.
-    pub fn saml_app(&self, given: &BTreeMap<String, String>) -> Result<FilledSaml<'_>, NotMade> {
+    /// `fits` is the check of any app with SAML, which is asked here so that no caller leaves it out: what
+    /// it refuses is told at the blank that it comes from.
+    pub fn saml_app(
+        &self,
+        given: &BTreeMap<String, String>,
+        fits: impl Fn(&SamlConnection) -> Result<(), SamlUnfit>,
+    ) -> Result<FilledSaml<'_>, NotMade> {
         let not_by_saml = || NotMade::Cannot(format!("{} is not connected by SAML.", self.title));
         let saml = self.saml().ok_or_else(not_by_saml)?;
         if let Some(why) = saml.cannot() {
@@ -248,6 +254,9 @@ impl Template {
             signed: SamlSigned::Both,
             answers_anyway: false,
         };
+        if let Err(why) = fits(&connection) {
+            return Err(self.unfit(add, why));
+        }
         Ok(FilledSaml {
             template: self,
             saml,
@@ -256,6 +265,26 @@ impl Template {
             connection,
             needs_full_name,
         })
+    }
+}
+
+impl Template {
+    /// A connection that is not taken, told at the blank that the setting is made of.
+    fn unfit(&self, add: &Add, why: SamlUnfit) -> NotMade {
+        let naming = add.naming.iter();
+        let naming = naming.flat_map(|one| one.within.iter().chain(&one.meant_for));
+        let texts: Vec<&String> = match why.field {
+            "id" => vec![&add.id],
+            "addresses" => add.addresses.iter().collect(),
+            "naming" => naming.collect(),
+            _ => Vec::new(),
+        };
+        let mut used = texts.into_iter().flat_map(|text| names(text));
+        let blank = used.find_map(|name| self.blanks.iter().find(|one| one.name == name));
+        match blank {
+            Some(blank) => NotMade::Blanks(vec![blank.wrong(why.detail)]),
+            None => NotMade::Cannot(why.detail),
+        }
     }
 }
 

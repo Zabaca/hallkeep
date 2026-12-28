@@ -200,6 +200,7 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 - `GET .../templates/{template}` (`hallkeep app templates NAME`; `what_is_here` with `what=templates` and `search`) says what to put where before the app is there: what has to be so first, our addresses and the certificate that signs now. **It only reads:** where there is no key it says so and how one is made, and the value is empty. While a key is being replaced it says that too.
 - The list of templates says `connects_with` (`oidc`, `saml` or nothing). A blank says a `usual` value and whether it takes `several`.
 - A blank that would send sign-ins elsewhere is refused (R56). So is `oidc` sent with a template that uses SAML.
+- **After the first part's reading:** Slack's blank takes `NAME.enterprise` too, by which an Enterprise organization's addresses are made. `saml_app` asks the check of any app with SAML itself, and what it refuses is told at the blank; a comma or a semicolon between two addresses is refused. Zoom, Slack, Atlassian and Notion say more of what comes before, what comes last and who gets back in.
 - **Not yet:** the console lists them and says the command (part 3), and a file of settings that names one is refused with the command to use instead (part 4).
 
 ## Build

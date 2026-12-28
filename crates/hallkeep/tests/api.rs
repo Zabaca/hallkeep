@@ -2015,6 +2015,7 @@ async fn a_blank_sends_no_sign_in_to_another_host() {
         "a:1",
         "a%2eb",
         "\u{430}cme",
+        "xn--a",
     ] {
         let said = api.post(APPS, slack(workspace), &admin).await;
         assert_eq!(
@@ -2040,6 +2041,21 @@ async fn a_blank_sends_no_sign_in_to_another_host() {
     } });
     let said = api.post(APPS, body, &admin).await;
     assert_eq!(said.json()["field"], "blanks.acs_address", "{}", said.text);
+    // What no app with SAML is saved with is refused of a template too, at the blank that it comes from.
+    let one = "https://app.example.com/saml/acs";
+    for addresses in [format!("{one} {one}"), format!("{one},{one}")] {
+        let body = json!({ "template": "aws-iam-identity-center", "blanks": {
+            "entity_id": "https://app.example.com/saml/aws",
+            "acs_addresses": addresses,
+        } });
+        let said = api.post(APPS, body, &admin).await;
+        assert_eq!(
+            said.json()["field"],
+            "blanks.acs_addresses",
+            "{addresses}: {}",
+            said.text
+        );
+    }
     let mut both = slack("northwind-dental");
     both["oidc"] = json!({ "redirect_addresses": ["https://example.com/back"] });
     let said = api.post(APPS, both, &admin).await;

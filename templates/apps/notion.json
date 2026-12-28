@@ -28,7 +28,8 @@
       "type": "saml",
       "hallkeep": "ready",
       "first": [
-        "A domain verified in Notion."
+        "A domain verified in Notion.",
+        "On Business, Notion's steps begin with removing every domain under Allowed email domains: whoever has an address there could otherwise join without Hallkeep."
       ],
       "add": {
         "id": "{entity_id}",
@@ -41,7 +42,7 @@
         ]
       },
       "where": {
-        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Turn on Enable SAML SSO with the Login method Any method. Only SAML SSO comes last, once you have signed in through Hallkeep: it signs members out and turns every other way off for them. An owner can still sign in with email and password, and turn it off."
+        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Turn on Enable SAML SSO with the Login method Any method. Only SAML SSO comes last, once you have signed in through Hallkeep: it signs members out and turns every other way off for them. To turn it off again when Hallkeep fails, sign in by email and password as a workspace owner on Business, and as an organization owner on Enterprise where the organization manages SAML: no other owner gets past it there."
       },
       "settings": [
         { "field": "IdP metadata URL", "value": "{saml_metadata_address}" }
@@ -67,7 +68,7 @@
       "from": ["idp-setup"]
     },
     {
-      "text": "Workspace owners can still sign in by email, so a mistake here does not lock them out.",
+      "text": "Some owners can still sign in by email, so a mistake here does not lock them out: workspace owners on Business, organization owners on Enterprise where the organization manages SAML.",
       "from": ["saml"]
     }
   ],

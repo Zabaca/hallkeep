@@ -751,7 +751,7 @@ const PKCE_NEEDED: (&str, &str) = (
 
 async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
-    let filled = from_template(&mut body)?;
+    let filled = from_template(&mut body, |one| call.saml.fits(one))?;
     let name = body.need("name", "\"grafana-prod\"", rules::name);
     let title = body.may("title", rules::title);
     let launch_address = body.may("launch_address", rules::web_address);

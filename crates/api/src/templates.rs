@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use axum::http::Method;
 use hallkeep_config::templates::{self, Filled, FilledSaml, NotMade, Own, OwnSaml, Told};
-use hallkeep_core::Permission;
+use hallkeep_core::{Permission, SamlConnection, SamlUnfit};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use utoipa::ToSchema;
@@ -379,7 +379,10 @@ fn not_made(template: &templates::Template, why: NotMade) -> Problem {
 }
 
 /// Reads "template" and "blanks", and puts what the template says in the place of what was not sent.
-pub(crate) fn from_template(body: &mut Fields) -> Result<Option<OfTemplate>, Problem> {
+pub(crate) fn from_template(
+    body: &mut Fields,
+    fits: impl Fn(&SamlConnection) -> Result<(), SamlUnfit>,
+) -> Result<Option<OfTemplate>, Problem> {
     let named = body.may("template", |value| text(value).map(str::to_owned));
     let sent = body.may("blanks", blanks);
     body.stop()?;
@@ -402,7 +405,7 @@ pub(crate) fn from_template(body: &mut Fields) -> Result<Option<OfTemplate>, Pro
     body.unless_sent("title", template.title.clone().into());
     let made = match template.is_by_saml() {
         true => {
-            let filled = template.saml_app(&sent);
+            let filled = template.saml_app(&sent, fits);
             let filled = filled.map_err(|why| not_made(template, why))?;
             saml_as_sent(body, &filled);
             OfTemplate::Saml(Box::new(filled))

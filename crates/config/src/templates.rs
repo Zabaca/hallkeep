@@ -325,6 +325,12 @@ impl Blank {
         if !self.several {
             return self.one(sent, public);
         }
+        // An address may have a comma in it, so two with one between them would be taken as one.
+        if sent.contains([',', ';']) {
+            return Err(self.wrong(
+                "There is a comma or a semicolon in this. Put a space or a new line between two addresses.",
+            ));
+        }
         if sent.split_whitespace().count() > values::MOST_ADDRESSES {
             let most = values::MOST_ADDRESSES;
             return Err(self.wrong(format!("These are more than {most} addresses.")));
