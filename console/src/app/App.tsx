@@ -11,6 +11,7 @@ import { Button, buttonClass } from "../kit/Button.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
 import { followLinks, goTo, replaceAddress, usePath } from "../lib/address-bar.ts";
+import { moveFocus } from "../lib/focus.ts";
 import { loading } from "../lib/load.ts";
 import type { Problem } from "../lib/problem.ts";
 import { dropDraftsOfOthers } from "../save/kept.ts";
@@ -212,7 +213,7 @@ const Pages = ({
     if (was.current === named) return;
     was.current = named;
     const beside = document.querySelector<HTMLElement>(".leaf-thing[tabindex]");
-    (beside ?? document.getElementById("main"))?.focus({ preventScroll: true });
+    moveFocus(beside ?? document.getElementById("main"), { preventScroll: true });
   }, [named]);
 
   const page = () => {

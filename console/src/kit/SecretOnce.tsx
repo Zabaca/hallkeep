@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { moveFocus } from "../lib/focus.ts";
 import { hold } from "../lib/holding.ts";
 import { Button } from "./Button.tsx";
 import { CopyButton } from "./CopyButton.tsx";
@@ -39,7 +40,7 @@ export const SecretOnce = ({
 
   useEffect(() => {
     if (kept) {
-      after.current?.focus();
+      moveFocus(after.current);
       return;
     }
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();

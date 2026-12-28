@@ -1,5 +1,6 @@
 import { type RefObject, useState } from "react";
 import { ProblemView } from "../kit/ProblemView.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { type Problem, toProblem } from "../lib/problem.ts";
 
 interface Refusal {
@@ -34,7 +35,7 @@ export const useRefused = (field: RefObject<HTMLElement | null>) => {
         problem={problem}
         onPutAway={() => {
           // The button goes, and the focus would go with it.
-          field.current?.querySelector("input")?.focus();
+          moveFocus(field.current?.querySelector("input"));
           putAway(of);
         }}
       />

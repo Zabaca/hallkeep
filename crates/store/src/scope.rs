@@ -355,6 +355,15 @@ impl<S> Tx<S> {
         Ok(())
     }
 
+    /// For a statement that asks for a few rows of a table again and again: when Postgres counted the table
+    /// while it was short, or never did, it would read all of it each time.
+    pub(crate) async fn only_by_index(&mut self) -> Result<()> {
+        sqlx::query("SELECT set_config('enable_seqscan', 'off', true)")
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
     /// Goes on in an organization, in the same transaction. Finding which one comes first for a key
     /// or an invitation, and a change and its audit entry have to be saved together.
     pub async fn in_organization(self, id: OrganizationId) -> Result<Tx<InOrganization>> {

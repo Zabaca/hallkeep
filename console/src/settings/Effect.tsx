@@ -3,6 +3,7 @@ import type { Body } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
 import { readAgain } from "../api/read.ts";
 import { Button } from "../kit/Button.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { type Problem, toProblem } from "../lib/problem.ts";
 import { words as text } from "./Effect.words.ts";
 import { type Touches, worse } from "./touches.ts";
@@ -122,7 +123,7 @@ export const Effect = <C extends object>({
   const shown = lines();
   const countAgain = () => {
     // The button goes, and the focus would go with it.
-    block.current?.focus();
+    moveFocus(block.current);
     again();
   };
   return (
