@@ -408,7 +408,7 @@ Written 2026-12-28, before anything was built.
 |---|---|---|
 | `not_signed` | Have the app sign its requests, or stop checking them (`hallkeep saml change APP --checks-requests false`) | the app's keeper, or an admin |
 | `wrong_signature` | The app has another certificate than Hallkeep has of it: read its metadata again | an admin |
-| `unfit_signature` | Have the app sign with SHA-256 or better | the app's keeper |
+| `unfit_signature` | Have the app sign with RSA and SHA-256, the one way that is taken | the app's keeper |
 | `signed_inside` | Only a request by redirect is checked: send it so, or stop checking | the app's keeper, or an admin |
 | `too_old`, `not_yet` | Open the app again. If it goes on, a clock is wrong: the time here is said beside it | the app's keeper |
 | `for_another_address` | The app has another sign-in address than ours, which is shown | the app's keeper |
