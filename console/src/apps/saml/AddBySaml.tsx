@@ -61,6 +61,12 @@ const Steps = ({ template }: { template: Template }) => {
       <Section title={words.here(template.title)}>
         <Here template={template} />
       </Section>
+      {/* Done days later, maybe: it is read here again by whoever comes back in another tab. */}
+      {there !== null && there.once_added !== null && (
+        <Section title={words.after(template.title)}>
+          <p>{there.once_added}</p>
+        </Section>
+      )}
     </div>
   );
 };

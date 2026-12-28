@@ -3,6 +3,7 @@ export const words = {
   first: "Before you start",
   there: (app: string) => `1. Put these into ${app}`,
   here: (app: string) => `2. Add ${app} here`,
+  after: (app: string) => `3. Once ${app} is added here`,
   until: (app: string) =>
     `Until ${app} is added here, step 2, every sign-in from it is refused: test, confirm or require nothing there before. If it shows its own values only once it has these, save them and do step 2 at once.`,
   access: (app: string) =>

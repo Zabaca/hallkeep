@@ -133,6 +133,20 @@ test("Enter does nothing on an app that cannot be added, nor before the list has
   await expect(rows(page).filter({ hasText: "Microsoft 365" }).getByRole("button")).toHaveCount(0);
 });
 
+test("what is done in an app last is still said to whoever comes back in another tab", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.github`);
+  await expect(title(page)).toHaveText("Add GitHub");
+  const last = beside(page).getByRole("region", { name: "3. Once GitHub is added here" });
+  await expect(last).toContainText("it removes the members who have not");
+  const first = beside(page).getByRole("region", { name: "1. Put these into GitHub" });
+  await expect(first).not.toContainText("comes last");
+});
+
 const workspace = (page: Page) => page.getByLabel("Your workspace's name in its address");
 
 test("what goes into an app that trusts a certificate stands first, and what was typed is kept", async ({
@@ -152,6 +166,7 @@ test("what goes into an app that trusts a certificate stands first, and what was
     "Before you start",
     "1. Put these into Slack",
     "2. Add Slack here",
+    "3. Once Slack is added here",
   ]);
   const certificate = setting(page, "Slack", "x.509 Certificate");
   await expect(certificate).toContainText("Not there yet");
@@ -172,7 +187,7 @@ test("what goes into an app that trusts a certificate stands first, and what was
   // Nothing is tried there before it is here, and what is done last there is not said yet.
   const there = add.getByRole("region", { name: "1. Put these into Slack" });
   await expect(there).toContainText("Until Slack is added here, step 2, every sign-in from it is refused");
-  await expect(add).not.toContainText("comes last");
+  await expect(there).not.toContainText("comes last");
   await expect(add).toContainText("Give access to whoever tries it first: until somebody may open Slack");
 
   // Gone to another page and loaded again, what was typed is there.
