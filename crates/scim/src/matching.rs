@@ -1,0 +1,424 @@
+//! Whose account is whose, and what is different about it. Nothing is sent here.
+
+use std::collections::{BTreeSet, HashMap};
+
+use hallkeep_core::{MembershipId, mail_address};
+
+use crate::reading::shown;
+use crate::ways::ExternalIds;
+use crate::{
+    AppAccount, By, Closing, Difference, Field, Person, Profile, Should, Step, StrangeAddress,
+    Unclear, Ways,
+};
+
+/// The form in which two ways to write one address are the same. None for what is no address.
+pub fn compared(address: &str) -> Option<String> {
+    let plain = mail_address(address).ok()?;
+    Some(plain.to_ascii_lowercase())
+}
+
+/// Our id for somebody, as an app has it.
+pub fn is_ours(id: &str, person: &Person) -> bool {
+    // Some apps write it in capitals.
+    id.eq_ignore_ascii_case(&person.id.as_uuid().to_string())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    Theirs(By),
+    /// Something leads to it from this person, and it has an id from somewhere else.
+    HasAnotherId,
+    /// It was theirs before. By now nothing in it is, and they should have none.
+    NoLongerFits,
+    /// Nothing leads to it from this person.
+    NotTheirs,
+}
+
+/// Whether an account is this person's, from what it says itself. It is asked right before anything is
+/// written, whatever was found before. That it was theirs once is no more than where to look, wherever the
+/// app takes our id. Where it does not, that counts for as long as the account still fits them.
+pub fn whose(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
+    let was_theirs = person.account.as_ref() == Some(&account.id);
+    let is_led_to = was_theirs || has_their_address(person, account, ways);
+    let says = account.external_id.as_ref();
+    let says = says.filter(|_| ways.external_ids != ExternalIds::NotKept);
+    match says {
+        Some(id) if is_ours(id, person) => Whose::Theirs(By::ExternalId),
+        _ if !is_led_to => Whose::NotTheirs,
+        Some(_) => Whose::HasAnotherId,
+        None if !was_theirs || ways.external_ids == ExternalIds::Kept => Whose::Theirs(By::Address),
+        None if fits(person, account) => Whose::Theirs(By::Account),
+        // A person can still say yes to it for somebody who should have one.
+        None if person.should != Should::HaveNone => Whose::Theirs(By::Address),
+        None => Whose::NoLongerFits,
+    }
+}
+
+/// The address that the app is to have for them.
+fn told(person: &Person) -> Option<&String> {
+    match &person.should {
+        Should::Have(profile) => Some(&profile.address),
+        Should::HaveNone => None,
+    }
+}
+
+/// The form in which two ways to write one thing are the same, also where it does not read as an address.
+pub fn form(address: &str) -> String {
+    compared(address).unwrap_or_else(|| shown(address).to_lowercase())
+}
+
+/// Whether anything in an account reads or is meant as an address.
+fn says_address(account: &AppAccount) -> bool {
+    !account.addresses.is_empty() || compared(&account.user_name).is_some()
+}
+
+/// What an account says of whose it is: its addresses, and its user name where that is one. Where it has no
+/// address at all, its user name stands for one, or else its name.
+fn says(account: &AppAccount) -> Vec<&String> {
+    let name = Some(&account.user_name);
+    if says_address(account) {
+        let name = name.filter(|name| compared(name).is_some());
+        return account.addresses.iter().chain(name).collect();
+    }
+    let mut names = name.into_iter().chain(&account.name);
+    names.find(|name| !name.is_empty()).into_iter().collect()
+}
+
+/// The addresses in an account that are not known as this person's, each once and as the app has it. One that
+/// was theirs and that somebody else shows here by now is not, unless it is the one that they are to have.
+pub fn strange(
+    person: &Person,
+    account: &AppAccount,
+    is_anothers: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let is_named = match &person.should {
+        Should::Have(profile) => account.name.as_deref() == Some(shown(&profile.name).as_str()),
+        Should::HaveNone => false,
+    };
+    if !says_address(account) && is_named {
+        return Vec::new();
+    }
+    let told = told(person).map(|one| form(one));
+    let known: BTreeSet<_> = person.known_as.iter().map(|one| form(one)).collect();
+    let mut met = BTreeSet::new();
+    let all = says(account).into_iter().filter(|one| {
+        let one = form(one);
+        let is_theirs = told.as_ref() == Some(&one) || known.contains(&one) && !is_anothers(&one);
+        !is_theirs && met.insert(one)
+    });
+    all.cloned().collect()
+}
+
+/// Whether an address came into an account since it was seen, other than the one that they are to have. It
+/// does not matter whether it is known as theirs, since somebody else can show it by now. An account that
+/// says nothing any more has changed as well.
+pub fn has_new_address(person: &Person, seen: &AppAccount, now: &AppAccount) -> bool {
+    let (before, after) = (says(seen), says(now));
+    let names = [Some(&seen.user_name), seen.name.as_ref(), told(person)];
+    let old = before.iter().copied().chain(names.into_iter().flatten());
+    let old: BTreeSet<_> = old.map(|one| form(one)).collect();
+    let is_silent = after.is_empty() && !before.is_empty();
+    is_silent || after.iter().any(|one| !old.contains(&form(one)))
+}
+
+/// Whether an account still has an address or the user name of who had it.
+fn fits(person: &Person, account: &AppAccount) -> bool {
+    let there = account.leads_from();
+    let mut known = person.known_as.iter().chain(told(person));
+    known.any(|one| {
+        let is_name = !one.is_empty() && shown(one).eq_ignore_ascii_case(&account.user_name);
+        is_name || compared(one).is_some_and(|one| there.contains(&one))
+    })
+}
+
+/// Whether an account is still the one that was seen, as far as it says whose it is without an id of ours:
+/// the same addresses lead to it, and it has the same user name. Another name alone is no other person, but
+/// where it says neither.
+pub fn is_same_persons(seen: &AppAccount, now: &AppAccount) -> bool {
+    let of = |account: &AppAccount| (account.leads_from(), account.user_name.to_lowercase());
+    let (before, after) = (of(seen), of(now));
+    let says_nothing = before.0.is_empty() && before.1.is_empty();
+    before == after && (!says_nothing || seen.name == now.name)
+}
+
+/// Whether the account holds the address of somebody who should have one.
+pub fn has_their_address(person: &Person, account: &AppAccount, ways: &Ways) -> bool {
+    let Should::Have(profile) = &person.should else {
+        return false;
+    };
+    // The address of a closed one is free where the app frees it.
+    let holds = account.is_open || ways.closed_holds_address;
+    holds && compared(&profile.address).is_some_and(|own| account.leads_from().contains(&own))
+}
+
+/// The accounts by their place in the list.
+struct Accounts<'a> {
+    all: &'a [AppAccount],
+    by_id: HashMap<&'a str, usize>,
+    by_external_id: HashMap<String, Vec<usize>>,
+    by_address: HashMap<String, Vec<usize>>,
+}
+
+impl<'a> Accounts<'a> {
+    fn of(all: &'a [AppAccount]) -> Self {
+        let mut accounts = Self {
+            all,
+            by_id: HashMap::new(),
+            by_external_id: HashMap::new(),
+            by_address: HashMap::new(),
+        };
+        for (at, account) in all.iter().enumerate() {
+            accounts.by_id.insert(account.id.as_str(), at);
+            if let Some(id) = &account.external_id {
+                let id = id.to_ascii_lowercase();
+                accounts.by_external_id.entry(id).or_default().push(at);
+            }
+            for address in account.leads_from() {
+                accounts.by_address.entry(address).or_default().push(at);
+            }
+        }
+        accounts
+    }
+
+    /// All that something leads to from this person, and whose each is.
+    fn of_person(&self, person: &Person, address: Option<&str>, ways: &Ways) -> Vec<Found<'a>> {
+        let kept = person.account.as_ref();
+        let kept = kept.and_then(|id| self.by_id.get(id.as_str()));
+        let ours = self.by_external_id.get(&person.id.as_uuid().to_string());
+        let address = address.and_then(|own| self.by_address.get(own));
+        let lists = [ours, address].into_iter().flatten().flatten();
+        let all: BTreeSet<usize> = kept.into_iter().chain(lists).copied().collect();
+        let found = all.into_iter().filter_map(|at| {
+            let account = self.all.get(at)?;
+            let whose = whose(person, account, ways);
+            let is_owner = match whose {
+                Whose::Theirs(By::ExternalId | By::Account) => true,
+                Whose::Theirs(By::Address) => person.account.as_ref() == Some(&account.id),
+                Whose::HasAnotherId | Whose::NoLongerFits | Whose::NotTheirs => false,
+            };
+            (whose != Whose::NotTheirs).then_some(Found {
+                at,
+                account,
+                whose,
+                is_owner,
+            })
+        });
+        found.collect()
+    }
+}
+
+struct Found<'a> {
+    at: usize,
+    account: &'a AppAccount,
+    whose: Whose,
+    /// More than an address leads to it.
+    is_owner: bool,
+}
+
+/// One step for each of the people, and the accounts that lead to none of them.
+pub fn steps(
+    people: &[Person],
+    all: &[AppAccount],
+    ways: &Ways,
+    closing: Closing,
+) -> (Vec<(MembershipId, Step)>, Vec<AppAccount>) {
+    let accounts = Accounts::of(all);
+    let address = |person: &Person| match &person.should {
+        Should::Have(profile) => compared(&profile.address),
+        Should::HaveNone => None,
+    };
+    let mut with_address: HashMap<String, Vec<MembershipId>> = HashMap::new();
+    let mut owners: HashMap<usize, Vec<MembershipId>> = HashMap::new();
+    // Those whom nothing but an address leads to it.
+    let mut others_there: HashMap<usize, Vec<MembershipId>> = HashMap::new();
+    let mut somebodys = BTreeSet::new();
+    let mut everybody = Vec::with_capacity(people.len());
+    for person in people {
+        let address = address(person);
+        let mut found = accounts.of_person(person, address.as_deref(), ways);
+        // What is said does not hang on the order in which the app sent them.
+        found.sort_by(|one, other| one.account.id.cmp(&other.account.id));
+        for one in &found {
+            somebodys.insert(one.at);
+            let all = match one.whose {
+                _ if one.is_owner => &mut owners,
+                Whose::NoLongerFits => continue,
+                _ => &mut others_there,
+            };
+            all.entry(one.at).or_default().push(person.id);
+        }
+        if let Some(address) = &address {
+            let all = with_address.entry(address.clone()).or_default();
+            all.push(person.id);
+        }
+        everybody.push((person, address, found));
+    }
+
+    let others = |all: Option<&Vec<MembershipId>>, person: &Person| -> Vec<MembershipId> {
+        let all = all.into_iter().flatten();
+        all.filter(|other| **other != person.id).copied().collect()
+    };
+    let steps = everybody.into_iter().map(|(person, address, mut found)| {
+        // For somebody who should have none, one that is closed already asks for nothing.
+        found.retain(|one| person.should != Should::HaveNone || one.account.is_open);
+        let same = address.and_then(|own| with_address.get(&own));
+        let mut same = others(same, person);
+        let mut somebody_elses = None;
+        let has_ours = found
+            .iter()
+            .any(|one| one.whose == Whose::Theirs(By::ExternalId));
+        // Where an account says that it is theirs, one that was theirs before is of no interest.
+        let is_of_interest = |one: &&Found<'_>| {
+            let is_another = one.whose == Whose::HasAnotherId;
+            !is_another || !has_ours || has_their_address(person, one.account, ways)
+        };
+        for one in found.iter().filter(is_of_interest) {
+            let owners = others(owners.get(&one.at), person);
+            if one.is_owner {
+                same.extend(owners);
+            } else if let Some(owner) = owners.iter().min() {
+                somebody_elses = somebody_elses.or(Some(*owner));
+            } else if one.whose != Whose::NoLongerFits {
+                // One address of it is this person's, and another one somebody else's.
+                same.extend(others(others_there.get(&one.at), person));
+            }
+        }
+        same.sort_unstable();
+        same.dedup();
+        let mut in_the_way = found.iter().filter(is_of_interest);
+        let another = in_the_way.find(|one| one.whose == Whose::HasAnotherId);
+        let theirs = found.iter().filter_map(|one| match one.whose {
+            Whose::Theirs(by) => Some((one, by)),
+            Whose::HasAnotherId | Whose::NoLongerFits | Whose::NotTheirs => None,
+        });
+        let changed_hands = found.iter().find(|one| one.whose == Whose::NoLongerFits);
+        let theirs: Vec<_> = theirs.collect();
+        let step = if !same.is_empty() {
+            Step::Unclear(Unclear::SeveralPeople(same))
+        } else if let Some(other) = somebody_elses {
+            Step::Unclear(Unclear::SomebodyElses(other))
+        } else if let Some(another) = another {
+            // Whoever has one with our id already gets no second one by taking this over.
+            let ours = found
+                .iter()
+                .filter(|one| one.whose == Whose::Theirs(By::ExternalId));
+            let mut ids: Vec<_> = ours.map(|one| one.account.id.clone()).collect();
+            if ids.is_empty() {
+                Step::Unclear(Unclear::AnotherId(another.account.clone()))
+            } else {
+                ids.push(another.account.id.clone());
+                ids.sort_unstable();
+                Step::Unclear(Unclear::SeveralAccounts(ids))
+            }
+        } else if let (Some(one), []) = (changed_hands, theirs.as_slice()) {
+            Step::Unclear(Unclear::NoLongerFits(one.account.clone()))
+        } else {
+            match theirs.as_slice() {
+                [] => match &person.should {
+                    Should::Have(profile) => Step::Make(profile.clone()),
+                    Should::HaveNone => Step::Nothing,
+                },
+                [(one, by)] => {
+                    let shown_by = |own: &str| {
+                        let mut of = others(with_address.get(own), person);
+                        of.sort_unstable();
+                        of
+                    };
+                    let strange = strange(person, one.account, |own| !shown_by(own).is_empty());
+                    let strange = strange.into_iter().map(|address| {
+                        let of = shown_by(&form(&address));
+                        StrangeAddress { address, of }
+                    });
+                    step(person, one.account, *by, strange.collect(), ways, closing)
+                }
+                several => {
+                    let ids = several.iter().map(|(one, _)| one.account.id.clone());
+                    Step::Unclear(Unclear::SeveralAccounts(ids.collect()))
+                }
+            }
+        };
+        (person.id, step)
+    });
+    let steps = steps.collect();
+    let not_known = all.iter().enumerate();
+    let not_known = not_known.filter(|(at, _)| !somebodys.contains(at));
+    (steps, not_known.map(|(_, one)| one.clone()).collect())
+}
+
+/// What is to be done for somebody whose one account this is.
+fn step(
+    person: &Person,
+    account: &AppAccount,
+    by: By,
+    strange: Vec<StrangeAddress>,
+    ways: &Ways,
+    closing: Closing,
+) -> Step {
+    let account = account.clone();
+    let Should::Have(profile) = &person.should else {
+        return Step::Close {
+            account,
+            by,
+            strange,
+            how: closing,
+        };
+    };
+    let differences = differences(person, profile, &account, ways);
+    if differences.is_empty() {
+        return Step::Matched {
+            account,
+            by,
+            strange,
+        };
+    }
+    Step::Change {
+        account,
+        by,
+        differences,
+        strange,
+    }
+}
+
+pub fn differences(
+    person: &Person,
+    profile: &Profile,
+    account: &AppAccount,
+    ways: &Ways,
+) -> Vec<Difference> {
+    let same_address = |one: &str| {
+        let own = compared(&profile.address);
+        own.is_some() && compared(one) == own
+    };
+    let same_name = |one: Option<&str>, own: &str| one == Some(shown(own).as_str());
+    let (given, family) = profile.in_two(ways.names);
+    let part = |field, there: &Option<String>, own: Option<&str>| {
+        let own = own.filter(|own| !own.is_empty())?;
+        let is_same = same_name(there.as_deref(), own);
+        (!is_same).then(|| (field, there.clone(), own.to_owned()))
+    };
+    let user_name = Some(&account.user_name).filter(|name| !name.is_empty());
+    let main = account.addresses.first();
+    let id = account.external_id.as_deref();
+    let lacks_ours = !id.is_some_and(|id| is_ours(id, person));
+    let found = [
+        (ways.external_ids == ExternalIds::Kept && lacks_ours).then(|| {
+            (
+                Field::ExternalId,
+                account.external_id.clone(),
+                person.id.as_uuid().to_string(),
+            )
+        }),
+        (ways.keeps_user_name && !same_address(&account.user_name))
+            .then(|| (Field::UserName, user_name.cloned(), profile.address.clone())),
+        (!main.is_some_and(|main| same_address(main)))
+            .then(|| (Field::Address, main.cloned(), profile.address.clone())),
+        part(Field::Name, &account.name, Some(&profile.name)),
+        part(Field::GivenName, &account.given_name, given),
+        part(Field::FamilyName, &account.family_name, family),
+        (!account.is_open).then(|| (Field::Active, Some("false".to_owned()), "true".to_owned())),
+    ];
+    let found = found.into_iter().flatten();
+    found
+        .map(|(field, from, to)| Difference { field, from, to })
+        .collect()
+}
