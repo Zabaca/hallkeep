@@ -10,17 +10,26 @@ fi
 # left no program here can connect. So above this many the next test waits, for a minute at most.
 most="${HALLKEEP_WAITING_PORTS:-6000}"
 waiting() {
+    PATH="$PATH:/usr/sbin"
     # All connections there are, which takes no time to read. Most often that is few enough.
     all="$(sysctl -n net.inet.tcp.pcbcount 2> /dev/null)" && [ "$all" -le "$most" ] && echo 0 && return
     # A port below these is one that something listens on, such as Docker for a container.
-    netstat -an -p tcp | awk '
+    # Where there is no netstat nothing is counted, and nobody waits.
+    netstat -an -p tcp 2> /dev/null | awk '
         $6 == "TIME_WAIT" { n = split($4, at, "."); if (at[n] + 0 >= 49152) ports++ }
         END { print ports + 0 }'
 }
-tries=0
-while [ "$tries" -lt 60 ] && ports="$(waiting)" && [ "$ports" -gt "$most" ]; do
-    [ "$tries" -gt 0 ] || echo "scripts/guarded: $ports closed connections keep their ports, so this waits" >&2
-    tries=$((tries + 1))
+are_too_many() {
+    ports="$(waiting)" && [ "$ports" -gt "$most" ]
+}
+told=
+end=$(($(date +%s) + 60))
+while are_too_many && [ "$(date +%s)" -lt "$end" ]; do
+    [ "$told" ] || echo "scripts/guarded: $ports closed connections keep their ports, so this waits" >&2
+    told=yes
     sleep 1
+    # Whoever waits sees the same at the same time. So each looks once more after a moment of its own, up to 3 s,
+    # and those that are let go do not all come at once.
+    are_too_many || sleep "$(($$ % 3)).$(($$ % 10))"
 done
 exec "$@"
