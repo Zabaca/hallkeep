@@ -329,6 +329,17 @@ pub struct Details {
     /// is called there what they would be.
     #[schema(nullable = false)]
     was: Option<Vec<WasCalled>>,
+    // 31
+    /// The yes to what comes from another login server.
+    #[serde(rename = "move")]
+    #[schema(nullable = false)]
+    a_move: Option<Uuid>,
+    /// Whether whoever was brought from there was a member before. Then they keep all that they had.
+    #[schema(nullable = false)]
+    was_here: Option<bool>,
+    /// Whether the password that they had there opens their place here.
+    #[schema(nullable = false)]
+    with_password: Option<bool>,
     // 32d
     /// Whether somebody of another organization is called so too, whom nobody here can see.
     #[schema(nullable = false)]
@@ -600,6 +611,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("sends_elsewhere", _, _, Some(app)) => {
             Some(format!("send people who open {app} elsewhere"))
         }
+        ("changes_app_accounts", _, _, Some(app)) => {
+            Some(format!("change what becomes of people's accounts in {app}"))
+        }
         ("changes_way_in", Some(member), Some(address), _) => {
             Some(format!("give {member} the address {address}"))
         }
@@ -841,6 +855,28 @@ pub fn did(event: &Event) -> String {
                 member.name, app.title
             )
         }
+        // 31
+        Event::MoveAgreed { .. } => "said yes to what comes from another login server".to_owned(),
+        Event::MemberBrought {
+            member,
+            was_here,
+            with_password,
+        } => {
+            let more = match (was_here, with_password) {
+                (true, _) => ", who was here already",
+                (false, true) => ", with the password that they had there",
+                (false, false) => "",
+            };
+            format!("brought {} from another login server{more}", member.name)
+        }
+        Event::BroughtPasswordEnded { member } => format!(
+            "ended the password that came with {} from another login server, since nobody used it in time",
+            member.name
+        ),
+        Event::AppPersonIdKept { app, member } => format!(
+            "kept who {} is in the app {}, as another login server had it",
+            member.name, app.title
+        ),
         // 32d
         Event::SamlNameRefused {
             app: one,

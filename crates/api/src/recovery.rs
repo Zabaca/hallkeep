@@ -27,7 +27,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<RecoveryStarted>(),
             start,
         )
-        .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep."),
+        .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. For somebody whom a move from another login server brought and who was never signed in here it is seven days, unless they have a role inside Hallkeep. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep."),
         Route::inside(
             Method::DELETE,
             "/people/{person}/recovery",

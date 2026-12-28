@@ -21,6 +21,7 @@ hallkeep-keys.workspace = true
 hallkeep-mcp.workspace = true
 hallkeep-oidc.workspace = true
 hallkeep-saml-sign-in.workspace = true
+hallkeep-scim.workspace = true
 hallkeep-signin.workspace = true
 hallkeep-store.workspace = true
 hallkeep-visits.workspace = true

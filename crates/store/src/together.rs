@@ -141,7 +141,7 @@ mod tests {
         let (me, line) = (&a.member, a.member.person.as_uuid());
         let asks = store.in_one_turn();
         let profile = asks
-            .profile(me.person, me.session, a.organization, None)
+            .profile(me.person, me.session, a.organization, a.app, None)
             .await;
         assert!(profile.is_ok());
         let _others = hold_line(store, line).await;

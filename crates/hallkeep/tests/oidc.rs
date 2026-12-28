@@ -1942,6 +1942,37 @@ async fn someone_else_than_the_app_means_is_not_signed_in() {
     }
 }
 
+/// Whoever came from another login server is at the app who they were before, in all that it is told and asks
+/// with. No other app hears of it.
+#[tokio::test]
+async fn an_app_is_told_the_id_that_it_knew_somebody_by_before() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let crm = connect(&server, "Crm", true).await;
+    let kept = "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+        SELECT organization_id, id, (SELECT id FROM people), 'Robin|7' FROM apps WHERE name = 'wiki'";
+    server.database.run(kept).await;
+    let tokens = app
+        .tokens(&server, &app.code(&browser.get(&app.asking(&[])).await))
+        .await;
+    let id = claims(&server, &app, &tokens["id_token"], "JWT").await;
+    let access = claims(&server, &app, &tokens["access_token"], "at+jwt").await;
+    let told = userinfo(&server, &tokens["access_token"]).await.json();
+    for said in [id, access, told] {
+        assert_eq!(said["sub"], "Robin|7");
+    }
+    let hint = tokens["id_token"].as_str().unwrap();
+    let named = r#"{"id_token": {"sub": {"value": "Robin|7"}}}"#;
+    for asks in [("id_token_hint", hint), ("claims", named)] {
+        app.code(&browser.get(&app.asking(&[("prompt", "none"), asks])).await);
+    }
+    let page = browser.get(&crm.asking(&[])).await;
+    let theirs = crm.tokens(&server, &crm.code(&page)).await;
+    let theirs = claims(&server, &crm, &theirs["id_token"], "JWT").await;
+    assert_ne!(theirs["sub"], "Robin|7");
+}
+
 /// Two tabs that a browser without our cookie opens at once, as it does when it restores them. What
 /// each is answered crosses with the other.
 #[tokio::test]

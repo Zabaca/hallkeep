@@ -3,6 +3,7 @@
 use std::fmt;
 
 use hallkeep_core::MembershipId;
+use hallkeep_core::provisioning::Who;
 use serde::{Deserialize, Serialize};
 
 use crate::{AccountId, AppAccount, Closing, Profile};
@@ -128,9 +129,9 @@ pub struct StrangeAddress {
     /// As the app has it. What does not read as an address is in here too, and the user name or the name of
     /// an account that has no address at all, where neither is theirs.
     pub address: String,
-    /// Others here whose [`Profile::address`] it is. Only they are named to anybody. Whatever else is known
-    /// of an address is not said, and it is not said that something is.
-    pub of: Vec<MembershipId>,
+    /// Others here whom the organization shows with this address, or has invited by it. Only they are named to
+    /// anybody. Whatever else is known of an address is not said, and it is not said that something is.
+    pub of: Vec<Who>,
 }
 
 impl fmt::Debug for StrangeAddress {
@@ -197,10 +198,10 @@ pub enum Unclear {
     SeveralAccounts(Vec<AccountId>),
     /// Others here have the same address, or the one account is just as much theirs: by its id, or because
     /// one of its addresses is this person's and another one is theirs. They are named.
-    SeveralPeople(Vec<MembershipId>),
+    SeveralPeople(Vec<Who>),
     /// The account with their address, or the one that was theirs before, is known to be another person's
-    /// here.
-    SomebodyElses(MembershipId),
+    /// here, or that of somebody who has left and whose account is still known.
+    SomebodyElses(Who),
     /// That account has an id from somewhere else: another system looks after it, or the app gave its own id
     /// out a second time. Its `external_id` says which. It is left alone until a person says yes to it for
     /// them, which is [`App::take_over`](crate::App), or takes that id out in the app.
@@ -211,4 +212,7 @@ pub enum Unclear {
     /// The app's list leaves accounts out, and theirs may be one of them. [`App::ask_for`](crate::App) asks
     /// for the ones that are known, and [`App::look_up`](crate::App) for one person.
     LeftOut,
+    /// They would get an account, but the app takes none without a first and a last name, and the organization has
+    /// not said both. A name is never taken apart here: which part is which, only somebody who knows can say.
+    NoFullName,
 }

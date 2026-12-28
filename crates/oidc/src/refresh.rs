@@ -233,6 +233,7 @@ mod tests {
                 given_name: None,
                 family_name: None,
                 address: None,
+                name_there: None,
             },
             scopes: owned(&["openid", "email", "groups"]),
             claims: ClaimsAsked {

@@ -61,11 +61,12 @@ impl Decided {
         }
         let longest = "a".repeat(hallkeep_saml::LONGEST_NAME);
         let anybody = Profile {
-            subject: None,
+            subject: Some(longest.clone()),
             name: longest.clone(),
             given_name: Some(longest.clone()),
             family_name: Some(longest.clone()),
             address: Some(longest.clone()),
+            name_there: None,
         };
         let ids = Ids {
             answer: [0; 20],
@@ -90,11 +91,10 @@ impl Decided {
     ) -> Result<Posted, Refusal> {
         let connection = &saved.connection;
         let app: App = app(connection)?;
-        let subject = profile.subject.map(|subject| subject.to_string());
         let attributes = connection.attributes.iter().map(|one| Attribute {
             name: &one.name,
             values: match one.from {
-                SamlSource::PermanentId => subject.as_deref().into_iter().collect(),
+                SamlSource::PermanentId => profile.subject.as_deref().into_iter().collect(),
                 SamlSource::Address => profile.address.as_deref().into_iter().collect(),
                 SamlSource::Name => vec![profile.name.as_str()],
                 SamlSource::GivenName => profile.given_name.as_deref().into_iter().collect(),

@@ -9,16 +9,18 @@
 //! 2. [`App::read_on`] reads the app's list page by page. A page that did not come is asked for again, and
 //!    those before it are kept.
 //! 3. [`App::ask_for`] asks for the accounts that are known to be somebody's and that the list leaves out.
-//! 4. That list and the [`Person`]s who should have an account, or no longer, make a [`Preview`], with
-//!    [`App::preview`]. It is worked out without sending anything: one [`Step`] for each person, and the
+//! 4. That list, the [`Person`]s who should have an account, or no longer, and [`Everybody`] make a [`Preview`],
+//!    with [`App::preview`]. It is worked out without sending anything: one [`Step`] for each person, and the
 //!    accounts that are nobody's here, which are only shown.
 //! 5. Somebody says yes to the preview, by its [`Print`].
 //! 6. [`App::take`] takes each step by itself. What it is about is read once more first, and when the step
 //!    would be another one by now, nothing is sent.
 //!
-//! Later, when one person changes, [`App::look_up`] says what is to be done for that person alone, and
-//! [`App::beside`] whether others here have something to say about it. Nobody looks at such a step, so
-//! whoever takes it asks [`Step::waits_for_a_person`] first.
+//! Later, when one person changes, [`App::look_up`] says what is to be done for that person alone, the same as
+//! a preview would. Nobody looks at such a step, so whoever takes it asks [`Step::waits_for_a_person`] first.
+//!
+//! Whoever takes a step that is older than a moment asks [`App::beside`] right before, whether somebody here has
+//! come between it and the account since.
 //!
 //! What stopped is a [`Fault`]. Whether it is worth trying again, and when, is in [`Fault::again`].
 //!
@@ -55,11 +57,14 @@ mod preview;
 mod reading;
 mod sending;
 mod taking;
-mod ways;
 
 pub use account::{AccountId, AppAccount, Person, Profile, Should, UnfitId};
 pub use app::{App, Listing, MOST_ACCOUNTS};
 pub use fault::{Again, Fault};
+/// How an app is set up, which `core` has, since what waits for a person is judged there.
+pub use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress, Ways};
+/// Whom an account can belong to. Only the store can make one, so that nobody is left out by mistake.
+pub use hallkeep_core::provisioning::{Everybody, Who};
 pub use preview::{By, Difference, Field, Preview, Print, Step, StrangeAddress, Unclear};
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Sends, Token};
-pub use ways::{Changes, Closing, ExternalIds, FindsByAddress, Names, Ways};
+pub use taking::Taken;

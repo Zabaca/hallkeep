@@ -471,7 +471,7 @@ impl Tx<InOrganization> {
     }
 
     /// Whether they signed in within the last minutes, with all that the organization asks for.
-    async fn signed_in_lately(
+    pub(crate) async fn signed_in_lately(
         &mut self,
         person: PersonId,
         session: SessionId,

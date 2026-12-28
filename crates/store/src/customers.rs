@@ -386,7 +386,7 @@ impl Tx<InOrganization> {
                     return Ok((own.in_organization(here).await?, SignedUp::NotTheirAddress));
                 }
                 let mut joining = own.joining(here, person).await?;
-                let id = joining.join_as(&new.name, &new.address).await?;
+                let id = joining.join_as(&new.name, &new.address, true).await?;
                 joining.set_name_parts(id, &new.parts).await?;
                 let name = new.name.clone();
                 (joining.in_organization(here).await?, Named { id, name })

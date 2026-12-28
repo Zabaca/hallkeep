@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// Fields that stand there beside those that are read.
@@ -131,6 +132,8 @@ pub struct User {
     pub name: String,
     pub email: String,
     pub is_active: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub password_change_date: Option<OffsetDateTime>,
     #[serde(rename = "type")]
     pub kind: String,
     /// The groups they are in themselves.

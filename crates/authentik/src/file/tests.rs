@@ -14,6 +14,7 @@ fn person(number: i64) -> Person {
         name: format!("Person {number}"),
         address: Some(format!("person{number}@example.com")),
         changes_address: false,
+        password_set_at: None,
         known_as: KnownAs {
             hashed: format!("hash-{number}"),
             number: TheirPerson(number),

@@ -62,6 +62,9 @@ pub enum Purpose {
     Approval,
     /// What an organization signs with for SAML. Its owner is the organization.
     SamlKey,
+    /// What an app lets Hallkeep in with, to look after the accounts there. Its owner is the organization, and
+    /// its row the app.
+    AppToken,
 }
 
 /// Where a sealed value belongs. It opens nowhere else.
@@ -369,6 +372,7 @@ impl Purpose {
             Self::MailPassword => "mail password",
             Self::Approval => "approval",
             Self::SamlKey => "saml key",
+            Self::AppToken => "app token",
         }
     }
 }

@@ -141,6 +141,10 @@ shown_id!(
     /// What an organization signs with for SAML.
     SamlKeyId
 );
+shown_id!(
+    /// What would come from another login server, as an owner is asked about it.
+    MoveId
+);
 
 #[cfg(test)]
 mod tests {
