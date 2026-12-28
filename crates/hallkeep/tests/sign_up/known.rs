@@ -1,6 +1,10 @@
 //! Signing up as somebody who is signed in, with a passkey, and by an app's own button (ticket 41, part 2).
 
+use hallkeep_core::{PersonId, Sessions as _, SignedInBy};
+use hallkeep_keys::{RandomToken, TokenKind};
 use serde_json::json;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST};
 use crate::{HERE, KIM, NOT_OPEN, OPS, Place, THERE};
@@ -83,13 +87,18 @@ impl Place {
     }
 
     async fn asks_to_sign_up(&self, browser: &mut Browser, prompt: &str) -> Page {
+        let asked = self.asked(prompt).await;
+        browser.get(&format!("/oauth/authorize?{asked}")).await
+    }
+
+    /// What the app sends.
+    async fn asked(&self, prompt: &str) -> String {
         let app = self.value("SELECT md5('notes')::uuid").await;
-        let asked = format!(
-            "/oauth/authorize?client_id={app}&redirect_uri=https%3A%2F%2Fnotes.example.com%2Fcallback\
+        format!(
+            "client_id={app}&redirect_uri=https%3A%2F%2Fnotes.example.com%2Fcallback\
             &response_type=code&scope=openid+email&state=s&nonce=n&code_challenge_method=S256\
             &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&prompt={prompt}"
-        );
-        browser.get(&asked).await
+        )
     }
 }
 
@@ -196,6 +205,33 @@ async fn nobody_is_signed_up_by_a_page_that_is_not_theirs() {
     assert!(!old.body.contains(ROBIN), "{}", old.body);
     let sent = press(&mut place.owner, &page, |_| true).await;
     assert!(sent.body.contains("Sign in again first"), "{}", sent.body);
+
+    // Whoever runs an outside login says who this is, and would read here what is theirs elsewhere.
+    let own = "SELECT person_id || ' ' || organization_id FROM memberships";
+    let own = place.value(own).await;
+    let (person, organization) = own.split_once(' ').unwrap();
+    let organization = organization.parse().unwrap();
+    let login = place.server.database.outside_login(organization).await;
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let started = place.server.store.start_session(
+        PersonId::from_uuid(person.parse().unwrap()),
+        SignedInBy::OutsideLogin(login),
+        *token.hash().as_bytes(),
+        OffsetDateTime::now_utc(),
+    );
+    started.await.unwrap().unwrap();
+    let mut outside = place.owner.clone();
+    let cookie = token.expose().to_owned();
+    outside.cookies.insert(crate::SESSION.to_owned(), cookie);
+    let sent = press(&mut outside, &page, |_| true).await;
+    let outside = outside.get(&to).await;
+    for answer in [outside, sent] {
+        let to = answer.onward();
+        assert!(
+            to.starts_with("/sign-in?") && to.ends_with("&then=sign-up"),
+            "{to}"
+        );
+    }
     assert_eq!(place.value(THERE).await, "");
 }
 
@@ -228,6 +264,22 @@ async fn nobody_known_gets_in_by_what_was_so_a_moment_ago() {
         SELECT md5('more')::uuid, id, 'vega@example.com', now() FROM people";
     let before = place.owner.get(&to).await;
     place.run(more).await;
+    // Nor does their device make a passkey for it, or for a page of another session.
+    let mut data: serde_json::Map<_, _> = sent_by(&before, JOIN)
+        .into_iter()
+        .map(|(name, value)| (name, json!(value)))
+        .collect();
+    for (session, code) in [
+        (None, "own_means_unseen"),
+        (Some(Uuid::now_v7()), "signed_in_as_someone_else"),
+    ] {
+        if let Some(session) = session {
+            data.insert("session".to_owned(), json!(session));
+        }
+        let sent = json!({ "form": before.form_token(), "data": data });
+        let start = place.owner.post("/sign-up/as-i-am/start", &sent).await;
+        assert_eq!(start.code(), code, "{}", start.body);
+    }
     let new = press(&mut place.owner, &before, |_| true).await;
     assert_eq!(new.status, 409, "{}", new.body);
     assert!(new.body.contains("Something here is new"), "{}", new.body);
@@ -312,6 +364,17 @@ async fn whoever_belongs_there_or_was_ended_there_reads_so() {
     let to = place.robin_signs_up().await;
     let page = place.owner.get(&to).await;
     press(&mut place.owner, &page, |_| true).await.onward();
+    // It is theirs, and asks for another way to sign in than the one they are here by.
+    let methods = |all: &str| {
+        format!(
+            "UPDATE organizations SET rules = '{{\"methods\":[{all}],\"second_step\":false}}'
+                WHERE title = 'Customers of Notes'"
+        )
+    };
+    place.run(&methods("\"email_code\"")).await;
+    let has = place.owner.get(&to).await;
+    assert!(has.body.contains("You have Notes already"), "{}", has.body);
+    place.run(&methods("\"passkey\",\"email_code\"")).await;
     // Their access is taken, and they stay.
     place
         .run(
@@ -407,6 +470,13 @@ async fn an_apps_own_button_leads_straight_to_signing_up() {
     let to = place.asks_to_sign_up(&mut robin, "create").await.onward();
     let page = robin.get(&to).await;
     assert!(page.body.contains("as Robin Vega?"), "{}", page.body);
+
+    // An app can send its request as a form too.
+    let asked = place.asked("create").await;
+    let mut new = place.server.browser();
+    let to = new.submit("/oauth/authorize", asked).await.onward();
+    assert!(to.starts_with("/sign-up?request="), "{to}");
+    assert_eq!(new.get(&to).await.status, 200);
 
     // Beside another value it is refused, and the app is told.
     for beside in ["create+login", "none+create"] {
