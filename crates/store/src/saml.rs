@@ -9,7 +9,7 @@ use hallkeep_core::{
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom, SamlNaming,
     SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource, SessionId, Thing,
-    highest, usual_form,
+    highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -486,12 +486,6 @@ impl Tx<InOrganization> {
         app: AppId,
         is: &SamlConnection,
     ) -> Result<Vec<AppId>> {
-        for one in &is.addresses {
-            let usual = usual_form(&one.address);
-            if usual.as_ref() != Some(&one.address) {
-                return Err(SamlFailure::AddressForm(usual).into());
-            }
-        }
         let addresses = each(&is.addresses, |one| one.address.clone());
         let over = self.end_other_accounts(app, &addresses).await?;
         sqlx::query("DELETE FROM saml_addresses WHERE organization_id = $1 AND app_id = $2")

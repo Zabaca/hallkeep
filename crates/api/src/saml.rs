@@ -7,7 +7,7 @@ use utoipa::ToSchema;
 
 use crate::approvals::words::whose_it_was;
 use crate::plans::words::quoted;
-use crate::problem::{Code, Fault, Problem};
+use crate::problem::{Code, Problem};
 
 /// How an app is connected with SAML.
 #[derive(Serialize, ToSchema)]
@@ -116,27 +116,6 @@ impl From<SamlFailure> for Problem {
                 "Another app with the same id has one of these addresses, or this one has it twice. A request could not be told to be of one of them.",
                 "Give each address once, to the one app that takes answers there.",
             ),
-            SamlFailure::AddressForm(usual) => {
-                let fix = usual.map_or_else(
-                    || {
-                        "Give the whole address, beginning with https://, as the app shows it."
-                            .to_owned()
-                    },
-                    |usual| {
-                        format!(
-                            "Write {}, and see that the app calls itself by just that too.",
-                            quoted(&usual)
-                        )
-                    },
-                );
-                Fault::new(
-                    "saml.addresses",
-                    Code::ValueWrong,
-                    "This address can be written in a plainer way that leads to the same place. In this one it could be another app's, and nobody would see it.",
-                    fix,
-                )
-                .into()
-            }
             SamlFailure::PersonIdTaken => Self::new(
                 Code::SamlPersonIdTaken,
                 "Somebody else is called this at the app, or something that an app can take for the same. They would be one person there.",

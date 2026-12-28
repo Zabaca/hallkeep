@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
     KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, by_others,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, by_others, saml_place,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -910,8 +910,8 @@ fn will(event: &Event, known: &[Known]) -> String {
                     each.collect::<Vec<_>>().join(" and ")
                 }
             };
-            let takes = answers_to;
-            let answers_to = takes.iter().map(|one| quoted(one));
+            let places: Vec<_> = answers_to.iter().map(|one| saml_place(one)).collect();
+            let answers_to = answers_to.iter().map(|one| quoted(one));
             let answers_to = answers_to.collect::<Vec<_>>().join(" and ");
             let is_same = |one: &SamlAppBefore| one.account != SamlAccount::AnotherId;
             let had = if others.iter().any(is_same) {
@@ -961,7 +961,7 @@ fn will(event: &Event, known: &[Known]) -> String {
                 let both: Vec<_> = one
                     .addresses
                     .iter()
-                    .filter(|one| takes.contains(one))
+                    .filter(|one| places.contains(&saml_place(one)))
                     .collect();
                 let gets = if both.is_empty() {
                     String::new()

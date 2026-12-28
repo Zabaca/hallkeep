@@ -8,7 +8,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
-use url::{Host, Url};
+use url::Url;
 use uuid::Uuid;
 
 use crate::{
@@ -121,58 +121,50 @@ pub struct SamlAddress {
     pub number: Option<u16>,
 }
 
-/// The address as everybody writes it who means it, where that can be said. Two that a browser and a server
-/// take for one have the same: in small letters up to the path, without the port that goes without saying, a
-/// dot at the end of the host, a path that leads back, two strokes in a row, or a letter as its number.
+/// Where an address leads, for whoever has to know whether two of them can be of one app. A browser and a
+/// server take many for one that differ as texts: in capitals, a port that goes without saying, a path that
+/// leads back, or a letter written as its number. So does the page behind it with what stands after a `?` or
+/// a `;`. What no server takes for one may have the same here: somebody is then asked once too often.
 ///
-/// Apps are answered at no other form ([`SamlFailure::AddressForm`]). Otherwise one could be put at the address
-/// of another, and nobody would be asked because the two differ.
-pub fn usual_form(address: &str) -> Option<String> {
-    let mut url = Url::parse(address).ok()?;
-    if let Some(Host::Domain(host)) = url.host() {
-        let host = host.trim_end_matches('.').to_owned();
-        url.set_host(Some(&host)).ok()?;
+/// It is only for this. An app is answered at the address as it was given, which it compares as a text.
+pub fn saml_place(address: &str) -> String {
+    let Ok(url) = Url::parse(address) else {
+        return address.to_lowercase();
+    };
+    let path = unescaped(url.path()).replace('\\', "/").to_lowercase();
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part.split(';').next().unwrap_or_default() {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            part => parts.push(part),
+        }
     }
-    url.set_username("").ok()?;
-    url.set_password(None).ok()?;
-    url.set_fragment(None);
-    let mut path = in_letters(url.path());
-    while path.contains("//") {
-        path = path.replace("//", "/");
-    }
-    url.set_path(&path);
-    let query = url.query().map(in_letters);
-    url.set_query(query.as_deref());
-    Some(url.into())
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    let port = url.port_or_known_default().unwrap_or_default();
+    format!("{host}:{port}/{}", parts.join("/"))
 }
 
-/// Without a number for a letter that needs none, and the others in capitals.
-fn in_letters(text: &str) -> String {
+/// With each letter that is written as its number (`%61`) as that letter.
+fn unescaped(text: &str) -> String {
     let mut parts = text.split('%');
-    let mut written = parts.next().unwrap_or_default().to_owned();
+    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
     for part in parts {
-        let number = part.get(..2).zip(part.get(2..));
-        let letter = number
-            .and_then(|(number, rest)| Some((u8::from_str_radix(number, 16).ok()?, number, rest)));
-        match letter {
-            Some((letter, _, rest))
-                if letter.is_ascii_alphanumeric() || b"-._~".contains(&letter) =>
-            {
-                written.push(char::from(letter));
-                written.push_str(rest);
-            }
-            Some((_, number, rest)) => {
-                written.push('%');
-                written.push_str(&number.to_ascii_uppercase());
-                written.push_str(rest);
+        let number = part
+            .get(..2)
+            .and_then(|two| u8::from_str_radix(two, 16).ok());
+        match number.zip(part.get(2..)) {
+            Some((letter, rest)) => {
+                bytes.push(letter);
+                bytes.extend(rest.as_bytes());
             }
             None => {
-                written.push('%');
-                written.push_str(part);
+                bytes.push(b'%');
+                bytes.extend(part.as_bytes());
             }
         }
     }
-    written
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// One that an app signs its requests with.
@@ -468,9 +460,6 @@ pub enum SamlFailure {
     /// Another app of the organization has the same id and one of these addresses, or this one has an address
     /// twice.
     AddressTaken,
-    /// One of the addresses can be written in another way, which is this one: see [`usual_form`]. None when it
-    /// is no address.
-    AddressForm(Option<String>),
     /// Somebody else is called so at the app, or could be, by what an app might take for the same letters.
     PersonIdTaken,
     /// Others were called so at the app before, and whoever asks did not say that they know who.
@@ -620,72 +609,57 @@ pub trait SamlApps: Storage {
 mod tests {
     use super::*;
 
-    /// Refusal R44. Whatever leads to the same place is written in one way, and what is written so stays.
+    /// Refusal R44. An app at the address of another one is seen, however that address is written.
     #[test]
-    fn an_address_has_one_form() {
-        const USUAL: &str = "https://notes.example.com/saml";
+    fn one_place_has_many_addresses() {
+        const PLACE: &str = "https://notes.example.com/saml";
         for other in [
             "https://NOTES.example.com/saml",
-            "HTTPS://notes.example.com/saml",
+            "HTTPS://notes.example.com/SAML",
             "https://notes.example.com:443/saml",
             "https://notes.example.com./saml",
-            "https://NOTES.example.com.:443/saml",
+            "https://NOTES.example.com.:443/saml/",
             "https://notes.example.com/x/../saml",
             "https://notes.example.com/x/%2e%2E/saml",
-            "https://notes.example.com/./saml",
-            "https://notes.example.com//saml",
-            "https://notes.example.com/%2e//./saml",
+            "https://notes.example.com/x%2F..%2fsaml",
+            "https://notes.example.com/x/..;a=1/saml",
+            "https://notes.example.com//./saml",
             "https://notes.example.com/s%61ml",
             "https://notes.example.com\\saml",
+            "https://notes.example.com/x%5C..%5Csaml",
             "https://notes.example.com/sa\tml",
-            "https:notes.example.com/saml",
-            " https://notes.example.com/saml ",
-            "https://robin@notes.example.com/saml",
             "https://robin:x@notes.example.com/saml",
-            "https://notes.example.com/saml#here",
+            "https://notes.example.com/saml?acs=1",
+            "https://notes.example.com/saml;x=1/?y#here",
             "https://\u{ff4e}otes.example.com/saml",
         ] {
-            assert_eq!(usual_form(other).as_deref(), Some(USUAL), "{other}");
+            assert_eq!(saml_place(other), saml_place(PLACE), "{other}");
         }
-        for (other, usual) in [
-            (
-                "https://notes.example.com/a%2fb",
-                "https://notes.example.com/a%2Fb",
-            ),
-            (
-                "https://notes.example.com/?a=%41",
-                "https://notes.example.com/?a=A",
-            ),
-            ("https://notes.example.com", "https://notes.example.com/"),
-            ("https://0x7f.1/saml", "https://127.0.0.1/saml"),
-            ("http://localhost:80/saml", "http://localhost/saml"),
+        let brackets = ["(1)", "%281%29", "%281)"];
+        let brackets = brackets.map(|one| saml_place(&format!("{PLACE}{one}")));
+        assert!(brackets.iter().all(|one| *one == brackets[0]));
+        for another in [
+            "https://notes.example.com:8443/saml",
+            "https://notes.example.com/saml/2",
+            "https://notes.example.com/x/saml",
+            "https://notes.example.com/",
+            "https://notes.example.org/saml",
+            "https://notes.example.com/s%2561ml",
+            "https://notes.example.com/%saml",
+            "https://notes.example.com/saml%",
+            "https://notes.example.com/%e4saml",
+            "saml",
+            "",
         ] {
-            assert_eq!(usual_form(other).as_deref(), Some(usual), "{other}");
-        }
-        for stays in [
-            USUAL,
-            "https://notes.example.com:8443/saml?a=1&b=%2F",
-            "https://notes.example.com/a%252Fb/%25",
-            "https://notes.example.com/SAML/",
-            "https://[2001:db8::1]/saml",
-            "https://xn--mller-kva.example/saml",
-        ] {
-            assert_eq!(usual_form(stays).as_deref(), Some(stays));
-        }
-        for none in ["", "saml", "/saml", "https://", "https://a b/"] {
-            assert_eq!(usual_form(none), None, "{none}");
+            assert_ne!(saml_place(another), saml_place(PLACE), "{another}");
         }
     }
 
     proptest::proptest! {
-        /// Whatever was written, its form has no other form.
+        /// Refusal R20. Anything can be sent as an address.
         #[test]
-        fn the_usual_form_of_an_address_is_its_own(rest in "[a-zA-Z0-9%./?#;:@\\\\ é-]{0,24}") {
-            for address in [format!("https://notes.example.com/{rest}"), format!("https://{rest}")] {
-                if let Some(usual) = usual_form(&address) {
-                    proptest::prop_assert_eq!(usual_form(&usual), Some(usual));
-                }
-            }
+        fn any_address_leads_somewhere(address in "(https://)?[a-z0-9%./?#;:@\\\\ \u{e9}-]{0,24}") {
+            saml_place(&address);
         }
     }
 

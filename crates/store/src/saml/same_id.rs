@@ -4,7 +4,7 @@
 
 use hallkeep_core::{
     Acting, AppId, Event, Mention, OrganizationId, SamlAccount, SamlAppBefore, SamlAppNow,
-    SamlAttribute, SamlConnection,
+    SamlAttribute, SamlConnection, saml_place,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -13,19 +13,6 @@ use uuid::Uuid;
 use crate::error::Result;
 use crate::manage::{each, mention};
 use crate::scope::{InOrganization, Tx};
-
-/// Where these addresses lead, for an app that is asked at each of them: the same page can take answers with
-/// something behind a `?` or a `;`, with a stroke at the end or in other letters.
-macro_rules! place {
-    ($addresses:literal) => {
-        concat!(
-            "ARRAY(SELECT lower(rtrim(regexp_replace(split_part(one, '?', 1), ';[^/]*', '', 'g'), '/'))
-                FROM unnest(",
-            $addresses,
-            ") AS one)"
-        )
-    };
-}
 
 impl Tx<InOrganization> {
     /// What the app calls itself and where it takes answers stays as it is until this transaction ends, and
@@ -175,7 +162,8 @@ impl Tx<InOrganization> {
         over: &[AppId],
     ) -> Result<()> {
         let addresses = each(&is.addresses, |one| one.address.clone());
-        let rows = sqlx::query(concat!(
+        let same = self.at_the_same_place(app.id, &addresses).await?;
+        let rows = sqlx::query(
             "SELECT k.app_id AS id, coalesce(a.name::text, k.name, '') AS name,
                 coalesce(a.title::text, k.title, '') AS title, k.entity_id, k.addresses, k.attributes,
                 a.id IS NULL AS is_gone, coalesce(c.entity_id = k.entity_id, false) AS has_it,
@@ -189,19 +177,15 @@ impl Tx<InOrganization> {
             LEFT JOIN apps a ON a.organization_id = $1 AND a.id = k.app_id
             LEFT JOIN saml_connections c ON c.organization_id = $1 AND c.app_id = k.app_id
             WHERE k.organization_id = $1 AND CASE WHEN k.app_id <> $2
-                THEN k.entity_id = $3 OR ",
-            place!("k.addresses"),
-            " && ",
-            place!("$4::text[]"),
-            "
+                THEN k.entity_id = $3 OR k.addresses && $4
                 ELSE k.entity_id = $5 AND k.entity_id <> $3 AND EXISTS (SELECT FROM saml_names n
                     WHERE n.organization_id = $1 AND n.app_id = $2 AND n.entity_id = $5) END
             ORDER BY k.app_id, k.entity_id",
-        ))
+        )
         .bind(self.organization())
         .bind(app.id.as_uuid())
         .bind(&is.id)
-        .bind(&addresses)
+        .bind(same)
         .bind(had)
         .fetch_all(self.connection())
         .await?;
@@ -218,6 +202,23 @@ impl Tx<InOrganization> {
             others,
         };
         self.record(by.actor(), &event).await
+    }
+
+    /// The addresses that other apps have or had and that lead where one of these does.
+    async fn at_the_same_place(&mut self, app: AppId, addresses: &[String]) -> Result<Vec<String>> {
+        let places: Vec<_> = addresses.iter().map(|one| saml_place(one)).collect();
+        let all: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT unnest(addresses) FROM saml_app_ids
+            WHERE organization_id = $1 AND app_id <> $2",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let all = all.into_iter();
+        Ok(all
+            .filter(|one| places.contains(&saml_place(one)))
+            .collect())
     }
 }
 
@@ -1043,10 +1044,12 @@ mod tests {
         // Also where it took answers before.
         let also = [
             "https://notes.example.com/new",
-            "https://notes.example.com/new?x=1",
-            "https://notes.example.com/new/",
-            "https://notes.example.com/new;x=1/?y",
-            "https://notes.example.com/NEW",
+            "https://NOTES.example.com/saml",
+            "https://notes.example.com:443/saml",
+            "https://notes.example.com/x/../saml",
+            "https://notes.example.com/s%61ml",
+            "https://notes.example.com./saml",
+            "https://notes.example.com/saml?x=1",
         ];
         for address in also.into_iter().chain([ANSWERS]) {
             let (_, others) = before_it(&waits(add(store, &robot, &other(address)).await));
@@ -1060,38 +1063,6 @@ mod tests {
         let own = Ref::Id(own.unwrap().app.id);
         let change = answers_at(ANSWERS);
         waits(store.change_saml_app(&robot, &own, None, &change).await);
-    }
-
-    /// Refusal R44. The same address in other letters is no other one, and cannot be saved, by an agent or by
-    /// anybody else.
-    #[tokio::test]
-    async fn an_address_in_another_form_is_not_saved() {
-        let fixture = shown().await;
-        let (store, a) = (&fixture.store, &fixture.a);
-        let first = notes(&fixture).await.app;
-        let_agents(&fixture, true).await;
-        let robot = agent(store, a, "caller", [5; 32]).await.0;
-        let by = admin(&fixture, a).await;
-        let usual = Some("https://notes.example.com/saml".to_owned());
-        let form = Err(Error::from(SamlFailure::AddressForm(usual)));
-        for address in [
-            "https://NOTES.example.com/saml",
-            "https://notes.example.com:443/saml",
-            "https://notes.example.com/x/../saml",
-            "https://notes.example.com/s%61ml",
-            "https://notes.example.com./saml",
-        ] {
-            let other = new("other", connection("https://other.example.com", address));
-            assert_eq!(add(store, &robot, &other).await, form, "{address}");
-            assert_eq!(add(store, &by, &other).await, form, "{address}");
-            let app = Ref::Id(first.id);
-            let there = answers_at(address);
-            let changed = store.change_saml_app(&by, &app, None, &there).await;
-            assert_eq!(changed, form, "{address}");
-        }
-        let none = new("other", connection("https://other.example.com", "saml"));
-        let none = add(store, &by, &none).await;
-        assert_eq!(none, Err(SamlFailure::AddressForm(None).into()));
     }
 
     /// What the first app is told of people is still known when it is gone.
