@@ -215,3 +215,17 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | README, "Long requests": say that behind a proxy that was not named everybody shares the room of one address | Words | PR 176 |
 | No test goes red when `is_all_there` says yes to a request that was ended just before | The code is right | PR 176 |
 | Whoever is ended by the limit for unfinished requests while they still send can see a broken connection in place of the answer, and `/mcp` gets a page in place of JSON | Take in what still comes for a moment before the answer; to be weighed with a limit for open connections, since it keeps each open longer | PR 176 |
+| Moving from authentik: whoever came to it through an outside login may be in its log as signed up as well; then "typed their own address" is not true of them, and at an app with ids by code they start from nothing | By reading only; the authentik judge could try it | PR 167 |
+| Moving from authentik: in the list of sign-in names, those from before the log begins have no mark, though nobody can tell of them either | They are named under "Are these addresses still theirs?" | PR 167 |
+| Accounts at an app: when the tries for a look end after a day, nothing says so (no trouble, no look under way) | Say when it ended and why, with the way to ask again | PR 172 |
+| Accounts at an app: asking for a look again while it is being tried does not bring the next try forward, which can be 2 hours away | A person who asks is looked after at once | PR 172 |
+| Approval to turn `answers_anyway` off: "until the same is changed at the app". What has to change there is what the app asks for | Words, in `approvals/words.rs` | PR 177 |
+| An approval says "is open to nobody here yet" of an app that people had and lost | Words | found with PR 177 |
+| `hallkeep saml read` prints `--name-from permanent_id` without saying what it means: an app that already has people from another login server may take each of them for somebody new | One sentence beside the command, with the way by ids from before. For 32e-4's second part, which touches it | PR 177 |
+| Its note says to have the app ask for `emailAddress` or `persistent`, but not to run `read` again afterwards; the command printed below is for the old kind | Words, likewise | PR 177 |
+| For an app that is here already at the same address `saml read` prints an `add` that is refused (`saml_address_taken`), where `saml change` is what helps | Older than PR 177 | PR 177 |
+| The example for `saml/metadata` in `openapi.json` shows the note `nobody_has_access`, which that call never gives | The example | PR 177 |
+| An agent can add an app with `answers_anyway` on without a person's word, since nobody has it yet; whether whoever then gives access is told of it was not tried | The organization's own rules hold with it on or off | PR 177 |
+| A host of the front check that an ended organization had is taken for the 30 days, and `free-host` says "nobody keeps it from anyone" | The way out is to bring it back, free it and end it again; say so, or free it with the end | PR 178 |
+| `name_taken` does not tell the operator that an ended organization has the name | In the command only, never in the API | PR 178 |
+| An app of an ended organization still shows a stranger "Sign in to open Wiki", as an app does that is off; R53 reads as if nothing told | Words of R53 | PR 178 |

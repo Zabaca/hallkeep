@@ -115,6 +115,7 @@ codes! {
     OutlivesOwnKey "outlives_own_key" FORBIDDEN "The key would outlive the caller's own",
     TooManyKeys "too_many_keys" CONFLICT "There are too many keys that work",
     VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
+    GoesForGood "goes_for_good" CONFLICT "Something goes with it that nobody can make again",
     RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
     IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
     MadeAndRemoved "made_and_removed" CONFLICT "This was done before, and what it made was removed since",
@@ -736,6 +737,14 @@ impl From<Failure> for Problem {
                 format!("It is at version {now} now. Nothing was changed."),
                 format!(
                     "Read it again, see whether your change still fits, and send that with If-Match: \"{now}\"."
+                ),
+            ),
+            Failure::GoesForGood(goes) => Self::new(
+                Code::GoesForGood,
+                format!("Nothing was removed.{}", crate::approvals::words::lost(&goes)),
+                format!(
+                    "If that is what you want, send it again with \"for_good={}\".",
+                    crate::log::kinds_of(&goes)
                 ),
             ),
             Failure::Gone => Self::new(

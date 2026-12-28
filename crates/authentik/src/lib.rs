@@ -24,6 +24,7 @@ mod database;
 mod file;
 mod judge;
 mod left;
+mod list;
 mod moving;
 mod secret;
 mod theirs;
@@ -33,9 +34,10 @@ pub use client::Authentik;
 pub use database::{Database, Digits, DigitsKey, Form, Hash, NotOpened, Password, Proofs};
 pub use file::{File, Files, NoFile};
 pub use left::{About, Condition, Gate, Left, NotRead, Turns, Why, seen};
+pub use list::Reading;
 pub use moving::{
     Access, App, Connection, Difference, Differs, Frozen, Group, KnownAs, KnownBy, Moving, Oidc,
-    Person, Said, Saml, TheirApp, TheirGroup, TheirPerson,
+    OwnChanges, Person, Said, Saml, TheirApp, TheirGroup, TheirPerson, Wrote,
 };
 pub use secret::Secret;
 pub use told::{SecondStep, SignsIn, Told, ToldTo};
