@@ -16,8 +16,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, NewMeans,
-    NewPasskey, NewPerson, Opens, PersonId, RequestId, Session, SignedInBy, ToJoin, Try,
+    Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, NameParts,
+    NewMeans, NewPasskey, NewPerson, NoTitle, Opens, PersonId, RequestId, Session, SignedInBy,
+    ToJoin, Try, title,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,7 @@ struct InvitationPage {
     is_new: bool,
     /// As they typed it, or as whoever invited them did.
     name: String,
+    typed: Typed,
 }
 
 impl InvitationPage {
@@ -142,6 +144,7 @@ struct JoinPasswordPage {
     name: String,
     address: String,
     wrong_name: Option<&'static str>,
+    typed: Typed,
     /// What is wrong with the password.
     wrong: Option<&'static str>,
 }
@@ -155,6 +158,7 @@ struct JoinPage {
     invited: Invited,
     /// Who would join.
     name: String,
+    typed: Typed,
     /// Goes back with the button, which is good for this session alone.
     session: String,
     /// They signed in too long ago to join without doing so again.
@@ -188,10 +192,59 @@ struct StopsPage {
     session: String,
     /// What they were asked about and what they ticked, to go back with the button.
     fields: Vec<String>,
+    /// The same of the two names that they typed.
+    typed: Typed,
     stops: Vec<Row>,
     makes_passkey: bool,
     /// An address is among them, and no code can show it again.
     loses_for_good: bool,
+}
+
+/// The fields of the first and the last name, which may be left empty: as they were typed, with what is
+/// wrong beside each. Nothing is ever put into them from the name.
+#[derive(Clone, Default)]
+struct Typed {
+    given: String,
+    family: String,
+    wrong_given: Option<&'static str>,
+    wrong_family: Option<&'static str>,
+}
+
+impl Typed {
+    /// What the two say, or the same fields with what is wrong.
+    fn read(given: &str, family: &str) -> (Self, Option<NameParts>) {
+        // What cannot be seen is nothing.
+        let part = |typed: &str| match title(typed) {
+            Err(NoTitle::Nothing) => Ok(None),
+            _ => typed_title(typed).map(Some),
+        };
+        let (given_name, family_name) = (part(given), part(family));
+        let typed = Self {
+            given: given.trim().to_owned(),
+            family: family.trim().to_owned(),
+            wrong_given: given_name.as_ref().err().copied(),
+            wrong_family: family_name.as_ref().err().copied(),
+        };
+        let parts = given_name.ok().zip(family_name.ok());
+        let parts = parts.map(|(given_name, family_name)| NameParts {
+            given_name,
+            family_name,
+        });
+        (typed, parts)
+    }
+
+    /// For what has no page of its own to say it on.
+    fn faults(&self) -> Vec<WrongField> {
+        let wrong = [
+            ("given_name", self.wrong_given),
+            ("family_name", self.wrong_family),
+        ];
+        let wrong = wrong.into_iter().filter_map(|(name, message)| {
+            let message = message?.into();
+            Some(WrongField { name, message })
+        });
+        wrong.collect()
+    }
 }
 
 /// One thing that lets somebody in as them.
@@ -302,8 +355,10 @@ async fn page_again<S: Storage>(
     Posted(here, _, typed): Posted<Fields>,
 ) -> Result<Response, Problem> {
     let frame = Frame::without_script(&here);
+    let (parts, _) = Typed::read(&typed.given_name, &typed.family_name);
     let Some(session) = typed.session else {
-        return shown(&app, &here, frame, named, true, Some(typed.name)).await;
+        let typed = Some((typed.name, parts));
+        return shown(&app, &here, frame, named, true, typed).await;
     };
     let (link, invited) = working(&app, &here, &named).await?;
     let (session, full) = match as_shown(&app, &here, &session).await? {
@@ -313,15 +368,21 @@ async fn page_again<S: Storage>(
     let joins = to_join(&app, &invited, full.person(), Some(&full)).await?;
     let keeps = typed.ticked.keeps();
     if joins.is_unseen(&keeps) {
-        return look_again(&app, &here, named, invited, &session, &joins).await;
+        return look_again(&app, &here, named, invited, &session, &joins, parts).await;
     }
-    if joins.opens.is_empty() {
+    if joins.opens.is_empty() || !parts.faults().is_empty() {
         let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
-        return show(&JoinPage { frame, ..page });
+        return show(&JoinPage {
+            frame,
+            typed: parts,
+            ..page
+        });
     }
-    show(&stops_page(
-        &app, frame, named, invited, &session, &joins, &keeps,
-    ))
+    let page = stops_page(&app, frame, named, invited, &session, &joins, &keeps);
+    show(&StopsPage {
+        typed: parts,
+        ..page
+    })
 }
 
 /// Someone who has just signed in.
@@ -353,7 +414,7 @@ async fn shown<S: Storage>(
     frame: Frame,
     link: String,
     is_new: bool,
-    typed: Option<String>,
+    typed: Option<(String, Typed)>,
 ) -> Result<Response, Problem> {
     let (_, invited) = working(app, here, &link).await?;
     let session = if is_new {
@@ -362,10 +423,15 @@ async fn shown<S: Storage>(
         here.session(app).await?
     };
     let Some(session) = session else {
+        let (name, typed) = match typed {
+            Some((name, typed)) => (name, typed),
+            None => (invited.name.clone().unwrap_or_default(), Typed::default()),
+        };
         return show(&InvitationPage {
             frame,
             link,
-            name: typed.or(invited.name.clone()).unwrap_or_default(),
+            name,
+            typed,
             invited,
             sends_mail: app.sends_mail,
             is_new,
@@ -386,11 +452,16 @@ async fn look_again<S: Storage>(
     invited: Invited,
     session: &Session,
     joins: &ToJoin,
+    typed: Typed,
 ) -> Result<Response, Problem> {
     let nothing = Keeps::default();
     let page = join_page(app, here, link, invited, session, Some(joins), &nothing).await?;
-    let is_new = true;
-    show_as(StatusCode::CONFLICT, &JoinPage { is_new, ..page })
+    let page = JoinPage {
+        is_new: true,
+        typed,
+        ..page
+    };
+    show_as(StatusCode::CONFLICT, &page)
 }
 
 /// What stops working if they keep no more than this.
@@ -406,6 +477,7 @@ fn stops_page<S: Storage>(
     let lost = joins.lost(keeps);
     let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
     StopsPage {
+        typed: Typed::default(),
         frame,
         link,
         invited,
@@ -442,6 +514,7 @@ async fn join_page<S: Storage>(
         link,
         invited,
         name: home.map_err(Problem::stored::<S>)?.name,
+        typed: Typed::default(),
         session: session.id.as_uuid().to_string(),
         signs_in_first: joins.is_none(),
         // Whoever is asked about something is told on the next page, once it is known what is left.
@@ -495,6 +568,10 @@ struct Pressed {
     form: String,
     #[serde(default)]
     session: String,
+    #[serde(default)]
+    given_name: String,
+    #[serde(default)]
+    family_name: String,
     #[serde(flatten)]
     ticked: Ticked,
 }
@@ -584,22 +661,31 @@ async fn join<S: Storage>(
     };
     let joins = to_join(&app, &invited, full.person(), Some(&full)).await?;
     let keeps = sent.ticked.keeps();
+    let (typed, parts) = Typed::read(&sent.given_name, &sent.family_name);
     if sent.ticked.goes_back() {
         let is_new = joins.is_unseen(&keeps);
         let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
-        return show(&JoinPage { is_new, ..page });
+        return show(&JoinPage {
+            is_new,
+            typed,
+            ..page
+        });
     }
     if joins.is_unseen(&keeps) {
-        return look_again(&app, &here, named, invited, &session, &joins).await;
+        return look_again(&app, &here, named, invited, &session, &joins, typed).await;
     }
+    let Some(parts) = parts else {
+        let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
+        let page = JoinPage { typed, ..page };
+        return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
+    };
     let loses = !joins.lost(&keeps).is_empty() && !sent.ticked.is_sure();
     if joins.needs_passkey(&keeps) || loses {
         let frame = Frame::of(&here);
-        return show(&stops_page(
-            &app, frame, named, invited, &session, &joins, &keeps,
-        ));
+        let page = stops_page(&app, frame, named, invited, &session, &joins, &keeps);
+        return show(&StopsPage { typed, ..page });
     }
-    let to = match accepted(&app, link, &full, &keeps, None).await? {
+    let to = match accepted(&app, link, &full, &keeps, None, &parts).await? {
         Accepted::SignedOut => return first_shows(&app, &here, SIGN_IN, link).await,
         // Something was taken away at this moment, and the page asks for one.
         Accepted::NeedsPasskey => format!("/invitation/{named}"),
@@ -615,9 +701,13 @@ async fn accepted<S: Storage>(
     full: &FullySignedIn,
     keeps: &Keeps,
     passkey: Option<&NewPasskey>,
+    parts: &NameParts,
 ) -> Result<Accepted, Problem> {
     let now = OffsetDateTime::now_utc();
-    let accepted = app.storage.join(link, full, keeps, passkey, now).await;
+    let accepted = app
+        .storage
+        .join(link, full, keeps, passkey, parts, now)
+        .await;
     refused(accepted.map_err(Problem::stored::<S>)?)
 }
 
@@ -637,6 +727,10 @@ struct Fields {
     #[serde(default)]
     name: String,
     session: Option<String>,
+    #[serde(default)]
+    given_name: String,
+    #[serde(default)]
+    family_name: String,
     #[serde(flatten)]
     ticked: Ticked,
 }
@@ -648,6 +742,8 @@ async fn start<S: Storage>(
 ) -> Result<Response, Problem> {
     let (link, invited) = working(&app, &here, &link).await?;
     let keeps = fields.ticked.keeps();
+    let (typed, parts) = Typed::read(&fields.given_name, &fields.family_name);
+    let parts = parts.ok_or_else(|| Problem::Fields(typed.faults()))?;
     let (person, called, name, have) = match fields.session {
         Some(session) => {
             let is = as_shown(&app, &here, &session).await?;
@@ -680,6 +776,7 @@ async fn start<S: Storage>(
         person: person.as_uuid(),
         name,
         keeps,
+        parts,
     };
     app.ask(&here, &step, options).await
 }
@@ -696,6 +793,7 @@ async fn finish<S: Storage>(
         person,
         name,
         keeps,
+        parts,
     } = app.step(&here, answer.step).await?
     else {
         return Err(Problem::StepOver);
@@ -712,7 +810,7 @@ async fn finish<S: Storage>(
         if person != full.person() {
             return Err(SOMEONE_ELSE);
         }
-        return match accepted(&app, link, &full, &keeps, Some(&passkey)).await? {
+        return match accepted(&app, link, &full, &keeps, Some(&passkey), &parts).await? {
             Accepted::Joined => Ok(go(&here.link("/"), None)),
             _ => Err(Problem::SignInAgain),
         };
@@ -723,6 +821,7 @@ async fn finish<S: Storage>(
     let new = NewPerson {
         id: person,
         name,
+        parts,
         means: NewMeans::Passkey(passkey),
     };
     let now = OffsetDateTime::now_utc();
@@ -761,6 +860,7 @@ async fn password_page<S: Storage>(
         address: invited.address.clone(),
         invited,
         wrong_name: None,
+        typed: Typed::default(),
         wrong: None,
     })
 }
@@ -772,6 +872,10 @@ struct NewNamed {
     name: String,
     #[serde(default)]
     password: String,
+    #[serde(default)]
+    given_name: String,
+    #[serde(default)]
+    family_name: String,
 }
 
 /// Somebody new joins with a password. Their address is known to be theirs by the link, which only a
@@ -783,6 +887,7 @@ async fn password<S: Storage>(
 ) -> Result<Response, Problem> {
     let (hash, invited) = with_password(&app, &here, &link).await?;
     let name = typed_title(&typed.name);
+    let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let again = |wrong_name, wrong| {
         let page = JoinPasswordPage {
             frame: Frame::of(&here),
@@ -791,6 +896,7 @@ async fn password<S: Storage>(
             address: invited.address.clone(),
             invited: invited.clone(),
             wrong_name,
+            typed: parts_typed.clone(),
             wrong,
         };
         show_as(StatusCode::UNPROCESSABLE_ENTITY, &page)
@@ -798,6 +904,9 @@ async fn password<S: Storage>(
     let name = match &name {
         Ok(name) => name.clone(),
         Err(message) => return again(Some(*message), None),
+    };
+    let Some(parts) = parts else {
+        return again(None, None);
     };
     let about = [&*name, &*invited.address, &*invited.to];
     let new = new_password(&app, &here, Sets::Link(hash), typed.password, &about).await?;
@@ -808,6 +917,7 @@ async fn password<S: Storage>(
     let new = NewPerson {
         id: PersonId::new(),
         name,
+        parts,
         means,
     };
     let now = OffsetDateTime::now_utc();

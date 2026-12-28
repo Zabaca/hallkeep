@@ -24,3 +24,28 @@
 - A file, the command and the API set, show and clear both. An import takes them when it has them.
 - The app's page names who lacks one, before anybody signed in.
 - The attributes in the six templates are no longer marked as missing.
+
+## Result
+
+Built on 2026-12-27, migration 0036.
+
+- **Where the two are.** `given_name` and `family_name` on the membership, both nullable, held to the rule of a name by the database. An app is told those of the organization that the person came through, chosen where the name is chosen. `given_name` and `family_name` go by the scope `profile`, only when there.
+- **Who writes them.** The person when they join (all three join pages; where they have to sign in again first, on the page after), an admin on the person's page, the API (`PATCH` on a person; `""` or `null` takes one away), `hallkeep person change --given-name --family-name`, and a file (`[people."address"]`, by address or id). The export has them.
+- **An app that needs them** is set by `needs_full_name`: API, `--needs-full-name`, file, and a tick in its settings. Its page, `hallkeep app show` and the answer to giving access say how many of this organization's people who were given access lack one, and name the first 20.
+
+**Decided**
+
+- A template cannot set `needs_full_name` by itself: nothing links an app to its template yet. The picker (35) sets it from the template's `required`. No template marks a name attribute as missing, so no template changed.
+- "Have access" is given directly or through a group, with the membership not ended, whether or not the app is on. Lacking either name counts.
+- A change of the two is a change of the person as a change of their name is: version, who and when, and the log. No agent needs a yes for it that it would not need for the name.
+- A file sets only what it says: a person or a field that is left out stays. It is told as set by the file when changed by hand.
+- Joining again after leaving clears the old two and takes what is typed.
+
+**Left**
+
+- SAML: the two sources are there (`GivenName`, `FamilyName`), and nothing fills an answer yet. Whoever builds that (32d) takes them from the membership that the person came through and leaves an attribute out where there is none. Until then "signs in by SAML" cannot be tried.
+- A front check is not told them.
+- The API does not warn that a file sets something else of a person, since no file does.
+- Whoever signs in here already and joins another organization may give the two there, though the name is not asked on that page.
+
+**Measured:** the console's kit is 143.9 KB of 150, unchanged. Who lacks a name, with 20,000 people who have access: about 110 ms in a debug build, also before Postgres has counted the tables. Asked as one statement it took over a second there and was cut off, so the program puts the two lists together.

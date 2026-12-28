@@ -12,14 +12,15 @@ use super::{
     KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, Outlasting, OwnApp, People,
     PlanEntry, PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, There, Wanted,
     WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
-    WantedOrganization, WantedRole, WantedRules, Who,
+    WantedOrganization, WantedPerson, WantedRole, WantedRules, Who,
 };
+use crate::manage::Setter;
 use crate::{
     AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
     FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MOST_APP_ROLES,
-    MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck, NewGroup, OidcConnection,
-    OrganizationFailure, OrganizationId, Role, RoleId, RulesFault, Settings, SettingsChange,
-    back_address, highest, within_makers,
+    MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck, NewGroup,
+    OidcConnection, OrganizationFailure, OrganizationId, Role, RoleId, RulesFault, Settings,
+    SettingsChange, back_address, highest, within_makers,
 };
 
 /// How many names a fault gives to choose from.
@@ -71,6 +72,7 @@ pub fn work_out(
         made: Vec::new(),
         marks: BTreeSet::new(),
         kept: Vec::new(),
+        said_of: BTreeSet::new(),
         named: BTreeSet::new(),
         seen: BTreeMap::new(),
         looked: BTreeSet::new(),
@@ -90,6 +92,10 @@ pub fn work_out(
         .map(|one| work.find_group(one))
         .collect();
     let apps: Vec<_> = wanted.apps.iter().map(|one| work.find_app(one)).collect();
+    // Nothing rests on these, and what is not named any more is known only once they are taken.
+    for one in &wanted.people {
+        work.names_of(one);
+    }
     // First what goes, so that nothing else of the file can rest on it.
     work.not_named_any_more();
     for (group, id) in wanted.groups.iter().zip(groups) {
@@ -143,6 +149,8 @@ struct Work<'a> {
     /// What a change for once names and a file sets, by its place.
     kept: Vec<(String, Spot, String)>,
     marks: BTreeSet<Mark>,
+    /// Whose first and last names were said already.
+    said_of: BTreeSet<MembershipId>,
     named: BTreeSet<MembershipId>,
     seen: BTreeMap<String, String>,
     /// The groups and the apps that were looked at already.
@@ -414,6 +422,58 @@ impl Work<'_> {
         }
     }
 
+    /// Somebody's first and last name, which is all that a file says of a person.
+    fn names_of(&mut self, wanted: &WantedPerson) {
+        let (at, named) = match &wanted.who {
+            Who::Id(id) => (format!("people.{id}"), id.to_string()),
+            Who::Address(address) => {
+                let at = format!("people.{}", address.to_ascii_lowercase());
+                (at, address.clone())
+            }
+        };
+        let who = At {
+            spot: wanted.spot,
+            is: wanted.who.clone(),
+        };
+        let Some(id) = self.person(&who, &at) else {
+            return;
+        };
+        // By the address and by the id, or in other capitals.
+        if !self.said_of.insert(id) {
+            self.fault(wanted.spot, &at, Misfit::PersonTwice(named));
+            return;
+        }
+        self.mark(Mark::Person(id), wanted.spot, &at);
+        let Some(there) = self.was.people.get(&id) else {
+            return;
+        };
+        let is = format!("{:?}", (&there.given_name, &there.family_name));
+        self.looked_at(format!("{at}.names"), Some(is), Some(Mark::Person(id)));
+        let change = MemberChange {
+            given_name: wanted.given_name.as_deref().map(or_none),
+            family_name: wanted.family_name.as_deref().map(or_none),
+            ..MemberChange::default()
+        };
+        let mut becomes = there.clone();
+        let mut changes = Vec::new();
+        let mut set = Setter(&mut changes);
+        set.maybe("given_name", &mut becomes.given_name, &change.given_name);
+        set.maybe("family_name", &mut becomes.family_name, &change.family_name);
+        if changes.is_empty() {
+            return;
+        }
+        // What an owner is called is also what whoever runs the machine finds them by.
+        self.tells.needs_owner |= there.roles.contains(&Role::Owner);
+        let entry = PlanEntry {
+            changes,
+            ..entry(Does::Change, Kind::Person, at, &there.address, &there.name)
+        };
+        if let Some(person) = self.is.people.get_mut(&id) {
+            *person = becomes;
+        }
+        self.tell(Step::ChangePerson(id, change), entry);
+    }
+
     /// All of the people whom a file names, once each.
     fn people(&mut self, who: &[At<Who>], at: &str) -> BTreeSet<MembershipId> {
         who.iter().filter_map(|one| self.person(one, at)).collect()
@@ -602,7 +662,10 @@ impl Work<'_> {
                 // The file names them further on.
                 Mark::Role(role) if self.wanted.roles.iter().any(|one| one.role == role) => {}
                 Mark::OpenedApp(id) if opened.contains(&id) => {}
-                Mark::Role(_) | Mark::OpenedApp(_) => self.let_go(mark, mark_place(mark)),
+                // A line that is left out empties nobody's name: "" does.
+                Mark::Role(_) | Mark::OpenedApp(_) | Mark::Person(_) => {
+                    self.let_go(mark, mark_place(mark));
+                }
             }
         }
         // What those had goes with them.
@@ -845,7 +908,8 @@ impl Work<'_> {
             | Step::TakeMembers(..)
             | Step::RemoveGroup(_)
             | Step::ChangeRules(_)
-            | Step::TakeRole(..) => None,
+            | Step::TakeRole(..)
+            | Step::ChangePerson(..) => None,
         }
     }
 
@@ -1038,6 +1102,7 @@ impl Work<'_> {
             offline_access: wanted.offline_access.unwrap_or(false),
             outlasts_sign_out: wanted.outlasts_sign_out.unwrap_or(false),
             tell_sign_out_address: wanted.tell_sign_out_address.as_deref().and_then(or_none),
+            needs_full_name: wanted.needs_full_name.unwrap_or(false),
         };
         let organization = self.was.settings.organization.id;
         let there = added(id, &new, organization, self.now);
@@ -1060,6 +1125,7 @@ impl Work<'_> {
             offline_access: Some(new.offline_access),
             outlasts_sign_out: Some(new.outlasts_sign_out),
             tell_sign_out_address: Some(new.tell_sign_out_address.clone()),
+            needs_full_name: Some(new.needs_full_name),
             ..AppChange::default()
         });
         changes.extend(as_in_file(others));
@@ -1147,6 +1213,7 @@ impl Work<'_> {
             offline_access: wanted.offline_access,
             outlasts_sign_out: wanted.outlasts_sign_out,
             tell_sign_out_address: wanted.tell_sign_out_address.as_deref().map(or_none),
+            needs_full_name: wanted.needs_full_name,
         };
         let (becomes, changes) = app.changed(&change);
         let (name, title) = (becomes.name.clone(), becomes.title.clone());
@@ -1925,6 +1992,7 @@ fn mark_place(mark: Mark) -> String {
         Mark::Rules => "rules".to_owned(),
         Mark::Role(role) => format!("roles.{}", role.as_str()),
         Mark::OpenedApp(id) => place_of_opened(id),
+        Mark::Person(id) => format!("people.{id}"),
         Mark::Group(id) => place_of_group(&id.to_string()),
         Mark::App(id) | Mark::FrontCheck(id) => place_of_app(&id.to_string()),
     }
@@ -1941,6 +2009,7 @@ fn usual(id: AppId, new: &NewApp, now: OffsetDateTime) -> App {
         grants: 0,
         created_at: now,
         launch_address: None,
+        needs_full_name: false,
         oidc: OidcConnection {
             client_id: id.to_string(),
             public: new.secret.is_none(),
