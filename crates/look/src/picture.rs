@@ -1,6 +1,7 @@
 //! A picture that somebody sends, made harmless: it is read within limits as PNG, JPEG or WebP, its dots
 //! are drawn anew as a PNG, and nothing else of what was sent is kept. No text, no place a photo was
-//! taken, no colour profile, nothing behind its end. What is shown to strangers was written here.
+//! taken, no colour profile, nothing behind its end, and no colour in a dot that lets all through. What
+//! is shown to strangers was written here.
 //!
 //! The kind is told from how a file begins, never from its name or from what the sender says it is. SVG is
 //! not read at all: it is a page that can carry code.
@@ -263,7 +264,24 @@ fn read_webp(sent: &[u8]) -> Result<Dots, Refused> {
     })
 }
 
-fn write(dots: Dots) -> Result<Picture, Refused> {
+/// Takes the colour from every dot that lets all through. Nobody sees it, and an editor often leaves there
+/// what was rubbed out, which whoever fetches the picture could read.
+fn forget_the_unseen(channels: png::ColorType, bytes: &mut [u8]) {
+    let each = match channels {
+        png::ColorType::Rgba => 4,
+        png::ColorType::GrayscaleAlpha => 2,
+        // No channel says how much a dot lets through.
+        png::ColorType::Rgb | png::ColorType::Grayscale | png::ColorType::Indexed => return,
+    };
+    for dot in bytes.chunks_exact_mut(each) {
+        if dot.last() == Some(&0) {
+            dot.fill(0);
+        }
+    }
+}
+
+fn write(mut dots: Dots) -> Result<Picture, Refused> {
+    forget_the_unseen(dots.channels, &mut dots.bytes);
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, dots.width, dots.height);
     encoder.set_color(dots.channels);

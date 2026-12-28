@@ -107,12 +107,81 @@ fn each_kind_is_read_and_drawn_anew_as_png() {
 }
 
 #[test]
-fn what_can_be_seen_through_stays_so_and_no_dot_is_changed() {
-    let sent: Vec<u8> = noise(7 * 5 * 4);
+fn what_can_be_seen_through_stays_so_and_no_dot_that_is_seen_is_changed() {
+    let mut sent: Vec<u8> = noise(7 * 5 * 4);
+    for dot in sent.chunks_exact_mut(4) {
+        dot[3] = dot[3].max(1);
+    }
     for read in [png_of(7, 5, |_| {}, &sent), lossless_webp(7, 5, &sent)] {
         let picture = clean(&read).unwrap();
         assert_eq!(dots(&picture), (png::ColorType::Rgba, sent.clone()));
     }
+}
+
+/// A PNG of one row in any form, with a palette or a see-through colour if given.
+fn row(
+    channels: png::ColorType,
+    width: u32,
+    set: impl FnOnce(&mut png::Encoder<'_, &mut Vec<u8>>),
+    bytes: &[u8],
+) -> Vec<u8> {
+    png_of(
+        width,
+        1,
+        |encoder| {
+            encoder.set_color(channels);
+            set(encoder);
+        },
+        bytes,
+    )
+}
+
+/// An editor that rubs something out often only makes it see-through, and the colours stay in the file.
+#[test]
+fn what_was_rubbed_out_is_not_in_the_picture_that_is_kept() {
+    use png::ColorType::{Grayscale, GrayscaleAlpha, Indexed, Rgb, Rgba};
+    // Two dots each: the first was rubbed out, the second is faint and still seen.
+    let rubbed = [11, 22, 33, 0, 44, 55, 66, 1];
+    let forgotten = vec![0, 0, 0, 0, 44, 55, 66, 1];
+    for sent in [row(Rgba, 2, |_| {}, &rubbed), lossless_webp(2, 1, &rubbed)] {
+        assert_eq!(dots(&clean(&sent).unwrap()), (Rgba, forgotten.clone()));
+    }
+    let grey = row(GrayscaleAlpha, 2, |_| {}, &[11, 0, 44, 1]);
+    assert_eq!(
+        dots(&clean(&grey).unwrap()),
+        (GrayscaleAlpha, vec![0, 0, 44, 1])
+    );
+    // A palette in which one colour is see-through, and a file that names one colour as such.
+    let palette = row(
+        Indexed,
+        2,
+        |encoder| {
+            encoder.set_palette(vec![11, 22, 33, 44, 55, 66]);
+            encoder.set_trns(vec![0, 1]);
+        },
+        &[0, 1],
+    );
+    assert_eq!(dots(&clean(&palette).unwrap()), (Rgba, forgotten.clone()));
+    let named = row(
+        Rgb,
+        2,
+        |encoder| encoder.set_trns(vec![0, 11, 0, 22, 0, 33]),
+        &[11, 22, 33, 44, 55, 66],
+    );
+    assert_eq!(
+        dots(&clean(&named).unwrap()),
+        (Rgba, vec![0, 0, 0, 0, 44, 55, 66, 255])
+    );
+    let named = row(
+        Grayscale,
+        2,
+        |encoder| encoder.set_trns(vec![0, 11]),
+        &[11, 44],
+    );
+    assert_eq!(
+        dots(&clean(&named).unwrap()),
+        (GrayscaleAlpha, vec![0, 0, 44, 255])
+    );
 }
 
 #[test]
