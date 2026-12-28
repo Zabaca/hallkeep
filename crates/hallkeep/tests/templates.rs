@@ -2,6 +2,7 @@
 //! typed. It is here since it needs both what reads the files and what signs in, and neither may use the other.
 
 use hallkeep_config::templates;
+use hallkeep_core::SamlUnfit;
 
 #[test]
 fn every_app_with_saml_that_a_template_makes_is_one_that_is_taken() {
@@ -16,10 +17,14 @@ fn every_app_with_saml_that_a_template_makes_is_one_that_is_taken() {
             .map(|one| (one.name.clone(), one.example.clone()))
             .collect();
         let name = &template.name;
-        let filled = template.saml_app(&examples);
-        let filled = filled.unwrap_or_else(|why| panic!("{name}: {why:?}"));
-        let fits = hallkeep_saml_sign_in::fits(&filled.connection);
-        assert!(fits.is_ok(), "{name}: {fits:?}");
+        let filled = template.saml_app(&examples, |connection| {
+            let fits = hallkeep_saml_sign_in::fits(connection);
+            fits.map_err(|why| SamlUnfit {
+                field: "addresses",
+                detail: why.to_string(),
+            })
+        });
+        assert!(filled.is_ok(), "{name}: {:?}", filled.err());
     }
     assert!(ready >= 10, "{ready}");
 }

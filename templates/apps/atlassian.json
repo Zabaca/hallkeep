@@ -27,6 +27,8 @@
       "type": "saml",
       "hallkeep": "ready",
       "first": [
+        "In Atlassian Administration, before this: verify your domain, add an identity provider directory, and link the domain to that directory.",
+        "Where you see no authentication policies, saving applies SAML to everybody at your verified domains at once. Before you save, have an organization admin whose address is at a domain that you have not verified.",
         "Atlassian is told each person's permanent id in Hallkeep as their internal id, which never changes."
       ],
       "add": {
@@ -44,7 +46,7 @@
         ]
       },
       "where": {
-        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Save Hallkeep's three values, then copy the two service provider addresses back. Turning on Enforce single sign-on in an authentication policy comes last, once you have signed in through Hallkeep. If Hallkeep is down, an organization admin whose address is at a domain you have not verified gets in and turns it off."
+        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Save Hallkeep's three values, then copy the two service provider addresses back. Where there are authentication policies, turning on Enforce single sign-on in one comes last, once you have signed in through Hallkeep. Where there are none, saving applies it: try it at once in a private window, and if that fails, the admin at the domain that is not verified deletes the configuration."
       },
       "settings": [
         { "field": "Identity provider Entity ID", "value": "{saml_issuer}" },
