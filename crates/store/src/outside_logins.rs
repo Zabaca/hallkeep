@@ -9,7 +9,7 @@ use hallkeep_core::{
 use sqlx::{AssertSqlSafe, Executor};
 use time::OffsetDateTime;
 
-use crate::testing::{Fixture, Member};
+use crate::testing::{Fixture, Member, nobodys_login};
 
 const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
 
@@ -35,9 +35,15 @@ const TAKES_IT_ALONG: &[(&str, &str)] = &[
         UPDATE outside_logins SET created_at = created_at - interval '1 second' WHERE id = 'ID'",
     ),
     (
+        "turned off, and its edition written again",
+        "UPDATE outside_logins SET disabled_at = now() WHERE id = 'ID';
+        INSERT INTO outside_editions (edition, organization_id, login_id)
+            VALUES ('EDITION', 'OWNER', 'ID')",
+    ),
+    (
         "made again with the same id",
         "WITH gone AS (DELETE FROM outside_logins WHERE id = 'ID' RETURNING *) SELECT FROM gone;
-        INSERT INTO outside_logins (id, organization_id, edition) VALUES ('ID', 'OWNER', 'EDITION')",
+        INSERT INTO outside_logins (id, organization_id) VALUES ('ID', 'OWNER')",
     ),
 ];
 
@@ -295,34 +301,110 @@ async fn a_proof_that_names_no_login_counts_for_nothing() {
     assert_eq!(after, (None, nothing(), nothing(), nothing()));
 }
 
-/// The migration of a later ticket adds columns. Each is a change that ends what was proven, unless the one who
-/// adds it says that it is not. And nobody writes an edition.
+/// What of a login counts: a change of it ends what the login proved.
+const COUNTS: &[&str] = &["created_at", "disabled_at", "id", "organization_id"];
+
+/// What of a login does not, with the reason at `outside_login_harmless` in 0048.
+const HARMLESS: &[&str] = &["secret", "title"];
+
+/// Refusal R51: whoever adds a column to a login says here on which side it is. What says whom the login lets in,
+/// and what is believed of them, counts: the address, the client ID, whose people come, whether its second step is
+/// trusted. Until somebody says so the database lets it count.
 #[tokio::test]
-async fn a_column_that_comes_later_counts_as_well() {
+async fn each_column_of_a_login_is_on_one_side() {
+    let fixture = Fixture::create().await;
+    let harmless =
+        "SELECT string_agg(one, ' ' ORDER BY one) FROM unnest(outside_login_harmless()) one";
+    assert_eq!(fixture.database.value(harmless).await, HARMLESS.join(" "));
+    let columns = "SELECT string_agg(attname, ' ' ORDER BY attname) FROM pg_attribute
+        WHERE attrelid = 'outside_logins'::regclass AND attnum > 0 AND NOT attisdropped";
+    for column in fixture.database.value(columns).await.split(' ') {
+        let [counts, harmless] = [COUNTS, HARMLESS].map(|side| side.contains(&column));
+        assert_ne!(counts, harmless, "{column} is on neither side, or on both");
+    }
+}
+
+/// Refusal R51: a column that nobody thought of ends what was proven. A new secret or title does not, and nor
+/// does writing what is there already.
+#[tokio::test]
+async fn a_new_secret_signs_nobody_out_and_a_column_that_nobody_thought_of_does() {
     let fixture = Fixture::create().await;
     let (database, login) = (&fixture.database, fixture.a.outside);
-    let edition = async || {
+    let more = "ALTER TABLE outside_logins ADD COLUMN IF NOT EXISTS title text,
+        ADD COLUMN IF NOT EXISTS secret text, ADD COLUMN nobody_thought_of text";
+    database.run(more).await;
+    for (set, still) in [
+        ("id = id", true),
+        ("title = 'Company login'", true),
+        ("secret = 'sealed'", true),
+        ("secret = 'sealed again', nobody_thought_of = 'x'", false),
+    ] {
+        let sql = format!("UPDATE outside_logins SET {set} WHERE id = 'ID'");
+        does(&fixture, login, &sql).await;
         let now = database.outside_login_now(login.organization(), login.id);
-        now.await.edition
-    };
-    does(&fixture, login, "UPDATE outside_logins SET id = id").await;
-    assert_eq!(edition().await, login.edition, "nothing is changed");
+        assert_eq!(now.await == login, still, "{set}");
+    }
+}
 
-    database
-        .run("ALTER TABLE outside_logins ADD COLUMN address text")
-        .await;
-    assert_eq!(edition().await, login.edition);
-    does(
-        &fixture,
-        login,
-        "UPDATE outside_logins SET address = 'https://a.example.com'",
-    )
-    .await;
-    let changed = edition().await;
-    assert_ne!(changed, login.edition);
-    let back = "UPDATE outside_logins SET edition = 'EDITION' WHERE id = 'ID'";
-    does(&fixture, login, back).await;
-    assert_eq!(edition().await, changed);
+/// Refusal R51: whoever is not of the organization hears the same of its login, whether it is there, off, changed
+/// or was never there: by asking, by coming with it, and in what the database says to a row that names it.
+#[tokio::test]
+async fn nobody_else_learns_how_a_login_stands() {
+    let mut told = Vec::new();
+    for (how, what) in [("there", "")].iter().chain(TAKES_IT_ALONG) {
+        let fixture = Fixture::create().await;
+        let (store, a, now) = (&fixture.store, &fixture.a, OffsetDateTime::now_utc());
+        let (login, stranger) = (fixture.b.outside, a.member.person);
+        if !what.is_empty() {
+            does(&fixture, login, what).await;
+        }
+        for login in [login, nobodys_login()] {
+            let asks = format!(
+                "SELECT outside_login_stands('{0}', '{1}', '{2}'),
+                    (SELECT count(*) FROM outside_logins WHERE id = '{0}')
+                    + (SELECT count(*) FROM outside_editions WHERE login_id = '{0}')",
+                login.id,
+                login.edition,
+                login.organization()
+            );
+            let asks = &asks;
+            let of_a = store.in_organization(a.organization, |mut tx| async move {
+                let asks = sqlx::query_as(AssertSqlSafe(asks.clone()));
+                let found: (bool, i64) = asks.fetch_one(tx.connection()).await?;
+                Ok((tx, found))
+            });
+            let of_stranger = store.as_person(stranger, |mut tx| async move {
+                let asks = sqlx::query_as(AssertSqlSafe(asks.clone()));
+                let found: (bool, i64) = asks.fetch_one(tx.connection()).await?;
+                Ok((tx, found))
+            });
+            let names_it = store.in_organization(a.organization, |mut tx| async move {
+                let names =
+                    "INSERT INTO outside_editions (organization_id, login_id) VALUES ($1, $2)";
+                let names = sqlx::query(names).bind(a.organization.as_uuid());
+                let names = names.bind(login.id.as_uuid());
+                names.execute(tx.connection()).await?;
+                Ok((tx, ()))
+            });
+            let comes = SignedInBy::OutsideLogin(login);
+            let comes = store.start_session(stranger, comes, [9; 32], now).await;
+            let more = store.step_up(stranger, a.member.session, by(login), [8; 32], now);
+            let answers = format!(
+                "{:?} {:?} {:?} {comes:?} {:?}",
+                of_a.await,
+                of_stranger.await,
+                names_it.await,
+                more.await
+            );
+            told.push((*how, answers));
+        }
+    }
+    let (_, first) = &told[0];
+    let nothing = "Ok((false, 0)) Ok((false, 0)) Err(";
+    assert!(first.starts_with(nothing), "{first}");
+    for (how, answers) in &told {
+        assert_eq!(answers, first, "{how}");
+    }
 }
 
 /// Of several logins that let somebody in, each is written down with the sign-in to the app, which goes on

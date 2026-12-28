@@ -3344,7 +3344,7 @@ pub(crate) mod tests {
                 FROM new_people p, (
                     SELECT unnest(ARRAY['passkey', 'password', 'email_code', 'totp']) AS method,
                         NULL::uuid AS organization, NULL::uuid AS login, NULL::uuid AS edition
-                    UNION ALL SELECT 'outside_login', organization_id, id, edition FROM outside_logins) m;
+                    UNION ALL SELECT 'outside_login', organization_id, login_id, edition FROM outside_editions) m;
             INSERT INTO memberships (id, organization_id, person_id, name, address)
                 SELECT gen_random_uuid(), o::uuid, p.id, 'Person ' || n, 'p' || n || '@example.com'
                 FROM new_people p, unnest(ARRAY['{a}', '{b}']) o WHERE random() < 0.8;

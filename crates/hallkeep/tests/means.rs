@@ -972,8 +972,8 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
                     outside_login_id, outside_edition)
                 SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
-                    o.id, o.edition
-                FROM sessions s, outside_logins o WHERE s.id = md5('outside')::uuid"
+                    o.login_id, o.edition
+                FROM sessions s, outside_editions o WHERE s.id = md5('outside')::uuid"
         ))
         .await;
     let mut through_outside = place.server.browser();

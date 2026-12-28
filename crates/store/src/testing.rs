@@ -206,13 +206,13 @@ impl TestDatabase {
         self.outside_login_now(organization, id).await
     }
 
-    /// An outside login of this organization as it is set up now.
+    /// An outside login of this organization, which is turned on, as it is set up now.
     pub async fn outside_login_now(
         &self,
         organization: OrganizationId,
         id: OutsideLoginId,
     ) -> OutsideLogin {
-        let edition = format!("SELECT edition FROM outside_logins WHERE id = '{id}'");
+        let edition = format!("SELECT edition FROM outside_editions WHERE login_id = '{id}'");
         let edition = self.value(edition).await.parse().expect("an edition");
         OutsideLogin::of(organization, id, edition)
     }

@@ -635,14 +635,19 @@ async fn side(
 
     // Proven by a login of this organization's own, which counts nowhere else.
     let login = OutsideLoginId::new();
-    let edition = sqlx::query_scalar(
-        "INSERT INTO outside_logins (id, organization_id) VALUES ($1, $2) RETURNING edition",
+    insert(
+        db,
+        sqlx::query("INSERT INTO outside_logins (id, organization_id) VALUES ($1, $2)")
+            .bind(login.as_uuid())
+            .bind(id),
     )
-    .bind(login.as_uuid())
-    .bind(id)
-    .fetch_one(&mut *db)
-    .await
-    .expect("the login is made");
+    .await;
+    let edition = "SELECT edition FROM outside_editions WHERE login_id = $1";
+    let edition = sqlx::query_scalar(edition)
+        .bind(login.as_uuid())
+        .fetch_one(&mut *db)
+        .await
+        .expect("a login has an edition");
     let outside = OutsideLogin::of(organization, login, edition);
     insert(
         db,

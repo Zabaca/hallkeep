@@ -65,7 +65,8 @@ named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
-outside_logins    | siud | s    |      |      |
+outside_editions  | sid  | s    |      |      |
+outside_logins    | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
 passwords         |      | siud | siud |      |
@@ -1402,7 +1403,7 @@ async fn keys_do_not_reach_across_organizations() {
         "invitations_token_hash_key",
         "keys_hash_key",
         "oidc_connections_client_id_key",
-        "outside_logins_edition_key",
+        "outside_editions_pkey",
         "refresh_tokens_pkey",
         "roles_app_id_id_key",
     ];
@@ -1735,9 +1736,7 @@ async fn a_proof_is_let_in_by_the_login_as_it_is_now() {
     ] {
         assert_eq!(attempt(store, me(), sql).await, wall, "{what}");
     }
-    // The one that goes with it is not looked at, and it is off.
-    let off =
-        "SET session_replication_role = replica; UPDATE outside_logins SET disabled_at = now()";
+    let off = "UPDATE outside_logins SET disabled_at = now()";
     fixture.database.run(off).await;
     assert_eq!(attempt(store, me(), good).await, wall);
 }

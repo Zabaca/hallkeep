@@ -774,10 +774,10 @@ impl Tx<AsPerson> {
                 s.auth_time, array_remove(s.methods, 'outside_login') AS methods, o.logins, o.editions
             FROM app_sessions s JOIN people p ON p.id = s.person_id
             CROSS JOIN LATERAL (
-                SELECT coalesce(array_agg(l.id), '{}') AS logins,
-                    coalesce(array_agg(l.edition), '{}') AS editions
-                FROM outside_logins l WHERE l.edition = ANY (s.outside_editions)
-                    AND outside_login_stands(l.id, l.edition, s.organization_id)) o
+                SELECT coalesce(array_agg(e.login_id), '{}') AS logins,
+                    coalesce(array_agg(e.edition), '{}') AS editions
+                FROM outside_editions e WHERE e.edition = ANY (s.outside_editions)
+                    AND outside_login_stands(e.login_id, e.edition, s.organization_id)) o
             WHERE s.person_id = $1 AND s.id = $2",
         )
         .bind(self.person())

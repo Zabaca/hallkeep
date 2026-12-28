@@ -125,8 +125,8 @@ fn session(sql: &mut String, who: &str, n: usize, showed: &[&str]) -> String {
             "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at, organization_id,
                     outside_login_id, outside_edition)
                 SELECT gen_random_uuid(), {id}, {person}, '{method}', now() - interval '{ago}',
-                    o.organization_id, o.id, o.edition
-                FROM (SELECT) one LEFT JOIN outside_logins o ON '{method}' = 'outside_login';"
+                    o.organization_id, o.login_id, o.edition
+                FROM (SELECT) one LEFT JOIN outside_editions o ON '{method}' = 'outside_login';"
         )
         .unwrap();
     }
