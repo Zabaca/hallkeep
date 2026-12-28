@@ -80,6 +80,14 @@ impl Place {
         Self::start(turn).await.and_a_password().await
     }
 
+    /// Starts the program again with another number than the usual one.
+    fn with_letters_at_once(&mut self, letters: u16) {
+        self.server.stop();
+        self.server.letters_at_once = Some(letters);
+        self.server.start_again();
+        self.browser.base = self.server.base.clone();
+    }
+
     async fn and_a_password(mut self) -> Self {
         // They have lost something before. So whatever is shown here without the number that was read
         // with it signs nobody in.
@@ -2569,7 +2577,9 @@ fn drawn(seed: &mut u64) -> [usize; 3] {
 #[tokio::test]
 async fn no_clock_tells_a_known_address_from_an_unknown_one() {
     const EACH: usize = 100;
-    let place = Place::alone().await;
+    let mut place = Place::alone().await;
+    // Or most of the time would go by waiting for the letters.
+    place.with_letters_at_once(50);
     place.rules(ONE_STEP).await;
     // People enough that nobody is tried twice, which would be counted. They belong here, or they would
     // get the short letter that says that they need an invitation.
@@ -3211,7 +3221,9 @@ async fn waits_for_ones_own(place: &Place, others: usize, takes: u64) -> [Vec<f6
 
 #[tokio::test]
 async fn ones_own_letter_tells_nothing_of_anothers() {
-    let place = Place::alone().await;
+    let mut place = Place::alone().await;
+    // So that the others all go in one moment, and are on their way in the next.
+    place.with_letters_at_once(50);
     place.rules(ONE_STEP).await;
     known_people(&place, 3000).await;
     // More than were under way at once before, of a mail server that takes longer than all else.
@@ -3315,10 +3327,7 @@ async fn ones_own_letter_tells_nothing_of_whoever_could_say_yes() {
 async fn letters_to_admins_leave_room_for_codes() {
     const ADMINS: usize = 6;
     let mut place = Place::new().await;
-    place.server.stop();
-    place.server.letters_at_once = Some(5);
-    place.server.start_again();
-    place.browser.base = place.server.base.clone();
+    place.with_letters_at_once(5);
     known_people(&place, ADMINS).await;
     place.mail.answer(Answers {
         takes: Duration::from_millis(300),
@@ -3351,9 +3360,7 @@ async fn how_many_letters_go_at_once_never_follows_from_what_the_mail_server_say
     known_people(&place, 12).await;
     // Of ten, eight are for codes and links, and four of those go each second. One of the four is now and then
     // kept for a letter that failed, so there are enough here for three seconds.
-    place.server.stop();
-    place.server.letters_at_once = Some(10);
-    place.server.start_again();
+    place.with_letters_at_once(10);
     let known = || {
         (1..=12)
             .map(|n| format!("known{n}@example.com"))
