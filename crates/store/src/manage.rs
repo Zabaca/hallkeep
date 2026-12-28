@@ -1186,6 +1186,28 @@ pub(crate) mod tests {
         walk.did("remove_app", done).await;
     }
 
+    /// Somebody else removed it meanwhile and added another one by the same name, with addresses of its
+    /// own. Whoever read the first has never seen the second.
+    #[tokio::test]
+    async fn a_change_of_an_app_is_not_for_another_one_that_was_added_under_the_same_name() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let (now, notes) = (OffsetDateTime::now_utc(), Ref::Name("notes".to_owned()));
+        let first = store.add_app(&by, &app(), None, now).await.unwrap();
+        let read = Some(first.into_inner().version);
+        store.remove_app(&by, &notes, read).await.unwrap();
+        let second = store.add_app(&by, &app(), None, now).await.unwrap();
+        let old = Error::from(Failure::VersionOld(second.into_inner().version));
+        let change = titled("Other");
+        let late = store.change_app(&by, &notes, read, &change, now).await;
+        assert_eq!(late.err(), Some(old.clone()));
+        let late = store.new_app_secret(&by, &notes, read, [3; 32]).await;
+        assert_eq!(late.err(), Some(old.clone()));
+        let late = store.remove_app(&by, &notes, read).await;
+        assert_eq!(late.err(), Some(old));
+    }
+
     /// An agent whose key was ended and a person who signed out, both let in just before.
     pub(crate) async fn two_who_ended(fixture: &Fixture) -> (Acting, Acting) {
         let (store, a) = (&fixture.store, &fixture.a);
