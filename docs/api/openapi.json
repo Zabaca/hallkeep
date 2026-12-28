@@ -1850,11 +1850,19 @@
           "accepted": {
             "type": "boolean"
           },
+          "account": {
+            "description": "Which account the app was told to delete: SHA-256 over the app's own id for it.",
+            "type": "string"
+          },
           "address": {
             "type": "string"
           },
           "agent": {
             "$ref": "#/components/schemas/Who"
+          },
+          "agreed": {
+            "description": "Whether somebody said yes to deleting this one, and not only to how the app is looked after.",
+            "type": "boolean"
           },
           "allowed": {
             "description": "What would have been right, when that is a list.",
@@ -2306,6 +2314,7 @@
               "saml_id_shared",
               "accounts_agreed",
               "account_answered",
+              "account_deletion_sent",
               "signed_up"
             ],
             "examples": [
@@ -13432,6 +13441,7 @@
                 "saml_id_shared",
                 "accounts_agreed",
                 "account_answered",
+                "account_deletion_sent",
                 "signed_up"
               ],
               "type": "string"
@@ -13681,6 +13691,7 @@
                 "saml_id_shared",
                 "accounts_agreed",
                 "account_answered",
+                "account_deletion_sent",
                 "signed_up"
               ],
               "type": "string"

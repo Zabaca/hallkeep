@@ -881,3 +881,20 @@ async fn what_may_have_been_made_is_known_until_it_is_seen() {
     assert!(setup.keep(&is, Found::Made("7")).await);
     assert!(setup.read(robin).await.unsure_since.is_none());
 }
+
+/// The lists are read when few people are at work, and not all of them at once. The same app has the same moment each night.
+#[tokio::test]
+async fn each_app_is_looked_at_at_a_moment_of_its_own_between_midnight_and_six() {
+    let setup = Setup::new().await;
+    let sql = concat!(
+        "WITH these AS MATERIALIZED (SELECT gen_random_uuid() AS app_id FROM generate_series(1, 1000)),
+            nights AS (SELECT ",
+        tonight!(),
+        " AS at FROM these)
+        SELECT (min(at) >= date_trunc('day', now(), 'UTC')
+            AND max(at) < date_trunc('day', now(), 'UTC') + interval '6 hours'
+            AND count(DISTINCT at) > 900
+            AND count(DISTINCT extract(hour FROM at AT TIME ZONE 'UTC')) = 6)::text FROM nights"
+    );
+    assert_eq!(setup.fixture.database.value(sql).await, "true");
+}

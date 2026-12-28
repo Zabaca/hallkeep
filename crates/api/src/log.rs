@@ -373,6 +373,12 @@ pub struct Details {
     /// Whose the account was here until then, and who has none in the app now.
     #[schema(nullable = false)]
     had_by: Option<Who>,
+    /// Which account the app was told to delete: SHA-256 over the app's own id for it.
+    #[schema(nullable = false)]
+    account: Option<String>,
+    /// Whether somebody said yes to deleting this one, and not only to how the app is looked after.
+    #[schema(nullable = false)]
+    agreed: Option<bool>,
     // 40
     /// The app that an organization was made for, as a customer of whoever has the app.
     #[schema(nullable = false)]

@@ -639,7 +639,8 @@ pub enum Event {
     AccountDeletionSent {
         app: Mention<AppId>,
         member: Named<MembershipId>,
-        /// The app's own id for it.
+        /// SHA-256 over the app's own id for it. An agent reads this log too, and gets no text of an app that nobody here
+        /// wrote.
         account: String,
         /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
         agreed: bool,
@@ -1889,11 +1890,11 @@ mod tests {
                 Event::AccountDeletionSent {
                     app: app.clone(),
                     member: member.clone(),
-                    account: "7".to_owned(),
+                    account: "7902699b".to_owned(),
                     agreed: false,
                 },
                 json!({
-                    "kind": "account_deletion_sent", "app": wiki, "member": robin, "account": "7",
+                    "kind": "account_deletion_sent", "app": wiki, "member": robin, "account": "7902699b",
                     "agreed": false,
                 }),
             ),

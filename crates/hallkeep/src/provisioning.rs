@@ -936,7 +936,7 @@ impl<S: Sends> AsRead<'_, S> {
         if method == Method::Delete {
             // None goes out that is not written down.
             let (account, is_agreed) = self.deletes.ok_or(Stop::TooMany)?;
-            let may = store.may_delete(owner, app, &self.to, account.as_str(), is_agreed);
+            let may = store.may_delete(owner, app, self.to, account.as_str(), is_agreed);
             if !may.await.map_err(NotDone::silence)? {
                 return Err(Stop::TooMany);
             }

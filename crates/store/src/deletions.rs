@@ -40,16 +40,18 @@ impl Store {
                 .bind(member.as_uuid())
                 .fetch_one(tx.connection())
                 .await?;
-            let (is_sent, sent, accounts): (bool, i64, i64) = sqlx::query_as(
-                "WITH sent AS MATERIALIZED (
+            let (is_sent, sent, accounts, account): (bool, i64, i64, String) = sqlx::query_as(
+                "WITH this AS MATERIALIZED (SELECT encode(sha256(convert_to($3, 'UTF8')), 'hex') AS account),
+                sent AS MATERIALIZED (
                     SELECT details ->> 'account' AS account, (details ->> 'agreed')::boolean AS is_agreed
                     FROM audit_log WHERE organization_id = $1 AND kind = 'account_deletion_sent'
                         AND at > now() - interval '24 hours' AND details -> 'app' ->> 'id' = $2::uuid::text)
-                SELECT EXISTS (SELECT FROM sent WHERE account = $3 AND is_agreed = $4),
-                    (SELECT count(DISTINCT account) FROM sent WHERE NOT is_agreed AND account <> $3),
+                SELECT EXISTS (SELECT FROM sent JOIN this USING (account) WHERE is_agreed = $4),
+                    (SELECT count(DISTINCT sent.account) FROM sent, this WHERE NOT is_agreed AND sent.account <> this.account),
                     (SELECT count(*) FROM (SELECT account FROM sent UNION
-                        SELECT account_id FROM app_accounts
-                        WHERE organization_id = $1 AND app_id = $2 AND account_id IS NOT NULL) AS every)",
+                        SELECT encode(sha256(convert_to(account_id, 'UTF8')), 'hex') FROM app_accounts
+                        WHERE organization_id = $1 AND app_id = $2 AND account_id IS NOT NULL) AS every),
+                    (SELECT account FROM this)",
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
@@ -68,7 +70,7 @@ impl Store {
                         id: member,
                         name: name_in(&name, "name")?,
                     },
-                    account: account.to_owned(),
+                    account,
                     agreed: is_agreed,
                 };
                 tx.record(Actor::System, &event).await?;
@@ -146,7 +148,6 @@ mod tests {
     use time::OffsetDateTime;
     use tokio::task::JoinSet;
 
-    use super::*;
     use crate::manage::tests::inside;
     use crate::testing::{Fixture, end_membership};
 
@@ -245,7 +246,12 @@ mod tests {
         let office = group("office", true).await;
         let choir = group("choir", false).await;
         let (robin, kim, sam) = (a.member.membership, a.shared.membership, a.admin.membership);
-        for (who, groups) in [(robin, [&sales, &choir]), (kim, [&office, &choir])] {
+        // Sam is only in one that never led there.
+        for (who, groups) in [
+            (robin, vec![&sales, &choir]),
+            (kim, vec![&office, &choir]),
+            (sam, vec![&choir]),
+        ] {
             for group in groups {
                 store.add_to_group(by, group, who).await.unwrap();
             }

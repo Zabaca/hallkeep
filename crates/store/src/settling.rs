@@ -47,6 +47,14 @@ macro_rules! waits_about {
 }
 pub(crate) use waits_about;
 
+/// When today the list of the app `app_id` is looked at: between 0 and 6 UTC.
+macro_rules! tonight {
+    () => {
+        "date_trunc('day', now(), 'UTC')
+            + make_interval(secs => (hashtextextended(app_id::text, 0) & 2147483647) % 21600)"
+    };
+}
+
 /// Whether something that is written down changes who can open an app, or what an app is told of somebody.
 fn is_followed(event: &Event) -> bool {
     matches!(
@@ -116,16 +124,17 @@ impl Tx<InOrganization> {
     /// Queues the look at the whole list for the next night, of an app that is on: between 0 and 6 UTC, and for each app at a
     /// moment of its own, so that they do not all come at once.
     async fn look_at_night(&mut self, app: AppId) -> Result<()> {
-        sqlx::query(
+        sqlx::query(concat!(
             "INSERT INTO jobs (id, organization_id, kind, app_id, key, next_at)
             SELECT gen_random_uuid(), organization_id, 'read_accounts', app_id,
                 concat_ws(' ', 'read_accounts', app_id, 'each night'),
                 CASE WHEN tonight > now() THEN tonight ELSE tonight + interval '1 day' END
-            FROM provisioning, LATERAL (SELECT date_trunc('day', now(), 'UTC')
-                + make_interval(secs => (hashtextextended(app_id::text, 0) & 2147483647) % 21600) AS tonight) AS night
+            FROM provisioning, LATERAL (SELECT ",
+            tonight!(),
+            " AS tonight) AS night
             WHERE organization_id = $1 AND app_id = $2 AND agreed_at IS NOT NULL AND stopped IS NULL
-            ON CONFLICT DO NOTHING",
-        )
+            ON CONFLICT DO NOTHING"
+        ))
         .bind(self.organization())
         .bind(app.as_uuid())
         .execute(self.connection())
