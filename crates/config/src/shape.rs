@@ -666,6 +666,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("accept_offer", "It is an answer, given once."),
     ("refuse_offer", "It is an answer, given once."),
     (
+        "let_people_sign_up.owner",
+        "The first time it makes an organization and invites its owner, which no file does. A file does not say yet whether people can sign up.",
+    ),
+    ("stop_sign_up", "As for letting them."),
+    (
         "give_up_app",
         "It ends what two organizations agreed on, and both know of it.",
     ),
