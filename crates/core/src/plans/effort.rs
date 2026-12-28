@@ -103,6 +103,11 @@ impl Effort {
         self.kept_once
     }
 
+    /// Whether only its time was over, so that the same work can be done at another moment.
+    pub fn ran_out_of_time(&self) -> bool {
+        self.is_over && self.spent <= self.most && self.kept_once <= self.most_kept
+    }
+
     /// Whether it was stopped. What came of it until then is worth nothing.
     pub fn is_over(&self) -> bool {
         self.is_over
@@ -128,17 +133,19 @@ mod tests {
 
         let (mut effort, _waits) = Effort::within(long);
         assert!(effort.spend(MOST_STEPS));
+        assert!(!effort.ran_out_of_time());
         assert!(!effort.spend(LOOKS_AFTER));
+        assert!(!effort.ran_out_of_time(), "it is too much at any time");
 
         let (mut effort, _waits) = Effort::within(Duration::ZERO);
-        assert!(!effort.spend(1));
+        assert!(!effort.spend(1) && effort.ran_out_of_time());
 
         // What was let go of makes room.
         let (mut effort, _waits) = Effort::within(long);
         assert!(effort.keep(1) && effort.keep(MOST_KEPT - 1));
         effort.keep_only(1);
         assert!(effort.keep(MOST_KEPT - 1) && effort.kept_once() == MOST_KEPT);
-        assert!(!effort.keep(1) && effort.is_over());
+        assert!(!effort.keep(1) && effort.is_over() && !effort.ran_out_of_time());
         effort.keep_only(0);
         assert!(
             !effort.keep(1) && !effort.spend(1),

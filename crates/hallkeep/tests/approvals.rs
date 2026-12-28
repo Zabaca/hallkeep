@@ -2274,6 +2274,53 @@ async fn each_who_asked_for_a_file_is_told_that_it_is_done() {
     }
 }
 
+/// The same when the yes to the first is what applies the plan, and not when some of it was undone since.
+#[tokio::test]
+async fn the_yes_that_applies_a_file_leaves_nothing_to_whoever_else_asked_for_it() {
+    for (is_alone, is_undone) in [(true, false), (false, false), (false, true)] {
+        let place = Place::new().await;
+        let agent = place.agent(Role::Admin).await;
+        let by = Acting::operator(place.a.organization);
+        let (_, other) = place.key(&by, "another", Role::Admin).await;
+        let admins = [place.a.admin.membership, place.a.member.membership];
+        let text = format!("[roles]\nadmin = [\"{}\", \"{}\"]\n", admins[0], admins[1]);
+        let plan = json!({ "file": "main", "text": text });
+        let plan = place.post("/plans", plan, &agent).await;
+        let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+        let first = place.post(&apply, json!({}), &agent).await;
+        let kept = "SELECT count(*) FROM plans WHERE wanted IS NOT NULL";
+        if is_alone {
+            let page = first.page();
+            let mut admin = place.signed_in(place.a.admin.person).await;
+            let seen = admin.get(&page).await;
+            let done = admin.submit(&page, sends(&seen, "yes")).await;
+            assert_eq!(done.status, 303, "{}", done.body);
+            assert_eq!(place.server.database.value(kept).await, "0");
+            continue;
+        }
+        let second = place.post(&apply, json!({}), &other).await;
+        let mut admin = place.signed_in(place.a.admin.person).await;
+        let pages = [&first, &second].map(Said::page);
+        let seen = [admin.get(&pages[0]).await, admin.get(&pages[1]).await];
+        let done = admin.submit(&pages[0], sends(&seen[0], "yes")).await;
+        assert_eq!(done.status, 303, "{}", done.body);
+        assert_eq!(place.server.database.value(kept).await, "1");
+        if is_undone {
+            let role = format!(
+                "/api/v1/organizations/org-a/people/{}/roles/admin",
+                admins[1]
+            );
+            assert_eq!(admin.delete(&role).await.status, 200);
+        }
+        admin.submit(&pages[1], sends(&seen[1], "yes")).await;
+        let id = second.body["approval"]["id"].as_str().unwrap();
+        let is = place.get(&format!("/approvals/{id}"), &other).await;
+        assert_eq!(is["state"], "outdated", "{is}");
+        assert_eq!(is["done_already"], !is_undone, "{is}");
+        assert_eq!(place.server.database.value(kept).await, "0");
+    }
+}
+
 /// Many apps that there is little to say of take one line, and the one that has another name comes first.
 #[tokio::test]
 async fn what_there_is_little_to_say_of_is_put_together() {

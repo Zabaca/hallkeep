@@ -1312,10 +1312,11 @@ impl Tx<InOrganization> {
         let Actor::Person(by) = by else {
             return Err(ApprovalFailure::ForPeople.into());
         };
-        let marked = sqlx::query(
+        let marked: Option<Option<Uuid>> = sqlx::query_scalar(
             "UPDATE approvals SET answered_at = $3, answered_by = $4, approved = $5, request = NULL,
                 done_at = CASE WHEN $5 THEN $3 END, no_reason = $6
-            WHERE organization_id = $1 AND id = $2 AND answered_at IS NULL AND expires_at > $3",
+            WHERE organization_id = $1 AND id = $2 AND answered_at IS NULL AND expires_at > $3
+            RETURNING (change ->> 'plan')::uuid",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
@@ -1323,12 +1324,13 @@ impl Tx<InOrganization> {
         .bind(by.as_uuid())
         .bind(approved)
         .bind(no_reason)
-        .execute(self.connection())
+        .fetch_optional(self.connection())
         .await?;
-        if marked.rows_affected() == 0 {
-            return Err(ApprovalFailure::NoLongerWaits(ApprovalState::Expired).into());
+        match marked {
+            None => Err(ApprovalFailure::NoLongerWaits(ApprovalState::Expired).into()),
+            Some(None) => Ok(()),
+            Some(Some(plan)) => self.forget_applied(PlanId::from_uuid(plan)).await,
         }
-        Ok(())
     }
 }
 
