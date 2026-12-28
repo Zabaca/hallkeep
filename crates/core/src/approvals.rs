@@ -153,6 +153,8 @@ pub struct ForGood {
     /// Of how many people an account there is known, or an address by which there can be one. People said yes to
     /// it, or it is found again only for those who are still here: nobody closes the account of whoever has left.
     pub accounts: usize,
+    /// Whether one of these accounts is known by its id. Only with that a yes to it is kept, which goes too.
+    pub accounts_known: bool,
 }
 
 impl ForGood {
@@ -161,8 +163,9 @@ impl ForGood {
             ids,
             saml,
             accounts,
+            accounts_known,
         } = *self;
-        ids == 0 && !saml && accounts == 0
+        ids == 0 && !saml && accounts == 0 && !accounts_known
     }
 
     /// Of what there is something, without how much.
@@ -171,11 +174,13 @@ impl ForGood {
             ids,
             saml,
             accounts,
+            accounts_known,
         } = self;
         Self {
             ids: ids.min(1),
             saml,
             accounts: accounts.min(1),
+            accounts_known,
         }
     }
 }

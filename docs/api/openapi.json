@@ -3153,6 +3153,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "accounts_known": {
+            "description": "Whether one of these accounts is known by its id. Any yes that was given to one goes too then. Without it\nthere is none.",
+            "example": false,
+            "type": "boolean"
+          },
           "ids": {
             "description": "How many people the app knows by an id of their own.",
             "example": 37,
@@ -3168,7 +3173,8 @@
         "required": [
           "ids",
           "saml",
-          "accounts"
+          "accounts",
+          "accounts_known"
         ],
         "type": "object"
       },
@@ -8953,6 +8959,7 @@
                   "enabled": true,
                   "for_good": {
                     "accounts": 0,
+                    "accounts_known": false,
                     "ids": 37,
                     "saml": true
                   },
@@ -9132,6 +9139,7 @@
                   "enabled": true,
                   "for_good": {
                     "accounts": 0,
+                    "accounts_known": false,
                     "ids": 37,
                     "saml": true
                   },

@@ -119,7 +119,8 @@ impl Kept {
                 SELECT '{here}'::uuid, {id}, '{}'::uuid, 'robin'
                 UNION ALL SELECT '{here}', {id}, md5('m' || n)::uuid, n::text
                     FROM generate_series(1, {more}) AS n
-                ON CONFLICT DO NOTHING",
+                ON CONFLICT (organization_id, app_id, membership_id)
+                    DO UPDATE SET account_id = excluded.account_id",
                 member.membership
             ),
             Self::Brought(more) => format!(
@@ -145,8 +146,13 @@ async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
         saml: true,
         ..nothing
     };
+    let told = ForGood {
+        accounts: 1,
+        ..nothing
+    };
     let accounts = |accounts| ForGood {
         accounts,
+        accounts_known: true,
         ..nothing
     };
     for (kept, for_good) in [
@@ -165,7 +171,7 @@ async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
         // Whoever connected it can do so again.
         (&[Kept::Accounts], nothing),
         // There can be an account with an address that it was told.
-        (&[Kept::Accounts, Kept::Told], accounts(1)),
+        (&[Kept::Accounts, Kept::Told], told),
         // Only that something is to be done is known.
         (&[Kept::Accounts, Kept::Wanted], nothing),
         (&[Kept::Accounts, Kept::Known(0)], accounts(1)),
@@ -226,7 +232,7 @@ async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
 /// the log says how much went. What was not among them when it was shown is shown first.
 #[tokio::test]
 async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
-    let place = Place::with(&["one", "two", "three", "four"]).await;
+    let place = Place::with(&["one", "two", "three", "four", "five"]).await;
     let store = &place.fixture.store;
     let person = owner(&place.fixture).await;
     let ask = async |app: &str| {
@@ -249,14 +255,20 @@ async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
     allowed.remove_app(&place.by, &one, None).await.unwrap();
     let went = "SELECT details ->> 'for_good' FROM audit_log WHERE kind = 'app_removed'";
     let went = place.fixture.database.value(went).await;
-    assert_eq!(went, r#"{"ids": 38, "saml": true, "accounts": 5}"#);
+    assert_eq!(
+        went,
+        r#"{"ids": 38, "saml": true, "accounts": 5, "accounts_known": true}"#
+    );
 
     let ids = &[Kept::Brought(0)][..];
     let accounts = &[Kept::Accounts, Kept::Known(0)][..];
+    let told = &[Kept::Accounts, Kept::Told][..];
     for (app, shown, comes) in [
         ("two", ids, &[Kept::Saml][..]),
         ("three", ids, accounts),
         ("four", accounts, ids),
+        // A yes can go with it from then on.
+        ("five", told, &[Kept::Known(0)][..]),
     ] {
         place.keep(app, shown).await;
         let asked = waits(place.remove(&place.by, app).await);

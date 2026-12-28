@@ -575,11 +575,12 @@ test("turning off, removing and a new secret say first who loses what", async ({
 test("removing an app says what goes for good with it", async ({ hallkeep, device: _, page }) => {
   const { home, apps } = await northwind(hallkeep, page);
   const wiki = apps.get("wiki");
-  let goes = { ids: 0, saml: false, accounts: 0 };
+  const nothing = { ids: 0, saml: false, accounts: 0, accounts_known: false };
+  let goes = nothing;
   await page.route(`**/apps/${wiki}`, async (route) => {
     const answer = await route.fetch();
     const body = await answer.json();
-    expect(body.for_good).toEqual({ ids: 0, saml: false, accounts: 0 });
+    expect(body.for_good).toEqual(nothing);
     await route.fulfill({ response: answer, json: { ...body, for_good: goes } });
   });
   const dialog = page.getByRole("alertdialog");
@@ -592,11 +593,11 @@ test("removing an app says what goes for good with it", async ({ hallkeep, devic
   await open();
   await expect(dialog).not.toContainText("for good");
   await expect(dialog).not.toContainText("nobody can make again");
-  goes = { ids: 37, saml: true, accounts: 3 };
+  goes = { ids: 37, saml: true, accounts: 3, accounts_known: true };
   await open();
   await expect(dialog).toContainText("37 people are known there by an id of their own");
   await expect(dialog).toContainText("What was set up in it for SAML goes for good");
-  await expect(dialog).toContainText("What is known of the accounts of 3 people in it");
+  await expect(dialog).toContainText("What is known of the accounts that 3 people have or may have in it");
 });
 
 test("a secret that nobody saved is called lost, and another is offered", async ({

@@ -29,8 +29,8 @@ export const words = {
     ids: (n: number) =>
       `${n === 1 ? "1 person is" : `${n} people are`} known there by an id of their own, which nobody can make again.`,
     saml: "What was set up in it for SAML goes for good: its addresses and its certificates.",
-    accounts: (n: number) =>
-      `What is known of the accounts of ${n === 1 ? "1 person" : `${n} people`} in it goes for good, with each yes that was given to them. Hallkeep closes none of them after that, also not for people who have left.`,
+    accounts: (n: number, known: boolean) =>
+      `What is known of the accounts that ${n === 1 ? "1 person has" : `${n} people have`} or may have in it goes for good${known ? ", with any yes that was given to one of them" : ""}. Hallkeep closes none of them after that, also not for people who have left.`,
     front: "Its front check: the proxy is refused, and nobody reaches the app through it.",
     yes: (app: string) => `Yes, remove ${app}`,
     busy: "Removing…",

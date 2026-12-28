@@ -1687,7 +1687,7 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
     };
     place.server.database.run(few.to_owned()).await;
     place.server.database.run(one(place.a.member.person)).await;
-    let goes = json!({ "ids": 1, "saml": true, "accounts": 1 });
+    let goes = json!({ "ids": 1, "saml": true, "accounts": 1, "accounts_known": true });
     let shown = place.get("/apps/wiki", &agent).await;
     assert_eq!(shown["for_good"], goes);
     let same = json!({ "launch_address": "https://wiki.example.com/start" });
@@ -1725,9 +1725,9 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
     let entry = &log["items"][0];
     assert_eq!(
         entry["details"]["for_good"],
-        json!({ "ids": 2, "saml": true, "accounts": 1 })
+        json!({ "ids": 2, "saml": true, "accounts": 1, "accounts_known": true })
     );
-    let says = "removed the app Wiki and all access to it, with the ids of their own by which it knew 2 people, what was set up for SAML and what was known of the accounts of 1 person in it.";
+    let says = "removed the app Wiki and all access to it, with the ids of their own by which it knew 2 people, what was set up for SAML and what was known of the accounts that 1 person had or may have had in it.";
     assert_eq!(entry["sentence"], format!("member {says}"));
 }
 

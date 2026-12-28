@@ -2824,6 +2824,12 @@ export interface components {
              */
             accounts: number;
             /**
+             * @description Whether one of these accounts is known by its id. Any yes that was given to one goes too then. Without it
+             *     there is none.
+             * @example false
+             */
+            accounts_known: boolean;
+            /**
              * @description How many people the app knows by an id of their own.
              * @example 37
              */
@@ -6706,6 +6712,7 @@ export interface operations {
                      *       "enabled": true,
                      *       "for_good": {
                      *         "accounts": 0,
+                     *         "accounts_known": false,
                      *         "ids": 37,
                      *         "saml": true
                      *       },
@@ -6979,6 +6986,7 @@ export interface operations {
                      *       "enabled": true,
                      *       "for_good": {
                      *         "accounts": 0,
+                     *         "accounts_known": false,
                      *         "ids": 37,
                      *         "saml": true
                      *       },

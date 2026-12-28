@@ -374,6 +374,10 @@ pub struct GoneForGood {
     /// Of how many people an account there is known, or an address by which there can be one.
     #[schema(example = 0)]
     accounts: usize,
+    /// Whether one of these accounts is known by its id. Any yes that was given to one goes too then. Without it
+    /// there is none.
+    #[schema(example = false)]
+    accounts_known: bool,
 }
 
 impl From<ForGood> for GoneForGood {
@@ -382,11 +386,13 @@ impl From<ForGood> for GoneForGood {
             ids,
             saml,
             accounts,
+            accounts_known,
         } = lost;
         Self {
             ids,
             saml,
             accounts,
+            accounts_known,
         }
     }
 }
@@ -670,6 +676,8 @@ fn lost(for_good: &ForGood) -> String {
         ids,
         saml,
         accounts,
+        // What it says is of how many. The entry itself has this.
+        accounts_known: _,
     } = *for_good;
     let ids = (ids > 0).then(|| {
         let people = count(ids, "person", "people");
@@ -678,7 +686,7 @@ fn lost(for_good: &ForGood) -> String {
     let saml = saml.then(|| "what was set up for SAML".to_owned());
     let accounts = (accounts > 0).then(|| {
         let people = count(accounts, "person", "people");
-        format!("what was known of the accounts of {people} in it")
+        format!("what was known of the accounts that {people} had or may have had in it")
     });
     let lost: Vec<_> = ids.into_iter().chain(saml).chain(accounts).collect();
     if lost.is_empty() {
