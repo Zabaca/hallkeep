@@ -6,9 +6,9 @@
 #                                        `small` has 200 people. About five minutes, and 5 GB on disk
 #   scripts/large measure <state> [part] times each call and counts the rows it reads, or only the calls that have
 #                                        `part` in their name. On a copy, so that it can be done again
-#   scripts/large check                  the same once, and fails when a call reads much more than scripts/large.rows
+#   scripts/large check [remove]         the same once, and fails when a call reads much more than scripts/large.rows
 #                                        says. Without a copy, so that it needs half the disk: it uses `large` up,
-#                                        and after it comes `make`
+#                                        and after it comes `make`. With `remove` it does that too, on what is left
 #   scripts/large remove                 ends the largest organization on a copy, with 100,000 people in it, and says how
 #                                        long the program takes to remove it once its 30 days are over. Some ten minutes
 #   scripts/large psql [...]             psql in the container
@@ -87,11 +87,19 @@ measure() {
 # Rows and not milliseconds, which are others on every machine. What Postgres counts is a sample, and so what it
 # reads is not the same each time.
 check() {
+  local bad=0
   mkdir -p target/large
   # Some calls change what is there, and whoever measured `large` after that would measure something else.
   psql -c "DROP DATABASE IF EXISTS run WITH (FORCE)" -c "ALTER DATABASE large RENAME TO run"
   calls run >target/large/now
+  compare || bad=1
+  # What the calls changed is no matter to it.
+  if [ "${1:-}" = remove ]; then goes run | tee target/large/remove || bad=1; fi
   psql -c "DROP DATABASE run WITH (FORCE)"
+  return "$bad"
+}
+
+compare() {
   awk -F '\t' '
     /^#/ { next }
     FNR == NR { most[$1] = $2 * 3 + 1000; fails[$1] = $3; next }
@@ -100,15 +108,21 @@ check() {
     $6 ~ /^ERROR/ { if (!fails[$1]) { print $1 ": " $6; bad = 1 }; next }
     $4 > most[$1] { print $1 ": reads " $4 " rows, and " most[$1] " would do: " $7; bad = 1 }
     END { for (one in most) if (!(one in seen)) { print one ": was not measured"; bad = 1 }; exit bad }
-  ' scripts/large.rows target/large/now
-  echo "Every call reads about what it did."
+  ' scripts/large.rows target/large/now && echo "Every call reads about what it did."
+}
+
+# goes <database>: its largest organization
+goes() {
+  HALLKEEP_LARGE_DATABASE_URL="$(url "$1")" \
+    cargo test --quiet --locked --release -p hallkeep-store --lib -- --ignored --nocapture large::tests::how_long_the_largest_takes_to_go
 }
 
 remove() {
+  local bad=0
   psql -c "DROP DATABASE IF EXISTS run WITH (FORCE)" -c "CREATE DATABASE run TEMPLATE large STRATEGY file_copy"
-  HALLKEEP_LARGE_DATABASE_URL="$(url run)" \
-    cargo test --quiet --locked --release -p hallkeep-store --lib -- --ignored --nocapture large::tests::how_long_the_largest_takes_to_go
+  goes run || bad=1
   psql -c "DROP DATABASE run WITH (FORCE)"
+  return "$bad"
 }
 
 case "${1:-}" in
@@ -118,7 +132,7 @@ case "${1:-}" in
     fill large 100000 5000 1000000 2000000
     ;;
   measure) measure "${2:-}" "${3:-}" ;;
-  check) check ;;
+  check) check "${2:-}" ;;
   remove) remove ;;
   psql) shift && psql "$@" ;;
   stop) docker rm --force --volumes "$container" >/dev/null ;;

@@ -485,6 +485,7 @@ macro_rules! invitations_like {
     };
 }
 
+// Each group is looked up by itself, or Postgres reads all that the organization has for each invitation.
 macro_rules! select_invitations {
     ($($rest:expr),*) => {
         concat!(
@@ -495,7 +496,8 @@ macro_rules! select_invitations {
                 (SELECT coalesce(jsonb_agg(jsonb_build_array(g.id, g.name, g.title)
                         ORDER BY g.name), '[]')
                     FROM invitation_groups n
-                    JOIN groups g ON g.organization_id = n.organization_id AND g.id = n.group_id
+                    JOIN LATERAL (SELECT * FROM groups WHERE id = n.group_id OFFSET 0) g
+                        ON g.organization_id = n.organization_id
                     WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id
                 ) AS groups,
                 j.done_at AS letter_done_at, j.last_error AS letter_error,
