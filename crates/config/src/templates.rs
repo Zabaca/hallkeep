@@ -10,8 +10,13 @@ use std::sync::LazyLock;
 
 use hallkeep_core::OidcAddresses;
 use serde::Deserialize;
+use url::{Position, Url};
 
 use crate::values;
+
+mod saml;
+
+pub use saml::{FilledSaml, OwnSaml, Saml};
 
 const FILES: &[&str] = &[
     include_str!("../../../templates/apps/1password.json"),
@@ -77,6 +82,11 @@ pub struct Blank {
     pub title: String,
     pub find: String,
     pub example: String,
+    /// What it is when nothing is given.
+    pub usual: Option<String>,
+    /// Whether it takes several addresses.
+    #[serde(default)]
+    pub several: bool,
     pattern: Option<String>,
 }
 
@@ -92,12 +102,12 @@ pub struct Checked {
     pub version: Option<String>,
 }
 
-/// SAML and a front check have other fields, and nothing here asks for them yet.
+/// A front check has other fields, and nothing here asks for them yet.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Connection {
     Oidc(Box<Oidc>),
-    Saml,
+    Saml(Box<Saml>),
     FrontCheck,
 }
 
@@ -304,12 +314,26 @@ impl Blank {
         }
     }
 
-    /// What was sent, as it goes into the app and its settings.
+    /// What was sent, as it goes into the app and its settings. Several addresses are one space apart.
     fn value(&self, sent: &str, public: bool) -> Result<String, Fault> {
         let sent = sent.trim();
+        let usual = self.usual.as_deref().filter(|_| sent.is_empty());
+        let sent = usual.unwrap_or(sent);
         if sent.is_empty() {
             return Err(self.missing());
         }
+        if !self.several {
+            return self.one(sent, public);
+        }
+        if sent.split_whitespace().count() > values::MOST_ADDRESSES {
+            let most = values::MOST_ADDRESSES;
+            return Err(self.wrong(format!("These are more than {most} addresses.")));
+        }
+        let each = sent.split_whitespace().map(|one| self.one(one, public));
+        Ok(each.collect::<Result<Vec<_>, _>>()?.join(" "))
+    }
+
+    fn one(&self, sent: &str, public: bool) -> Result<String, Fault> {
         if let Some(pattern) = &self.pattern {
             // One that does not compile lets nothing through, and a test compiles each.
             let fits = regex_lite::Regex::new(pattern).is_ok_and(|one| one.is_match(sent));
@@ -356,7 +380,14 @@ impl Template {
     pub fn oidc(&self) -> Option<&Oidc> {
         self.connections.iter().find_map(|one| match one {
             Connection::Oidc(oidc) => Some(&**oidc),
-            Connection::Saml | Connection::FrontCheck => None,
+            Connection::Saml(_) | Connection::FrontCheck => None,
+        })
+    }
+
+    pub fn saml(&self) -> Option<&Saml> {
+        self.connections.iter().find_map(|one| match one {
+            Connection::Saml(saml) => Some(&**saml),
+            Connection::Oidc(_) | Connection::FrontCheck => None,
         })
     }
 
@@ -364,10 +395,16 @@ impl Template {
     pub fn connect(&self) -> Result<&Oidc, String> {
         match self.oidc() {
             Some(oidc) => oidc.cannot().map_or(Ok(oidc), |why| Err(why.to_owned())),
-            None => Err(format!(
-                "{} signs people in by SAML alone. Hallkeep can do that, and has no template to pick for it yet: such an app is added with \"hallkeep saml add\", in a file under [apps.NAME.saml], or by the API with \"saml\" in the place of \"oidc\".",
-                self.title
-            )),
+            None => {
+                let never = self.saml().filter(|one| one.hallkeep == "no");
+                Err(never.and_then(Saml::cannot).map_or_else(
+                    || format!(
+                        "{} signs people in by SAML alone. Hallkeep can do that, and has no template to pick for it yet: such an app is added with \"hallkeep saml add\", in a file under [apps.NAME.saml], or by the API with \"saml\" in the place of \"oidc\".",
+                        self.title
+                    ),
+                    str::to_owned,
+                ))
+            }
         }
     }
 
@@ -417,30 +454,10 @@ impl Template {
     /// The app that this template makes of what was filled in, by the names of its blanks.
     pub fn app(&self, given: &BTreeMap<String, String>) -> Result<Filled<'_>, NotMade> {
         let oidc = self.connect().map_err(NotMade::Cannot)?;
-        let mut faults = Vec::new();
-        for name in given.keys() {
-            if !self.blanks.iter().any(|one| one.name == *name) {
-                let asks: Vec<_> = self.asks().iter().map(|one| one.name.clone()).collect();
-                faults.push(Fault {
-                    blank: name.chars().take(100).collect(),
-                    detail: format!("{} asks for nothing of this name.", self.title),
-                    fix: format!("It asks for: {}.", asks.join(", ")),
-                });
-            }
-        }
-        let mut blanks = BTreeMap::new();
-        for blank in self.asks() {
-            let sent = given.get(&blank.name).map_or("", String::as_str);
-            match blank.value(sent, oidc.add.public) {
-                Ok(value) => {
-                    blanks.insert(&*blank.name, value);
-                }
-                Err(fault) => faults.push(fault),
-            }
-        }
-        if !faults.is_empty() {
-            return Err(NotMade::Blanks(faults));
-        }
+        let blanks = self.filled(&self.asks(), given, oidc.add.public)?;
+        let lists = oidc.add.redirect_addresses.iter();
+        let lists = lists.chain(oidc.add.logout_addresses.iter().flatten());
+        leads_astray(self, lists.chain(&oidc.add.tell_sign_out_address), &blanks)?;
         let fill = |text: &str| put(text, |name| blanks.get(name).cloned()).unwrap_or_default();
         let each = |list: &[String]| list.iter().map(|one| fill(one)).collect::<Vec<_>>();
         let add = Add {
@@ -462,6 +479,86 @@ impl Template {
             needs_full_name,
         })
     }
+}
+
+impl Template {
+    /// What was given for the blanks in `asks`, as it goes into the app.
+    fn filled<'a>(
+        &'a self,
+        asks: &[&'a Blank],
+        given: &BTreeMap<String, String>,
+        public: bool,
+    ) -> Result<BTreeMap<&'a str, String>, NotMade> {
+        let mut faults = Vec::new();
+        for name in given.keys() {
+            if !self.blanks.iter().any(|one| one.name == *name) {
+                let asks: Vec<_> = asks.iter().map(|one| &*one.name).collect();
+                faults.push(Fault {
+                    blank: name.chars().take(100).collect(),
+                    detail: format!("{} asks for nothing of this name.", self.title),
+                    fix: format!("It asks for: {}.", asks.join(", ")),
+                });
+            }
+        }
+        let mut blanks = BTreeMap::new();
+        for blank in asks {
+            let sent = given.get(&blank.name).map_or("", String::as_str);
+            match blank.value(sent, public) {
+                Ok(value) => {
+                    blanks.insert(&*blank.name, value);
+                }
+                Err(fault) => faults.push(fault),
+            }
+        }
+        match faults.is_empty() {
+            true => Ok(blanks),
+            false => Err(NotMade::Blanks(faults)),
+        }
+    }
+}
+
+/// The blank by which an address would lead elsewhere than the template says, once it is filled in. Of an
+/// address that the template begins, the finished one is read as a browser reads it: its host is the one that
+/// stands in the template with what was given in it, and each thing given in its path is one step of it and no
+/// more. An address that is all one blank's is as that blank was read.
+fn astray(text: &str, value: impl Fn(&str) -> Option<String>) -> Option<&str> {
+    let rest = text.strip_prefix("https://")?;
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let first = names(text).next()?;
+    let is_a_step =
+        |step: String| !matches!(&*step, "." | "..") && !step.contains(['/', '\\', '?', '#', '%']);
+    if let Some(name) = names(path).find(|name| !value(name).is_some_and(is_a_step)) {
+        return Some(name);
+    }
+    let holds = put(host, &value)
+        .zip(put(path, &value))
+        .is_some_and(|(host, path)| {
+            let path = if path.is_empty() { "/" } else { &path };
+            Url::parse(&format!("https://{host}{path}")).is_ok_and(|url| {
+                url[Position::BeforeHost..Position::BeforePath] == host.to_ascii_lowercase()
+                    && url[Position::BeforePath..] == *path
+            })
+        });
+    (!holds).then(|| names(host).next().unwrap_or(first))
+}
+
+/// Refuses what was given when one of these addresses of the template would lead elsewhere with it.
+fn leads_astray<'a>(
+    template: &Template,
+    texts: impl Iterator<Item = &'a String>,
+    blanks: &BTreeMap<&str, String>,
+) -> Result<(), NotMade> {
+    for text in texts {
+        let Some(name) = astray(text, |name| blanks.get(name).cloned()) else {
+            continue;
+        };
+        let blank = template.blanks.iter().find(|one| one.name == name);
+        let fault = blank.map(|one| {
+            one.wrong("With this, the address would lead elsewhere than where the template says.")
+        });
+        return Err(NotMade::Blanks(fault.into_iter().collect()));
+    }
+    Ok(())
 }
 
 impl Oidc {

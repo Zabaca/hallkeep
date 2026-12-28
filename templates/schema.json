@@ -45,8 +45,10 @@
           "title": { "$ref": "#/$defs/text" },
           "find": { "description": "One sentence that says where to find it.", "$ref": "#/$defs/text" },
           "example": { "$ref": "#/$defs/text" },
+          "usual": { "description": "What it is unless the product shows another: taken when nothing is given.", "$ref": "#/$defs/text" },
+          "several": { "description": "Whether several addresses can be given, with a space or a new line between them, the usual one first.", "type": "boolean" },
           "pattern": {
-            "description": "A regular expression that the whole value has to match. A blank that stands in a host name has one, so that the value cannot name another host.",
+            "description": "A regular expression that the whole value has to match. A blank that stands inside an address has one, so that the value cannot name another host or another path.",
             "type": "string",
             "pattern": "^\\^.*\\$$"
           }
@@ -220,50 +222,67 @@
     "saml": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "hallkeep", "why", "app", "where", "settings", "attributes", "from"],
+      "required": ["type", "hallkeep", "where", "settings", "from"],
       "properties": {
         "type": { "const": "saml" },
-        "hallkeep": { "enum": ["not_yet", "no"] },
+        "hallkeep": { "$ref": "#/$defs/hallkeep" },
         "why": { "$ref": "#/$defs/text" },
-        "app": {
-          "description": "The product as a login server is told of it.",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "acs_address": { "description": "Where the answer is sent (ACS URL, reply URL).", "$ref": "#/$defs/text" },
-            "entity_id": { "description": "What it calls itself (audience).", "$ref": "#/$defs/text" },
-            "metadata_address": { "$ref": "#/$defs/text" },
-            "start_address": { "description": "Where signing in is begun at the product.", "$ref": "#/$defs/text" },
-            "sign_out_address": { "$ref": "#/$defs/text" }
-          }
-        },
-        "name_id": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["value"],
-          "properties": {
-            "format": { "$ref": "#/$defs/text" },
-            "value": { "description": "What it should say of the person.", "$ref": "#/$defs/text" }
-          }
-        },
-        "attributes": {
+        "first": {
+          "description": "What has to be so before somebody begins, beside the plan: each a sentence that is said before the first setting.",
           "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["name", "value", "required"],
-            "properties": {
-              "name": { "description": "As the product wants it. It may look like an address and is only a name.", "$ref": "#/$defs/text" },
-              "value": { "description": "What it says of the person.", "$ref": "#/$defs/text" },
-              "required": { "type": "boolean" }
-            }
+          "items": { "$ref": "#/$defs/text" }
+        },
+        "add": {
+          "description": "The app as Hallkeep is told of it: fields of \"saml\" when the API adds an app, and the page where signing in begins. Both parts of an answer are signed, as usual, and nothing here changes what Hallkeep checks.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "description": "What the app calls itself (entity ID, audience).", "$ref": "#/$defs/text" },
+            "addresses": { "description": "Where the answer is sent (ACS URL, reply URL), the usual one first.", "$ref": "#/$defs/addresses", "minItems": 1 },
+            "naming": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["format", "from"],
+              "properties": {
+                "format": { "enum": ["unspecified", "email", "persistent"] },
+                "from": { "enum": ["address", "permanent_id"] },
+                "within": { "$ref": "#/$defs/text" },
+                "meant_for": { "$ref": "#/$defs/text" }
+              }
+            },
+            "attributes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "from"],
+                "properties": {
+                  "name": { "description": "As the product wants it. It may look like an address and is only a name.", "$ref": "#/$defs/text" },
+                  "from": { "description": "Never groups or roles: an app gives rights by them, and whoever adds it chooses that.", "enum": ["permanent_id", "address", "name", "given_name", "family_name"] },
+                  "required": { "description": "Whether the product does not work without it.", "type": "boolean" }
+                }
+              }
+            },
+            "launch_address": { "description": "The page of the product that begins signing in, where it has one. \"My apps\" leads there.", "$ref": "#/$defs/text" }
           }
         },
+        "metadata_address": { "description": "Where the product has its metadata.", "$ref": "#/$defs/text" },
         "where": { "$ref": "#/$defs/where" },
         "settings": { "$ref": "#/$defs/settings" },
         "roles": { "$ref": "#/$defs/text" },
         "from": { "$ref": "#/$defs/from" }
-      }
+      },
+      "if": { "properties": { "hallkeep": { "const": "ready" } } },
+      "then": {
+        "required": ["add"],
+        "properties": {
+          "add": {
+            "required": ["id", "addresses", "naming", "attributes"],
+            "properties": { "attributes": { "minItems": 1 } }
+          }
+        }
+      },
+      "else": { "required": ["why"] }
     },
     "front_check": {
       "type": "object",

@@ -236,13 +236,25 @@ impl Store {
         connections: u32,
         judge: impl FnOnce(&[Vec<u8>]) -> Result<(), E>,
     ) -> Result<Self, E> {
-        let mut connection = connect(&options, patience).await?;
-        let (role, _) = prepare(&mut connection, true, SETUP_WAIT, judge).await?;
+        let (store, connection) = Self::set_up(options, patience, connections, judge).await?;
         // Nothing waits on how it closes.
         let _ = connection.close().await;
+        Ok(store)
+    }
+
+    /// The same, with the connection that set it up, which nothing needs any more.
+    pub(crate) async fn set_up<E: From<SetupError>>(
+        options: PgConnectOptions,
+        patience: Duration,
+        connections: u32,
+        judge: impl FnOnce(&[Vec<u8>]) -> Result<(), E>,
+    ) -> Result<(Self, PgConnection), E> {
+        let mut connection = connect(&options, patience).await?;
+        let (role, _) = prepare(&mut connection, true, SETUP_WAIT, judge).await?;
         let others = (connections / 2).max(1);
         let connections = [connections, others, others];
-        Ok(Self::over_new(options, role, patience, connections))
+        let store = Self::over_new(options, role, patience, connections);
+        Ok((store, connection))
     }
 
     fn over_new(
@@ -450,7 +462,7 @@ async fn prepare<E: From<SetupError>>(
 }
 
 /// For whoever has no key ring to check.
-fn any_ring(_: &[Vec<u8>]) -> Result<(), SetupError> {
+pub(crate) fn any_ring(_: &[Vec<u8>]) -> Result<(), SetupError> {
     Ok(())
 }
 
