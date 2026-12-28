@@ -136,10 +136,10 @@ pub use audit::{
 };
 pub use id::*;
 pub use manage::{
-    App, AppChange, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed,
-    MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberChanged, MemberFilter,
-    MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, RecoveryUnderWay,
-    Ref, Sorted, Thing, Whoami, Words,
+    App, AppChange, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Lacking, Listed,
+    MOST_KEYS, MOST_KEYS_OF_AGENT, MOST_LACKING_NAMED, Made, Maker, Management, Member,
+    MemberChanged, MemberFilter, MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection,
+    Once, Page, RecoveryUnderWay, Ref, Sorted, Thing, Whoami, Words,
 };
 pub use oidc::{
     AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
@@ -178,7 +178,8 @@ pub use plans::*;
 pub use saml::*;
 pub use saml_keys::*;
 pub use title::{
-    NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, one_line, title, title_shown,
+    NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, name_part, name_part_shown, one_line,
+    title, title_shown,
 };
 pub use tokens::*;
 pub use touches::{GetIn, JOINED_LATELY, Touches, Weighing, Worse};

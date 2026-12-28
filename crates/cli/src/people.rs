@@ -62,7 +62,7 @@ pub enum Membership {
         #[command(flatten)]
         once: Once,
     },
-    /// Change the name and the address that the organization shows of a person.
+    /// Change the names and the address that the organization shows of a person.
     Change {
         /// Their email address or id
         person: String,
@@ -71,6 +71,13 @@ pub enum Membership {
         /// Another email address. It proves nothing about whose it is
         #[arg(long)]
         address: Option<String>,
+        /// Their first name, for apps that take the first and the last name apart. With empty text they
+        /// have none
+        #[arg(long, value_name = "NAME")]
+        given_name: Option<String>,
+        /// Their last name, as the first
+        #[arg(long, value_name = "NAME")]
+        family_name: Option<String>,
         #[command(flatten)]
         version: ItsVersion,
     },
@@ -212,9 +219,16 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             person,
             name,
             address,
+            given_name,
+            family_name,
             version,
         } => {
-            let body = [("name", given(name)), ("address", given(address))];
+            let body = [
+                ("name", given(name)),
+                ("address", given(address)),
+                ("given_name", given(given_name)),
+                ("family_name", given(family_name)),
+            ];
             let body = some_of(body, "--name")?;
             let id = person_id(server, person).await?;
             let ask = Ask::patch(&["people", &id], body).if_version(version.if_version);
@@ -222,8 +236,17 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             Ok(Said::new(changed, |person| {
                 let [name, address, version] =
                     ["/name", "/address", "/version"].map(|at| text(person, at));
+                let parts = [("First name", "/given_name"), ("Last name", "/family_name")];
+                let parts: String = parts
+                    .iter()
+                    .map(|(what, at)| {
+                        let part = text(person, at);
+                        let part = if part.is_empty() { "none" } else { &part };
+                        format!(" {what}: {part}.")
+                    })
+                    .collect();
                 format!(
-                    "They are {name} with the address {address} now, at version {version}.{}",
+                    "They are {name} with the address {address} now, at version {version}.{parts}{}",
                     notes(person)
                 )
             }))

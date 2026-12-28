@@ -15,6 +15,7 @@ export const words = {
     "oidc.profile_in_id_token": "Name and address, also in the ID token",
     "oidc.offline_access": "It may stay signed in (refresh tokens)",
     "oidc.outlasts_sign_out": "It stays signed in after signing out of Hallkeep",
+    needs_full_name: "It needs a first and a last name",
   },
   frontLabels: {
     host: "Its host",
@@ -32,6 +33,7 @@ export const words = {
       "Only for an app that looks for them there. Turned on or off, it counts from the next sign-in to the app: until then the app gets what it got before, also when it refreshes.",
     "oidc.offline_access": "So that it can work while nobody is there.",
     "oidc.outlasts_sign_out": "Only together with refresh tokens.",
+    needs_full_name: "Whoever lacks one is still let in.",
     host: "Such as wiki.example.com. With another host everyone signs in anew.",
     proxy_networks: "Such as 192.0.2.0/24. Empty when it does not matter.",
     refuse_sent_headers: "Leave this on: the proxy ought to have removed them.",

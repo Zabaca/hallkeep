@@ -86,6 +86,11 @@ pub const SECTIONS: &[Section] = &[
                 Takes::Named,
                 "Apps of other organizations that are open to this one, each by its id.",
             ),
+            setting(
+                "people",
+                Takes::Named,
+                "The first and last names of people who belong here, each by their address or id.",
+            ),
         ],
     },
     Section {
@@ -249,6 +254,11 @@ pub const SECTIONS: &[Section] = &[
                 "Where it is told that someone signed out (back-channel logout). Empty text for none.",
             ),
             setting(
+                "needs_full_name",
+                Takes::Flag,
+                "Whether it needs a first and a last name of each person, so that whoever lacks one is named on its page. They are let in all the same.",
+            ),
+            setting(
                 "secret",
                 Takes::Secret,
                 "Where the app's client secret is kept. Never the secret itself.",
@@ -305,6 +315,22 @@ pub const SECTIONS: &[Section] = &[
             "All here who can open it.",
         )],
     },
+    Section {
+        at: "people.*",
+        what: "The first and last name of somebody who belongs here. A file makes nobody, and says nothing else of them.",
+        settings: &[
+            setting(
+                "given_name",
+                Takes::TextOrNone,
+                "Their first name, as apps that want one are told it. Empty text for none.",
+            ),
+            setting(
+                "family_name",
+                Takes::TextOrNone,
+                "Their last name. Empty text for none.",
+            ),
+        ],
+    },
 ];
 
 /// The settings of the table at `at`.
@@ -341,6 +367,7 @@ pub const COVERED: &[(&str, &str)] = &[
     ("remove_group_member", "groups.*.members"),
     ("add_app.name", "apps.*"),
     ("add_app.title", "apps.*.title"),
+    ("add_app.needs_full_name", "apps.*.needs_full_name"),
     ("add_app.oidc.public", "apps.*.public"),
     ("add_app.launch_address", "apps.*.launch_address"),
     (
@@ -365,6 +392,7 @@ pub const COVERED: &[(&str, &str)] = &[
     ),
     ("change_app.name", "apps.*.renamed_from"),
     ("change_app.title", "apps.*.title"),
+    ("change_app.needs_full_name", "apps.*.needs_full_name"),
     ("change_app.enabled", "apps.*.enabled"),
     ("change_app.launch_address", "apps.*.launch_address"),
     (
@@ -425,6 +453,8 @@ pub const COVERED: &[(&str, &str)] = &[
     ),
     ("end_front_check", "apps.*.front_check"),
     ("new_proxy_key", "apps.*.front_check.proxy_key"),
+    ("change_person.given_name", "people.*.given_name"),
+    ("change_person.family_name", "people.*.family_name"),
 ];
 
 /// What the API can change and no file says, with the reason. One with a dot is a setting, and one
@@ -482,8 +512,12 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It ends what was started once, and sets nothing.",
     ),
     (
-        "change_person",
-        "What somebody is called and shown with is theirs, and a file finds them by it.",
+        "change_person.name",
+        "What somebody is called is theirs. A file sets only their first and last name, which apps ask for.",
+    ),
+    (
+        "change_person.address",
+        "What somebody is shown with is theirs, and a file finds them by it.",
     ),
     (
         "end_membership",

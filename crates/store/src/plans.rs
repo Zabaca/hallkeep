@@ -657,6 +657,10 @@ impl<'a> Work<'a> {
                     .await?;
             }
             Step::GiveRole(person, role) => tx.give_role(self.judged, by, person, role).await?,
+            Step::ChangePerson(person, change) => {
+                tx.change_name_parts(self.judged, by, person, &change)
+                    .await?;
+            }
             // What is new, which `adding` makes, and what takes something away, which `taking` does.
             Step::AddGroup(..)
             | Step::AddApp(..)
@@ -1130,6 +1134,7 @@ impl Tx<InOrganization> {
                 .await?;
                 (&["app", "opened_app"], app, None)
             }
+            Pointed::Person(person) => (&["person"], Some(person.as_uuid()), None),
         };
         let kinds: Vec<&str> = kinds.to_vec();
         let found = sqlx::query_scalar(

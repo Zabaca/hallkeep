@@ -23,6 +23,7 @@ export interface AsText {
   offline_access: boolean;
   outlasts_sign_out: boolean;
   tell_sign_out_address: string | null;
+  needs_full_name: boolean;
   front:
     | { host: string; proxy_networks: readonly string[]; refuse_sent_headers: boolean }
     | undefined;
@@ -52,6 +53,7 @@ export const commandOf = (app: AsText): string => {
   if (app.profile_in_id_token) lines.push("--profile-in-id-token");
   if (app.offline_access) lines.push("--offline-access");
   if (app.outlasts_sign_out) lines.push("--outlasts-sign-out");
+  if (app.needs_full_name) lines.push("--needs-full-name");
   if (app.tell_sign_out_address !== null) {
     lines.push(`--tell-sign-out ${shell(app.tell_sign_out_address)}`);
   }
@@ -91,6 +93,7 @@ export const fileOf = (app: AsText): string => {
   if (app.profile_in_id_token) lines.push("profile_in_id_token = true");
   if (app.offline_access) lines.push("offline_access = true");
   if (app.outlasts_sign_out) lines.push("outlasts_sign_out = true");
+  if (app.needs_full_name) lines.push("needs_full_name = true");
   if (app.tell_sign_out_address !== null) {
     lines.push(`tell_sign_out_address = ${toml(app.tell_sign_out_address)}`);
   }

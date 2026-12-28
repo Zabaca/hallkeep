@@ -230,6 +230,8 @@ mod tests {
             profile: Profile {
                 subject: None,
                 name: String::new(),
+                given_name: None,
+                family_name: None,
                 address: None,
             },
             scopes: owned(&["openid", "email", "groups"]),

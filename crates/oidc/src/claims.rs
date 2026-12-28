@@ -11,8 +11,10 @@ pub const SCOPES: [&str; 6] = ["openid", "profile", "email", "groups", "roles", 
 pub const OFFLINE: &str = "offline_access";
 
 /// The claims about a person, with the scope that asks for each.
-const CLAIMS: [(&str, &str); 5] = [
+const CLAIMS: [(&str, &str); 7] = [
     ("name", "profile"),
+    ("given_name", "profile"),
+    ("family_name", "profile"),
     ("email", "email"),
     ("email_verified", "email"),
     ("groups", "groups"),
@@ -25,7 +27,7 @@ const CLAIMS: [(&str, &str); 5] = [
 const ORGANIZATION: &str = "organization";
 
 /// Every claim there is, for the discovery document.
-pub const ALL: [&str; 17] = [
+pub const ALL: [&str; 19] = [
     "iss",
     "sub",
     "aud",
@@ -38,6 +40,8 @@ pub const ALL: [&str; 17] = [
     "at_hash",
     "sid",
     "name",
+    "given_name",
+    "family_name",
     "email",
     "email_verified",
     "groups",
@@ -102,6 +106,9 @@ pub fn tell(names: &[String], tells: &SignInTells, profile: &Profile) -> Map<Str
     let list = |set: &BTreeSet<String>| Value::from_iter(set.iter().cloned());
     let value = |name: &str| match name {
         "name" => Some(profile.name.clone().into()),
+        // Never an empty text: who has none has no such claim.
+        "given_name" => profile.given_name.clone().map(Value::from),
+        "family_name" => profile.family_name.clone().map(Value::from),
         "email" => profile.address.clone().map(Value::from),
         "email_verified" => profile.address.as_ref().map(|_| true.into()),
         "groups" => tells.groups.as_ref().map(list),
@@ -183,7 +190,7 @@ pub const BY_PASSKEY: &str = "phr";
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{OrganizationId, SecondStep};
+    use hallkeep_core::{Named, OrganizationId, SecondStep};
     use serde_json::json;
     use time::OffsetDateTime;
 
@@ -201,7 +208,15 @@ mod tests {
         assert_eq!(all.id_token, owned(&[]));
         assert_eq!(
             all.userinfo,
-            owned(&["email", "email_verified", "groups", "name", "roles"])
+            owned(&[
+                "email",
+                "email_verified",
+                "family_name",
+                "given_name",
+                "groups",
+                "name",
+                "roles"
+            ])
         );
         let by_name = json!({
             "userinfo": { "name": { "essential": true }, "email": null, "address": null },
@@ -245,16 +260,65 @@ mod tests {
                 PROFILE,
                 &["email", "email_verified"],
             ),
-            (&[], &["openid", "profile"], PROFILE, &["name"]),
+            (
+                &[],
+                &["openid", "profile"],
+                PROFILE,
+                &["name", "given_name", "family_name"],
+            ),
             (
                 &["groups", "email"],
                 &["email", "profile", "roles"],
                 PROFILE,
-                &["groups", "email", "name", "email_verified"],
+                &[
+                    "groups",
+                    "email",
+                    "name",
+                    "given_name",
+                    "family_name",
+                    "email_verified",
+                ],
             ),
         ] {
             let there = with_scopes(owned(before), &owned(given), &these);
             assert_eq!(there, owned(expected), "{given:?}");
+        }
+    }
+
+    #[test]
+    fn a_first_and_a_last_name_are_told_only_when_they_are_there() {
+        let tells = SignInTells {
+            organization: Named {
+                id: OrganizationId::new(),
+                name: "a".to_owned(),
+            },
+            groups: None,
+            roles: BTreeSet::new(),
+            proofs: Vec::new(),
+            auth_time: OffsetDateTime::UNIX_EPOCH,
+        };
+        let names = asked(&owned(&["openid", "profile"]), &Value::Null).userinfo;
+        for (given, family) in [
+            (None, None),
+            (Some("Ana"), None),
+            (None, Some("de la Cruz")),
+            (Some("Ana"), Some("de la Cruz")),
+        ] {
+            let profile = Profile {
+                subject: None,
+                name: "Ana de la Cruz".to_owned(),
+                given_name: given.map(str::to_owned),
+                family_name: family.map(str::to_owned),
+                address: None,
+            };
+            let told = tell(&names, &tells, &profile);
+            let claim = |name: &str| told.get(name).and_then(Value::as_str);
+            assert_eq!((claim("given_name"), claim("family_name")), (given, family));
+            assert_eq!(told.contains_key("given_name"), given.is_some());
+            assert_eq!(told.contains_key("family_name"), family.is_some());
+            // Without the scope there is neither, whoever has both.
+            let without = tell(&owned(&["email"]), &tells, &profile);
+            assert!(!without.contains_key("given_name") && !without.contains_key("family_name"));
         }
     }
 

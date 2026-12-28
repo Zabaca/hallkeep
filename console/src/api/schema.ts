@@ -1291,6 +1291,10 @@ export interface components {
              */
             role: string | null;
         };
+        /** @description Access that was just given. */
+        AccessGiven: components["schemas"]["Access"] & {
+            lacking_names: components["schemas"]["LackingNames"] | null;
+        };
         /** @description Part of a list. */
         AccessList: {
             items: components["schemas"]["Access"][];
@@ -1558,6 +1562,12 @@ export interface components {
             launch_address: string | null;
             /** @example grafana-prod */
             name: string;
+            /**
+             * @description Whether it needs a first and a last name of each person. Whoever lacks one is let in all the same,
+             *     and is named where the app is shown and where access is given.
+             * @example false
+             */
+            needs_full_name: boolean;
             oidc: components["schemas"]["Oidc"];
             /** @example Grafana */
             title: string;
@@ -1869,6 +1879,11 @@ export interface components {
             launch_address?: string;
             /** @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens. */
             name: string;
+            /**
+             * @description Whether it needs a first and a last name of each person, so that whoever lacks one is named.
+             *     Without this, false.
+             */
+            needs_full_name?: boolean;
             oidc: components["schemas"]["OidcToAdd"];
             /** @description What people read. Without it, the name. */
             title?: string;
@@ -1889,6 +1904,8 @@ export interface components {
             launch_address?: string | null;
             /** @description Files and commands that use the old name no longer find it. */
             name?: string;
+            /** @description Whether it needs a first and a last name of each person, so that whoever lacks one is named. */
+            needs_full_name?: boolean;
             oidc?: components["schemas"]["OidcToChange"];
             title?: string;
         };
@@ -1908,6 +1925,7 @@ export interface components {
         };
         /** @description An app, with the configuration file that it comes from. */
         AppToShow: components["schemas"]["AppInFull"] & {
+            lacking_names: components["schemas"]["LackingNames"] | null;
             /**
              * @description The configuration file that sets this. Null when none does.
              * @example hallkeep.toml
@@ -2991,6 +3009,22 @@ export interface components {
              */
             role?: components["schemas"]["AgentRole"];
         };
+        /**
+         * @description Those of this organization who may open an app that needs a first and a last name, and lack one. They
+         *     are let in all the same: what happens then is for the app to decide. Each is given theirs with
+         *     `PATCH` on `people/{person}`.
+         */
+        LackingNames: {
+            /** @description The first of them by name, at most 20. */
+            people: components["schemas"]["Who"][];
+            /**
+             * Format: int64
+             * @description How many there are. Only people of this organization are counted and named, also for an app that
+             *     is open to others.
+             * @example 1
+             */
+            total: number;
+        };
         /** @description A letter on its way. */
         Letter: {
             /**
@@ -3552,6 +3586,17 @@ export interface components {
              * @example e-1042
              */
             external_id: string | null;
+            /**
+             * @description Their last name, as the first.
+             * @example Vega
+             */
+            family_name: string | null;
+            /**
+             * @description Their first name, for apps that take the first and the last name apart. Null when nobody said it:
+             *     nothing is taken from the name.
+             * @example Robin
+             */
+            given_name: string | null;
             groups: components["schemas"]["Short"][];
             /**
              * Format: uuid
@@ -3570,7 +3615,7 @@ export interface components {
             roles: components["schemas"]["Role"][];
             /**
              * Format: int64
-             * @description Goes up with each change of the name or the address. Send it as `If-Match` with a change that
+             * @description Goes up with each change of a name or of the address. Send it as `If-Match` with a change that
              *     rests on what you read.
              * @example 1
              */
@@ -3658,6 +3703,8 @@ export interface components {
         /**
          * @description What to change of a person.
          * @example {
+         *       "family_name": "Vega",
+         *       "given_name": "Robin",
          *       "name": "Robin Vega"
          *     }
          */
@@ -3667,6 +3714,13 @@ export interface components {
              *     A domain in another alphabet is kept and shown as `xn--`.
              */
             address?: string;
+            /** @description Their last name, as the first. */
+            family_name?: string | null;
+            /**
+             * @description Their first name, for apps that take the first and the last name apart. With null or empty text
+             *     they have none.
+             */
+            given_name?: string | null;
             /** @description It is what apps are told when somebody comes to them through this organization. */
             name?: string;
         };
@@ -4829,6 +4883,15 @@ export interface operations {
                      *         "title": "Staff"
                      *       },
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "lacking_names": {
+                     *         "people": [
+                     *           {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           }
+                     *         ],
+                     *         "total": 1
+                     *       },
                      *       "person": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "Robin Vega"
@@ -4836,7 +4899,7 @@ export interface operations {
                      *       "role": null
                      *     }
                      */
-                    "application/json": components["schemas"]["Access"];
+                    "application/json": components["schemas"]["AccessGiven"];
                 };
             };
             /** @description It was created. */
@@ -4860,6 +4923,15 @@ export interface operations {
                      *         "title": "Staff"
                      *       },
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "lacking_names": {
+                     *         "people": [
+                     *           {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           }
+                     *         ],
+                     *         "total": 1
+                     *       },
                      *       "person": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "Robin Vega"
@@ -4867,7 +4939,7 @@ export interface operations {
                      *       "role": null
                      *     }
                      */
-                    "application/json": components["schemas"]["Access"];
+                    "application/json": components["schemas"]["AccessGiven"];
                 };
             };
             /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
@@ -5886,6 +5958,7 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "launch_address": "https://grafana.example.com/",
                      *           "name": "grafana-prod",
+                     *           "needs_full_name": false,
                      *           "oidc": {
                      *             "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "front_check_address": null,
@@ -5981,6 +6054,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
+                     *       "needs_full_name": false,
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -6053,6 +6127,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
+                     *       "needs_full_name": false,
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -6342,8 +6417,18 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "lacking_names": {
+                     *         "people": [
+                     *           {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           }
+                     *         ],
+                     *         "total": 1
+                     *       },
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
+                     *       "needs_full_name": false,
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -6445,6 +6530,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
+                     *       "needs_full_name": false,
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "front_check_address": null,
@@ -6577,8 +6663,18 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "lacking_names": {
+                     *         "people": [
+                     *           {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           }
+                     *         ],
+                     *         "total": 1
+                     *       },
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
+                     *       "needs_full_name": false,
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -8209,6 +8305,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
+                     *       "needs_full_name": false,
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -9205,6 +9302,8 @@ export interface operations {
                      *           },
                      *           "ended_at": null,
                      *           "external_id": "e-1042",
+                     *           "family_name": "Vega",
+                     *           "given_name": "Robin",
                      *           "groups": [
                      *             {
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -9273,6 +9372,8 @@ export interface operations {
                      *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
+                     *       "family_name": "Vega",
+                     *       "given_name": "Robin",
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -9388,6 +9489,8 @@ export interface operations {
                      *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
+                     *       "family_name": "Vega",
+                     *       "given_name": "Robin",
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -11304,6 +11407,8 @@ export interface operations {
                      *           },
                      *           "ended_at": null,
                      *           "external_id": "e-1042",
+                     *           "family_name": "Vega",
+                     *           "given_name": "Robin",
                      *           "groups": [
                      *             {
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -11368,6 +11473,8 @@ export interface operations {
                      *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
+                     *       "family_name": "Vega",
+                     *       "given_name": "Robin",
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -11602,6 +11709,8 @@ export interface operations {
             content: {
                 /**
                  * @example {
+                 *       "family_name": "Vega",
+                 *       "given_name": "Robin",
                  *       "name": "Robin Vega"
                  *     }
                  */
@@ -11633,6 +11742,8 @@ export interface operations {
                      *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
+                     *       "family_name": "Vega",
+                     *       "given_name": "Robin",
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -12155,6 +12266,8 @@ export interface operations {
                      *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
+                     *       "family_name": "Vega",
+                     *       "given_name": "Robin",
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -12270,6 +12383,8 @@ export interface operations {
                      *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
+                     *       "family_name": "Vega",
+                     *       "given_name": "Robin",
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

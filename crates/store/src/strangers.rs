@@ -298,6 +298,7 @@ const JOIN: Ask = |store, _| {
         let person = NewPerson {
             id: PersonId::new(),
             name: "Somebody".to_owned(),
+            parts: Default::default(),
             means: NewMeans::Passkey(passkey()),
         };
         let now = OffsetDateTime::now_utc();

@@ -2171,6 +2171,8 @@ async fn joining_takes_a_sign_in_from_a_moment_ago() {
     server.database.run(old).await;
     let page = browser.get(&link).await;
     assert!(page.body.contains("Sign in again to join"));
+    // Signing in again would lose what was typed, so the names are asked afterwards.
+    assert!(!page.body.contains("given_name"), "{}", page.body);
     let to = press_join(&mut browser, &link, &page).await.onward();
     assert!(to.starts_with("/sign-in?request="), "{to}");
     assert_eq!(count(&server, "memberships").await, "1");
@@ -2740,4 +2742,111 @@ You asked for access to Wiki. The answer is yes: it is open to you.";
     })
     .await;
     assert_eq!(answers().len(), 2);
+}
+
+/// Whoever joins may give a first and a last name, both, one or none, and the app reads exactly what the
+/// organization that they come through has. Nothing is put into the fields from a name.
+#[tokio::test]
+async fn whoever_joins_may_give_a_first_and_a_last_name() {
+    const PASSWORD: &str = "eight red kites here";
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    let app = App::add(&mut owner).await;
+    let told = |claims: &Value| {
+        let part = |name: &str| {
+            claims
+                .get(name)
+                .map(|part| part.as_str().unwrap().to_owned())
+        };
+        (part("given_name"), part("family_name"))
+    };
+    let some = |part: &str| Some(part.to_owned());
+    let one_step = "UPDATE organizations
+        SET rules = '{\"methods\": [\"passkey\", \"password\"], \"second_step\": false}'";
+    server.database.run(one_step).await;
+    const EMPTY: [&str; 2] = [
+        "autocomplete=\"given-name\" value=\"\"",
+        "autocomplete=\"family-name\" value=\"\"",
+    ];
+    let sam = json!({ "address": SAM, "name": "Sam Ito", "groups": ["staff"] });
+    let made = owner.post(&format!("{HERE}/invitations"), &sam).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = link_in_letter(&mail, 1).await;
+    let mut browser = server.browser();
+    let to = format!("{link}/password");
+    let page = browser.get(&to).await;
+    assert!(
+        EMPTY.iter().all(|one| page.body.contains(one)),
+        "{}",
+        page.body
+    );
+
+    // What is refused of a name is refused here, said beside the field, and nothing typed is lost.
+    let long = "x".repeat(201);
+    let fields = [
+        ("name", "Sam Ito"),
+        ("given_name", "Sam"),
+        ("family_name", long.as_str()),
+        ("password", PASSWORD),
+    ];
+    let again = browser.fill_in(&to, &fields).await;
+    assert_eq!(again.status, 422, "{}", again.body);
+    assert!(again.body.contains("Use at most 200 characters"));
+    assert!(again.body.contains("value=\"Sam\""), "{}", again.body);
+
+    // One of the two, and the other holds only what cannot be seen.
+    let fields = [
+        ("name", "Sam Ito"),
+        ("given_name", " Sam "),
+        ("family_name", "\u{200b}"),
+        ("password", PASSWORD),
+    ];
+    let done = browser.fill_in(&to, &fields).await;
+    assert_eq!(done.onward(), "/", "{}", done.body);
+    assert_eq!(
+        told(&app.opened_by(&mut browser).await),
+        (some("Sam"), None)
+    );
+
+    // Somebody new with a passkey, elsewhere. What they say there is not said here, and is not put into
+    // the fields when they join here.
+    let private = "private@example.com";
+    let create = ["organization", "create", "Southwind", "--owner", private];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let mut other = server.browser();
+    let fields = json!({ "name": "Kim Lee", "given_name": "Kim", "family_name": "Lee" });
+    let new = other.make(&link, fields, &mut Passkey::new()).await;
+    assert_eq!(new.onward(), "/");
+    let work = json!({ "address": "kim@example.com", "name": "Kim", "groups": ["staff"] });
+    let link = invite(&mut owner, work).await;
+    let page = other.get(&link).await;
+    assert!(
+        EMPTY.iter().all(|one| page.body.contains(one)),
+        "{}",
+        page.body
+    );
+    // What is typed goes along to the page that says what stops working, and from there.
+    let (form, session) = (page.form_token(), hidden(&page, "session"));
+    let mut body = format!("form={form}&session={session}&given_name=&family_name=Lee-Work");
+    for name in sent_along(&page) {
+        body += &format!("&{name}=yes");
+    }
+    for (name, _) in boxes(&page) {
+        body += &format!("&{name}=yes");
+    }
+    let done = other.submit(&format!("{link}/join"), body).await;
+    assert_eq!(done.onward(), "/", "{}", done.body);
+    assert_eq!(
+        told(&app.opened_by(&mut other).await),
+        (None, some("Lee-Work"))
+    );
+
+    let kept =
+        "SELECT string_agg(coalesce(given_name, '-') || ' ' || coalesce(family_name, '-'), ', '
+        ORDER BY created_at) FROM memberships";
+    assert_eq!(
+        server.database.value(kept).await,
+        "- -, Sam -, Kim Lee, - Lee-Work"
+    );
 }
