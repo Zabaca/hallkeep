@@ -169,6 +169,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await look("move");
       const at = await shows(hallkeep, odd());
       await page.goto(at);
+      await expect(page.getByText(/^signs in there as ana.lindqvist, changed on /)).toBeVisible();
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
       while ((await closed.count()) > 0) await closed.first().click();
