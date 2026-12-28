@@ -131,7 +131,7 @@ fn a_secret_is_put_where_the_file_refers_to_it() {
         next += 1;
         [next; 32]
     });
-    let [grafana, wiki] = wanted.apps.as_slice() else {
+    let [grafana, _, wiki] = wanted.apps.as_slice() else {
         panic!()
     };
     assert_eq!(grafana.secret.as_ref().unwrap().is, [1; 32]);
@@ -143,7 +143,81 @@ fn a_secret_is_put_where_the_file_refers_to_it() {
         wiki.unknown_secret,
         check.unknown_key,
     ];
-    assert_eq!(unknown, [[101; 32], [102; 32], [103; 32]]);
+    assert_eq!(unknown, [[101; 32], [103; 32], [104; 32]]);
+}
+
+/// A template is a shorter way to say the same app, and what is said beside it counts before it.
+#[test]
+fn an_app_of_a_template_is_the_app_that_hand_would_write() {
+    let app = |text: &str| {
+        let mut app = good(text).wanted.apps.remove(0);
+        // Where it was said is all that differs.
+        app.spot = Default::default();
+        app.public
+            .iter_mut()
+            .for_each(|one| one.spot = Default::default());
+        app.redirect_addresses
+            .iter_mut()
+            .for_each(|one| one.spot = Default::default());
+        app.pkce_required
+            .iter_mut()
+            .for_each(|one| one.spot = Default::default());
+        app
+    };
+    let short =
+        "[apps.grafana]\ntemplate = \"grafana\"\nblanks = { app_url = \"grafana.example.com\" }\n";
+    let long = r#"[apps.grafana]
+title = "Grafana"
+launch_address = "https://grafana.example.com"
+public = false
+redirect_addresses = ["https://grafana.example.com/login/generic_oauth"]
+pkce_required = true
+groups_in_id_token = true
+offline_access = true
+"#;
+    assert_eq!(app(short), app(long));
+    let own = "title = \"Graphs\"\nredirect_addresses = [\"https://graphs.example.com/back\"]\n";
+    let own = app(&format!("{short}{own}"));
+    assert_eq!(own.title.as_deref(), Some("Graphs"));
+    let list = own.redirect_addresses.unwrap().is;
+    assert_eq!(list, ["https://graphs.example.com/back"]);
+    assert_eq!(own.offline_access, Some(true));
+    assert_eq!(own.needs_full_name, None);
+}
+
+#[test]
+fn what_a_template_cannot_be_made_of_is_told_with_its_line() {
+    for (text, at) in [
+        ("template = \"nothing-of-ours\"\n", "2:12 apps.a.template"),
+        ("template = \"slack\"\n", "2:12 apps.a.template"),
+        ("template = 1\n", "2:12 apps.a.template"),
+        ("template = \"grafana\"\n", "2:12 apps.a.blanks.app_url"),
+        (
+            "template = \"grafana\"\nblanks = { app_url = \"http://a.example.com\" }\n",
+            "3:22 apps.a.blanks.app_url",
+        ),
+        (
+            "template = \"grafana\"\nblanks = { app_url = \"a.example.com\", team = \"x\" }\n",
+            "3:46 apps.a.blanks.team",
+        ),
+        (
+            "template = \"grafana\"\nblanks = \"x\"\n",
+            "3:10 apps.a.blanks",
+        ),
+        (
+            "template = \"grafana\"\nblanks = { app_url = 1 }\n",
+            "3:22 apps.a.blanks.app_url",
+        ),
+        (
+            "blanks = { app_url = \"a.example.com\" }\n",
+            "2:10 apps.a.blanks",
+        ),
+    ] {
+        let (place, _) = fault(&format!("[apps.a]\n{text}"));
+        assert_eq!(place, format!("{at} value_wrong"), "{text}");
+    }
+    let text = "[apps.a]\ntemplate = \"grafana\"\nblanks = { app_url = \"a.example.com\" }\npublic = true\npkce_required = false\n";
+    assert_eq!(fault(text).0, "5:17 apps.a.pkce_required value_wrong");
 }
 
 #[test]
@@ -526,7 +600,11 @@ fn unknown(value: &Value, schema: &Value) -> Vec<String> {
         let own = own.and_then(|own| own.values().next());
         // A person is named by their address.
         let own = own.filter(|_| values::is_name(name) || name.contains('@'));
-        match schema["properties"].get(name).or(own) {
+        // What a table of blanks holds, each by its name.
+        let other = schema
+            .get("additionalProperties")
+            .filter(|one| one.is_object());
+        match schema["properties"].get(name).or(own).or(other) {
             Some(schema) => names.extend(unknown(value, schema)),
             None => names.push(name.clone()),
         }

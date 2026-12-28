@@ -67,6 +67,13 @@ access = [
 admin = "Admin"
 editor = { title = "Editor", renamed_from = "writer" }
 
+# An app that Hallkeep knows. The template says the rest, and what is said here counts before it.
+# "hallkeep app templates" lists them, with what each asks for.
+[apps.photos]
+template = "immich"
+blanks = { app_url = "https://photos.example.com" }
+access = ["staff"]
+
 # An app that knows nothing of sign-ins, closed by the proxy before it (docs/front-check).
 [apps.wiki]
 renamed_from = "handbook"          # As for a group.

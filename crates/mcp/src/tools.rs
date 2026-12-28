@@ -1,6 +1,7 @@
 //! The tools: few, each a whole job. What a model reads of one is its description here, the descriptions
 //! of what it takes, and `next` in its answer.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hallkeep_core::by_others;
@@ -72,6 +73,8 @@ enum What {
     Waiting,
     /// The setup as a configuration file, to change and give to plan_changes. With search only a part of it.
     File,
+    /// The apps that Hallkeep knows how to connect, with what each asks for: add_app takes one by name.
+    Templates,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -133,13 +136,19 @@ struct SearchLog {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AddApp {
-    /// A short name for it: small letters, digits and hyphens, such as `wiki`.
-    name: String,
-    /// What people read, such as `Wiki`. Without it, the short name.
+    /// An app that Hallkeep knows, such as `grafana`: what_is_here with what=templates lists them. It
+    /// says the rest, so give `blanks` with it, and nothing that you would have to guess.
+    template: Option<String>,
+    /// What the template asks for, by name, such as `{"app_url": "https://grafana.example.com"}`.
+    blanks: Option<BTreeMap<String, String>>,
+    /// A short name for it: small letters, digits and hyphens, such as `wiki`. Has to be there without
+    /// a template.
+    name: Option<String>,
+    /// What people read, such as `Wiki`. Without it, the template's title or the short name.
     title: Option<String>,
     /// Where the app takes people back after they signed in, exactly. Its documentation calls this
-    /// redirect URI or callback URL.
-    redirect_addresses: Vec<String>,
+    /// redirect URI or callback URL. Has to be there without a template.
+    redirect_addresses: Option<Vec<String>>,
     /// Where people open the app, such as `https://wiki.example.com`.
     launch_address: Option<String>,
     /// True for an app that cannot keep a secret: one that runs in a browser alone, on a phone or on
@@ -316,7 +325,7 @@ impl Job {
                 "Shows what happened and who did it, the newest first: changes, sign-ins, refusals. Changes nothing."
             }
             Self::AddApp => {
-                "Adds one app that people sign in to with OpenID Connect, and answers with what to enter in the app's own settings, its secret among it. Nobody can open it until give_access. Not for an app that has no sign-in of its own and stands behind a proxy: plan_changes adds that, with [apps.NAME.front_check], and a person then types \"hallkeep front-check new-key NAME\", which shows the key for the proxy to them alone."
+                "Adds one app that people sign in to with OpenID Connect, and answers with what to enter in the app's own settings, its secret among it. For an app that Hallkeep knows, such as Grafana, give template and blanks, and the answer is in the words of that app (what_is_here with what=templates lists them). Nobody can open it until give_access. Not for an app that has no sign-in of its own and stands behind a proxy: plan_changes adds that, with [apps.NAME.front_check], and a person then types \"hallkeep front-check new-key NAME\", which shows the key for the proxy to them alone."
             }
             Self::GiveAccess => {
                 "Lets one group or one person open an app. Doing it twice changes nothing."
@@ -835,6 +844,13 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             });
             with_more(&mut answer, &all);
         }
+        What::Templates => {
+            let all = ask(asks, Ask::get(["templates"])).await?;
+            answer = json!({
+                "templates": shown(&all, "/items", template_of),
+                "next": "add_app takes one as template, with its blanks.",
+            });
+        }
         What::File => {
             let export = ask(asks, Ask::get(["export"])).await?;
             let part = file_part(text(&export, "/text"), sent.search.as_deref())?;
@@ -1262,24 +1278,58 @@ fn in_a_container(issuer: &str) -> Option<String> {
 }
 
 async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
-    let mut body = json!({
-        "name": sent.name,
-        "oidc": {
-            "redirect_addresses": sent.redirect_addresses,
-            "public": sent.public,
-            "offline_access": sent.offline_access,
-        },
-    });
-    if let Some(title) = sent.title {
-        put(&mut body, "title", title.into());
+    let without = sent.name.is_none() || sent.redirect_addresses.is_none();
+    if sent.template.is_none() && without {
+        return Err(NotDone::refused(
+            "arguments_wrong",
+            "An app is named and says where it takes people back, or it is of a template.",
+            "Give \"name\" and \"redirect_addresses\", or a \"template\" and its \"blanks\". Nothing was done.",
+        ));
     }
-    if let Some(launch) = sent.launch_address {
-        put(&mut body, "launch_address", launch.into());
+    // Only what was given is sent, so that a template can stand for the rest.
+    let mut oidc = json!({});
+    if let Some(addresses) = sent.redirect_addresses {
+        put(&mut oidc, "redirect_addresses", addresses.into());
+    }
+    for (name, on) in [
+        ("public", sent.public),
+        ("offline_access", sent.offline_access),
+    ] {
+        if on {
+            put(&mut oidc, name, true.into());
+        }
+    }
+    let mut body = json!({ "oidc": oidc });
+    for (name, given) in [
+        ("template", sent.template),
+        ("name", sent.name),
+        ("title", sent.title),
+        ("launch_address", sent.launch_address),
+    ] {
+        if let Some(given) = given {
+            put(&mut body, name, given.into());
+        }
+    }
+    if let Some(blanks) = sent.blanks {
+        put(&mut body, "blanks", json!(blanks));
     }
     let Answer {
         said: made,
         warning,
     } = change(asks, Ask::post(["apps"], body)).await?;
+    if let Some(told) = made.get("in_the_app") {
+        let mut answer = json!({
+            "done": true,
+            "app": app(&made),
+            "enter_in_the_app": in_the_app(told),
+            "next": "Enter these in the app's own settings, where \"where\" says. A secret is shown only now: put it there and nowhere else. Then let people in with give_access: nobody can open it yet.",
+        });
+        let issuer = text(&made, "/settings/issuer");
+        if let Some(there) = in_a_container(issuer) {
+            put(&mut answer, "if_the_app_runs_in_a_container", there.into());
+        }
+        return Ok(warned(answer, warning));
+    }
     let settings = made.get("settings").unwrap_or(&Value::Null);
     let at = |name: &str| address(text(settings, name));
     let secret = text(settings, "/client_secret");
@@ -1316,6 +1366,54 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
         "next": next,
     });
     Ok(warned(answer, warning))
+}
+
+/// What a template says to put where. Its words are Hallkeep's own, and a value can hold what was sent
+/// for a blank, so each is marked, but the secret.
+fn in_the_app(told: &Value) -> Value {
+    let settings = shown(told, "/settings", |one| {
+        let value = text(one, "/value");
+        let secret = one.get("secret") == Some(&Value::Bool(true));
+        let mut setting = json!({
+            "field": text(one, "/field"),
+            "value": if secret { Value::from(value) } else { file(value) },
+        });
+        if one.get("optional") == Some(&Value::Bool(true)) {
+            put(&mut setting, "optional", true.into());
+        }
+        if let Some(note) = one.get("note").and_then(Value::as_str) {
+            put(&mut setting, "note", note.into());
+        }
+        setting
+    });
+    let mut entered = json!({
+        "where": text(told, "/where/text"),
+        "settings": settings,
+        "notes": told.get("notes"),
+        "tried": told.get("tried"),
+        "version": told.get("version"),
+    });
+    if let Some(address) = told.pointer("/where/address").and_then(Value::as_str) {
+        put(&mut entered, "address", file(address));
+    }
+    entered
+}
+
+/// An app that Hallkeep knows, as short as it can be said. All of it is Hallkeep's own.
+fn template_of(one: &Value) -> Value {
+    let mut template = json!({ "name": text(one, "/name"), "title": text(one, "/title") });
+    match one.get("cannot").and_then(Value::as_str) {
+        Some(why) => put(&mut template, "cannot", why.into()),
+        None => {
+            let blanks = shown(
+                one,
+                "/blanks",
+                |blank| json!({ "name": text(blank, "/name"), "find": text(blank, "/find") }),
+            );
+            put(&mut template, "blanks", blanks);
+        }
+    }
+    template
 }
 
 /// The field of the API and its value for whoever gets or loses access, and the person when it is one.

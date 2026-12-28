@@ -13,6 +13,7 @@ use toml::de::{DeTable, DeValue};
 
 use crate::names::nearest;
 use crate::shape::{self, Takes, WAYS};
+use crate::templates::{self, Filled, NotMade};
 use crate::values::{self, FEWER_ADDRESSES, FEWER_NETWORKS, MOST_ADDRESSES, MOST_NETWORKS, twice};
 use crate::{LONGEST, LONGEST_NAME};
 
@@ -236,6 +237,20 @@ fn one_line(message: &str) -> String {
 type Value<'a> = &'a Spanned<DeValue<'a>>;
 
 /// One table of the file.
+/// A value that a template says, at the place where the template is named.
+trait Says {
+    fn says<T>(&self, is: T) -> At<T>;
+}
+
+impl<F> Says for At<F> {
+    fn says<T>(&self, is: T) -> At<T> {
+        At {
+            spot: self.spot,
+            is,
+        }
+    }
+}
+
 struct Part<'a> {
     /// Where it is, such as `apps.wiki`.
     at: String,
@@ -963,12 +978,27 @@ impl<'t> Reader<'t> {
         let front_check = self.table(&mut part, "front_check", "apps.*.front_check");
         let front_check = front_check.map(|part| self.front_check(name, part));
         let public = self.flag(&mut part, "public");
+        // What the template says stands for whatever is not said here.
+        let of = self.template(&mut part);
+        let public = public.or_else(|| of.as_ref().map(|of| of.says(of.is.add.public)));
         let is_public = public.as_ref().is_some_and(|public| public.is);
         let most = (MOST_ADDRESSES, FEWER_ADDRESSES);
         let rule = |sent: &str| values::address(sent, is_public);
         let may_be_sent = |sent: &str| values::redirect_address(sent, is_public);
         let redirect_addresses = self.texts(&mut part, "redirect_addresses", most, may_be_sent);
         let logout_addresses = self.texts(&mut part, "logout_addresses", most, rule);
+        let redirect_addresses = redirect_addresses.or_else(|| {
+            let of = of.as_ref()?;
+            let list = &of.is.add.redirect_addresses;
+            let good = self.all_held(of.spot, &part.at, list, may_be_sent)?;
+            Some(of.says(good))
+        });
+        let logout_addresses = logout_addresses.or_else(|| {
+            let of = of.as_ref()?;
+            let list = of.is.add.logout_addresses.as_ref()?;
+            let good = self.all_held(of.spot, &part.at, list, rule)?;
+            Some(of.says(good))
+        });
         if let Some(list) = &redirect_addresses
             && list.is.is_empty()
             && front_check.is_none()
@@ -982,6 +1012,8 @@ impl<'t> Reader<'t> {
             );
         }
         let pkce_required = self.flag(&mut part, "pkce_required");
+        let pkce_required =
+            pkce_required.or_else(|| of.as_ref().map(|of| of.says(of.is.add.pkce_required)));
         if let Some(pkce) = pkce_required.as_ref().filter(|pkce| is_public && !pkce.is) {
             self.fault(
                 pkce.spot,
@@ -1005,29 +1037,45 @@ impl<'t> Reader<'t> {
                 "Leave this out. An app that can keep a secret has \"public\" set to false.",
             );
         }
+        let add = of.as_ref().map(|of| &of.is);
         let wanted = WantedApp {
             spot: part.spot,
             name: name.to_owned(),
             renamed_from: self.renamed_from(&mut part, name),
-            title: self.title(&mut part, "title"),
+            title: self
+                .title(&mut part, "title")
+                .or_else(|| add.map(|of| of.template.title.clone())),
             enabled: self.flag(&mut part, "enabled").map(|flag| flag.is),
-            launch_address: self.address(&mut part, "launch_address"),
+            launch_address: self
+                .address(&mut part, "launch_address")
+                .or_else(|| add?.launch_address.clone()),
             public,
             redirect_addresses,
             logout_addresses: logout_addresses.map(|list| list.is),
             pkce_required,
             groups_in_id_token: self
                 .flag(&mut part, "groups_in_id_token")
-                .map(|flag| flag.is),
+                .map(|flag| flag.is)
+                .or_else(|| add?.add.groups_in_id_token),
             profile_in_id_token: self
                 .flag(&mut part, "profile_in_id_token")
-                .map(|flag| flag.is),
-            offline_access: self.flag(&mut part, "offline_access").map(|flag| flag.is),
+                .map(|flag| flag.is)
+                .or_else(|| add?.add.profile_in_id_token),
+            offline_access: self
+                .flag(&mut part, "offline_access")
+                .map(|flag| flag.is)
+                .or_else(|| add?.add.offline_access),
             outlasts_sign_out: self
                 .flag(&mut part, "outlasts_sign_out")
                 .map(|flag| flag.is),
-            tell_sign_out_address: self.address(&mut part, "tell_sign_out_address"),
-            needs_full_name: self.flag(&mut part, "needs_full_name").map(|flag| flag.is),
+            tell_sign_out_address: self
+                .address(&mut part, "tell_sign_out_address")
+                .or_else(|| add?.add.tell_sign_out_address.clone()),
+            // A file that does not ask for names leaves alone what was switched on by hand.
+            needs_full_name: self
+                .flag(&mut part, "needs_full_name")
+                .map(|flag| flag.is)
+                .or_else(|| add?.needs_full_name.then_some(true)),
             secret: None,
             unknown_secret: [0; 32],
             roles: self.app_roles(&mut part),
@@ -1036,6 +1084,103 @@ impl<'t> Reader<'t> {
         };
         self.done(part);
         good.then_some(wanted)
+    }
+
+    /// The app that the template named here makes of what "blanks" says.
+    fn template(&mut self, part: &mut Part<'_>) -> Option<At<Filled<'static>>> {
+        let named_here = part.left.contains_key("template");
+        let named = self.may(part, "template", |reader, at, spot, value| {
+            let text = reader.text(at, spot, value)?;
+            match templates::find(text) {
+                Some(is) => Some(At { spot, is }),
+                None => reader.wrong(
+                    spot,
+                    at,
+                    "There is no template of this name.",
+                    "\"hallkeep app templates\" lists them.",
+                ),
+            }
+        });
+        let before = self.count;
+        let blanks = self.may(part, "blanks", |reader, at, spot, value| {
+            let Some(table) = value.get_ref().as_table() else {
+                let detail = format!(
+                    "This is {}, and it has to be a table.",
+                    kind_of(value.get_ref())
+                );
+                let fix =
+                    "Give each blank with its text: { app_url = \"https://grafana.example.com\" }.";
+                return reader.wrong(spot, at, detail, fix);
+            };
+            let part = reader.part(table, "", at.to_owned(), spot);
+            let mut blanks = BTreeMap::new();
+            let mut spots = HashMap::new();
+            for (name, (_, value)) in part.left {
+                let spot = reader.spot_of(value);
+                if let Some(text) = reader.text(&within(at, name), spot, value) {
+                    blanks.insert(name.to_owned(), text.to_owned());
+                    spots.insert(name.to_owned(), spot);
+                }
+            }
+            Some((At { spot, is: blanks }, spots))
+        });
+        let Some(named) = named else {
+            if let Some((blanks, _)) = blanks.filter(|_| !named_here) {
+                self.fault(
+                    blanks.spot,
+                    &within(&part.at, "blanks"),
+                    Code::ValueWrong,
+                    "This says what to fill a template's blanks with, and no template is named.",
+                    "Name one as \"template\", or leave this out.",
+                );
+            }
+            return None;
+        };
+        // What is wrong with the blanks themselves is told of already.
+        if self.count > before {
+            return None;
+        }
+        let (blanks, spots) = blanks.map_or_else(
+            || (BTreeMap::new(), HashMap::new()),
+            |(blanks, spots)| (blanks.is, spots),
+        );
+        match named.is.app(&blanks) {
+            Ok(is) => Some(At {
+                spot: named.spot,
+                is,
+            }),
+            Err(NotMade::Cannot(why)) => {
+                let detail = format!("Hallkeep cannot connect {} yet. {why}", named.is.title);
+                let fix =
+                    "Leave \"template\" out, if the app can also do OpenID Connect in another way.";
+                self.wrong(named.spot, &within(&part.at, "template"), detail, fix)
+            }
+            Err(NotMade::Blanks(faults)) => {
+                let at = within(&part.at, "blanks");
+                for fault in faults {
+                    let spot = spots.get(&fault.blank).copied().unwrap_or(named.spot);
+                    let at = within(&at, &fault.blank);
+                    self.fault(spot, &at, Code::ValueWrong, fault.detail, fault.fix);
+                }
+                None
+            }
+        }
+    }
+
+    /// The addresses that a template makes, by the rule for one that is written here.
+    fn all_held(
+        &mut self,
+        spot: Spot,
+        at: &str,
+        list: &[String],
+        rule: impl Fn(&str) -> values::Read<String>,
+    ) -> Option<Vec<String>> {
+        let good = list.iter().filter_map(|one| match rule(one) {
+            Ok(one) => Some(one),
+            Err(why) => self.wrong(spot, &within(at, "blanks"), why.detail, why.fix),
+        });
+        let good: Vec<_> = good.collect();
+        (good.len() == list.len()).then_some(good)
     }
 
     fn address(&mut self, part: &mut Part<'_>, name: &str) -> Option<String> {
