@@ -45,21 +45,30 @@ $$;
 
 -- What is looked at from outside of it: by its people, by a key, by a link, and by whoever runs Hallkeep. A person
 -- does not find that they belong to it, and with that nothing else of it: all other walls of a person begin there.
+-- Asked of each by itself. As one list of all that have ended, it made Postgres choose ways that read everything when
+-- it had not counted yet.
 ALTER POLICY person ON memberships USING (person_id = scope_person()
-    AND organization_id NOT IN (SELECT organization_id FROM organization_ends WHERE taken_back_at IS NULL));
+    AND NOT EXISTS (SELECT FROM organization_ends e
+        WHERE e.organization_id = memberships.organization_id AND e.taken_back_at IS NULL));
 ALTER POLICY operator ON memberships USING (scope_purpose() = 'operator'
-    AND organization_id NOT IN (SELECT organization_id FROM organization_ends WHERE taken_back_at IS NULL));
+    AND NOT EXISTS (SELECT FROM organization_ends e
+        WHERE e.organization_id = memberships.organization_id AND e.taken_back_at IS NULL));
 ALTER POLICY system_reads ON organizations USING (scope_purpose() IN ('setup', 'operator', 'upkeep')
-    AND id NOT IN (SELECT organization_id FROM organization_ends WHERE taken_back_at IS NULL));
+    AND NOT EXISTS (SELECT FROM organization_ends e
+        WHERE e.organization_id = organizations.id AND e.taken_back_at IS NULL));
 ALTER POLICY find_key ON keys USING (scope_purpose() = 'find_key'
-    AND organization_id NOT IN (SELECT organization_id FROM organization_ends WHERE taken_back_at IS NULL));
+    AND NOT EXISTS (SELECT FROM organization_ends e
+        WHERE e.organization_id = keys.organization_id AND e.taken_back_at IS NULL));
 ALTER POLICY find_key ON agent_sign_ins USING (scope_purpose() = 'find_key'
-    AND organization_id NOT IN (SELECT organization_id FROM organization_ends WHERE taken_back_at IS NULL));
+    AND NOT EXISTS (SELECT FROM organization_ends e
+        WHERE e.organization_id = agent_sign_ins.organization_id AND e.taken_back_at IS NULL));
 ALTER POLICY find_invitation ON invitations USING (scope_purpose() = 'find_invitation'
-    AND organization_id NOT IN (SELECT organization_id FROM organization_ends WHERE taken_back_at IS NULL));
+    AND NOT EXISTS (SELECT FROM organization_ends e
+        WHERE e.organization_id = invitations.organization_id AND e.taken_back_at IS NULL));
 ALTER POLICY find_invitation ON approvals USING (scope_purpose() = 'find_invitation'
     AND link_hash IS NOT NULL AND answered_at IS NULL
-    AND organization_id NOT IN (SELECT organization_id FROM organization_ends WHERE taken_back_at IS NULL));
+    AND NOT EXISTS (SELECT FROM organization_ends e
+        WHERE e.organization_id = approvals.organization_id AND e.taken_back_at IS NULL));
 
 -- Without this there is no ground for a sign-in to an app (0009), whoever asks: neither at the one that has ended nor
 -- to an app of it.
@@ -85,8 +94,12 @@ DECLARE
     purpose text := current_setting('hallkeep.system', true);
     open record;
 BEGIN
-    -- Work for people who are out now. What tells apps that somebody was signed out is done still.
-    UPDATE hallkeep.jobs SET done_at = now() WHERE organization_id = NEW.organization_id
+    -- Work for people who are out now. What tells apps that somebody was signed out is done still. A letter that did
+    -- not go out says so, also when the organization is brought back (`ENDED_BEFORE` in src/invitations.rs).
+    UPDATE hallkeep.jobs SET done_at = now(), last_error = CASE WHEN kind IN ('send_mail', 'send_own_mail')
+            THEN 'The organization ended before this letter went out. Send the invitation again.'
+            ELSE last_error END
+        WHERE organization_id = NEW.organization_id
         AND done_at IS NULL AND kind NOT IN ('tell_signed_out', 'end_sign_ins_to_app');
     -- What waits for an answer, from it or for it, is taken back.
     DELETE FROM hallkeep.app_offers WHERE organization_id = NEW.organization_id
@@ -144,6 +157,10 @@ $$;
 CREATE POLICY removal_forgets ON memberships FOR UPDATE
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
 
+-- For each member that goes Postgres looks for whoever they changed last. Without this it reads all members each time.
+CREATE INDEX memberships_changed_by ON memberships (organization_id, changed_by_membership)
+    WHERE changed_by_membership IS NOT NULL;
+
 -- What is never removed goes with its organization alone.
 CREATE FUNCTION refuse_unless_removed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -177,13 +194,13 @@ $$;
 
 -- The second way to remove entries, beside `purge_audit_log`. As there, it can run with the rights of a superuser
 -- whom no policy holds, so it asks by itself whether the organization is one to be removed.
-CREATE FUNCTION remove_audit_log_of_ended(organization uuid) RETURNS bigint LANGUAGE sql SECURITY DEFINER
+CREATE FUNCTION remove_audit_log_of_ended(organization uuid, at_most bigint) RETURNS bigint LANGUAGE sql SECURITY DEFINER
     SET search_path = hallkeep, pg_temp
 BEGIN ATOMIC
     WITH portion AS (
         SELECT id FROM audit_log WHERE organization_id = organization
             AND scope_purpose() = 'removal' AND is_to_be_removed(organization)
-        LIMIT 5000
+        LIMIT at_most
     ), gone AS (
         DELETE FROM audit_log WHERE organization_id = organization AND id IN (SELECT id FROM portion)
         RETURNING 1

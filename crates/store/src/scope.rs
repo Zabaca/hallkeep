@@ -49,7 +49,7 @@ impl Limits {
     /// Where it is not known yet who asks. There are few connections for signing in, and a statement that
     /// goes wrong holds one for as long as this. Waiting for a lock counts in a statement's time, and
     /// only a lock that is given up is asked for again, so that comes first.
-    const STRANGER: Self = Self {
+    pub const STRANGER: Self = Self {
         lock: Duration::from_secs(1),
         statement: Duration::from_secs(2),
     };

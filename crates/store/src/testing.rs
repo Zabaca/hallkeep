@@ -123,6 +123,15 @@ pub(crate) fn patient(store: &Store) -> Store {
     }
 }
 
+/// For a test of what happens when a statement takes too long, which nobody wants to wait 15 seconds for.
+#[cfg(test)]
+pub(crate) fn hurried(store: &Store) -> Store {
+    Store {
+        limits: crate::scope::Limits::STRANGER,
+        ..store.clone()
+    }
+}
+
 /// How long a store waits for the database in the tests of this crate. What the program has is over when
 /// a machine that is busy with other things stops for a moment. A test that is about giving up says for
 /// itself how long that takes. Those of other crates try the program as it is.

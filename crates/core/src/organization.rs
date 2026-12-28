@@ -328,7 +328,6 @@ pub trait Organizations: Storage {
         &self,
         by: &Acting,
         name: &str,
-        now: OffsetDateTime,
     ) -> impl Future<Output = Result<EndedOrganization, Self::Error>> + Send;
 
     fn change_group(

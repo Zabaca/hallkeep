@@ -113,13 +113,8 @@ impl Organizations for Store {
         .await
     }
 
-    async fn end_organization(
-        &self,
-        by: &Acting,
-        name: &str,
-        now: OffsetDateTime,
-    ) -> Result<EndedOrganization> {
-        self.end_by(by, name, now).await
+    async fn end_organization(&self, by: &Acting, name: &str) -> Result<EndedOrganization> {
+        self.end_by(by, name).await
     }
 
     async fn weigh_rules(

@@ -1115,7 +1115,7 @@ async fn end<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
     let name = body.need("name", "\"northwind\"", |value| Ok(text(value)?.to_owned()));
     let name = body.done(name)?;
-    let ended = call.storage.end_organization(&call.by, &name, call.now);
+    let ended = call.storage.end_organization(&call.by, &name);
     Ok(Answer::of(&EndedShown::from(ended.await.map_err(failed)?)))
 }
 

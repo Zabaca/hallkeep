@@ -843,7 +843,7 @@ impl Tx<AsPerson> {
 pub(crate) use tests::every_change;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
@@ -928,6 +928,15 @@ mod tests {
         let key = key(by.organization());
         let made = store.add_saml_app(by, new, &key, None, now()).await?;
         Ok(made.into_inner())
+    }
+
+    /// An app that has SAML and nothing else.
+    pub(crate) async fn one_with_saml(store: &Store, by: &Acting) -> AppId {
+        let one = new(
+            "saml-alone",
+            connection("https://alone.example.com", ANSWERS),
+        );
+        add(store, by, &one).await.unwrap().app.id
     }
 
     /// One in which each organization shows of its people the address that is theirs.

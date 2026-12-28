@@ -327,11 +327,11 @@ async fn it_is_looked_at_again_in_one_that_is_brought_back() {
     let operator = Acting::operator(own);
     let name = format!("SELECT name FROM organizations WHERE id = '{own}'");
     let name = setup.value(&name).await;
-    let ended = setup.store().end_organization(&operator, &name, soon());
+    let ended = setup.store().end_organization(&operator, &name);
     ended.await.unwrap();
     assert_eq!(setup.value(waits).await, "0");
 
-    let back = setup.store().bring_back(&operator, soon()).await.unwrap();
+    let back = setup.store().bring_back(&operator).await.unwrap();
     assert!(back.is_some());
     let job = setup.take_one("find_accounts").await.unwrap();
     setup.find(&job).await;

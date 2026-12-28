@@ -55,15 +55,18 @@ pub async fn end(
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
     let one = named(&store, name).await?;
+    let by = Acting::operator(one.id);
     if !is_sure {
+        let others = store.who_loses_apps_with(&by).await.map_err(coded)?;
         return Err(format!(
-            "This would end {} ({}). Nothing was changed. Nobody could sign in through it or to an app of it any more, and what it has is removed for good 30 days later, its audit log included. Take that out first: \"hallkeep export\" writes how it is set up, and an auditor of it can download its audit log. Then say --yes. [not_sure]",
-            one.title, one.name
+            "This would end {} ({}). Nothing was changed. Nobody could sign in through it or to an app of it any more. {} What it has is removed for good 30 days later, its audit log included. Its people stay in Hallkeep, with how they sign in and what they have in other organizations. Accounts that Hallkeep made for them in apps stay open there. Take out first what you want to keep: \"hallkeep export\" writes how it is set up, and an auditor of it can download its audit log. Then say --yes. [not_sure]",
+            one.title,
+            one.name,
+            who_loses(others)
         ));
     }
-    let by = Acting::operator(one.id);
     let ended = store
-        .end_organization(&by, &one.name, OffsetDateTime::now_utc())
+        .end_organization(&by, &one.name)
         .await
         .map_err(coded)?;
     if json {
@@ -93,7 +96,7 @@ pub async fn take_back(
         ));
     };
     let by = Acting::operator(one.organization.id);
-    let back = store.bring_back(&by, OffsetDateTime::now_utc()).await;
+    let back = store.bring_back(&by).await;
     let Some(back) = back.map_err(coded)? else {
         return Err(format!(
             "{name} ended more than 30 days ago, and what it had is being removed. It cannot be brought back. [ended_too_long_ago]"
@@ -104,9 +107,17 @@ pub async fn take_back(
         return Ok(format!("{back:#}"));
     }
     Ok(format!(
-        "{} ({}) is back as it was, and its apps that were on are on again. Whoever was signed in to an app signs in to it once more.",
+        "{} ({}) is back, and its apps that were on are on again. Whoever was signed in to an app signs in to it once more. Whoever was signed in to Hallkeep itself still is where that has not run out, and so is a program that acts for them. Not back: offers of apps, from it and to it, and letters that waited when it ended. An invitation whose letter did not go out says so, and is sent again.",
         back.title, back.name
     ))
+}
+
+fn who_loses(others: usize) -> String {
+    match others {
+        0 => "No other organization has an app of it.".to_owned(),
+        1 => "1 other organization would lose the apps that it has from it.".to_owned(),
+        _ => format!("{others} other organizations would lose the apps that they have from it."),
+    }
 }
 
 async fn named(store: &Store, name: &str) -> Result<Mention<OrganizationId>, String> {

@@ -72,6 +72,41 @@ async fn an_owner_ends_it_and_nobody_gets_in_until_it_is_brought_back() {
     assert_eq!(again.get(HERE).await.status, 200);
 }
 
+/// Somebody would wait for a letter that never comes.
+#[tokio::test]
+async fn an_invitation_says_that_its_letter_did_not_go_out_before_the_end() {
+    let server = Server::start_with(Some(1)).await;
+    let (mut owner, _) = server.set_up().await;
+    let invitations = format!("{HERE}/invitations");
+    let body = json!({ "address": "pat@example.com", "send": true });
+    let made = owner.post(&invitations, &body).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert!(command(&server, &[NAME, "--yes"]).0);
+    let (good, said) = command(&server, &[NAME, "--take-back"]);
+    assert!(good && said.contains("letters that waited"), "{said}");
+    let after = owner.get(&invitations).await.json();
+    let letter = &after["items"][0]["letter"];
+    assert_eq!(letter["state"], "not_sent", "{after}");
+    assert!(
+        letter["why"]
+            .as_str()
+            .unwrap()
+            .contains("Send the invitation again"),
+        "{after}"
+    );
+    let id = after["items"][0]["id"].as_str().unwrap();
+    let again = owner
+        .post(&format!("{invitations}/{id}/send-again"), &json!({}))
+        .await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert_ne!(
+        again.json()["letter"]["state"],
+        "not_sent",
+        "{}",
+        again.body
+    );
+}
+
 #[tokio::test]
 async fn the_command_says_first_what_would_end() {
     let mut server = Server::start().await;
@@ -83,6 +118,8 @@ async fn the_command_says_first_what_would_end() {
     );
     let (good, said) = command(&server, &[NAME]);
     assert!(!good && said.contains("[not_sure]"), "{said}");
+    assert!(said.contains("Its people stay"), "{said}");
+    assert!(said.contains("No other organization has"), "{said}");
     assert_eq!(owner.get(HERE).await.status, 200);
     let (good, said) = command(&server, &["contoso", "--yes"]);
     assert!(!good && said.contains("[organization_not_found]"), "{said}");

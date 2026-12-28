@@ -15,11 +15,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::scope::{InOrganization, System, Tx};
 use crate::tokens::Ended;
 
-/// How many rows go at once, so that nobody waits for long behind it.
+/// How many rows go at once, so that nobody waits for long behind it. Fewer where that takes too long.
 const ROWS: i64 = 1000;
 /// How many times that in one go of the upkeep, which has other things to do. The rest goes the next time.
 const PORTIONS: u32 = 2000;
@@ -104,12 +104,7 @@ fn may_end(by: &Acting, role: Role) -> bool {
 }
 
 impl Store {
-    pub(crate) async fn end_by(
-        &self,
-        by: &Acting,
-        name: &str,
-        now: OffsetDateTime,
-    ) -> Result<EndedOrganization> {
+    pub(crate) async fn end_by(&self, by: &Acting, name: &str) -> Result<EndedOrganization> {
         self.take_away(
             by,
             Permission::ChangeOrganization,
@@ -132,6 +127,8 @@ impl Store {
                     .bind(tx.organization())
                     .fetch_all(tx.connection())
                     .await?;
+                // The database counts the 30 days, so it says when they begin.
+                let now = tx.its_now().await?;
                 let mut over = Ended::by_the_database();
                 for app in on {
                     let app = Ref::Id(AppId::from_uuid(app));
@@ -161,6 +158,22 @@ impl Store {
         .await
     }
 
+    /// How many other organizations have an app of this one that is on, and would lose it with its end.
+    pub async fn who_loses_apps_with(&self, by: &Acting) -> Result<usize> {
+        self.read(by, |mut tx| async move {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT o.served_organization_id) FROM app_organizations o
+                JOIN apps a ON a.id = o.app_id AND a.disabled_at IS NULL
+                WHERE o.organization_id = $1 AND o.served_organization_id <> $1",
+            )
+            .bind(tx.organization())
+            .fetch_one(tx.connection())
+            .await?;
+            Ok((tx, usize::try_from(count).unwrap_or_default()))
+        })
+        .await
+    }
+
     /// Those that have ended and are there still, for whoever is at the machine itself.
     pub async fn ended_organizations(&self) -> Result<Vec<EndedOrganization>> {
         self.system(System::Operator, |mut tx| async move {
@@ -187,23 +200,18 @@ impl Store {
 
     /// Takes the end of an organization back, by the word of whoever is at the machine. Its apps that were on are on
     /// again. Nobody is signed in to one by what they had before. None when it has not ended, or too long ago.
-    pub async fn bring_back(
-        &self,
-        by: &Acting,
-        now: OffsetDateTime,
-    ) -> Result<Option<Mention<OrganizationId>>> {
+    pub async fn bring_back(&self, by: &Acting) -> Result<Option<Mention<OrganizationId>>> {
         let id = by.organization();
         if by.through() != Through::Machine {
             return Err(OrganizationFailure::EndedByOwner.into());
         }
         self.system(System::Operator, |mut tx| async move {
             let ended_at: Option<OffsetDateTime> = sqlx::query_scalar(
-                "UPDATE organization_ends SET taken_back_at = $2
+                "UPDATE organization_ends SET taken_back_at = now()
                 WHERE organization_id = $1 AND taken_back_at IS NULL
                     AND ended_at > now() - interval '30 days' RETURNING ended_at",
             )
             .bind(id.as_uuid())
-            .bind(now)
             .fetch_optional(tx.connection())
             .await?;
             let Some(ended_at) = ended_at else {
@@ -216,9 +224,7 @@ impl Store {
                 organization: organization.clone(),
             };
             tx.record(by.actor(), &event).await?;
-            tx.turn_on_again(by, ended_at, now).await?;
-            // All that waited ended with it, also what looks each hour who should have an account in its apps.
-            tx.begin_finds(id.as_uuid(), None, None).await?;
+            tx.turn_on_again(by, ended_at).await?;
             Ok((tx.anywhere(), Some(organization)))
         })
         .await
@@ -265,7 +271,7 @@ impl Store {
         let forget = "UPDATE memberships SET changed_by_membership = NULL, changed_by_agent = NULL
             WHERE ctid = ANY (ARRAY(SELECT ctid FROM memberships WHERE organization_id = $1
                 AND num_nonnulls(changed_by_membership, changed_by_agent) > 0 LIMIT $2))";
-        let log = "SELECT remove_audit_log_of_ended($1) WHERE $2 > 0";
+        let log = "SELECT remove_audit_log_of_ended($1, $2)";
         let tables = TABLES.iter().map(|(table, whose)| {
             let is_its: Vec<_> = whose.iter().map(|one| format!("{one} = $1")).collect();
             format!(
@@ -279,6 +285,7 @@ impl Store {
             .chain(tables)
             .chain([log.to_owned(), organization])
         {
+            let mut rows = ROWS;
             loop {
                 let Some(left) = portions.checked_sub(1) else {
                     return Ok(false);
@@ -296,22 +303,26 @@ impl Store {
                     let some = if is_log {
                         let some: i64 = sqlx::query_scalar(AssertSqlSafe(sql.clone()))
                             .bind(id)
-                            .bind(ROWS)
+                            .bind(rows)
                             .fetch_one(tx.connection())
                             .await?;
                         some.unsigned_abs()
                     } else {
                         let done = sqlx::query(AssertSqlSafe(sql.clone()))
                             .bind(id)
-                            .bind(ROWS)
+                            .bind(rows)
                             .execute(tx.connection())
                             .await?;
                         done.rows_affected()
                     };
                     Ok((tx, some))
                 });
-                if some.await? == 0 {
-                    break;
+                match some.await {
+                    Ok(0) => break,
+                    Ok(_) => (),
+                    // Rather slowly than never.
+                    Err(Error::TooLong) if rows > 1 => rows /= 10,
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -334,13 +345,15 @@ impl<S> Tx<S> {
 }
 
 impl Tx<InOrganization> {
+    /// When this began, by the database's clock.
+    async fn its_now(&mut self) -> Result<OffsetDateTime> {
+        let now = sqlx::query_scalar("SELECT now()");
+        Ok(now.fetch_one(self.connection()).await?)
+    }
+
     /// The apps that were turned off by its end, and none that somebody had turned off before.
-    async fn turn_on_again(
-        &mut self,
-        by: &Acting,
-        ended_at: OffsetDateTime,
-        now: OffsetDateTime,
-    ) -> Result<()> {
+    async fn turn_on_again(&mut self, by: &Acting, ended_at: OffsetDateTime) -> Result<()> {
+        let now = self.its_now().await?;
         let on = AppChange {
             enabled: Some(true),
             ..AppChange::default()
@@ -373,7 +386,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let name = "SELECT name FROM organizations WHERE id = ";
     let name = format!("{name}'{}'", walk.side.organization);
     let name = walk.fixture.database.value(name).await;
-    let done = walk.store.end_by(walk.by, &name, OffsetDateTime::now_utc());
+    let done = walk.store.end_by(walk.by, &name);
     let done = done.await;
     walk.did("end_by", done).await;
 }

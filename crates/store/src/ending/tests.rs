@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use hallkeep_core::{
-    ApprovalFailure, CustomerRow, Customers, Decision, Failure, Invitations, KeyStorage,
+    ApprovalFailure, CustomerRow, Customers, Decision, Failure, Holder, Invitations, KeyStorage,
     Management, NewKey, NotAllowed, Organizations, SamlLogins, SignsUpTo, decide_access,
     decide_again, decide_fully_signed_in, decide_inside, decide_key,
 };
@@ -13,7 +13,7 @@ use crate::changes::{functions_with, in_all_files};
 use crate::error::Error;
 use crate::manage::tests::{agent, inside};
 use crate::scope::Settings;
-use crate::testing::{Fixture, Member, Side};
+use crate::testing::{Fixture, Member, Side, hurried};
 
 fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
@@ -42,7 +42,7 @@ async fn owns(fixture: &Fixture, side: &Side, member: &Member) -> Acting {
 async fn end(fixture: &Fixture, side: &Side) -> EndedOrganization {
     let operator = Acting::operator(side.organization);
     let name = name_of(fixture, side).await;
-    let ended = fixture.store.end_organization(&operator, &name, now());
+    let ended = fixture.store.end_organization(&operator, &name);
     ended.await.unwrap()
 }
 
@@ -93,7 +93,7 @@ async fn only_an_owner_who_is_there_ends_an_organization_or_whoever_runs_hallkee
     let (store, a) = (&fixture.store, &fixture.a);
     let name = &name_of(&fixture, a).await;
     let other = &name_of(&fixture, &fixture.b).await;
-    let tries = async |by: &Acting, name: &str| store.end_organization(by, name, now()).await;
+    let tries = async |by: &Acting, name: &str| store.end_organization(by, name).await;
 
     let member = inside(store, a, &a.member).await;
     let not = Error::from(NotAllowed::Permission);
@@ -515,13 +515,13 @@ async fn it_is_brought_back_as_it_was_and_not_after_30_days() {
     );
     let before = database.value(&on).await;
     let operator = Acting::operator(a.organization);
-    assert_eq!(store.bring_back(&operator, now()).await, Ok(None));
+    assert_eq!(store.bring_back(&operator).await, Ok(None));
 
     let ended = end(&fixture, a).await;
     let by_owner = Err(failure(OrganizationFailure::EndedByOwner));
-    assert_eq!(store.bring_back(&owner, now()).await, by_owner);
+    assert_eq!(store.bring_back(&owner).await, by_owner);
     ended_before(&fixture, a, "30 days 1 second").await;
-    assert_eq!(store.bring_back(&operator, now()).await, Ok(None));
+    assert_eq!(store.bring_back(&operator).await, Ok(None));
     assert_eq!(store.settings(&operator).await, Err(Error::Ended));
 
     let ago = format!(
@@ -532,7 +532,7 @@ async fn it_is_brought_back_as_it_was_and_not_after_30_days() {
         a.organization
     );
     database.run(ago).await;
-    let back = store.bring_back(&operator, now()).await.unwrap();
+    let back = store.bring_back(&operator).await.unwrap();
     assert_eq!(back, Some(ended.organization));
     assert_eq!(database.value(&on).await, before);
     assert!(store.settings(&operator).await.is_ok());
@@ -662,12 +662,125 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
     assert_eq!([ground(a.app).await, ground(b.app).await], ["none", "none"]);
 
     let operator = Acting::operator(a.organization);
-    let back = store.bring_back(&operator, OffsetDateTime::now_utc()).await;
+    let back = store.bring_back(&operator).await;
     assert!(back.unwrap().is_some());
     for (app, before) in [a.app, b.app].into_iter().zip(before) {
         let now = ground(app).await;
         assert!(now != "none" && now != before, "{now}");
     }
+}
+
+/// Refusal: the 30 days do not begin by the clock of whichever machine it is ended on, since the database counts them.
+/// What was turned off with it is found again by the same moment.
+#[tokio::test]
+async fn the_30_days_go_by_the_databases_clock() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    end(&fixture, a).await;
+    // What is written down has the time of the transaction by itself.
+    let same = format!(
+        "SELECT (SELECT ended_at FROM organization_ends
+                WHERE organization_id = '{0}' AND taken_back_at IS NULL) = ALL (
+            SELECT at FROM audit_log WHERE organization_id = '{0}' AND kind = 'organization_ended'
+            UNION SELECT disabled_at FROM apps WHERE organization_id = '{0}')",
+        a.organization
+    );
+    assert_eq!(database.value(same).await, "true");
+    let operator = Acting::operator(a.organization);
+    assert!(store.bring_back(&operator).await.unwrap().is_some());
+    let same = format!(
+        "SELECT (SELECT max(taken_back_at) FROM organization_ends WHERE organization_id = '{0}')
+            = (SELECT at FROM audit_log
+                WHERE organization_id = '{0}' AND kind = 'organization_brought_back')",
+        a.organization
+    );
+    assert_eq!(database.value(same).await, "true");
+}
+
+/// An app that is signed in to by SAML and nothing else is turned off with it, and is on again after.
+#[tokio::test]
+async fn one_with_an_app_that_has_saml_alone_ends_and_comes_back() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let app = crate::saml::tests::one_with_saml(store, &operator).await;
+    let (named, holder) = (Ref::Id(app), Holder::Person(a.admin.membership));
+    let given = store.grant(&operator, &named, &holder, None, None, now());
+    given.await.unwrap();
+    let (person, session) = (a.admin.person, a.admin.session);
+    let opens = async || {
+        let opens = decide_access(store, person, app, None, session, now()).await;
+        matches!(opens, Ok(Decision::Granted(_)))
+    };
+    assert!(opens().await);
+    end(&fixture, a).await;
+    let off = format!("SELECT disabled_at IS NOT NULL FROM apps WHERE id = '{app}'");
+    assert_eq!(fixture.database.value(off).await, "true");
+    assert!(!opens().await);
+    store.bring_back(&operator).await.unwrap().unwrap();
+    assert!(opens().await);
+}
+
+/// Those that lose an app with it are counted once each, and only for an app that is on.
+#[tokio::test]
+async fn who_loses_an_app_with_it_is_counted() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let count = async || store.who_loses_apps_with(&operator).await.unwrap();
+    assert_eq!(count().await, 0);
+    let (own, other) = (a.organization, fixture.b.organization);
+    fixture.open_app(a.app, own, other).await;
+    assert_eq!(count().await, 1);
+    database.run("UPDATE apps SET disabled_at = now()").await;
+    assert_eq!(count().await, 0);
+}
+
+/// Refusal: one with very many people does not stay for good. Each of them has changed another.
+#[tokio::test]
+async fn one_with_many_people_is_removed_as_well() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let many = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO people (id, name)
+            SELECT md5('many ' || n)::uuid, 'Person ' || n FROM generate_series(1, 100000) n;
+        INSERT INTO memberships (id, organization_id, person_id, name, address, changed_at,
+                changed_by_membership)
+            SELECT md5('member ' || n)::uuid, '{}', md5('many ' || n)::uuid, 'Person ' || n,
+                'person' || n || '@example.com', now(), md5('member ' || (n % 100000 + 1))::uuid
+            FROM generate_series(1, 100000) n;
+        ANALYZE people; ANALYZE memberships",
+        a.organization
+    );
+    fixture.database.run(many).await;
+    end(&fixture, a).await;
+    ended_before(&fixture, a, "31 days").await;
+    // In small portions it would go at some time too, after hours.
+    let gone = tokio::time::timeout(std::time::Duration::from_secs(180), store.remove_ended());
+    assert_eq!(gone.await, Ok(Ok(vec![a.organization])));
+}
+
+/// Refusal: what takes too long in large portions goes in smaller ones, and does not stay.
+#[tokio::test]
+async fn what_takes_too_long_goes_in_smaller_portions() {
+    let fixture = Fixture::create().await;
+    let (database, a) = (&fixture.database, &fixture.a);
+    end(&fixture, a).await;
+    ended_before(&fixture, a, "31 days").await;
+    let slow = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), '{}', 'many-' || n, 'Many ' || n FROM generate_series(1, 120) n;
+        SET session_replication_role = DEFAULT;
+        CREATE FUNCTION is_slow() RETURNS trigger LANGUAGE plpgsql AS
+            $$BEGIN PERFORM pg_sleep(0.05); RETURN OLD; END$$;
+        CREATE TRIGGER is_slow BEFORE DELETE ON groups FOR EACH ROW EXECUTE FUNCTION is_slow()",
+        a.organization
+    );
+    database.run(slow).await;
+    let store = hurried(&fixture.store);
+    assert_eq!(store.remove_ended().await, Ok(vec![a.organization]));
 }
 
 /// Two copies of the program come to it at the same time, and neither says that something went wrong.
@@ -705,7 +818,7 @@ async fn nothing_is_removed_of_one_that_has_not_ended_long_ago() {
     // Of one that was brought back in time as well.
     let operator = Acting::operator(a.organization);
     end(&fixture, a).await;
-    store.bring_back(&operator, now()).await.unwrap().unwrap();
+    store.bring_back(&operator).await.unwrap().unwrap();
     let long_ago = "SET session_replication_role = replica;
         UPDATE organization_ends SET ended_at = now() - interval '90 days'
         WHERE ended_at > '2026-01-01' AND organization_id = ";
@@ -722,7 +835,7 @@ async fn nothing_is_removed_of_one_that_has_not_ended_long_ago() {
     }
     let logged = |id: OrganizationId| async move {
         let removed = store.system(System::Upkeep, |mut tx| async move {
-            let sql = "SELECT remove_audit_log_of_ended($1)";
+            let sql = "SELECT remove_audit_log_of_ended($1, 1000)";
             let removed = sqlx::query_scalar::<_, i64>(sql)
                 .bind(id.as_uuid())
                 .fetch_one(tx.connection())
