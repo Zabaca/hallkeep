@@ -164,3 +164,15 @@ Each can go to `main` alone. A second language is not in it.
 6. **41** should read `terms_address` and `privacy_address` from the look and keep no columns of its own for them (40's row for 41 has them too). What somebody agreed to is 41's.
 7. **42's customer console in the app's look** can read what is shown for an app that is open to the organization; it is on the sign-in page for anybody anyway.
 8. **Lengths:** organization and app titles may be 200 characters, so the last line can be long. It is not a look's doing and it stays whole.
+
+## Result of 43b (2026-12-28): whose sign-in this is
+
+**What works.** Every page that is a question and its answer says last under its question whose sign-in it is: "Notes asked for this sign-in. It is Northwind Dental's, at login.example.com." on the way to an app (asking to sign in, password, code, second step and setting one up, going on, no access, the yes, the address, choosing an organization, the answer to a SAML app), and "This is the sign-in at login.example.com." everywhere else. Both titles stand in `<bdi>`. The address is that of the installation as setup stored it.
+
+**Built.** `Line` in `signin` and `line.html`; `Waiting::owner_of`, asked in one with all others that ask at that moment (`waiting::app_owners`, among the strangers' questions). No migration.
+
+**Looked at** with titles of 200 characters, at 360 x 740 and 1280 x 800. As main drew it, such a heading alone pushed the passkey button far off a phone's first screen. So the heading of the sign-in page and the name at its top are cut short on the screen (the last line says both whole, and a screen reader hears the heading whole), and the note says "the app" for a title of more than 40 characters. The button then begins at about 600 of 740, in left-to-right and right-to-left letters; `app.spec` keeps it there. With 200 of the widest letter and no space it begins at about 780: one short scroll.
+
+**Decided.** Signing out by an app says the line without the app: "asked for this sign-in" would not be true there. So do "I cannot get in" and what follows. Error pages say no line, since they are not a sign-in and can be drawn when nothing is known. Who knows an app's client id and one of its addresses now learns the title of the organization that it belongs to (CONTEXT.md, "Short name").
+
+**Left.** 42's invitation of a first owner says "This is the sign-in at"; whether it names the app is asked with 43f.

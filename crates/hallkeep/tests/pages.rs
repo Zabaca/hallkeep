@@ -287,7 +287,8 @@ async fn another_site_cannot_send_our_forms() {
 }
 
 fn title(page: &Page) -> &str {
-    let (_, after) = page.body.split_once("<h1>").unwrap();
+    let (_, after) = page.body.split_once("<h1").unwrap();
+    let (_, after) = after.split_once('>').unwrap();
     after.split_once("</h1>").unwrap().0
 }
 
