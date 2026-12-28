@@ -115,6 +115,9 @@ enum Connection {
 pub struct Oidc {
     hallkeep: String,
     why: Option<String>,
+    /// What has to be so before somebody begins, beside what the app costs.
+    #[serde(default)]
+    first: Vec<String>,
     add: Add,
     #[serde(rename = "where")]
     place: Place,
@@ -434,8 +437,11 @@ impl Template {
             "free" => None,
             _ => needs.map(str::to_owned),
         };
-        let saml = self.saml().filter(|_| self.is_by_saml());
-        let so = saml.into_iter().flat_map(|one| one.first.iter().cloned());
+        let so = match (self.connect(), self.saml()) {
+            (Ok(oidc), _) => oidc.first.clone(),
+            (Err(_), Some(saml)) if self.is_by_saml() => saml.first.clone(),
+            _ => Vec::new(),
+        };
         costs.into_iter().chain(so).collect()
     }
 

@@ -209,6 +209,9 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 - What is filled in is held by the server to the checks of a connection that is written out, and told at `blanks`.
 - A setting of OpenID Connect beside such a template is refused where it stands, and so is a table `saml` beside a template that connects by OpenID Connect.
 - **Not in a plan:** what the template says has to be so in the app first (`first`), and that "My apps" may not open one that has no page to begin at. The command and `hallkeep app templates NAME` say them.
+- **GitLab's SAML way is `ready`,** by what was tried with it. A GitLab by template is still connected by OpenID Connect.
+- **Joining by address:** the setting by which GitLab gives an account to whoever has its address is warned of before any setting is read, and its note begins with leaving it out. An OpenID Connect way has a `first` for that. Portainer, Proxmox VE, Tailscale, Cloudflare, Google Workspace, Immich and Vaultwarden say what becomes of an old account when an address goes to somebody new.
+- **Left for after part 3:** the console drops `first` once an app is added.
 
 ## Build
 

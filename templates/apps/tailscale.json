@@ -53,6 +53,7 @@
     "from": ["custom-oidc"]
   },
   "notes": [
+    { "text": "Tailscale knows people by their address: before an address is given to somebody new, end the old account there.", "from": ["custom-oidc"] },
     {
       "text": "Whoever sets this up is the first person in the network and its owner. Signing out of Tailscale does not sign out of Hallkeep.",
       "from": ["custom-oidc"]
