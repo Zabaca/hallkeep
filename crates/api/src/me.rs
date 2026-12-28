@@ -1,6 +1,6 @@
 //! Who is calling, and what they may do where.
 
-use hallkeep_core::{Acting, Role, decide_inside};
+use hallkeep_core::{Acting, AppId, Role, decide_inside};
 use serde::Serialize;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -13,7 +13,7 @@ use crate::caller::{Caller, failed};
 use crate::description::Shape;
 use crate::problem::{Code, Problem, name_of};
 use crate::route::{Answer, Route};
-use crate::shown::{Note, RoleShown};
+use crate::shown::{Note, RoleShown, Short};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![Route::me(
@@ -63,7 +63,7 @@ pub struct Mine {
     /// What the caller is called here.
     #[schema(required = true, example = "deploy-agent")]
     caller_name: Option<String>,
-    /// Whether the address that the organization shows of the caller is known to be theirs. Only then is
+    /// Whether the address that the organization shows of the caller is known to be theirs, and they said so here. Only then is
     /// an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
     #[schema(required = true, example = json!(null))]
     address_is_verified: Option<bool>,
@@ -73,6 +73,9 @@ pub struct Mine {
     /// What the role allows. Each route says which one it needs.
     #[schema(schema_with = permissions)]
     permissions: Vec<String>,
+    /// The only apps that the caller's key changes something of. Null when it is not for named ones.
+    #[schema(required = true)]
+    only_apps: Option<Vec<Short>>,
     notes: Vec<Note>,
 }
 
@@ -120,6 +123,7 @@ pub async fn me<S: Storage>(
                             address_is_verified: None,
                             role: None,
                             permissions: Vec::new(),
+                            only_apps: None,
                             notes: vec![Note::new(why.code.as_str(), why.detail, why.fix)],
                         }
                     }
@@ -159,6 +163,10 @@ async fn mine<S: Storage>(storage: &S, by: &Acting) -> Result<Mine, Problem> {
         address_is_verified: whoami.address_is_verified,
         role: Some(by.role().into()),
         permissions: permissions.iter().copied().map(name_of).collect(),
+        only_apps: whoami.apps.map(|apps| {
+            let apps = apps.into_iter();
+            apps.map(|app| Short::of(app, AppId::as_uuid)).collect()
+        }),
         notes: if permissions.is_empty() {
             vec![nothing]
         } else {

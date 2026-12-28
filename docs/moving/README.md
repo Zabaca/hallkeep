@@ -34,6 +34,7 @@ Read it from the top:
 |---|---|
 | **Settle this in authentik first** | Mend it there and look again. Two people with one address are in no file, and groups that would have one name stop all files |
 | **The table of apps** | Compare the two numbers of each. `nobody` means that its access rests on something Hallkeep cannot judge, such as a policy written as code. The reason stands further down |
+| **Moving an app changes three settings** | Nothing yet. For an app that has the name of one of [our templates](../../templates/README.md), it says what the three are called there. Step 6 is where you change them |
 | **Flows that can turn people away** | Look at each one in authentik. If everybody the apps are given to may pass, look again with `--let-past` and its name. If not, leave it: the apps stay for nobody until you say whom they are for |
 | **How people will sign in here** | How many have to get a letter, at least. If people can change their own address there, turn that off (System, Settings) |
 | **What does not come, or comes and needs a look** | Each has a line that says what to do |
@@ -86,11 +87,15 @@ Then try the app without touching it, with `hallkeep try wiki`.
 
 ## 6. Move it, and back
 
+For each app you change **three settings, once: the issuer, the client id and the secret.** Nothing of authentik's can stay in them: Hallkeep takes no secret that it did not make, since one from elsewhere could be guessed. The three old ones are your way back for as long as authentik runs.
+
 1. Make sure that an admin of the app gets in without any login server. The app's own documentation says how.
-2. Write down what the app's settings have now: the issuer, the client id and the secret.
-3. Make the secret with `hallkeep app new-secret wiki`, which prints all that the settings ask for, and put it there. For an app behind a front check it is `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what your proxy needs.
+2. Write down what the three are now, with the names of the settings that have them. Some apps want the issuer in pieces, as an address for each thing. `look` named the settings, if it knows the app.
+3. Make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account.
 4. Let one person sign in who is no admin, and see that they find what is theirs.
 
-**Back:** the three values from step 2. authentik knows nothing of the move, so they work at once.
+An app behind a front check has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
+
+**Back:** the three old values from step 2, in the same settings. authentik knows nothing of the move, so they work at once, and for as long as it runs. So keep it running, and the app in it, until you are sure of the last one.
 
 End the token when you are done with `check`.

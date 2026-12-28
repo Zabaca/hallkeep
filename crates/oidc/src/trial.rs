@@ -292,7 +292,11 @@ impl<S: Storage, P: Pages> App<S, P> {
             Err(wrong) => trial.fault = Some(TrialFault::of(wrong, &app)),
             Ok((wanted, address)) => {
                 let (person, session) = (session.person, session.id);
-                let profile = self.storage.profile(person, session, app.owner).await;
+                let through = tried.tells.organization.id;
+                let profile = self
+                    .storage
+                    .profile(person, session, app.owner, Some(through));
+                let profile = profile.await;
                 let profile = profile.map_err(Failed::stored::<S>)?;
                 let claims = wanted.claims_for(&app);
                 let tells = &tried.tells;

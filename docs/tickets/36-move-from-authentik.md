@@ -74,7 +74,7 @@ Built 2026-12-27: `crates/authentik`, with nothing that calls it yet, and `scrip
 
 **What the rest of 36 has to do**
 
-- Keep each app's client id and the id it knows a person by (`App::known_by`, `Person::known_as`). A file can set neither, and without them people get a second account.
+- Keep the id by which each app knows a person (`App::known_by`, `Person::known_as`). A file cannot set it, and without it people get a second account.
 - Make the people members first, since a file gives access only to members. Whoever shares an address is not in the file.
 - SAML apps, links and apps connected by something else are in no file.
 - An agent's yes to a flow waits for a person, like any widening of access: `Gate::let_past` and `App::let_past` say which there were.
@@ -137,10 +137,10 @@ One belongs to a host name, so it could come only if Hallkeep took over authenti
 
 ### What it needs from 31
 
-- **Who somebody was there:** a membership with their id in authentik, each once, for a later run. Groups have `external_id`, which 36b fills, and apps their client id.
+- **Who somebody was there:** a membership with their id in authentik, each once, for a later run. Groups have `external_id`, which 36b fills, and apps are found by their short name.
 - **What an app calls somebody:** for an app and a membership the id, once in that app. And for a membership the name above, once in the organization, with which apps are told it. Neither is ever given to another, also after they left: `saml_person_ids` with the memory of 32d, and best one table with it. It is read wherever `subjects` is today: tokens, userinfo, front check, a told sign-out (SQL in 0009 and 0022), the explanation, the test sign-in.
 - **A scope,** at the machine alone, that makes a person with membership, address, password and second step without their browser. An entry in the log for each, and a kind of approval that holds counts and a print of what was read, and never a hash.
-- **A client id that is given:** no table, but only in that scope, or an organization could take the id of another's app.
+- **No client id that is given.** No secret comes, so an app that moves gets new settings anyway, and its old id would save nobody anything (decided 2026-12-27, 36b).
 - **Hashes need nothing:** `passwords` has room for them, and one from elsewhere is known by its form.
 
 ### In parts
@@ -151,7 +151,7 @@ Lines are without tests and are guesses.
 |---|---|---|---|---|
 | **36b Looking** | `look` and `check`. A file for each app in place of one for all, so the 1 MiB holds for each by itself. Who has which second step. `preview_user`. `users/me` once more at the end of `read`. First half of `docs/moving` | **can begin now** | one | 900 |
 | **36c Its database** | Hashes and second steps of both releases, read by that login. A layout that it does not know is refused. No hash in an error, a log or `Debug`. Nothing uses it yet | **can begin now,** beside 36b | two | 500 |
-| **36d Bringing** | `people` with its page, the ids, the client ids, the longer link, a later run | 31, 36b, 36c | two | 1,500 |
+| **36d Bringing** | `people` with its page, the ids by which apps know people, the longer link, a later run | 31, 36b, 36c | two | 1,500 |
 | **36e Over and back** | The ten apps of `scripts/try-app`, from a real authentik to Hallkeep and back, by the guide alone. "Done when". The guide finished | 36d | one, who has only the guide | 600 |
 
 SAML apps come after 32e, by the ids that 32c keeps.
@@ -172,7 +172,8 @@ SAML apps come after 32e, by the ids that 32c keeps.
 
 **Decided here**
 
-- *No secret comes.* authentik sends it with the rest, and it is passed over and in no file. Hallkeep takes only secrets of its own making, at the plan and at the token endpoint, since one from elsewhere could be guessed. The shape above had said that an app's secret stays. So each app gets a new one, and three values are changed in its settings and not one. The way back is the three old ones. Since they are changed anyway, bringing the client id saves nothing, and 36d and 31 could do without "a client id that is given": not decided.
+- *No secret comes.* authentik sends it with the rest, and it is passed over and in no file. Hallkeep takes only secrets of its own making, at the plan and at the token endpoint, since one from elsewhere could be guessed. The shape above had said that an app's secret stays. So each app gets a new one, and three values are changed in its settings and not one. The way back is the three old ones, for as long as authentik runs. Since they are changed anyway, bringing the client id saves nothing, so it does not come either: each app gets a new one, and 31 and 36d need no "client id that is given".
+- *`look` says where the three stand in an app* that has the name of one of our templates (`crates/cli/src/templates.rs`, which holds the files). Only by the whole name, since a wrong one sends people to settings that are not there: "Home" is not Home Assistant. One called "Git" is told that there is no template.
 - *The token comes from `AUTHENTIK_TOKEN` alone,* never from a flag.
 - *An app is found again by its short name, a group by its external id,* which the files set.
 - *Groups take as many files as they need,* so the 1 MiB is only met by one group of some 40,000 people. A group that was made for one app is in that app's file.

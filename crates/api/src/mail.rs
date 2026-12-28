@@ -7,7 +7,7 @@ use axum::http::Method;
 use hallkeep_core::{
     LETTERS_IN_A_DAY, LETTERS_TO_ONE_IN_A_DAY, MAIL_PORTS, Mail, MailChange, MailFailure,
     MailSecurity, MailServer, MailSettings, OrganizationId, Permission, SealedPassword,
-    Undelivered,
+    Undelivered, as_seen,
 };
 use hallkeep_keys::mail_password_place;
 use serde::Serialize;
@@ -292,23 +292,37 @@ fn security(value: &Value) -> Read<MailSecurity> {
 const LOGIN: usize = 320;
 const PASSWORD: usize = 500;
 
+/// It is read as it is kept, also by whoever says yes to an agent that sets it.
+fn login_name(value: &Value) -> Read<String> {
+    let sent = credential(value, LOGIN)?;
+    if as_seen(&sent) == sent {
+        Ok(sent)
+    } else {
+        unseen(LOGIN)
+    }
+}
+
 /// A login or a password. What it is, is not repeated.
 fn credential(value: &Value, most: usize) -> Read<String> {
     let sent = text(value)?;
     if sent.is_empty() || sent.chars().count() > most || sent.contains(char::is_control) {
-        return wrong(
-            format!(
-                "This is empty, longer than {most} characters, or has a character in it that cannot be seen."
-            ),
-            "Copy it again, as the mail server's own settings show it.",
-        );
+        return unseen(most);
     }
     Ok(sent.to_owned())
 }
 
+fn unseen(most: usize) -> Read<String> {
+    wrong(
+        format!(
+            "This is empty, longer than {most} characters, or has a character in it that cannot be seen."
+        ),
+        "Copy it again, as the mail server's own settings show it.",
+    )
+}
+
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
-    let login = body.may_end("login", |value| credential(value, LOGIN));
+    let login = body.may_end("login", login_name);
     let password = body.may("password", |value| credential(value, PASSWORD));
     let mut change = MailChange {
         host: body.may("host", host),

@@ -64,6 +64,8 @@ pub struct Server {
     pub base: String,
     /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
     pub networks: &'static str,
+    /// From which programs may be let in as agents.
+    pub programs: &'static str,
     /// The port on this machine where its mail server is, if it has one.
     pub mail: Option<u16>,
     /// Which addresses it believes about where a request comes from.
@@ -148,6 +150,7 @@ impl Server {
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             networks: "127.0.0.0/8",
+            programs: "127.0.0.0/8",
             mail,
             proxies: None,
             threads: None,
@@ -163,7 +166,8 @@ impl Server {
         let mut command = command(&self.database, &["serve"]);
         command
             .env(KeyRing::VARIABLE, &self.ring)
-            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks)
+            .env("HALLKEEP_PROGRAM_NETWORKS", self.programs);
         if let Some(port) = self.mail {
             command
                 .env("HALLKEEP_MAIL_HOST", "127.0.0.1")
@@ -431,6 +435,13 @@ impl Browser {
             }
         }
         let path = request.url().path().to_owned();
+        let is_form = request.method() == reqwest::Method::POST
+            && request.headers().get("content-type").is_some_and(|kind| {
+                kind.as_bytes()
+                    .starts_with(b"application/x-www-form-urlencoded")
+            });
+        // One of another site, or of a program, is not held by our policy.
+        let is_ours = request.headers().get("origin") == Some(&HeaderValue::from_static(ISSUER));
         let response = self.http.execute(request).await.unwrap();
         // One of our pages can be where a form led, and browsers hold its `form-action` against each address
         // that comes after it. So `Onward` in signin makes a page of its own of this.
@@ -439,6 +450,10 @@ impl Browser {
         assert!(
             path.starts_with("/oauth/") || !to.starts_with(&format!("{ISSUER}/oauth/continue")),
             "{path} leads on to an app by a redirect, at which browsers stop after a form"
+        );
+        assert!(
+            !(is_form && is_ours) || is_here(to),
+            "the form at {path} leads to {to} by a redirect, at which browsers stop"
         );
         for cookie in response.headers().get_all("set-cookie") {
             let cookie = cookie.to_str().unwrap();
@@ -603,6 +618,15 @@ impl Browser {
         let form = self.get("/apps").await.form_token();
         self.submit("/sign-out", format!("form={form}")).await
     }
+}
+
+/// Whether a redirect stays on this server.
+fn is_here(to: &str) -> bool {
+    to.is_empty()
+        || (to.starts_with('/') && !to.starts_with("//"))
+        || to
+            .strip_prefix(ISSUER)
+            .is_some_and(|path| path.is_empty() || path.starts_with(['/', '?']))
 }
 
 pub fn hash_of(session: &str) -> [u8; 32] {

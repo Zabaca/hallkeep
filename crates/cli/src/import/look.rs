@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_authentik::{
-    About, Access, Authentik, Gate, Left, Moving, Said as TheySay, SecondStep, SignsIn, TheirApp,
-    TheirPerson, Told, ToldTo, Why,
+    About, Access, App, Authentik, Connection, Gate, Left, Moving, Said as TheySay, SecondStep,
+    SignsIn, TheirApp, TheirPerson, Told, ToldTo, Why,
 };
 use serde_json::{Value, json};
 
@@ -13,6 +13,7 @@ use super::{IDS, ToLookAt, many, not_read, some, with, write_all};
 use crate::problem::{Exit, Problem};
 use crate::run::{Done, Said};
 use crate::shown::{clean, table};
+use crate::templates::{self, Oidc, Stands, Template, Which};
 
 /// All that was asked there.
 pub struct Seen {
@@ -194,6 +195,7 @@ fn report(seen: &Seen) -> Value {
     let moving = &seen.moving;
     let named = moving.app_names();
     let opens = open_here(moving);
+    let templates = templates::all();
     let apps = moving.apps.iter().map(|(id, app)| {
         let said = seen.said.opens.get(id).map_or(0, BTreeSet::len);
         json!({
@@ -203,6 +205,7 @@ fn report(seen: &Seen) -> Value {
             "open_here": opens.get(id),
             "open_there": said,
             "for_nobody": matches!(app.access, Access::Nobody { .. }),
+            "in_the_app": template_of(&templates, id, app).map(|(of, oidc)| in_the_app(of, oidc)),
         })
     });
     let gates = moving.gates.iter().map(|gate| {
@@ -291,6 +294,7 @@ fn words(seen: &Seen, report: &Value) -> String {
     if !moving.apps.is_empty() {
         said.push(apps(seen));
     }
+    said.extend(three_settings(moving));
     if !moving.gates.is_empty() {
         let gates: Vec<_> = moving.gates.iter().map(gate).collect();
         said.push(format!(
@@ -354,6 +358,114 @@ fn apps(seen: &Seen) -> String {
         "{}\n\nWho can open an app there is what authentik itself answers. It does not count the flows and whether anybody can sign in to the app at all.",
         table(headings, rows.collect())
     )
+}
+
+/// The template of the product that the app is by its name, if it asks its login server by OpenID Connect.
+fn template_of<'a>(
+    templates: &'a [Template],
+    id: &TheirApp,
+    app: &App,
+) -> Option<(&'a Template, &'a Oidc)> {
+    if !matches!(app.connection, Connection::Oidc(_)) {
+        return None;
+    }
+    // What somebody called it says more than its address.
+    let names = [app.title.as_str(), id.0.as_str()];
+    let mut found = names
+        .iter()
+        .filter_map(|called| templates.iter().find(|one| one.is(called)));
+    let template = found.next()?;
+    Some((template, template.oidc()?))
+}
+
+fn in_the_app(template: &Template, oidc: &Oidc) -> Value {
+    let settings = oidc.stands().into_iter().map(|one| {
+        let which = match one.which {
+            Which::Issuer => "issuer",
+            Which::ClientId => "client_id",
+            Which::Secret => "client_secret",
+        };
+        json!({ "setting": one.setting, "which": which, "value": one.value, "optional": one.optional })
+    });
+    json!({
+        "template": template.name,
+        "title": template.title,
+        "tried": template.is_tried(),
+        "cannot": oidc.cannot(),
+        "where": oidc.place(),
+        "settings": settings.collect::<Vec<_>>(),
+    })
+}
+
+/// What is changed in an app that moves, and where it stands there. No secret comes from authentik, and
+/// Hallkeep makes the id.
+fn three_settings(moving: &Moving) -> Option<String> {
+    let templates = templates::all();
+    let mut lines = Vec::new();
+    let mut without = Vec::new();
+    for (id, app) in &moving.apps {
+        let Connection::Oidc(connection) = &app.connection else {
+            continue;
+        };
+        let Some((template, oidc)) = template_of(&templates, id, app) else {
+            without.push(id.0.clone());
+            continue;
+        };
+        let begins = format!("  {}: {} by its name.", clean(&id.0), template.title);
+        if let Some(why) = oidc.cannot() {
+            lines.push(format!("{begins} It cannot move as it is. {why}"));
+            continue;
+        }
+        let checked = if template.is_tried() {
+            ""
+        } else {
+            " This is from its documentation, and nobody tried it."
+        };
+        let stands = oidc.stands();
+        let at = |which| settings(&stands, which);
+        let secret = if connection.public {
+            "none, it uses PKCE".to_owned()
+        } else {
+            at(Which::Secret)
+        };
+        lines.push(format!(
+            "{begins}{checked}\n    Where a new connection is made: {}\n    issuer: {}\n    client id: {}\n    secret: {secret}",
+            oidc.place(),
+            at(Which::Issuer),
+            at(Which::ClientId),
+        ));
+    }
+    if !without.is_empty() {
+        lines.push(format!(
+            "  {}: no template of ours has this name. The app's own documentation says where the three stand.",
+            some(&without)
+        ));
+    }
+    (!lines.is_empty()).then(|| {
+        format!(
+            "Moving an app changes three settings in it, once: the issuer, the client id and the secret. Write the three old ones down first: they are the way back for as long as authentik runs. Then change them in the connection that the app has, and make no second one.\n{}",
+            lines.join("\n")
+        )
+    })
+}
+
+/// Each with what goes into it, where its own name does not say that.
+fn settings(stands: &[Stands<'_>], which: Which) -> String {
+    let stands = stands.iter().filter(|one| one.which == which);
+    let named = stands.map(|one| {
+        let value = match which {
+            Which::Issuer => format!(" ({})", one.value),
+            Which::ClientId | Which::Secret => String::new(),
+        };
+        let set = if one.optional { ", if it is set" } else { "" };
+        format!("{}{value}{set}", one.setting)
+    });
+    let named: Vec<_> = named.collect();
+    if named.is_empty() {
+        "our template names none".to_owned()
+    } else {
+        named.join("; ")
+    }
 }
 
 fn people(seen: &Seen) -> String {

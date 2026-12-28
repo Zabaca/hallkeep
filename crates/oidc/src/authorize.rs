@@ -495,7 +495,9 @@ impl<S: Storage, P: Pages> App<S, P> {
             Decision::Granted(granted) => {
                 let (_, way) = how(granted.proofs());
                 if wanted.takes_way(way) {
-                    return self.issue(headers, &turn, granted).await;
+                    // What an address says of them is not for whoever runs an outside login that signed them in.
+                    let may_ask = !wanted.quietly && session.has_own_sign_in();
+                    return self.issue(headers, &turn, granted, may_ask).await;
                 }
                 // It is asked for where it can help: a passkey does for all that there is.
                 if !just_now && !wanted.quietly && wanted.takes_way(Some(BY_PASSKEY)) {
@@ -543,7 +545,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             return Ok(true);
         }
         let (person, owner) = (session.person, turn.app.owner);
-        let profile = self.storage.profile(person, session.id, owner).await;
+        let profile = self.storage.profile(person, session.id, owner, None).await;
         let subject = profile.map_err(Failed::stored::<S>)?.subject;
         let subject = subject.map(|subject| subject.to_string());
         Ok(meant.iter().all(|meant| Some(meant) == subject.as_ref()))
@@ -590,6 +592,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         headers: &HeaderMap,
         turn: &Turn,
         granted: Granted,
+        may_ask: bool,
     ) -> Result<Response, PageProblem> {
         let token = RandomToken::new(TokenKind::Code).map_err(Failed::new)?;
         let wanted = &turn.asked.wanted;
@@ -604,12 +607,20 @@ impl<S: Storage, P: Pages> App<S, P> {
             answers: turn
                 .returned
                 .map(|returned| (returned.request, returned.browser)),
+            may_ask,
         };
+        let through = granted.place().organization;
         let issued = self.storage.issue_code(granted, &code, turn.now).await;
         match issued.map_err(Failed::stored::<S>)? {
             CodeIssued::Issued => {}
             CodeIssued::SessionOver => return self.sign_in(headers, turn).await,
             CodeIssued::RequestOver => return Err(PageProblem::RequestOver),
+            // Named also where there is one alone, so that the page asks for the one that this was about.
+            CodeIssued::AddressNotSaid => {
+                return self
+                    .send_through(headers, turn, "/address", Some(through))
+                    .await;
+            }
             // The page decides again, and finds what was taken away.
             CodeIssued::Changed if !wanted.quietly => {
                 return self.send_on(headers, turn, "/no-access").await;
@@ -636,11 +647,23 @@ impl<S: Storage, P: Pages> App<S, P> {
         turn: &Turn,
         path: &str,
     ) -> Result<Response, PageProblem> {
-        let to = |request| format!("{}{path}?request={request}", turn.issuer);
+        let through = turn.returned.and_then(|returned| returned.through);
+        self.send_through(headers, turn, path, through).await
+    }
+
+    /// The same, with the organization that they open the app through.
+    async fn send_through(
+        &self,
+        headers: &HeaderMap,
+        turn: &Turn,
+        path: &str,
+        through: Option<OrganizationId>,
+    ) -> Result<Response, PageProblem> {
+        let through = through.map(|id| format!("&through={id}"));
+        let through = through.unwrap_or_default();
+        let to = |request| format!("{}{path}?request={request}{through}", turn.issuer);
         if let Some(returned) = turn.returned {
-            let through = returned.through.map(|id| format!("&through={id}"));
-            let to = to(returned.request);
-            return redirect(&format!("{to}{}", through.unwrap_or_default()));
+            return redirect(&to(returned.request));
         }
         let request = PendingRequest {
             app: Some(turn.app.app.clone()),

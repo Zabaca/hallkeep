@@ -24,7 +24,7 @@ mod signing_key;
 mod unwritten;
 
 pub use cookies::{Cookies, KeptFor, Typed, sent_by_own_page};
-pub use hashes::{code_challenge, token_half_hash};
+pub use hashes::{code_challenge, text_hash, token_half_hash};
 pub use letters::{letter, mail_password_place, open_letter, own_letter};
 pub use passwords::{Checked, LONGEST, Password, SHORTEST, Unfit, is_from_elsewhere};
 pub use random::{

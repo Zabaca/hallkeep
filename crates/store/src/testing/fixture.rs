@@ -93,6 +93,17 @@ impl Fixture {
         self.all_read_of("%").await
     }
 
+    /// Has a membership show an address that its person has said to be theirs, as if they had joined with it.
+    /// Written by anybody else, it would not count as said.
+    #[cfg(test)]
+    pub(crate) async fn joined_with(&self, member: MembershipId, address: &str) {
+        let shown = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET address = '{address}', address_said = true WHERE id = '{member}'"
+        );
+        self.database.run(shown).await;
+    }
+
     /// The same of one table.
     #[cfg(test)]
     pub(crate) async fn all_read_of(&mut self, table: &str) -> usize {
@@ -685,6 +696,7 @@ async fn side(
         "INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, seen, request, request_hash, expires_at) VALUES (gen_random_uuid(), $1, $3, $4, 'makes_admin', '{\"risks\": [\"makes_admin\"], \"plan\": null, \"events\": [], \"elsewhere\": [], \"lose\": 0, \"losers\": [], \"lately\": 0, \"needs\": \"admin\", \"seen\": \"\"}', '', '', $8, now() + interval '1 day')",
         "INSERT INTO access_lost (organization_id, membership_id, expires_at) VALUES ($1, $7, now() + interval '1 day')",
         "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
+        "INSERT INTO agent_sign_ins (organization_id, key_id, client_id, redirect_address, code_challenge, code, code_ends_at) VALUES ($1, $4, 'https://agent.example.com/', 'http://127.0.0.1/', repeat('c', 43), $8, now() + interval '1 minute')",
         "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
         "INSERT INTO saml_keys (organization_id, id, signs, has_signed, since, certificate, ends_at, private_key) VALUES ($1, gen_random_uuid(), true, true, now(), 'certificate', now() + interval '5 years', 'sealed')",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
@@ -777,7 +789,7 @@ async fn member(
     let membership = MembershipId::new();
     insert(
         db,
-        sqlx::query("INSERT INTO memberships (id, organization_id, person_id, name, address) VALUES ($1, $2, $3, $4, $5)")
+        sqlx::query("INSERT INTO memberships (id, organization_id, person_id, name, address, address_said) VALUES ($1, $2, $3, $4, $5, true)")
             .bind(membership.as_uuid())
             .bind(organization)
             .bind(person.as_uuid())

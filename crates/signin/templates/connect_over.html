@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% let assets = &frame.assets %}
+{% include "head.html" %}
+{% if let Some(back) = back %}<meta http-equiv="refresh" content="0;url={{ back }}">
+{% endif %}<title>{{ title }}</title>
+</head>
+<body>
+<main class="door">
+<div class="ask">
+<p class="place">{{ frame.place }}</p>
+<div><h1>{{ title }}</h1></div>
+<p class="soft small"></p>
+</div>
+<div class="answer accent">
+<div>
+<p class="big">{{ detail }}</p>
+<div class="stack">{% if let Some(back) = back %}<a class="b yes" href="{{ back }}">Go back to the program</a>{% else %}<a class="b yes" href="{{ frame.issuer }}/apps">Go to my apps</a>{% endif %}</div>
+</div>
+</div>
+</main>
+</body>
+</html>

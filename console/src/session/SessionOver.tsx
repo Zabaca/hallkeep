@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { onSessionOver } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
@@ -14,12 +14,20 @@ import "../kit/Confirm.css";
 export const SessionOver = () => {
   const { caller } = useOrganization();
   const [over, setOver] = useState(false);
+  /** When the question was last put aside: what was asked before then does not put it again. */
+  const aside = useRef(0);
+  const close = () => {
+    aside.current = performance.now();
+    setOver(false);
+  };
   useEffect(() => {
-    onSessionOver(() => setOver(true));
+    onSessionOver((asked) => {
+      if (asked >= aside.current) setOver(true);
+    });
     return () => onSessionOver(() => {});
   }, []);
   return (
-    <ModalOverlay className="overlay" isOpen={over} onOpenChange={setOver}>
+    <ModalOverlay className="overlay" isOpen={over} onOpenChange={(open) => !open && close()}>
       <Modal className="modal">
         <Dialog role="alertdialog" className="dialog">
           <Heading slot="title">{words.title}</Heading>
@@ -29,10 +37,10 @@ export const SessionOver = () => {
             label={words.signIn}
             busyLabel={words.going}
             action={async () => {
-              if (await signInAgain(caller.id)) setOver(false);
+              if (await signInAgain(caller.id)) close();
             }}
           >
-            <Button onClick={() => setOver(false)}>{words.later}</Button>
+            <Button onClick={close}>{words.later}</Button>
           </ActionButton>
         </Dialog>
       </Modal>

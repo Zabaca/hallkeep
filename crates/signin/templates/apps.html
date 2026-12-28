@@ -27,9 +27,12 @@
 {% for app in &home.apps %}<li><span class="tile" aria-hidden="true">{{ self::letter(&app.title) }}</span><strong>{% if let Some(address) = &app.launch_address %}<a href="{{ address }}">{{ app.title }}</a>{% else %}{{ app.title }}{% endif %}</strong>{% if app.launch_address.is_some() %}<span class="open" aria-hidden="true">Open</span>{% else %}<span class="soft small">Opens at its own address</span>{% endif %}</li>
 {% endfor %}</ul>
 {% endif %}{% include "asking.html" %}{% if can_ask && !self.belongs_nowhere() %}<p class="soft">Looking for another app? Open it at its own address, and ask on the page that comes.</p>
-{% endif %}{% if !home.to_show.is_empty() %}<div class="addresses">
+{% endif %}{% if !self.not_said().is_empty() %}<div class="addresses">
+{% for own in self.not_said() %}<p>{{ own.shown_by }} shows <b class="address">{{ own.address }}</b> as your address. Apps that you open through it are not told so until you say that it is yours. <a href="{{ frame.issuer }}/address?through={{ own.organization }}">Is it yours?</a></p>
+{% endfor %}</div>
+{% endif %}{% if !self.to_show().is_empty() %}<div class="addresses">
 {% if sends_mail %}<p>Some apps need your address. Show that it is yours:</p>
-{% for own in self.to_show() %}<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b address">Send a code to {{ own.address }}</button></form>
+{% for own in self.to_show() %}<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="through" value="{{ own.organization }}"><button class="b address">Send a code to {{ own.address }}</button></form>
 {% endfor %}{% else %}<p>Some apps need your address. Whoever runs Hallkeep can say that it is yours:</p>
 {% for own in self.to_show() %}<p><b class="address">{{ own.address }}</b></p>
 {% endfor %}{% endif %}</div>

@@ -276,6 +276,7 @@ async fn granted(
 
 fn new_code(hash: [u8; 32], now: OffsetDateTime) -> NewCode {
     NewCode {
+        may_ask: false,
         hash,
         expires_at: now + Duration::minutes(1),
         redirect_address: "https://app.example.com/callback".to_owned(),

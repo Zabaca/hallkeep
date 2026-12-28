@@ -41,7 +41,7 @@ Measured on 2026-12-27 over 54 merged pull requests: CI takes 22 minutes and a r
 - **A pull request does one thing and stays under about 1,500 lines** without tests and made files. A larger ticket is cut before it begins, so that each part can go to `main` alone.
 - **A cleared pull request goes in at once.** Nothing is added to it: what turns up is a new one.
 - **`main` is joined once,** when the review has cleared it and it is next, not each time that `main` moves.
-- **Green is about the `main` of the moment when the run began.** When a migration, an index or a statement in `store` went into `main` since then, and the pull request has one too, run the store's tests on the two together before the merge. On 2026-12-27 two that were each green (67 and 25b) made signing in slow together: the index of the one led the statement of the other through everybody's roles.
+- **Green is about the `main` of the moment when the run began.** When a migration, an index or a statement in `store` went into `main` since then, and the pull request has one too, run the store's tests on the two together before the merge. On 2026-12-27 two that were each green (67 and 25b) made signing in slow together: the index of the one led the statement of the other through everybody's roles. The same holds for a test that reads the whole source (`forms.rs`, `dependencies.rs`) and for the fixtures of `approvals.rs`. **And the joint test counts only for the `main` it ran on:** when another piece has gone in since, run it again, or `main` is red as on that evening (120 and 113).
 
 ## Sending an agent
 

@@ -51,10 +51,11 @@
 {% endif %}{% endif %}<ul>
 {% for own in &means.addresses %}<li><strong class="address">{{ own.address }}</strong>
 {% if own.is_verified %}<p class="soft small">Yours. If you ever cannot get in, a link can go there.</p>
-{% else if sends_mail %}<p class="soft small">{% if !own.is_given && !own.shown_by.is_empty() %}Shown as yours by {{ self::listed(own.shown_by) }}. {% endif %}Until a code has shown that it is{% if own.is_given || own.shown_by.is_empty() %} yours{% endif %}, no app is told it, and no link to get back in can go there.</p>
-<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}<button class="b">Send a code to it</button></form>
+{% else if sends_mail %}<p class="soft small">{% if !own.is_given && !own.shown_by.is_empty() %}Shown as yours by {{ self::shown_by(own) }}. {% endif %}Until a code has shown that it is{% if own.is_given || own.shown_by.is_empty() %} yours{% endif %}, no app is told it, and no link to get back in can go there.</p>
+<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}<input type="hidden" name="named" value="{{ self::ids_of(own) }}"><button class="b">Send a code to it</button></form>
 {% else %}<p class="soft small">Not yet shown to be yours. That takes a letter, and this Hallkeep sends no mail.</p>
-{% endif %}</li>
+{% endif %}{% for one in own.shown_by %}{% if !one.is_said %}<p class="soft small">{{ one.title }} shows it as your address. Apps that you open through it are not told so until you say that it is yours. <a href="{{ frame.issuer }}/address?through={{ one.organization }}">Is it yours?</a></p>
+{% endif %}{% endfor %}</li>
 {% endfor %}</ul>
 <h2>Where you are signed in</h2>
 {% if self.is_signed_in_elsewhere() %}<form method="post" action="{{ frame.issuer }}/ways-in/sessions/end-others"><input type="hidden" name="form" value="{{ frame.form }}"><p>This signs you out of Hallkeep everywhere else, and ends links to get back in and second steps that were begun. An app you opened there may keep you signed in until you sign out in it too.</p><button class="b">Sign out everywhere else</button></form>
