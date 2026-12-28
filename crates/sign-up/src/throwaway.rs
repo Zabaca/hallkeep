@@ -17,8 +17,8 @@ const SHIPPED: &str = include_str!("../data/throwaway.txt");
 /// How many lines an operator's own list may have.
 pub const MOST_LINES: usize = 100_000;
 
-/// Which domains are taken for throwaway ones.
-#[derive(Clone, Debug)]
+/// Which domains are taken for throwaway ones: none, until the operator says so.
+#[derive(Clone, Debug, Default)]
 pub struct Throwaway {
     ships: bool,
     /// What the operator says of a domain, and of all below it.
@@ -29,7 +29,7 @@ pub struct Throwaway {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum WrongList {
     #[error(
-        "Line {0} of the list of throwaway domains is no domain. Write one on each line, such as example.com, or !example.com for one that is to be taken after all. !* leaves out the list that comes with Hallkeep."
+        "Line {0} of the list of throwaway domains is no domain. Write one on each line, such as example.com, or !example.com for one that is to be taken after all. A line with * alone takes in the list that comes with Hallkeep."
     )]
     Line(usize),
     #[error(
@@ -52,19 +52,10 @@ impl WrongList {
     }
 }
 
-impl Default for Throwaway {
-    /// The list that comes with the program.
-    fn default() -> Self {
-        Self {
-            ships: true,
-            own: BTreeMap::new(),
-        }
-    }
-}
-
 impl Throwaway {
-    /// The list that comes with the program, with an operator's own lines over it: a domain to add, `!` and a domain
-    /// that is taken after all, or `!*` to leave out all that comes with the program. What follows a `#` is not read.
+    /// What an operator writes, one on each line: `*` for the list that comes with the program, a domain to add, or
+    /// `!` and a domain that is taken after all. In any order, since the operator's word on a domain goes before the
+    /// list's. What follows a `#` is not read.
     pub fn with(text: &str) -> Result<Self, WrongList> {
         let mut list = Self::default();
         for (line, number) in text.lines().zip(1..) {
@@ -75,13 +66,13 @@ impl Throwaway {
             if line.is_empty() {
                 continue;
             }
+            if line == "*" {
+                list.ships = true;
+                continue;
+            }
             let (named, is_throwaway) = line
                 .strip_prefix('!')
                 .map_or((line, true), |of| (of, false));
-            if named == "*" && !is_throwaway {
-                list.ships = false;
-                continue;
-            }
             // Written as in an address, so that both are found alike.
             let domain = mail_address(&format!("a@{}", named.trim()));
             let domain = domain.map_err(|_| WrongList::Line(number))?;
@@ -170,7 +161,7 @@ mod tests {
     /// Refusal R46.
     #[test]
     fn a_throwaway_address_is_known_by_its_domain_and_by_all_above_it() {
-        let list = Throwaway::default();
+        let list = Throwaway::with("*").unwrap();
         for domain in [
             "mailinator.com",
             "MAILINATOR.com",
@@ -193,7 +184,7 @@ mod tests {
     /// Whoever hides their address behind one of these has another one, and reads what comes.
     #[test]
     fn nobody_is_turned_away_for_an_address_that_passes_letters_on() {
-        let list = Throwaway::default();
+        let list = Throwaway::with("*").unwrap();
         for domain in [
             "privaterelay.appleid.com",
             "icloud.com",
@@ -224,9 +215,16 @@ mod tests {
     }
 
     #[test]
-    fn an_operator_adds_to_the_list_takes_out_of_it_and_switches_it_off() {
+    fn nobody_is_turned_away_until_the_operator_says_so() {
+        for list in [Throwaway::default(), Throwaway::with("# *\n").unwrap()] {
+            assert!(!list.has(&of("mailinator.com")));
+        }
+    }
+
+    #[test]
+    fn an_operator_adds_to_the_list_and_takes_out_of_it() {
         let list = Throwaway::with(
-            "# ours\n\nbad.example\r\n !mailinator.com # a customer tests with it\nx.mailinator.com\nBÜCHER.example",
+            "# ours\n\n*\nbad.example\r\n !mailinator.com # a customer tests with it\nx.mailinator.com\nBÜCHER.example",
         )
         .unwrap();
         for (domain, is_throwaway) in [
@@ -240,7 +238,7 @@ mod tests {
         ] {
             assert_eq!(list.has(&of(domain)), is_throwaway, "{domain}");
         }
-        let own_alone = Throwaway::with("!*\nbad.example").unwrap();
+        let own_alone = Throwaway::with("bad.example").unwrap();
         assert!(own_alone.has(&of("bad.example")));
         assert!(!own_alone.has(&of("mailinator.com")));
     }
@@ -249,7 +247,7 @@ mod tests {
     fn a_list_that_cannot_be_read_is_told_by_its_line() {
         for (text, wrong) in [
             ("good.example\nno domain", WrongList::Line(2)),
-            ("*", WrongList::Line(1)),
+            ("!*", WrongList::Line(1)),
             ("*.example.com", WrongList::Line(1)),
             ("someone@example.com", WrongList::Line(1)),
             ("!", WrongList::Line(1)),
