@@ -9,8 +9,7 @@ use hallkeep_authentik::{
 };
 use serde_json::{Value, json};
 
-use super::{IDS, ToLookAt, many, not_read, some, with, write_all};
-use crate::problem::{Exit, Problem};
+use super::{IDS, ToLookAt, many, no_file, not_read, some, with, write_all};
 use crate::run::{Done, Said};
 use crate::shown::{clean, one_word, table};
 use crate::templates::{self, Oidc, Stands, Template, Which};
@@ -36,12 +35,11 @@ pub async fn look(authentik: &Authentik, look: &ToLookAt) -> Done {
     };
     let mut report = report(&seen);
     if let (Some(into), Some(organization)) = (&look.into, &look.organization) {
-        let files = seen.moving.files(organization, &seen.said).map_err(|why| {
-            let fix = format!(
-                "{} Without --into the report is printed all the same.",
-                why.fix()
-            );
-            Problem::new(Exit::Refused, why.code(), why.to_string(), fix)
+        let files = seen
+            .moving
+            .files(organization, &seen.said, seen.moving.reached());
+        let files = files.map_err(|why| {
+            no_file(&why).and("Without --into the report is printed all the same.")
         })?;
         let texts = files.all.iter();
         write_all(into, texts.map(|file| (&*file.name, &*file.text)))?;
@@ -153,13 +151,13 @@ fn told_of(moving: &Moving, app: &TheirApp, told: Option<&Told>) -> Vec<Item> {
     }
     match told.login {
         Some(true) => items.push(item(
-            "It is told what people are called there (preferred_username), which Hallkeep does not send."
+            "It is told what people are called there (preferred_username), which Hallkeep does not send yet."
                 .to_owned(),
             "See in the app's own settings whether it knows people by that.",
         )),
         Some(false) => {}
         None => items.push(item(
-            "authentik does not say here whether it is told what people are called there (preferred_username), which Hallkeep does not send."
+            "authentik does not say here whether it is told what people are called there (preferred_username), which Hallkeep does not send yet."
                 .to_owned(),
             "See in the app's own settings whether it knows people by that.",
         )),
