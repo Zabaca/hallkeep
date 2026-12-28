@@ -75,7 +75,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 41 | Open sign-up, protection from fake sign-ups | 40 | doing |
 | 42 | Customer organizations | 40 | doing |
 | 43 | Look for each organization and app | 40 | doing |
-| 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | todo |
+| 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | doing |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | todo |
 | 46 | TypeScript library and example app | 41 | todo |
 | | **6. Hardening** | | |
