@@ -26,6 +26,7 @@ agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
+app_person_ids    | si   | s    | s    |      |
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
 approvals         | siu  |      |      |      |
 apps              | siud | s    |      |      | find_app s
@@ -51,6 +52,7 @@ kept_hosts        |      |      |      |      | operator sid, upkeep s
 key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
+known_elsewhere   | si   | su   | su   |      |
 known_files       | siud |      |      |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
@@ -67,7 +69,7 @@ oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
-passwords         |      | siud | siud |      |
+passwords         |      | siud | siud |      | upkeep sd
 pending_requests  |      |      |      |      | sign_in siud
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator su, find_person s
@@ -403,10 +405,12 @@ async fn may(store: &Store, scope: Settings, table: &Table, rows: &[String]) -> 
     may
 }
 
-/// Everybody typed their password too in each session, which is all that they may take out of one.
+/// Everybody typed their password too in each session, which is all that they may take out of one. Each password
+/// was brought here and its day is over, or upkeep would find none.
 async fn show_passwords(fixture: &Fixture) {
     let typed = "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
-        SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions";
+        SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions;
+        UPDATE passwords SET unused_until = now() - interval '1 day'";
     fixture.database.run(typed).await;
 }
 
@@ -732,7 +736,13 @@ async fn what_happened_stays_so_on_every_table() {
     // Nothing in these ever changes.
     assert_eq!(
         without,
-        ["audit_log", "audit_log_about", "departures", "subjects"]
+        [
+            "app_person_ids",
+            "audit_log",
+            "audit_log_about",
+            "departures",
+            "subjects"
+        ]
     );
 }
 

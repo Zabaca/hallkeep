@@ -104,7 +104,7 @@ impl Store {
         let sids = &sids;
         self.system(System::FindToken, |mut tx| async move {
             let rows = sqlx::query(
-                "SELECT sid, person_id, organization_id, id, session_id, asked_userinfo
+                "SELECT sid, person_id, organization_id, id, app_id, session_id, asked_userinfo
                 FROM app_sessions WHERE sid = ANY($1)",
             )
             .bind(sids)
@@ -115,6 +115,7 @@ impl Store {
                 let found = FoundSignIn {
                     person: PersonId::from_uuid(row.try_get("person_id")?),
                     through: OrganizationId::from_uuid(row.try_get("organization_id")?),
+                    app: AppId::from_uuid(row.try_get("app_id")?),
                     app_session: AppSessionId::from_uuid(row.try_get("id")?),
                     session: session.map(SessionId::from_uuid),
                     asked_userinfo: row.try_get("asked_userinfo")?,
@@ -141,6 +142,7 @@ pub(crate) struct FoundCode {
 pub(crate) struct FoundSignIn {
     person: PersonId,
     through: OrganizationId,
+    app: AppId,
     app_session: AppSessionId,
     session: Option<SessionId>,
     asked_userinfo: Option<bool>,
@@ -278,7 +280,7 @@ impl Connections for Store {
             }
             let taken = if tx.use_auth_code(&hash, now).await?.is_some() {
                 tx.make_room_beside(app_session).await?;
-                let profile = tx.profile(owner, Some(of.organization)).await?;
+                let profile = tx.profile(owner, Some(app), Some(of.organization)).await?;
                 let sign_in = sign_in(&row, of, app_session, profile)?;
                 CodeTaken::Taken(Box::new(code_row(&row, sign_in)?))
             } else if !tx.was_used(&hash).await? {
@@ -342,6 +344,7 @@ impl Connections for Store {
         let Some(FoundSignIn {
             person,
             through,
+            app,
             app_session,
             session,
             asked_userinfo,
@@ -356,7 +359,7 @@ impl Connections for Store {
                 person,
                 app_session,
                 session,
-                profile: tx.profile(owner, Some(through)).await?,
+                profile: tx.profile(owner, Some(app), Some(through)).await?,
                 asked_userinfo,
             };
             Ok((tx, known))
@@ -390,12 +393,13 @@ impl Connections for Store {
         person: PersonId,
         session: SessionId,
         owner: OrganizationId,
+        app: AppId,
         through: Option<OrganizationId>,
     ) -> Result<Profile> {
         let browser = Caller::SignedIn(session.as_uuid());
         let (store, turn) = self.for_person(person, browser).await?;
         let profile = store.as_person(person, |mut tx| async move {
-            let profile = tx.profile(owner, through).await?;
+            let profile = tx.profile(owner, Some(app), through).await?;
             Ok((tx, profile))
         });
         let profile = profile.await;
@@ -617,7 +621,7 @@ pub(crate) const HAS_SHOWN: &str = "SELECT EXISTS (SELECT FROM person_emails
         AND address_key = lower($2 COLLATE \"C\"))";
 
 impl Tx<AsPerson> {
-    /// What the apps of `owner` are told of someone who comes `through` this organization: the address that it
+    /// What an app of `owner` is told of someone who comes `through` this organization: the address that it
     /// shows of them, once they have shown that it is theirs and said so here, and otherwise none. Nothing else
     /// that they have is told in its place, since the organization would learn it from its apps.
     ///
@@ -627,13 +631,13 @@ impl Tx<AsPerson> {
     pub(crate) async fn profile(
         &mut self,
         owner: OrganizationId,
+        app: Option<AppId>,
         through: Option<OrganizationId>,
     ) -> Result<Profile> {
         let row = sqlx::query(
             "SELECT coalesce(m.name::text, p.name::text) AS name,
                 m.given_name::text AS given_name, m.family_name::text AS family_name,
-                (SELECT subject FROM subjects WHERE organization_id = $2 AND person_id = p.id)
-                    AS subject,
+                app_calls($2, $4, p.id) AS subject,
                 (SELECT e.address::text FROM person_emails e
                     WHERE m.address_said AND e.person_id = p.id AND e.verified_at IS NOT NULL
                         AND e.address_key = m.address_key
@@ -645,6 +649,7 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .bind(owner.as_uuid())
         .bind(through.map(OrganizationId::as_uuid))
+        .bind(app.map(AppId::as_uuid))
         .fetch_optional(self.connection())
         .await?;
         let row = row.ok_or(Error::Reference)?;
@@ -1307,7 +1312,7 @@ mod tests {
         let take = |app, hash, at| store.take_code(app, a.organization, hash, at);
         let subject = async || {
             let profile = store
-                .profile(me.person, me.session, a.organization, None)
+                .profile(me.person, me.session, a.organization, a.app, None)
                 .await;
             profile.unwrap().subject
         };
@@ -1341,8 +1346,8 @@ mod tests {
             panic!("{taken:?}");
         };
         assert_eq!(
-            (code.sign_in.of, code.sign_in.profile.subject),
-            (of, Some(first))
+            (code.sign_in.of, code.sign_in.profile.subject.clone()),
+            (of, Some(first.clone()))
         );
         assert_eq!(code.redirect_address, new.redirect_address);
         assert_eq!(code.code_challenge, new.code_challenge);
@@ -1919,7 +1924,7 @@ mod tests {
         let told = async || {
             let told = store.as_person(me, |mut tx| async move {
                 let through = Some(a.organization);
-                let profile = tx.profile(a.organization, through).await?;
+                let profile = tx.profile(a.organization, Some(a.app), through).await?;
                 Ok((tx, profile.address))
             });
             told.await.unwrap()
@@ -1965,16 +1970,106 @@ mod tests {
             .run("UPDATE person_emails SET verified_at = now()")
             .await;
         let before = store
-            .profile(me, a.member.session, a.organization, None)
+            .profile(me, a.member.session, a.organization, a.app, None)
             .await;
         let before = before.unwrap();
         assert_eq!((before.name.as_str(), before.address), ("member-a", None));
         // The id is the organization's own.
         let theirs = store
-            .profile(me, a.member.session, fixture.b.organization, None)
+            .profile(
+                me,
+                a.member.session,
+                fixture.b.organization,
+                fixture.b.app,
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(theirs.subject, None);
+    }
+
+    /// Refusal: what an app calls somebody is theirs at that app for good. It is told to no other app, and never
+    /// becomes anybody else's.
+    #[tokio::test]
+    async fn what_an_app_calls_somebody_is_theirs_alone_and_for_good() {
+        use hallkeep_core::Departures;
+
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let me = &a.member;
+        let calls = async |app: Option<AppId>, owner: OrganizationId| {
+            let person = me.person;
+            let told = store.as_person(person, |mut tx| async move {
+                let profile = tx.profile(owner, app, Some(a.organization)).await?;
+                Ok((tx, profile.subject))
+            });
+            told.await.unwrap()
+        };
+        let before = format!("before {}", me.membership);
+        assert_eq!(
+            calls(Some(a.app), a.organization).await.as_ref(),
+            Some(&before)
+        );
+        let own = calls(None, a.organization).await.unwrap();
+        assert!(own.parse::<Uuid>().is_ok(), "{own}");
+        assert_eq!(calls(Some(AppId::new()), a.organization).await, Some(own));
+        // Another organization's app with the same row would have to be that organization's.
+        assert_eq!(calls(Some(a.app), b.organization).await, None);
+
+        // The app hears the same when their sign-in ends, or it would end nobody's.
+        let database = &fixture.database;
+        let told =
+            "UPDATE oidc_connections SET tell_sign_out_address = 'https://wiki.example.com/out';
+            DELETE FROM jobs; DELETE FROM auth_codes;
+            UPDATE app_sessions SET ended_at = NULL";
+        database
+            .run(format!("SET session_replication_role = replica; {told}"))
+            .await;
+        let by = Acting::operator(a.organization);
+        let left = store.end_membership(&by, me.membership, now()).await;
+        left.unwrap();
+        fixture.write_ends().await;
+        let heard = format!(
+            "SELECT string_agg(DISTINCT data ->> 'subject', ' ') FROM jobs
+            WHERE kind = 'tell_signed_out' AND membership_id = '{}'",
+            me.membership
+        );
+        assert_eq!(database.value(heard).await, before);
+
+        let row = |person: PersonId, called: &str| {
+            format!(
+                "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+                VALUES ('{}', '{}', '{}', '{called}')",
+                a.organization,
+                a.app,
+                person.as_uuid()
+            )
+        };
+        for (what, sql, refused) in [
+            ("somebody else's", row(b.member.person, &before), "23505"),
+            ("another one", row(me.person, "other"), "23505"),
+            ("none", row(b.member.person, ""), "23514"),
+            ("with a space", row(b.member.person, "kim "), "23514"),
+            ("no ASCII", row(b.member.person, "K\u{131}m"), "23514"),
+            ("too long", row(b.member.person, &"k".repeat(256)), "23514"),
+            (
+                "changed",
+                "UPDATE app_person_ids SET called = 'x' || called".to_owned(),
+                "23001",
+            ),
+        ] {
+            let mut superuser = database.superuser().await;
+            let done = superuser.execute(AssertSqlSafe(sql)).await;
+            let error = done.unwrap_err();
+            let code = error.as_database_error().unwrap().code();
+            assert_eq!(code.as_deref(), Some(refused), "{what}");
+        }
+        // It outlasts them, and goes only with the app.
+        let kept = format!(
+            "SELECT count(*) FROM app_person_ids WHERE person_id = '{}'",
+            me.person.as_uuid()
+        );
+        assert_eq!(database.value(kept).await, "1");
     }
 
     /// The first and last name are those of the organization that they come through, and no other's stand
@@ -1993,7 +2088,7 @@ mod tests {
             .await;
         let told = async |through: Option<OrganizationId>| {
             let told = store.as_person(person, |mut tx| async move {
-                let profile = tx.profile(a.organization, through).await?;
+                let profile = tx.profile(a.organization, Some(a.app), through).await?;
                 Ok((tx, profile))
             });
             let told = told.await.unwrap();
@@ -2026,7 +2121,9 @@ mod tests {
             .await;
         let told = async |through: OrganizationId| {
             let told = store.as_person(person, |mut tx| async move {
-                let profile = tx.profile(a.organization, Some(through)).await?;
+                let profile = tx
+                    .profile(a.organization, Some(a.app), Some(through))
+                    .await?;
                 Ok((tx, profile))
             });
             let told = told.await.unwrap();

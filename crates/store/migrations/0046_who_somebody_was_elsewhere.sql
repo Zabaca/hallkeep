@@ -1,0 +1,121 @@
+-- What a move from another login server brings (tickets 31 and 36): who somebody was there, what each app calls
+-- them, a password that nobody has used here yet, and an owner's yes to all of it.
+
+-- Who a member was at the server that they came from. Nobody else is ever them, also after they left.
+CREATE TABLE known_elsewhere (
+    organization_id uuid NOT NULL REFERENCES organizations,
+    membership_id uuid NOT NULL,
+    person_id uuid NOT NULL,
+    -- Which kind of server.
+    place text NOT NULL CHECK (place IN ('authentik')),
+    -- Their id there, letter by letter.
+    id_there text COLLATE "C" NOT NULL CHECK (octet_length(id_there) BETWEEN 1 AND 255),
+    -- What they signed in as there. Some apps know people by it, and a second one who could be read as the same
+    -- would be them.
+    name_there text NOT NULL CHECK (length(name_there) BETWEEN 1 AND 255),
+    folded text COLLATE "C" NOT NULL GENERATED ALWAYS AS (saml_fold(name_there)) STORED
+        -- One letter can become eighteen, and an index holds only so much.
+        CONSTRAINT known_elsewhere_fits CHECK (octet_length(folded) BETWEEN 1 AND 2048),
+    -- Whether the move made them. Whoever was a member before keeps all that they had.
+    was_made boolean NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    -- When they first signed in here. Until then an organization can see who has not come.
+    came_at timestamptz,
+    PRIMARY KEY (organization_id, membership_id),
+    CONSTRAINT known_elsewhere_one_person_key UNIQUE (organization_id, place, id_there),
+    CONSTRAINT known_elsewhere_one_name_key UNIQUE (organization_id, folded),
+    FOREIGN KEY (organization_id, membership_id, person_id)
+        REFERENCES memberships (organization_id, id, person_id)
+);
+CREATE INDEX known_elsewhere_of_person ON known_elsewhere (person_id);
+CREATE TRIGGER only_that_they_came BEFORE UPDATE ON known_elsewhere FOR EACH ROW
+    WHEN (OLD.came_at IS NOT NULL
+        OR (OLD.place, OLD.id_there, OLD.name_there, OLD.was_made, OLD.created_at)
+            IS DISTINCT FROM (NEW.place, NEW.id_there, NEW.name_there, NEW.was_made, NEW.created_at))
+    EXECUTE FUNCTION refuse('who somebody was elsewhere never changes');
+CREATE TRIGGER one_way BEFORE UPDATE ON known_elsewhere FOR EACH ROW EXECUTE FUNCTION one_way();
+
+-- What an app calls somebody, where that is not their id in `subjects`: what it called them before it came here.
+-- The app takes whoever is called so for that person ever after. So it never changes, and goes only with the app.
+CREATE TABLE app_person_ids (
+    organization_id uuid NOT NULL REFERENCES organizations,
+    app_id uuid NOT NULL,
+    person_id uuid NOT NULL REFERENCES people,
+    -- OpenID Connect Core, section 2: ASCII, 255 at most, and an A is no a. A front check sends it in a header,
+    -- which loses a space at either end.
+    called text COLLATE "C" NOT NULL CHECK (length(called) <= 255 AND called ~ '^[!-~]([ -~]*[!-~])?$'),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (organization_id, app_id, person_id),
+    CONSTRAINT app_person_ids_one_person_key UNIQUE (organization_id, app_id, called),
+    FOREIGN KEY (organization_id, app_id) REFERENCES apps (organization_id, id) ON DELETE CASCADE
+);
+CREATE INDEX app_person_ids_of_person ON app_person_ids (person_id);
+CREATE TRIGGER permanent BEFORE UPDATE ON app_person_ids FOR EACH ROW
+    EXECUTE FUNCTION refuse('what an app calls somebody never changes');
+
+DO $$
+DECLARE one text;
+BEGIN
+    FOREACH one IN ARRAY ARRAY['known_elsewhere', 'app_person_ids'] LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', one);
+        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', one);
+        EXECUTE format('CREATE POLICY organization_reads ON %I FOR SELECT
+            USING (organization_id = scope_organization())', one);
+        EXECUTE format('CREATE POLICY organization_creates ON %I FOR INSERT
+            WITH CHECK (organization_id = scope_organization())', one);
+    END LOOP;
+END
+$$;
+CREATE POLICY person_reads ON known_elsewhere FOR SELECT USING (person_id = scope_person());
+CREATE POLICY person_comes ON known_elsewhere FOR UPDATE USING (person_id = scope_person());
+CREATE POLICY person_reads ON app_person_ids FOR SELECT USING (person_id = scope_person());
+CREATE POLICY ending_reads ON app_person_ids FOR SELECT USING (scope_purpose() = 'ending');
+
+-- What an app of this owner knows somebody by. Whatever tells an app who somebody is reads it here. Without an
+-- app it is their id with the owner.
+CREATE FUNCTION app_calls(owner uuid, app uuid, person uuid) RETURNS text LANGUAGE sql STABLE
+BEGIN ATOMIC
+    SELECT coalesce(
+        (SELECT called FROM app_person_ids
+            WHERE organization_id = owner AND app_id = app AND person_id = person),
+        (SELECT subject::text FROM subjects WHERE organization_id = owner AND person_id = person));
+END;
+
+-- As in 0022, but for what the app knows them by.
+CREATE OR REPLACE FUNCTION tell_apps(sign_ins uuid[], known jsonb) RETURNS void LANGUAGE sql AS $$
+    INSERT INTO hallkeep.jobs (id, organization_id, kind, app_id, data, key, membership_id, began_at)
+    SELECT gen_random_uuid(), s.organization_id, 'tell_signed_out', s.app_id,
+        t.told || jsonb_build_object('sign_in', s.sid,
+            'subject', hallkeep.app_calls(u.organization_id, s.app_id, s.person_id)),
+        'signed_out ' || s.sid, s.membership_id, s.created_at
+    FROM hallkeep.app_sessions s
+    CROSS JOIN LATERAL (SELECT coalesce(known, hallkeep.told_at(s.app_id)) AS told) t
+    JOIN hallkeep.subjects u
+        ON u.organization_id = (t.told ->> 'owner')::uuid AND u.person_id = s.person_id
+    WHERE s.id = ANY (sign_ins) AND NOT EXISTS (
+        SELECT FROM hallkeep.auth_codes o WHERE o.app_session_id = s.id AND o.used_at IS NULL)
+    ORDER BY s.id
+    ON CONFLICT DO NOTHING
+$$;
+
+-- Whether a letter alone may bring this person in for days, and not for an hour: the move made them, they were
+-- never here, and nobody has given them anything to say inside Hallkeep. It is asked again as the link is used.
+CREATE FUNCTION may_come_by_letter(person uuid) RETURNS boolean LANGUAGE sql STABLE
+BEGIN ATOMIC
+    SELECT EXISTS (SELECT FROM known_elsewhere
+            WHERE person_id = person AND was_made AND came_at IS NULL)
+        AND NOT EXISTS (SELECT FROM memberships m
+            JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
+            JOIN roles r ON r.id = h.role_id
+            WHERE m.person_id = person AND m.ended_at IS NULL AND r.key <> 'member');
+END;
+
+-- When a password that was brought here opens nothing any more, unless it was used by then. Its first right use
+-- puts a hash of our own in its place and takes this away. A version from before this knows nothing of it, and
+-- lets nobody in who could not come in anyway.
+ALTER TABLE passwords ADD COLUMN unused_until timestamptz;
+CREATE INDEX passwords_unused ON passwords (unused_until) WHERE unused_until IS NOT NULL;
+CREATE POLICY upkeep_reads ON passwords FOR SELECT
+    USING (scope_purpose() = 'upkeep' AND unused_until < now());
+CREATE POLICY upkeep_removes ON passwords FOR DELETE
+    USING (scope_purpose() = 'upkeep' AND unused_until < now());

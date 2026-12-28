@@ -132,7 +132,7 @@ pub fn tell_in_id_token(
     profile: &Profile,
 ) -> Map<String, Value> {
     let mut told = tell(names, tells, profile);
-    if let Some(subject) = profile.subject {
+    if let Some(subject) = &profile.subject {
         told.insert("sub".to_owned(), json!(subject));
     }
     let auth_time = tells.auth_time.unix_timestamp();

@@ -105,7 +105,7 @@ pub struct SignedOut {
     #[serde(flatten)]
     pub told: ToldAt,
     /// What the app knows the person by (`sub`).
-    pub subject: Uuid,
+    pub subject: String,
     /// What it knows the sign-in by (`sid`).
     pub sign_in: Uuid,
 }

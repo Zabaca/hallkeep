@@ -812,6 +812,13 @@ impl Tx<AsPerson> {
         .bind(opened_at)
         .execute(self.connection())
         .await?;
+        sqlx::query(
+            "UPDATE known_elsewhere SET came_at = $2 WHERE person_id = $1 AND came_at IS NULL",
+        )
+        .bind(self.person())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
         for proof in &new.proofs {
             let (method, organization) = method(proof.proven);
             let idle_by = proof.idle_by.iter();

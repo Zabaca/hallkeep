@@ -538,7 +538,7 @@ impl Tx<InOrganization> {
         }
         let own = match app.connection.naming.from {
             SamlNameFrom::Address => profile.address.clone(),
-            SamlNameFrom::PermanentId => profile.subject.map(|subject| subject.to_string()),
+            SamlNameFrom::PermanentId => profile.subject.clone(),
         };
         let Some(own) = own else {
             return Ok(Err(SamlOpened::NoAddress));
@@ -601,7 +601,8 @@ impl Tx<AsPerson> {
         }
         self.create_subject(owner).await?;
         let through = Some(granted.place().organization);
-        let profile = self.profile(owner, through).await?;
+        // With SAML it has what it calls them in a table of its own, which is read below.
+        let profile = self.profile(owner, None, through).await?;
 
         let mut there = self.in_organization(owner).await?;
         let app = match there.saml_app(&Ref::Id(granted.app().id)).await {
@@ -1443,7 +1444,7 @@ mod tests {
             ..SamlChange::default()
         };
         of_the_fixture(&fixture, a, &change).await;
-        let subject = sign_in.profile.subject.unwrap().to_string();
+        let subject = sign_in.profile.subject.unwrap();
         let SamlOpened::Opened(one) = opened(store, a.app, me).await else {
             panic!("they have access");
         };

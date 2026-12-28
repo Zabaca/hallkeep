@@ -273,6 +273,7 @@ pub fn tokens(
     let subject = sign_in
         .profile
         .subject
+        .as_ref()
         .ok_or_else(|| Failed::new("someone signed in to an app that has no id for them"))?;
     let sign = |token_type, claims: &Value| {
         let binding = Binding {

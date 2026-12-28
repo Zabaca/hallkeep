@@ -1104,7 +1104,7 @@ export interface paths {
         put?: never;
         /**
          * Sends a person who cannot sign in a link to get back in.
-         * @description First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.
+         * @description First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. For somebody whom a move from another login server brought and who was never signed in here it is seven days, unless they have a role inside Hallkeep. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.
          */
         post: operations["start_recovery"];
         /**
@@ -3941,7 +3941,7 @@ export interface components {
             /**
              * Format: date-time
              * @description When the link stops working if the letter went out at once. While the mail server is away the letter
-             *     waits, for a day at most, and the link works for an hour from then on. Stopping the recovery stops
+             *     waits, for a day at most, and the time counts from then on. Stopping the recovery stops
              *     that too.
              * @example 2027-01-10T10:30:00Z
              */

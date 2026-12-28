@@ -88,7 +88,7 @@ impl Tokens for Store {
                 if tx.hold_app_session(app_session).await? {
                     return Ok((tx, Refreshed::Over(of)));
                 }
-                let profile = tx.profile(owner, Some(of.organization)).await?;
+                let profile = tx.profile(owner, Some(app), Some(of.organization)).await?;
                 let sign_in = sign_in(&row, of, app_session, profile)?;
                 let refreshed = if tx.use_refresh_token(&hash, &salt, used_at).await? {
                     tx.forget_salt_before(app_session, &hash).await?;
@@ -572,9 +572,13 @@ mod tests {
             ))
             .await;
         let sid = format!("SELECT sid FROM app_sessions WHERE id = '{id}'");
-        let profile = fixture
-            .store
-            .profile(member.person, member.session, side.organization, None);
+        let profile = fixture.store.profile(
+            member.person,
+            member.session,
+            side.organization,
+            side.app,
+            None,
+        );
         let shown = format!(
             "SELECT name FROM memberships WHERE id = '{}'",
             member.membership
@@ -895,7 +899,7 @@ mod tests {
         assert_eq!(out, Err(Error::Busy));
         assert!(matches!(
             hurried
-                .profile(person, a.member.session, a.organization, None)
+                .profile(person, a.member.session, a.organization, a.app, None)
                 .await,
             Err(Error::Busy)
         ));
@@ -906,7 +910,13 @@ mod tests {
         let unknown = refresh(store, [9; 32]).await;
         assert_eq!(unknown, Ok(Refreshed::Unknown));
         let theirs = store
-            .profile(b.member.person, b.member.session, b.organization, None)
+            .profile(
+                b.member.person,
+                b.member.session,
+                b.organization,
+                b.app,
+                None,
+            )
             .await;
         assert!(theirs.is_ok());
         drop(others);
@@ -947,7 +957,9 @@ mod tests {
         // Nor of the person in their own browser.
         assert_eq!(answers(store).await, all);
         let session = fixture.shared_session;
-        let profile = store.profile(person, session, b.organization, None).await;
+        let profile = store
+            .profile(person, session, b.organization, b.app, None)
+            .await;
         assert!(profile.is_ok());
         drop(line);
         // And the person not of an app.
@@ -995,7 +1007,7 @@ mod tests {
         let begin = async || {
             let asks = store.in_one_turn();
             let profile = asks
-                .profile(me.person, me.session, a.organization, None)
+                .profile(me.person, me.session, a.organization, a.app, None)
                 .await;
             assert!(profile.is_ok());
             (asks, hold_line(store, line).await)
@@ -1017,7 +1029,7 @@ mod tests {
         let (asks, others) = begin().await;
         let (admin, owner) = (&a.admin, a.organization);
         assert!(
-            asks.profile(admin.person, admin.session, owner, None)
+            asks.profile(admin.person, admin.session, owner, a.app, None)
                 .await
                 .is_ok()
         );
@@ -2079,7 +2091,7 @@ mod tests {
             WHERE schemaname = 'hallkeep' AND policyname LIKE 'ending%'";
         assert_eq!(
             fixture.database.value(policies).await,
-            "access SELECT, admissions ALL, app_organizations SELECT, app_sessions SELECT, app_sessions UPDATE, \
+            "access SELECT, admissions ALL, app_organizations SELECT, app_person_ids SELECT, app_sessions SELECT, app_sessions UPDATE, \
             apps SELECT, auth_codes SELECT, auth_codes UPDATE, departure_apps SELECT, departure_apps UPDATE, \
             departures SELECT, front_checks SELECT, group_members SELECT, jobs INSERT, last_opened INSERT, \
             last_opened SELECT, last_opened UPDATE, last_told INSERT, last_told SELECT, last_told UPDATE, \
