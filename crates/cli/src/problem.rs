@@ -309,6 +309,11 @@ fn given(field: &str) -> String {
     };
     let flag = match name {
         "name" => "The name",
+        "template" => "--template",
+        "blanks" => "--blank",
+        name if name.starts_with("blanks.") => {
+            return format!("--blank {}=", name.trim_start_matches("blanks."));
+        }
         "agent" => "The agent's name",
         "title" => "--title",
         "given_name" => "--given-name",
@@ -424,6 +429,7 @@ fn command_for(request: &str) -> Option<String> {
     let parts: Vec<_> = path.split('/').collect();
     Some(match (method, parts.as_slice()) {
         ("GET", ["people"]) => "hallkeep person list".to_owned(),
+        ("GET", ["templates"]) => "hallkeep app templates".to_owned(),
         ("GET", ["invitations"]) => "hallkeep invitation list".to_owned(),
         ("POST", ["invitations"]) => "hallkeep person invite".to_owned(),
         ("GET", ["invitations?state=open"]) => "hallkeep invitation list --state open".to_owned(),

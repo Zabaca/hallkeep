@@ -41,6 +41,14 @@
               "type": "array",
               "uniqueItems": true
             },
+            "blanks": {
+              "additionalProperties": {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              "description": "What the template asks for, each by its name.",
+              "type": "object"
+            },
             "enabled": {
               "description": "With false nobody can sign in to it, and nothing else about it is lost.",
               "type": "boolean"
@@ -226,6 +234,12 @@
             "tell_sign_out_address": {
               "description": "Where it is told that someone signed out (back-channel logout). Empty text for none.",
               "maxLength": 2000,
+              "type": "string"
+            },
+            "template": {
+              "description": "The name of a template, from \"hallkeep app templates\". What it says of the app stands for whatever is not said here.",
+              "maxLength": 200,
+              "minLength": 1,
               "type": "string"
             },
             "title": {
