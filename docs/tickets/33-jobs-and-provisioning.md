@@ -112,7 +112,7 @@ Lines are without tests, and guesses by what 32 took. The tables come in one mig
 
 **Shown by:** each job stopped after each request, over two copies; a change in the middle of its own job; 5,000 people in one group; a leaver at each of the six words above, held against what the stand-in really has; an id that was given out again, with the index and, to see the test fail, without it.
 
-## 33d on paper (2026-12-28, not built)
+## 33d on paper (2026-12-28, agreed with the lead's limits, which are in it)
 
 **What it does.** A preview is read, kept and shown. A person says yes to it as a whole, or to one account. The jobs of 33c do what was agreed.
 
@@ -123,14 +123,14 @@ Lines are without tests, and guesses by what 32 took. The tables come in one mig
 
 **Owns.** New: `previews.rs` in the store and in `core/provisioning`, `reading.rs` in `hallkeep/provisioning`. Changed: `settling.rs` and `provisioning.rs` of 33c, events and risks in `core`, and in the crate: `SeveralPeople` and `SomebodyElses` name the account too, `take_over` can leave one person out, and a list can be shared.
 
-**What people meet.** My choice stands first; each of these is the lead's to change.
+**What people meet.**
 
-1. **The first yes covers** whoever is made, changed or closed, and a match by address when every address in the account is theirs. **Not covered,** and said yes to by name: a strange address, an id from elsewhere, an account that is somebody else's. Those hold up nobody else.
-2. **Up to 100 of the same kind can be agreed to at once,** each shown on both sides. Who comes from another login system has an id from there in every account, and 500 single yeses would not be read.
-3. **"This is Kim's now"** takes the account from Robin. It names both, is in the log, and is never an agent's to say. If Robin still works here and can open the app, Robin gets a new account, and the page says so before the yes.
+1. **The first yes covers** whoever is made, changed or closed, and a match by address when every address in the account is theirs. **Not covered,** and said yes to by name: a strange address, an id from elsewhere, an account that is somebody else's. Those hold up nobody else. **Nor is an account covered that would be deleted:** where closing is deleting, those are agreed to apart, with their number and names. Turning off is covered. The page says how many accounts there are nobody's here, and that Hallkeep never touches them.
+2. **Up to 100 of the same kind can be agreed to at once,** each shown on both sides, for an id from elsewhere and for a strange address that nobody here has. Who comes from another login system has an id from there in every account, and 500 single yeses would not be read. **An account with an address of somebody else here is agreed to one at a time, always.**
+3. **"This is Kim's now"** takes the account from Robin. It names both, is in the log, is never an agent's to say, and takes a sign-in of the last 15 minutes by whoever may set up the connection. If Robin still works here and can open the app, Robin gets a new account. The page says that before the yes, and what Robin loses.
 4. **An agent may ask for a preview** and gets the numbers and the people here. Accounts that are nobody's here it gets as a number only. Its yes to a whole preview waits for a person, always.
-5. **Once a day** the list is compared, between 0 and 6 UTC, at an hour that differs by app. The last one is kept. It changes nothing unless putting right is switched on, and then only what waits for nobody.
-6. **At an app that cannot be asked for an address,** those who are made share one list, ten minutes old at most. Today each reads all of it twice: for 5,000 people that is 10,000 lists. Whoever was tried before gets a fresh one. An account that somebody makes by hand in those ten minutes can be doubled, if the app allows one address twice. The next day shows it.
+5. **Once a day** the list is compared, between 0 and 6 UTC, at an hour that differs by app. The last one is kept. It changes nothing unless putting right is switched on, and then only what waits for nobody. That is off until somebody turns it on.
+6. **At an app that cannot be asked for an address,** those who are made share one list, ten minutes old at most. Today each reads all of it twice: for 5,000 people that is 10,000 lists. Whoever was tried before gets a fresh one. An account that somebody makes by hand in those ten minutes can be doubled, if the app allows one address twice. So when a run is done, the list is read once more, and names it the same day.
 
 **Size.** The table above guesses 1,000 lines, and 33c took 1,500 where it said 900. I expect about 1,650, so it is cut:
 
