@@ -7,10 +7,13 @@ use std::collections::BTreeSet;
 
 use filled::{APPS, Authentik, Person, company};
 use hallkeep_authentik::{
-    Condition, Connection, Differs, Moving, NotRead, Said, SecondStep, Secret, TheirApp,
-    TheirPerson, Why,
+    Condition, Connection, Database, Differs, Digits, Form, Moving, NotOpened, NotRead, Said,
+    SecondStep, Secret, TheirApp, TheirPerson, Why,
 };
+use hallkeep_keys::{Checked, Password, Totp};
 use serde_json::json;
+use sqlx::{AssertSqlSafe, Connection as _, PgConnection};
+use time::OffsetDateTime;
 
 fn as_reader(authentik: &Authentik, token: &str) -> hallkeep_authentik::Authentik {
     let token = Secret::new(token.to_owned());
@@ -48,6 +51,7 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     the_plan_reads_the_files(&moving, &said);
     each_app_knows_them_by_what_it_did(&authentik, &reader, &moving, &said).await;
     what_people_prove_themselves_with(&authentik, &reader, &moving, &ids).await;
+    what_only_its_database_has(&authentik, &reader, &ids).await;
     who_can_change_an_address(&authentik, &reader, &ids).await;
     a_setting_closes_what_is_given_to_nobody(&authentik, &reader, &moving).await;
     let another = as_reader(&authentik, &authentik.token_of_another().await);
@@ -254,6 +258,72 @@ async fn what_people_prove_themselves_with(
     assert_eq!(has(13), []);
     let with = steps.values().filter(|steps| !steps.is_empty());
     assert_eq!(with.count(), 3);
+}
+
+/// A password and an app that shows digits work here as they do there, read by the login that docs/moving
+/// makes, and that login is refused once it is removed.
+async fn what_only_its_database_has(
+    authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
+    ids: &[(&Person, TheirPerson)],
+) {
+    let address = std::env::var("HALLKEEP_TEST_AUTHENTIK_DATABASE").expect("the script sets this");
+    let run = async |statements: &str| {
+        let mut connection = PgConnection::connect(&address).await.unwrap();
+        let ran = sqlx::raw_sql(AssertSqlSafe(statements.to_owned()));
+        ran.execute(&mut connection).await.unwrap();
+        connection.close().await.unwrap();
+    };
+    let database = |address: &str| {
+        let password = Secret::new("not asked for".to_owned());
+        Database::at(address, password).unwrap()
+    };
+    let password = "a blue bicycle by the river";
+    let ours = [10, 14].map(|at| ids[at].1);
+    for person in ours {
+        authentik.give_password(person.0, password).await;
+    }
+    let moving = reader.read(&[]).await.unwrap();
+    let statements = if moving.version.starts_with("2026.11.") {
+        include_str!("../../../docs/moving/login-2026.11.sql")
+    } else {
+        include_str!("../../../docs/moving/login-2026.8.sql")
+    };
+    run(statements).await;
+    let login = database(&address.replace("//authentik@", "//hallkeep_import@"));
+    let read = login.read(&moving).await.unwrap();
+
+    assert!(read.changed.is_empty(), "{:?}", read.changed);
+    // Theirs, and that of the admin whom every authentik has from the beginning.
+    let forms: Vec<_> = read.passwords.values().map(|one| one.form).collect();
+    assert_eq!(forms, [Form::Pbkdf2Sha256 { rounds: 1_000_000 }; 3]);
+    for person in ours {
+        let theirs = &read.passwords[&person];
+        assert!(!theirs.locked);
+        let check = |typed: &str| Password::typed(typed.to_owned()).check(Some(theirs.hash.show()));
+        assert_eq!(check(password), Checked::RightAndOld);
+        assert_eq!(check("a green bicycle by the river"), Checked::Wrong);
+    }
+
+    // Whoever has not finished with theirs is not among them.
+    assert!(read.digits.keys().eq([&ids[10].1]), "{:?}", read.digits);
+    let [Digits::Come(key)] = read.digits[&ids[10].1].as_slice() else {
+        panic!("{:?}", read.digits);
+    };
+    let digits = Totp::kept(key.show())
+        .unwrap()
+        .digits_at(OffsetDateTime::now_utc());
+    assert!(authentik.takes_digits("person010", &digits));
+
+    // authentik's own login, which is what somebody has at hand.
+    let refused = database(&address).read(&moving).await.unwrap_err();
+    assert_eq!(
+        refused,
+        NotOpened::CanDoMore(vec!["it is a superuser".to_owned()])
+    );
+    run(include_str!("../../../docs/moving/login-remove.sql")).await;
+    let refused = login.read(&moving).await.unwrap_err();
+    assert_eq!(refused, NotOpened::LoginRefused);
 }
 
 async fn who_can_change_an_address(

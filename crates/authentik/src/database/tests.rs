@@ -11,6 +11,7 @@ use crate::moving::{KnownAs, Person};
 
 const HASH: &str = "pbkdf2_sha256$1000000$c2FsdHNhbHQ$LCIqolhHUvuyW9ecXmNkmXeMiTXI+sttKJPOtTUlcnk=";
 const KEY: &str = "3132333435363738393031323334353637383930";
+const KEYS_END: &str = "32333435363738393031323334353637383930";
 
 /// Both releases, as their own migrations make the tables. `core_user` has more, and one of it is here.
 const TABLES: [(&str, &str, &str); 2] = [
@@ -174,7 +175,7 @@ async fn passwords_and_digits_are_read_of_whoever_comes() {
                         (2, '{KEY}', true, 60, 0, 6), (3, '{KEY}', true, 30, 1, 6),
                         (4, '{KEY}ff', true, 30, 0, 6), (5, '{KEY}', false, 30, 0, 6),
                         (6, 'zz{}', true, 30, 0, 6), (40, '{KEY}', true, 30, 0, 6)",
-                    &KEY[2..]
+                    KEYS_END
                 ))
                 .await;
             let read = there.read().await.unwrap();
@@ -434,7 +435,7 @@ async fn nothing_that_comes_out_has_a_hash_or_a_key_in_it() {
             .run(&format!(
                 "INSERT INTO authentik_stages_authenticator_totp_totpdevice (user_id, key)
                 VALUES (1, '{KEY}'), (3, 'zz{}')",
-                &KEY[2..]
+                KEYS_END
             ))
             .await;
         let log = Log::default();
@@ -466,7 +467,7 @@ async fn nothing_that_comes_out_has_a_hash_or_a_key_in_it() {
         assert!(said.contains("Hash(not shown)") && said.contains("DigitsKey(not shown)"));
         let bytes = format!("{:?}", b"12345678901234567890");
         let salt_and_hash = HASH.split('$').skip(2);
-        for secret in salt_and_hash.chain([KEY, &KEY[2..], bytes.as_str(), "not asked for"]) {
+        for secret in salt_and_hash.chain([KEY, KEYS_END, bytes.as_str(), "not asked for"]) {
             assert!(!said.contains(secret), "{secret} is in\n{said}");
         }
     })

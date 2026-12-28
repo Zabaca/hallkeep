@@ -219,3 +219,29 @@ Read for it in the source of both releases, not run.
 4. *One that nobody used within 90 days* is removed, and that person comes by a letter. This one is for 36d to build, and not decided yet.
 
 **What a report, a log and an error may hold:** how many of each form, who comes with which, and who is locked there. Never a hash, a salt, a key of the digits, or anything worked out from one. Errors of the database are told by our own words, since its own can quote a value. A test reads a database with known ones and looks for each of them in all that comes out: the report, the JSON, every error, the log at its most talkative, and every `Debug`.
+
+### 36c, built
+
+2026-12-27. `crates/authentik/src/database.rs`: `Database::at(address, password)` and `read(&moving)`, which gives the hashes and the keys of digits of those who come. Nothing uses it yet. `docs/moving` has the statements that make the login in each release, and those that remove it; the tests run them as they stand there.
+
+**Decided here**
+
+- *A hash counts only with its moment.* A row says whose it is by a mere number, and every authentik has a person 5. With the address of another one, such as a trial, somebody would have got the password of whoever has their number there. authentik's API names the moment at which each password was set, in both releases, and the database has it beside the hash. Where the two differ, nothing of that person is taken, their digits neither, and `changed` names them. Where none agrees, it is another authentik's database, and that is said.
+- *Only those who come are asked for.* No hash of somebody disabled, of a program or of anybody else is ever read.
+- *What a login can do is asked of Postgres itself:* a superuser, one that may make logins, databases, schemas or tables, copy the server, pass over the rules for rows or has the rights of another login; every table, view and sequence that it may write to; every column that it may read beside those that are needed. The rights that everybody has count, since they are its own too. Two things are passed over: what an extension brought, and making tables where everybody may, as in the schema `public` of a database from before Postgres 15. Neither has anything of authentik's, and all is read in a transaction that cannot write.
+- *A table that hides rows is refused,* since those people would look as if they had no password. So is a view in its place, a column of another type, and a second organization in a schema of its own.
+- *TLS with a certificate that is checked, or this machine.* There is no yes to anything between: a database that is closed to the outside, as in most Compose files, comes to this machine with `ssh -L`. An authority of one's own goes into `PGSSLROOTCERT`.
+- *Whoever is locked there* is marked, and 36d decides what that means here. 2026.8 does not lock.
+- *Digits come* only as Hallkeep asks for them: six, every half minute, by a key of 20 bytes. Others are named as `Differ`.
+
+**What is not wiped:** the buffers in which the driver received the rows. They are given back to the system and not overwritten. What Hallkeep holds itself is.
+
+**What the tests found.** The question whether a login has the rights of another was written so that it never said yes on Postgres 16 and later (`oid` is a column of both tables). And Postgres quotes the value in its error when it cannot read one, so none of its texts goes any further, only the five letters of its code.
+
+**Tried:** both releases by `scripts/test-authentik`. Two people get a password in a real authentik, the login is made by the statements, and Hallkeep takes that password by the hash that was read and refuses another. The digits that Hallkeep works out from the key are taken by authentik. authentik's own login is refused, and so is ours once it is removed.
+
+By hand, a Postgres with TLS: read with its authority in `PGSSLROOTCERT`, refused without it and under a name that its certificate does not have. The tests have only the refusal of one without TLS.
+
+**Not tried:** an authentik behind PgBouncer.
+
+**For 36d:** which forms Hallkeep can check is known in `keys` (PBKDF2-SHA256 up to 1,500,000 rounds; authentik makes 1,000,000). The yes rests on `set_at`, and `read` is called again after it.
