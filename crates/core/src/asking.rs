@@ -133,7 +133,8 @@ pub struct Asker {
     /// did, it is not said: whoever may write it could try one address after the other, and learn which they
     /// have elsewhere.
     pub address_is_verified: bool,
-    /// Whether somebody else who belongs here now has the same name, but for capitals and marks on letters.
+    /// Whether somebody else who belongs here now has a name that reads the same: capitals, marks on letters,
+    /// letters of another alphabet that are drawn alike and what nobody sees make no other one of it.
     pub name_is_shared: bool,
 }
 

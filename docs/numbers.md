@@ -98,8 +98,8 @@ It is the same with counts that are missing or old. In a small database a person
 | what waits for a yes | 4.3 / 262 | 3.2 / 201 | 4.0 / 201 | 3.0 / 2,651 |
 | agents: first page | 13.6 / 22,967 | 24.8 / 15,551 | 13.8 / 15,551 | 10.5 / 7,307 |
 | keys: first page | 7.0 / 8,162 | 12.3 / 4,153 | 7.7 / 4,301 | 6.3 / 1,175 |
-| log: first page | 3.2 / 53 | 4.0 / 55 | too long | 2.1 / 55 |
-| log: of a kind | 2.9 / 139 | 4.3 / 51 | 237.4 / 66,728 | 2.0 / 51 |
+| log: first page | 7.5 / 53 | 4.2 / 57 | 3.1 / 57 | 2.6 / 57 |
+| log: of a kind | 5.9 / 51 | 2.3 / 51 | 2.6 / 51 | 3.0 / 51 |
 | log: of a kind that there is none of | 2.1 / 0 | 1.3 / 0 | 5.1 / 0 | 2.1 / 0 |
 | log: about a person | 2.2 / 0 | 1.9 / 0 | 4.2 / 0 | 1.4 / 0 |
 | log: about an app | 2.3 / 106 | 2.0 / 104 | 4.5 / 104 | 2.0 / 104 |
@@ -107,10 +107,10 @@ It is the same with counts that are missing or old. In a small database a person
 | log: about an app by a person | 3.9 / 344 | 10.9 / 6,784 | 16.6 / 6,784 | 10.4 / 6,784 |
 | log: about an app of a kind that there is none of | 3.2 / 344 | 11.1 / 6,784 | 16.5 / 6,784 | 10.2 / 6,784 |
 | log: by a reference | 2.7 / 1 | 2.2 / 1 | 7.9 / 1 | 1.9 / 1 |
-| log: 200 days ago | 3.1 / 379 | 2.8 / 55 | 334.5 / 203,734 | 1.9 / 55 |
+| log: 200 days ago | 8.0 / 51 | 2.5 / 53 | 2.5 / 53 | 2.8 / 53 |
 | why somebody did not get in | 21.2 / 1,864 | 29.6 / 9,646 | 96.3 / 9,011 | 28.3 / 14,805 |
-| rules: whom a second step touches | 17.9 / 711 | too long | too long | too long |
-| the whole organization, for a file | 19.8 / 11,471 | 222.8 / 362,203 | too long | 345.2 / 375,889 |
+| rules: whom a second step touches | 14.8 / 897 | 399.5 / 433,631 | 516.5 / 433,631 | 411.9 / 433,631 |
+| the whole organization, for a file | 45.3 / 11,470 | 227.9 / 361,603 | 541.4 / 369,749 | 408.6 / 375,289 |
 | what goes with somebody who leaves | 53.8 / 3,027 | 98.3 / 85,781 | 955.1 / 1,173,932 | 140.0 / 204,012 |
 | somebody leaves | 72.0 / 4,220 | 166.1 / 91,290 | 1296.1 / 1,179,344 | 266.9 / 209,527 |
 | an app is taken from everybody | nothing to do it to | 546.3 / 274,100 | 775.5 / 274,100 | 620.8 / 274,100 |

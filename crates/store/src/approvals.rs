@@ -9,11 +9,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, AppId, Approval,
     ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, ByName,
-    Came, Did, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known, KnownKind, LEADS, Listed,
-    MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NAMES_TOLD, Named, NotAllowed,
-    OrganizationId, OwnKey, Page, Permission, PersonId, PlanId, Reach, Ref, RequestLeft, Risk,
-    Role, SessionId, Sorted, Thing, Through, ToAsk, Yes, judge_key, origins_in, signed_in_lately,
-    title_shown,
+    Came, CanAnswer, Did, EntryActor, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known,
+    KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MayAllow, MembershipId,
+    NAMES_TOLD, Named, NotAllowed, OrganizationId, Over, OwnKey, Page, Permission, PersonId,
+    PlanId, Reach, Ref, RequestLeft, Risk, Role, SessionId, Sorted, Thing, Through, ToAsk, Yes,
+    judge_key, origins_in, signed_in_lately, title_shown,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -22,6 +22,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::audit::stored;
 use crate::called::{Called, if_name_in, written};
 use crate::error::{Error, Result};
 use crate::manage::{each, id_and_name, listed, missing, role_in, rows_of};
@@ -337,26 +338,120 @@ impl Tx<InOrganization> {
 
     /// The change that waits, when someone with this role is the one to answer it now.
     async fn may_answer(&mut self, by: &Acting, role: Role, id: ApprovalId) -> Result<Approval> {
+        let now = OffsetDateTime::now_utc();
+        let waits = self.approval_that_waits(id, now).await?;
+        self.may_answer_this(by, role, &waits, &mut None, now)
+            .await?;
+        Ok(waits)
+    }
+
+    /// `lately` is whether they signed in within the last minutes, once it was looked up.
+    async fn may_answer_this(
+        &mut self,
+        by: &Acting,
+        role: Role,
+        waits: &Approval,
+        lately: &mut Option<bool>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         let (Actor::Person(member), Through::Session { person, session }) =
             (by.actor(), by.through())
         else {
             return Err(ApprovalFailure::ForPeople.into());
         };
-        let now = OffsetDateTime::now_utc();
-        let waits = self.approval_that_waits(id, now).await?;
         if !role.reaches(waits.asked.needs) {
             return Err(NotAllowed::AboveOwnRole.into());
         }
-        // It would be refused all the same, and here before anybody is asked to sign in again for it.
+        self.answered_by_others(waits, by).await?;
+        // Nobody else can answer it then, and still nobody says who they are themselves.
         if waits.asked.recovers(member) {
             return Err(NotAllowed::OwnRecovery.into());
         }
         // Also whoever the agent works for: they could make the change themselves, so it is their word all
         // the same, with a sign-in from now, and the log says whose it was.
-        if !self.signed_in_lately(person, session, now).await? {
+        let lately = match *lately {
+            Some(known) => known,
+            None => *lately.insert(self.signed_in_lately(person, session, now).await?),
+        };
+        if !lately {
             return Err(ApprovalFailure::SignInAgain.into());
         }
-        Ok(waits)
+        Ok(())
+    }
+
+    /// What whoever reads these can do about each.
+    async fn tell_who_can(
+        &mut self,
+        by: &Acting,
+        all: &mut [Approval],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let mut lately = None;
+        for one in all {
+            if one.state != ApprovalState::Waits {
+                continue;
+            }
+            let may = self.may_answer_this(by, by.role(), one, &mut lately, now);
+            let may = may.await;
+            let is_own = |word: &Named<MembershipId>| by.actor() == Actor::Person(word.id);
+            one.can = match may {
+                Ok(())
+                | Err(Error::Management(Failure::Approval(ApprovalFailure::SignInAgain)))
+                    if !one.asked.is_readable() =>
+                {
+                    CanAnswer::Unreadable
+                }
+                Ok(()) => CanAnswer::Yes,
+                Err(Error::Management(Failure::Approval(why))) => match why {
+                    ApprovalFailure::SignInAgain => CanAnswer::SignInAgain,
+                    ApprovalFailure::AboutThemselves => CanAnswer::IsAboutThem,
+                    _ => CanAnswer::Look,
+                },
+                Err(Error::NotAllowed(NotAllowed::OwnRecovery)) => CanAnswer::OwnRecovery,
+                // Who may take it back has to be another one as well.
+                Err(Error::NotAllowed(_)) if one.on_word_of.as_ref().is_some_and(is_own) => {
+                    match self.answered_by_others(one, by).await {
+                        Ok(()) => CanAnswer::OnlyRefuse,
+                        Err(Error::Management(Failure::Approval(_))) => CanAnswer::IsAboutThem,
+                        Err(error) => return Err(error),
+                    }
+                }
+                Err(Error::NotAllowed(_)) => CanAnswer::Look,
+                Err(error) => return Err(error),
+            };
+        }
+        Ok(())
+    }
+
+    /// Refuses whoever the change is about, as long as somebody else is there who can answer it. Otherwise
+    /// they may as they could by hand, such as the only owner about their own address.
+    async fn answered_by_others(&mut self, waits: &Approval, by: &Acting) -> Result<()> {
+        let about = waits.asked.about();
+        if !matches!(by.actor(), Actor::Person(member) if about.contains(&member)) {
+            return Ok(());
+        }
+        let roles = Role::ALL.into_iter();
+        let roles: Vec<_> = roles
+            .filter(|role| role.reaches(waits.asked.needs))
+            .map(Role::as_str)
+            .collect();
+        let others: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT m.person_id FROM memberships m
+            JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
+            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+            WHERE m.organization_id = $1 AND m.ended_at IS NULL AND m.id <> ALL($2) AND r.key = ANY($3)",
+        )
+        .bind(self.organization())
+        .bind(ids(&about))
+        .bind(&roles)
+        .fetch_all(self.connection())
+        .await?;
+        let others = others.into_iter().map(PersonId::from_uuid).collect();
+        if self.enabled(&others).await?.is_empty() {
+            Ok(())
+        } else {
+            Err(ApprovalFailure::AboutThemselves.into())
+        }
     }
 
     /// Whether they signed in within the last minutes, with all that the organization asks for.
@@ -577,6 +672,9 @@ impl Tx<InOrganization> {
             }
         }
         if let Some(allowed) = self.watched.allowed.take() {
+            if did.elsewhere.is_empty() && did.events.iter().all(Event::only_says) {
+                return Err(ApprovalFailure::DoneAlready.into());
+            }
             let asked = self.asked(&did, risks).await?;
             if asked.seen != allowed.seen {
                 return Err(ApprovalFailure::Changed(Box::new(asked)).into());
@@ -615,17 +713,167 @@ impl Tx<InOrganization> {
         }
     }
 
+    /// Whether a person's yes is being carried out, which finds nothing to do when all is so already.
+    pub(crate) fn is_allowed(&self) -> bool {
+        self.watched.allowed.is_some()
+    }
+
+    /// Whether the audit log has all of this since it was asked for, and the last entry of it when one alone did
+    /// it. What it has with more, such as another setting that was changed at once, is the same.
+    async fn done_in_log(&mut self, waits: &Approval) -> Result<Option<Option<Uuid>>> {
+        let wanted = match waits.asked.plan {
+            // Only some of what it does is here, and it can be applied by hand as it is.
+            Some(plan) => vec![(
+                "plan_applied".to_owned(),
+                serde_json::json!({ "plan": plan.as_uuid() }),
+            )],
+            None => {
+                let events = waits.asked.events.iter().map(as_wanted);
+                events.collect::<Result<Vec<_>>>()?
+            }
+        };
+        if wanted.is_empty() || wanted.len() > MOST_LOOKED_UP {
+            return Ok(None);
+        }
+        let (kinds, details): (Vec<String>, Vec<serde_json::Value>) = wanted.into_iter().unzip();
+        let found: Vec<(Option<Uuid>, Option<String>, Option<Uuid>)> = sqlx::query_as(
+            "SELECT e.id, e.actor, e.actor_id FROM unnest($2::text[], $3::jsonb[]) AS w (kind, details)
+            LEFT JOIN LATERAL (
+                SELECT l.id, l.actor, l.actor_id FROM audit_log l
+                WHERE l.organization_id = $1 AND l.kind = w.kind AND l.at >= $4 AND l.details @> w.details
+                ORDER BY l.at DESC, l.id DESC LIMIT 1) e ON true",
+        )
+        .bind(self.organization())
+        .bind(kinds)
+        .bind(details)
+        .bind(waits.created_at)
+        .fetch_all(self.connection())
+        .await?;
+        let Some((_, first, id)) = found.first() else {
+            return Ok(None);
+        };
+        if found.iter().any(|(entry, ..)| entry.is_none()) {
+            return Ok(None);
+        }
+        let one_alone = found.iter().all(|(_, by, who)| (by, who) == (first, id));
+        let last = found.iter().filter_map(|(entry, ..)| *entry).max();
+        Ok(Some(last.filter(|_| one_alone)))
+    }
+
+    /// Whether all of this is so now, whatever was done and undone since it was asked for. It is read from the
+    /// rows. Only of a setting the last entry about it says what it was set to. A kind that is not here is
+    /// never called done. Of a file only some of what it does is here, so it is worked out again instead:
+    /// see [`Store::leaves_nothing`].
+    async fn is_so(&mut self, waits: &Approval) -> Result<bool> {
+        let events = waits.asked.events.iter().map(stored);
+        let (kinds, details): (Vec<String>, Vec<serde_json::Value>) =
+            events.collect::<Result<Vec<_>>>()?.into_iter().unzip();
+        let is_so = sqlx::query_scalar(
+            "SELECT coalesce(bool_and(coalesce(CASE
+                WHEN e.kind IN ('role_given', 'role_taken') THEN (e.kind = 'role_given') = EXISTS (
+                    SELECT FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    WHERE h.organization_id = $1 AND h.membership_id = e.member AND r.app_id IS NULL
+                        AND r.key = e.role)
+                WHEN e.kind = 'membership_ended' THEN NOT EXISTS (SELECT FROM memberships m
+                    WHERE m.organization_id = $1 AND m.id = e.member AND m.ended_at IS NULL)
+                WHEN e.kind IN ('access_given', 'access_taken') THEN (e.kind = 'access_given') = EXISTS (
+                    SELECT FROM access a LEFT JOIN roles r ON r.id = a.role_id
+                    WHERE a.organization_id = $1 AND a.app_id = e.app
+                        AND (a.membership_id = e.person OR a.group_id = e.holder)
+                        -- Whoever lost the app by it has it again with any role.
+                        AND (r.key IS NOT DISTINCT FROM e.role OR e.kind = 'access_taken' AND $4))
+                WHEN e.kind = 'invitation_made' THEN EXISTS (SELECT FROM invitations i
+                    JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
+                    WHERE i.organization_id = $1
+                        AND i.address_key = lower((e.details->>'address') COLLATE \"C\")
+                        AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
+                        AND r.key = e.role
+                        AND ARRAY(SELECT g.group_id FROM invitation_groups g
+                                WHERE g.organization_id = $1 AND g.invitation_id = i.id ORDER BY 1)
+                            = ARRAY(SELECT (g->>'id')::uuid
+                                FROM jsonb_array_elements(e.details->'groups') g ORDER BY 1))
+                WHEN e.kind = 'invitation_ended' THEN NOT EXISTS (SELECT FROM invitations i
+                    WHERE i.organization_id = $1 AND i.id = (e.details->>'invitation')::uuid
+                        AND i.used_at IS NULL AND i.revoked_at IS NULL)
+                WHEN e.kind IN ('app_offered', 'app_closed_to') THEN (e.kind = 'app_offered') = (
+                    EXISTS (SELECT FROM app_offers o WHERE o.app_id = e.app AND o.served_organization_id = e.other)
+                    OR EXISTS (SELECT FROM app_organizations o
+                        WHERE o.app_id = e.app AND o.served_organization_id = e.other))
+                WHEN e.kind = 'app_offer_answered' THEN (e.details->>'accepted')::boolean = EXISTS (
+                    SELECT FROM app_organizations o WHERE o.app_id = e.app AND o.served_organization_id = $1)
+                WHEN e.kind = 'front_check_added' THEN EXISTS (SELECT FROM front_checks f
+                    WHERE f.organization_id = $1 AND f.app_id = e.app AND f.host = e.details->>'host')
+                WHEN e.kind = 'front_check_ended' THEN NOT EXISTS (SELECT FROM front_checks f
+                    WHERE f.organization_id = $1 AND f.app_id = e.app)
+                WHEN e.kind = 'app_removed' THEN NOT EXISTS (SELECT FROM apps p WHERE p.id = e.app)
+                WHEN e.kind = 'app_role_removed' THEN NOT EXISTS (SELECT FROM roles r
+                    WHERE r.organization_id = $1 AND r.app_id = e.app AND r.key = e.role)
+                WHEN e.kind = 'group_removed' THEN NOT EXISTS (SELECT FROM groups g
+                    WHERE g.organization_id = $1 AND g.id = e.in_group)
+                WHEN e.kind = 'group_member_removed' THEN NOT EXISTS (SELECT FROM group_members g
+                    WHERE g.organization_id = $1 AND g.group_id = e.in_group AND g.membership_id = e.member)
+                WHEN e.kind = 'mail_settings_removed' THEN NOT EXISTS (SELECT FROM mail_settings s
+                    WHERE s.organization_id = $1)
+                WHEN e.kind = 'key_ended' THEN NOT EXISTS (SELECT FROM keys k
+                    WHERE k.organization_id = $1 AND k.id = (e.details->>'key')::uuid AND k.ended_at IS NULL)
+                WHEN e.kind = 'agent_ended' THEN NOT EXISTS (SELECT FROM agents a
+                    WHERE a.organization_id = $1 AND a.id = (e.details->'agent'->>'id')::uuid
+                        AND a.ended_at IS NULL)
+                WHEN e.details ? 'changes' THEN (e.app IS NULL OR EXISTS (SELECT FROM apps p WHERE p.id = e.app))
+                    AND (e.kind <> 'front_check_changed' OR EXISTS (SELECT FROM front_checks f WHERE f.app_id = e.app))
+                    AND NOT EXISTS (SELECT FROM jsonb_array_elements(e.details->'changes') c
+                        WHERE c->>'to' IS DISTINCT FROM (SELECT x->>'to' FROM audit_log l,
+                                jsonb_array_elements(l.details->'changes') x
+                            WHERE l.organization_id = $1 AND l.kind = e.kind
+                                AND l.details->'app'->'id' IS NOT DISTINCT FROM e.details->'app'->'id'
+                                AND l.details->'member'->'id' IS NOT DISTINCT FROM e.details->'member'->'id'
+                                AND l.details->'group'->'id' IS NOT DISTINCT FROM e.details->'group'->'id'
+                                AND l.details->'role' IS NOT DISTINCT FROM e.details->'role'
+                                AND x->'field' = c->'field'
+                            ORDER BY l.at DESC, l.id DESC LIMIT 1))
+                -- These are done once, and nothing undoes them.
+                WHEN e.kind IN ('app_secret_made', 'proxy_key_made') THEN true
+            END, false)), false)
+            FROM unnest($2::text[], $3::jsonb[]) AS w (kind, details)
+            CROSS JOIN LATERAL (SELECT w.kind, w.details, w.details->>'role' AS role,
+                (w.details->'app'->>'id')::uuid AS app, (w.details->'group'->>'id')::uuid AS in_group,
+                coalesce(w.details->'member'->>'id', w.details->'to'->>'id', w.details->'from'->>'id')::uuid
+                    AS member,
+                (coalesce(w.details->'to', w.details->'from')->'person'->>'id')::uuid AS person,
+                (coalesce(w.details->'to', w.details->'from')->'group'->>'id')::uuid AS holder,
+                coalesce(w.details->'organization'->>'id', w.details->'to'->>'id')::uuid AS other) e",
+        )
+        .bind(self.organization())
+        .bind(kinds)
+        .bind(details)
+        .bind(waits.asked.lose > 0)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(is_so)
+    }
+
     /// What is shown to whoever is asked, with the hash of all of it.
     async fn asked(&mut self, did: &Did, risks: BTreeSet<Risk>) -> Result<Asked> {
         let plan = self.word.plan;
         let shown = did.events.iter();
-        let shown = shown.filter(|event| plan.is_none() || did.risk_of(event).is_some());
+        // Whoever gets a role by the same file is not only among all that it does.
+        let gives_role = |event: &Event| {
+            matches!(
+                event,
+                Event::RoleGiven { .. } | Event::AccessGiven { role: Some(_), .. }
+            )
+        };
+        let is_shown =
+            |event: &&Event| plan.is_none() || did.risk_of(event).is_some() || gives_role(event);
+        let shown = shown.filter(is_shown);
         let shown: Vec<&Event> = shown.collect();
         let AllKnown {
             known,
             unchanged,
             not_known,
         } = self.known(&shown, did).await?;
+        let alone_at = self.alone_at(&shown, &known).await?;
         // Without the times and how many people there are, which are others from one hour to the next.
         let names = known.iter().map(|one| {
             let was = |all: &[Before]| each(all, |before| before.was.clone());
@@ -670,7 +918,7 @@ impl Tx<InOrganization> {
         let above: bool = row.try_get("above")?;
         let needs = if above { Role::Owner } else { did.needs() };
         let file = did.events.iter().find_map(|event| match event {
-            Event::PlanApplied { file, .. } => Some(file.clone()),
+            Event::PlanApplied { file, .. } if !file.is_empty() => Some(file.clone()),
             _ => None,
         });
         let mut elsewhere: Vec<Event> = Vec::new();
@@ -682,7 +930,7 @@ impl Tx<InOrganization> {
         Ok(Asked {
             risks,
             plan,
-            all: did.events.len() - usize::from(file.is_some()),
+            all: did.events.len() - usize::from(plan.is_some()),
             file,
             events: shown.into_iter().cloned().collect(),
             elsewhere,
@@ -693,6 +941,8 @@ impl Tx<InOrganization> {
             known,
             unchanged,
             not_known,
+            alone_at,
+            about: hallkeep_core::about(&did.events),
             seen: row.try_get("seen")?,
         })
     }
@@ -852,6 +1102,37 @@ impl Tx<InOrganization> {
         Ok(all)
     }
 
+    /// The ends of the addresses of whoever gets a role or is invited that nobody else here has. One that
+    /// looks like the organization's own is found out by that.
+    async fn alone_at(&mut self, shown: &[&Event], known: &[Known]) -> Result<Vec<String>> {
+        let (mut people, mut addresses) = (Vec::new(), Vec::new());
+        for event in shown {
+            match event {
+                Event::RoleGiven { to, .. } => people.push(to.id.as_uuid()),
+                Event::InvitationMade { address, .. } => addresses.push(address.clone()),
+                _ => {}
+            }
+        }
+        let theirs = known.iter().filter(|one| people.contains(&one.id));
+        addresses.extend(theirs.flat_map(|one| one.at.iter().cloned()));
+        if addresses.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = sqlx::query_scalar(
+            "WITH here AS (SELECT DISTINCT lower(split_part(address, '@', 2)) AS at FROM memberships
+                WHERE organization_id = $1 AND ended_at IS NULL AND id <> ALL($2))
+            SELECT DISTINCT lower(split_part(address, '@', 2)) AS at FROM unnest($3::text[]) AS a (address)
+            WHERE lower(split_part(address, '@', 2)) NOT IN (SELECT at FROM here WHERE at IS NOT NULL)
+            ORDER BY at",
+        )
+        .bind(self.organization())
+        .bind(&people)
+        .bind(&addresses)
+        .fetch_all(self.connection())
+        .await?;
+        Ok(found)
+    }
+
     /// Whether Postgres may join by going through one side again for each row of the other.
     async fn loops(&mut self, may: bool) -> Result<()> {
         sqlx::query("SELECT set_config('enable_nestloop', $1, true)")
@@ -885,17 +1166,17 @@ impl Tx<InOrganization> {
                 WHERE l.organization_id = $1 AND l.kind = 'invitation_made'
                     AND l.details ->> 'invitation' IN (SELECT invitation FROM joined)),
             them AS (
-                SELECT id, lower(name) AS name, lower(address COLLATE \"C\") AS address
+                SELECT id, name_here, address_key
                 FROM memberships WHERE organization_id = $1 AND id = ANY($2)),
             others AS (
-                SELECT id, name, lower(name) AS lower_name, lower(address COLLATE \"C\") AS address, ended_at
+                SELECT id, name, name_here, address_key, ended_at
                 FROM memberships WHERE organization_id = $1
                     AND (ended_at IS NULL OR ended_at > now() - make_interval(secs => $3))),
             alike AS (
                 SELECT t.id AS member, o.id, o.name, o.ended_at FROM them t
-                    JOIN others o ON o.lower_name = t.name AND o.id <> t.id
+                    JOIN others o ON o.name_here = t.name_here AND o.id <> t.id
                 UNION SELECT t.id, o.id, o.name, o.ended_at FROM them t
-                    JOIN others o ON o.address = t.address AND o.id <> t.id),
+                    JOIN others o ON o.address_key = t.address_key AND o.id <> t.id),
             first_alike AS (
                 SELECT *, row_number() OVER (PARTITION BY member ORDER BY ended_at DESC, id) AS place
                 FROM alike)
@@ -1045,6 +1326,41 @@ fn encoding() -> Error {
     }
 }
 
+/// Of so many changes at once it is looked up in the audit log whether they were made already.
+const MOST_LOOKED_UP: usize = 20;
+
+/// What an entry holds that says the same: to whom or what it is done and what is so afterwards, without
+/// what was before and what somebody was called.
+fn as_wanted(event: &Event) -> Result<(String, serde_json::Value)> {
+    fn without_names(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                for name in ["name", "title"] {
+                    fields.remove(name);
+                }
+                fields.values_mut().for_each(without_names);
+            }
+            serde_json::Value::Array(all) => all.iter_mut().for_each(without_names),
+            _ => {}
+        }
+    }
+    let (kind, mut details) = stored(event)?;
+    without_names(&mut details);
+    if let Some(fields) = details.as_object_mut() {
+        // What is made has an id of its own each time, and how its link was given is not what it is.
+        for other in ["roles", "invitation", "handed", "by_hand"] {
+            fields.remove(other);
+        }
+        let changes = fields.get_mut("changes").and_then(|all| all.as_array_mut());
+        for change in changes.into_iter().flatten() {
+            if let Some(change) = change.as_object_mut() {
+                change.remove("from");
+            }
+        }
+    }
+    Ok((kind, details))
+}
+
 /// All that a change does as text, which is the same when the same is done again. What it makes gets
 /// another id each time, so here those are counted.
 fn as_text(did: &Did) -> Result<String> {
@@ -1084,10 +1400,15 @@ macro_rules! select_approvals {
             "SELECT p.id, p.agent_id, a.name::text AS agent_name, p.key_id, p.change, p.created_at,
                 p.expires_at, p.answered_at, p.approved, w.id AS answered_by,
                 w.name::text AS answered_name, m.id AS word_of, m.name::text AS word_name,
+                ARRAY(SELECT r.key::text FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    WHERE h.organization_id = p.organization_id AND h.membership_id = m.id) AS word_roles,
                 m.person_id AS word_person,
                 p.expires_at <= $2 AS expired, p.outdated_at IS NOT NULL AS outdated,
+                p.done_already, d.actor AS done_kind, d.actor_id AS done_id, d.actor_name AS done_name,
                 k.ended_at IS NOT NULL OR a.ended_at IS NOT NULL OR k.expires_at <= $2
-                    OR m.ended_at IS NOT NULL OR k.created_at <= m.last_ended_at AS gone
+                    OR m.ended_at IS NOT NULL OR k.created_at <= m.last_ended_at AS gone,
+                e.id AS stopped_by, e.name AS stopped_name
             FROM approvals p
             JOIN agents a ON a.organization_id = p.organization_id AND a.id = p.agent_id
             JOIN keys k ON k.organization_id = p.organization_id AND k.id = p.key_id
@@ -1096,6 +1417,23 @@ macro_rules! select_approvals {
                 ON m.organization_id = p.organization_id
             LEFT JOIN LATERAL (SELECT * FROM memberships WHERE id = p.answered_by OFFSET 0) w
                 ON w.organization_id = p.organization_id
+            LEFT JOIN audit_log d ON d.organization_id = p.organization_id AND d.id = p.done_by_entry
+            LEFT JOIN LATERAL (
+                -- Who ended the agent, its key or whoever it works for, also by an agent of their own.
+                SELECT s.id, s.name::text FROM audit_log_about o
+                JOIN audit_log l ON l.id = o.entry_id AND l.organization_id = o.organization_id
+                LEFT JOIN keys b ON b.organization_id = l.organization_id AND b.id = l.key_id
+                JOIN memberships s ON s.organization_id = l.organization_id
+                    AND s.id = CASE l.actor WHEN 'person' THEN l.actor_id
+                        ELSE coalesce(b.made_by_membership, b.goes_back_to) END
+                WHERE p.answered_at IS NULL AND p.outdated_at IS NULL
+                    AND coalesce(k.ended_at, a.ended_at, m.ended_at) IS NOT NULL
+                    AND o.organization_id = p.organization_id
+                    AND o.about = ANY(ARRAY[p.agent_id, p.key_id, m.id])
+                    AND o.at >= p.created_at AND o.at < p.expires_at
+                    AND (l.kind, o.about) IN (('agent_ended', p.agent_id), ('key_ended', p.key_id),
+                        ('membership_ended', m.id))
+                ORDER BY o.at LIMIT 1) e ON true
             WHERE p.organization_id = $1 ",
             $rest
         )
@@ -1105,14 +1443,6 @@ macro_rules! select_approvals {
 fn read_approval(row: &PgRow) -> Result<Approval> {
     let approved: Option<bool> = row.try_get("approved")?;
     let (expired, gone): (bool, Option<bool>) = (row.try_get("expired")?, row.try_get("gone")?);
-    let state = match approved {
-        Some(true) => ApprovalState::Approved,
-        Some(false) => ApprovalState::Refused,
-        None if row.try_get("outdated")? => ApprovalState::Outdated,
-        None if expired => ApprovalState::Expired,
-        None if gone == Some(true) => ApprovalState::AgentGone,
-        None => ApprovalState::Waits,
-    };
     let member = |id: &str, name: &str| -> Result<_> {
         let id: Option<Uuid> = row.try_get(id)?;
         let name = if_name_in(row, name)?;
@@ -1125,6 +1455,37 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         tracing::warn!("what waits for approval was written by another version: {error}");
         Asked::unreadable()
     });
+    let stopped_by = member("stopped_by", "stopped_name")?;
+    let stopped_by = stopped_by.filter(|who| asked.about().contains(&who.id));
+    let state = match approved {
+        Some(true) => ApprovalState::Approved,
+        Some(false) => ApprovalState::Refused,
+        None if row.try_get("outdated")? => ApprovalState::Outdated,
+        // Also when its day is over since: nobody could answer it any more.
+        None if stopped_by.is_some() => ApprovalState::AgentGone,
+        None if expired => ApprovalState::Expired,
+        None if gone == Some(true) => ApprovalState::AgentGone,
+        None => ApprovalState::Waits,
+    };
+    let done_by: Option<String> = row.try_get("done_kind")?;
+    let done_by = match done_by {
+        Some(kind) => Some(EntryActor {
+            kind,
+            id: row.try_get("done_id")?,
+            name: row.try_get("done_name")?,
+        }),
+        None => None,
+    };
+    let on_word_of = member("word_of", "word_name")?;
+    let roles: Vec<String> = row.try_get("word_roles")?;
+    let reaches =
+        |role: &String| Role::from_name(role).is_some_and(|role| role.reaches(asked.needs));
+    let may_allow = match &on_word_of {
+        None => MayAllow::Nobody,
+        Some(_) if !roles.iter().any(reaches) => MayAllow::AboveOwnRole,
+        Some(who) if asked.about().contains(&who.id) => MayAllow::AboutThemselves,
+        Some(_) => MayAllow::Yes,
+    };
     Ok(Approval {
         id: ApprovalId::from_uuid(row.try_get("id")?),
         agent: Named {
@@ -1132,13 +1493,22 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
             name: row.try_get("agent_name")?,
         },
         key: KeyId::from_uuid(row.try_get("key_id")?),
-        on_word_of: member("word_of", "word_name")?,
+        on_word_of,
+        may_allow,
+        can: if state == ApprovalState::Waits {
+            CanAnswer::Look
+        } else {
+            CanAnswer::Nothing
+        },
         asked,
         state,
         created_at: row.try_get("created_at")?,
         expires_at: row.try_get("expires_at")?,
         answered_at: row.try_get("answered_at")?,
         answered_by: member("answered_by", "answered_name")?,
+        stopped_by,
+        done_already: row.try_get("done_already")?,
+        done_by,
     })
 }
 
@@ -1174,6 +1544,7 @@ impl Tx<InOrganization> {
         for (one, person) in waits {
             if !enabled.contains(&person) {
                 one.state = ApprovalState::AgentGone;
+                one.can = CanAnswer::Nothing;
             }
         }
         Ok(())
@@ -1276,7 +1647,8 @@ impl Tx<InOrganization> {
             "UPDATE approvals SET outdated_at = now(), request = NULL
             WHERE organization_id = $1 AND answered_at IS NULL AND outdated_at IS NULL
                 AND agent_id = (SELECT actor_id FROM plans WHERE organization_id = $1 AND id = $2)
-                AND change ->> 'file' = (SELECT file FROM plans WHERE organization_id = $1 AND id = $2)",
+                AND change ->> 'file' = (SELECT file FROM plans WHERE organization_id = $1 AND id = $2
+                    AND NOT once)",
         )
         .bind(self.organization())
         .bind(applied.as_uuid())
@@ -1542,6 +1914,38 @@ impl Tx<AsPerson> {
     }
 }
 
+impl Tx<InOrganization> {
+    /// Ends an agent with every key that came of it. One that has ended already stays as it was.
+    pub(crate) async fn end_agent_with(
+        &mut self,
+        by: Actor,
+        agent: &Named<AgentId>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        for (key, of, _) in self.keys_from(agent.id, now).await? {
+            self.mark_key_ended(key, now).await?;
+            // The agent's own go without a word of their own.
+            if of.id != agent.id {
+                self.record(by, &Event::KeyEnded { agent: of, key }).await?;
+            }
+        }
+        let ended = sqlx::query(
+            "UPDATE agents SET ended_at = $3
+            WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(agent.id.as_uuid())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        if ended.rows_affected() > 0 {
+            let agent = agent.clone();
+            self.record(by, &Event::AgentEnded { agent }).await?;
+        }
+        Ok(())
+    }
+}
+
 impl Approvals for Store {
     async fn end_keys(
         &self,
@@ -1602,29 +2006,7 @@ impl Approvals for Store {
             let ids = each(&keys, |(id, ..)| *id);
             let were = tx.keys_by_id(&ids).await?;
             let agent = tx.with_keys(agent, were).await?;
-            for (key, of, _) in keys {
-                tx.mark_key_ended(key, now).await?;
-                // The agent's own go without a word of their own.
-                if of.id != agent.agent.id {
-                    let event = Event::KeyEnded { agent: of, key };
-                    tx.record(by.actor(), &event).await?;
-                }
-            }
-            if agent.ended_at.is_none() {
-                sqlx::query(
-                    "UPDATE agents SET ended_at = $3
-                    WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
-                )
-                .bind(tx.organization())
-                .bind(agent.agent.id.as_uuid())
-                .bind(now)
-                .execute(tx.connection())
-                .await?;
-                let event = Event::AgentEnded {
-                    agent: agent.agent.clone(),
-                };
-                tx.record(by.actor(), &event).await?;
-            }
+            tx.end_agent_with(by.actor(), &agent.agent, now).await?;
             let ended = Agent {
                 ended_at: Some(agent.ended_at.unwrap_or(now)),
                 ..agent
@@ -1698,6 +2080,7 @@ impl Approvals for Store {
             let event = Event::ApprovalAsked {
                 approval: new.id,
                 what: kind(&new.asked).to_owned(),
+                about: new.asked.asked_for(),
             };
             tx.record(by.actor(), &event).await?;
             let approval = tx.approval(new.id, now).await?;
@@ -1733,6 +2116,7 @@ impl Approvals for Store {
             let words: Vec<Option<Uuid>> = words.collect::<Result<_, _>>()?;
             let mut approvals = listed(rows, page.limit, read_approval)?;
             tx.end_with_disabled(&words, &mut approvals.items).await?;
+            tx.tell_who_can(by, &mut approvals.items, now).await?;
             Ok((tx, approvals))
         })
         .await
@@ -1740,7 +2124,9 @@ impl Approvals for Store {
 
     async fn approval(&self, by: &Acting, id: ApprovalId, now: OffsetDateTime) -> Result<Approval> {
         self.read(by, |mut tx| async move {
-            let approval = tx.approval(id, now).await?;
+            let mut approval = [tx.approval(id, now).await?];
+            tx.tell_who_can(by, &mut approval, now).await?;
+            let [approval] = approval;
             Ok((tx, approval))
         })
         .await
@@ -1793,15 +2179,39 @@ impl Approvals for Store {
         .await
     }
 
-    async fn outdate(&self, by: &Acting, id: ApprovalId) -> Result<()> {
+    async fn outdate(&self, by: &Acting, id: ApprovalId, over: Over) -> Result<()> {
+        let mut over = over;
+        if over == Over::DoneIfSo {
+            let waits = self.approval(by, id, OffsetDateTime::now_utc()).await?;
+            if let Some(plan) = waits.asked.plan {
+                let is_done = self.leaves_nothing(by, plan).await?;
+                over = if is_done {
+                    Over::DoneAlready
+                } else {
+                    Over::Changed
+                };
+            }
+        }
         self.read(by, |mut tx| async move {
+            let waits = tx.approval(id, OffsetDateTime::now_utc()).await?;
+            let in_log = match over {
+                Over::Changed => None,
+                Over::DoneIfSo if !tx.is_so(&waits).await? => None,
+                Over::DoneAlready | Over::DoneIfSo => tx.done_in_log(&waits).await?,
+            };
+            if let Some(plan) = waits.asked.plan {
+                tx.forget_applied(plan).await?;
+            }
             sqlx::query(
-                "UPDATE approvals SET outdated_at = now(), request = NULL
+                "UPDATE approvals SET outdated_at = now(), request = NULL, done_already = $3,
+                    done_by_entry = $4
                 WHERE organization_id = $1 AND id = $2 AND answered_at IS NULL
                     AND outdated_at IS NULL",
             )
             .bind(tx.organization())
             .bind(id.as_uuid())
+            .bind(over == Over::DoneAlready || in_log.is_some())
+            .bind(in_log.flatten())
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))
@@ -1818,6 +2228,7 @@ impl Approvals for Store {
             if !own.reaches(waits.asked.needs) && !waits.on_word_of.as_ref().is_some_and(is_own) {
                 return Err(NotAllowed::Permission.into());
             }
+            tx.answered_by_others(&waits, by).await?;
             tx.mark_answered(id, by.actor(), false, now).await?;
             tx.word.approval = Some(id);
             let event = Event::ApprovalAnswered {

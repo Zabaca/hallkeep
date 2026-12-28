@@ -164,7 +164,8 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
           app={app}
           given={given}
           search={typed.trim() === "" ? "" : asked}
-          onGiven={() => setTyped("")}
+          // What they typed to find this one is done with. What they typed since is not.
+          onGiven={() => setTyped((now) => (now === typed ? "" : now))}
         />
       )}
     </div>

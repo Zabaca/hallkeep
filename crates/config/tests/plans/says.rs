@@ -788,6 +788,36 @@ fn two_files_cannot_set_one_thing() {
     );
 }
 
+/// Refusal: a change for once does nothing to what a file sets, and leaves no trace of itself in the
+/// next plan of that file.
+#[test]
+fn a_change_for_once_is_no_files() {
+    let was = small();
+    let once = |text: &str| Wanted {
+        file: "once".into(),
+        once: true,
+        ..removing(text)
+    };
+    let of_file = faults(&was, &once("[apps.docs]\ntitle = \"Other\"\n[groups.new]"));
+    let kept = Misfit::KeptByFile("a.toml".into());
+    assert_eq!(of_file, [(1, "apps.docs".into(), kept)]);
+    // Named as it is, it is in nobody's way.
+    let is = apply(
+        &was,
+        &once("[apps.docs]\n[groups.new]\n[roles]\nadmin = [\"bo@example.com\"]"),
+    );
+    assert!(is.groups.values().any(|one| one.group.name == "new"));
+    assert_eq!(is.marks, was.marks);
+    let next = |setup| plan(setup, &removing(SMALL)).tells;
+    assert_eq!(next(&is), next(&was));
+    // Nor does a file of the same name take it for its own.
+    let named = Wanted {
+        file: "once".into(),
+        ..removing("")
+    };
+    assert!(plan(&is, &named).tells.is_empty());
+}
+
 /// Refusal: nobody would be left who can do everything. It is judged by the end, so an owner can be
 /// named in the place of another.
 #[test]

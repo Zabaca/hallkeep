@@ -385,11 +385,13 @@ fn serve_says_all_that_is_missing_or_wrong_at_once() {
         ("HALLKEEP_DATABASE_CONNECTIONS", "hunter2"),
         ("HALLKEEP_PROXIES", "10.0.0.5, hunter2"),
         ("HALLKEEP_OUTGOING_NETWORKS", "10.0.0.0/8,hunter2"),
+        ("HALLKEEP_PROGRAM_NETWORKS", "hunter2"),
     ]);
     for code in [
-        "7 settings",
+        "8 settings",
         "[proxies_wrong]",
         "[outgoing_networks_wrong]",
+        "[program_networks_wrong]",
         "[database_connections_wrong]",
         "[setting_given_twice]",
         "[key_ring_",
@@ -425,6 +427,7 @@ async fn every_setting_is_read_from_a_file_or_a_flag() {
         ("HALLKEEP_DATABASE_CONNECTIONS", "8"),
         ("HALLKEEP_PROXIES", "10.0.0.5\n10.1.0.0/16"),
         ("HALLKEEP_OUTGOING_NETWORKS", "10.20.0.0/16"),
+        ("HALLKEEP_PROGRAM_NETWORKS", "10.21.0.0/16"),
         ADDRESS,
         LISTEN,
     ] {

@@ -245,6 +245,40 @@ async fn a_plan_takes_only_so_much_away() {
     assert_eq!(database.value(left).await, "1");
 }
 
+/// Everybody is read once with their roles, also when Postgres never counted the people, or did when they
+/// were few.
+#[tokio::test]
+async fn a_file_reads_each_person_once() {
+    const PEOPLE: usize = 1000;
+    for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+        let mut fixture = Fixture::create().await;
+        fixture.many_open_many(PEOPLE, 0).await;
+        let (own, roles) = (fixture.a.organization, &fixture.a.roles);
+        let give = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT '{own}'::uuid, member, '{}'::uuid FROM public.many
+                UNION ALL SELECT '{own}', member, '{}' FROM public.many WHERE n <= 10",
+            roles.member.as_uuid(),
+            roles.admin.as_uuid(),
+        );
+        fixture.database.run(give).await;
+        fixture.count_as(rows, pages, of_indexes).await;
+        let before = fixture.all_read().await;
+        let there = fixture.store.setup(&Acting::operator(own)).await.unwrap();
+        let read = fixture.all_read().await - before;
+        let with = |roles: &[Role]| {
+            let roles = roles.iter().copied().collect();
+            let people = there.people.values();
+            people.filter(|person| person.roles == roles).count()
+        };
+        // Those of the fixture have roles as well.
+        let some = with(&[Role::Member]);
+        assert!((PEOPLE - 10..PEOPLE).contains(&some), "{some}");
+        assert_eq!(with(&[Role::Member, Role::Admin]), 10);
+        assert!(read < 5 * PEOPLE, "{rows} rows on {pages} pages: {read}");
+    }
+}
+
 /// Those who go had opened many apps, which is what a plan costs, and nobody else's are read. That goes for a
 /// database that never counted its rows too, and for one that did when they were few. What is over is
 /// written down once for each app, and no statement takes so many that it runs into its limit.
@@ -449,7 +483,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
     // None of them needs one before it, since not all are made in every one of these walks.
     let plans: [(&'static str, Wanted); 23] = [
         (
-            "apply_plan settings",
+            "apply_or_try settings",
             Wanted {
                 organization: Some(WantedOrganization {
                     title: some("New"),
@@ -458,25 +492,25 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
                 ..file("a.toml")
             },
         ),
-        ("apply_plan adds a group", of_group(group("new"))),
-        ("apply_plan changes a group", titled("New")),
-        ("apply_plan adds an app", of_app(new_app)),
+        ("apply_or_try adds a group", of_group(group("new"))),
+        ("apply_or_try changes a group", titled("New")),
+        ("apply_or_try adds an app", of_app(new_app)),
         (
-            "apply_plan changes an app",
+            "apply_or_try changes an app",
             of_app(WantedApp {
                 title: some("New"),
                 ..app("wiki")
             }),
         ),
         (
-            "apply_plan adds a role in an app",
+            "apply_or_try adds a role in an app",
             of_app(WantedApp {
                 roles: Some(vec![role("editor", "editor"), role("reader", "Reader")]),
                 ..app("wiki")
             }),
         ),
         (
-            "apply_plan changes a role in an app",
+            "apply_or_try changes a role in an app",
             Wanted {
                 allow_remove: false,
                 ..of_app(WantedApp {
@@ -486,7 +520,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
             },
         ),
         (
-            "apply_plan gives access",
+            "apply_or_try gives access",
             of_app(WantedApp {
                 access: Some(vec![
                     access("staff", Some("editor")),
@@ -497,11 +531,11 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
             }),
         ),
         (
-            "apply_plan gives a role",
+            "apply_or_try gives a role",
             roles(&[(Role::Auditor, &[member])]),
         ),
         (
-            "apply_plan adds a member",
+            "apply_or_try adds a member",
             of_group(WantedGroup {
                 members: Some(
                     [member, shared, side.admin.membership]
@@ -512,32 +546,32 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
             }),
         ),
         (
-            "apply_plan changes who is trusted",
+            "apply_or_try changes who is trusted",
             checked(WantedFrontCheck {
                 refuse_sent_headers: Some(false),
                 ..WantedFrontCheck::default()
             }),
         ),
         (
-            "apply_plan another host",
+            "apply_or_try another host",
             checked(host("another.example.com")),
         ),
         (
-            "apply_plan another proxy key",
+            "apply_or_try another proxy key",
             checked(WantedFrontCheck {
                 proxy_key: Some(at([7; 32])),
                 ..WantedFrontCheck::default()
             }),
         ),
         (
-            "apply_plan another secret",
+            "apply_or_try another secret",
             of_app(WantedApp {
                 secret: Some(at([8; 32])),
                 ..app("wiki")
             }),
         ),
         (
-            "apply_plan rules",
+            "apply_or_try rules",
             Wanted {
                 rules: Some(rules(RulesChange {
                     idle_minutes: Some(9),
@@ -547,41 +581,41 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
             },
         ),
         (
-            "apply_plan takes access",
+            "apply_or_try takes access",
             of_app(WantedApp {
                 access: Some(vec![access("staff", Some("editor"))]),
                 ..app("wiki")
             }),
         ),
         (
-            "apply_plan takes a member",
+            "apply_or_try takes a member",
             of_group(WantedGroup {
                 members: Some(vec![at(Who::Id(member))]),
                 ..group("staff")
             }),
         ),
         (
-            "apply_plan takes a role",
+            "apply_or_try takes a role",
             // That of whoever does it, last of all.
             roles(&[(Admin, &[side.admin.membership]), (Helper, &[])]),
         ),
         (
-            "apply_plan removes a role in an app",
+            "apply_or_try removes a role in an app",
             of_app(WantedApp {
                 roles: Some(Vec::new()),
                 ..app("wiki")
             }),
         ),
         (
-            "apply_plan turns an app off",
+            "apply_or_try turns an app off",
             of_app(WantedApp {
                 enabled: Some(false),
                 ..app("wiki")
             }),
         ),
-        ("apply_plan ends a front check", of_app(app("wiki"))),
-        ("apply_plan removes a group", file("a.toml")),
-        ("apply_plan removes an app", file("a.toml")),
+        ("apply_or_try ends a front check", of_app(app("wiki"))),
+        ("apply_or_try removes a group", file("a.toml")),
+        ("apply_or_try removes an app", file("a.toml")),
     ];
     // Someone has the app again, through the group and by themselves, whatever was taken above.
     let (organization, app, staff) = (side.organization, side.app, side.group.as_uuid());
@@ -609,26 +643,26 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         };
         fixture.database.run("TRUNCATE managed").await;
         match name {
-            "apply_plan ends a front check" => {
+            "apply_or_try ends a front check" => {
                 let mark = mark("front_check", side.app.as_uuid());
                 fixture.database.run(mark).await;
             }
-            "apply_plan removes a group" => {
+            "apply_or_try removes a group" => {
                 let mark = mark("group", side.group.as_uuid());
                 let on = "UPDATE apps SET disabled_at = NULL";
                 walk.prepare(format!("{mark}; {on}; {again}")).await;
             }
-            "apply_plan removes an app" => {
+            "apply_or_try removes an app" => {
                 let mark = mark("app", side.app.as_uuid());
                 walk.prepare(format!("{mark}; {again}")).await;
             }
-            "apply_plan removes a role in an app" => {
+            "apply_or_try removes a role in an app" => {
                 walk.prepare(again.clone()).await;
             }
-            "apply_plan turns an app off" => walk.prepare(again.clone()).await,
+            "apply_or_try turns an app off" => walk.prepare(again.clone()).await,
             // What was given above, if it was. So the admin has the app by themselves alone, and then
             // not at all.
-            "apply_plan takes access" | "apply_plan takes a member" => {
+            "apply_or_try takes access" | "apply_or_try takes a member" => {
                 let admin = side.admin.membership;
                 let given = format!(
                     "DELETE FROM access WHERE role_id IS NULL;
@@ -636,7 +670,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
                 );
                 walk.prepare(given).await;
             }
-            "apply_plan takes a role" => {
+            "apply_or_try takes a role" => {
                 let give = format!(
                     "INSERT INTO membership_roles (organization_id, membership_id, role_id)
                     VALUES ('{}', '{member}', '{}') ON CONFLICT DO NOTHING",
@@ -691,6 +725,41 @@ async fn title(fixture: &Fixture) -> String {
         fixture.a.group.as_uuid()
     );
     fixture.database.value(sql).await
+}
+
+/// Whether it waits is found out by doing it, and nothing of that is left: not what it changes, not in the
+/// log, and it can be applied afterwards.
+#[tokio::test]
+async fn a_plan_that_is_only_tried_leaves_nothing() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (by, _) = agent(store, a, "ops", [9; 32]).await;
+    let everything = "SELECT md5(concat(
+        (SELECT string_agg(t::text, ',' ORDER BY id) FROM groups t),
+        (SELECT string_agg(t::text, ',' ORDER BY id) FROM audit_log t),
+        (SELECT string_agg(t::text, ',' ORDER BY object_id) FROM managed t),
+        (SELECT string_agg(t::text, ',' ORDER BY membership_id, role_id) FROM membership_roles t),
+        (SELECT string_agg(t::text, ',' ORDER BY id) FROM plans t),
+        (SELECT string_agg(t::text, ',' ORDER BY id) FROM approvals t)))";
+    let small = store.make_plan(&by, &titled("New"), now()).await.unwrap();
+    let admins = [a.admin.membership, a.member.membership];
+    let large = store
+        .make_plan(&by, &roles(&[(Admin, &admins)]), now())
+        .await;
+    let large = large.unwrap();
+    let before = fixture.database.value(everything).await;
+    for (plan, needs) in [(&small, None), (&large, Some(Admin))] {
+        for _ in 0..2 {
+            let waits = store.would_wait(&by, plan.id, now()).await;
+            assert_eq!(waits, Ok(needs));
+        }
+        assert_eq!(fixture.database.value(everything).await, before);
+    }
+    let done = store.apply_plan(&by, small.id, now()).await.unwrap();
+    assert!(done.applied_at.is_some());
+    assert_eq!(title(&fixture).await, "New");
+    // One that would be refused waits for nobody.
+    assert_eq!(store.would_wait(&by, small.id, now()).await, Ok(None));
 }
 
 /// Refusal (R27): a plan is applied once, however many do it at the same moment.
