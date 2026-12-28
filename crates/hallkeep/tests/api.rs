@@ -2221,7 +2221,10 @@ async fn a_group_that_is_there_already_is_named() {
     let again = api.post(groups, made, &admin).await;
     assert_eq!(again.problem(), "name_taken");
     assert_eq!(again.json()["field"], "name");
-    assert_eq!(again.json()["detail"], "There is a group called night-shift already.");
+    assert_eq!(
+        again.json()["detail"],
+        "There is a group called night-shift already."
+    );
 }
 
 /// Nobody is called something that a reader does not see, by whichever field it is sent.

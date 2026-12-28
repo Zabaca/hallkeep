@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, Acting, Actor, ByName, Event, FailedLetter, Failure, FullySignedIn, GroupId,
-    INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
-    InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId, LETTERS_TO_ONE_IN_A_DAY,
-    Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention, Named, NewInvitation,
-    NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS,
-    OWN_LOGIN_GONE, OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId,
-    Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through, ToJoin,
-    highest, may_invite, still_invites, within_makers,
+    Accepted, Acting, Actor, ApprovalId, ApprovalState, ByName, Event, FailedLetter, Failure,
+    FullySignedIn, GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
+    InvitationId, InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId,
+    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
+    Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy,
+    OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once, Opens, OrganizationId, Page,
+    Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending, SessionId, Sorted,
+    Thing, Through, ToJoin, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -29,6 +29,14 @@ use crate::organization::expected;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::hold;
 use crate::tokens::Ended;
+
+/// What there is of the link of an invitation that was not used or ended.
+#[derive(Clone)]
+pub(crate) enum OfLink {
+    Says(Box<Invited>),
+    /// An agent asked for the invitation, and nobody has said yes to it yet.
+    Waits,
+}
 
 /// What an invitation that was over before its letter went out has in the place of an error.
 const NOT_NEEDED: &str = "The invitation was over before its letter went out.";
@@ -233,6 +241,10 @@ impl Invitations for Store {
     async fn invited(&self, link: [u8; 32], now: OffsetDateTime) -> Result<Option<Invited>> {
         let found = self.said_by(link).await?;
         Ok(found.filter(|invited| now < invited.expires_at))
+    }
+
+    async fn waits_for_a_yes(&self, link: [u8; 32]) -> Result<bool> {
+        Ok(matches!(self.of_link(link).await?, Some(OfLink::Waits)))
     }
 
     async fn invited_as(
@@ -563,6 +575,14 @@ impl Store {
 
     /// What a link says, also one whose time is over. Anyone can make one up.
     async fn said_by(&self, link: [u8; 32]) -> Result<Option<Invited>> {
+        Ok(match self.of_link(link).await? {
+            Some(OfLink::Says(invited)) => Some(*invited),
+            Some(OfLink::Waits) | None => None,
+        })
+    }
+
+    /// What there is of a link, asked in one with all others that are asked at the same moment.
+    async fn of_link(&self, link: [u8; 32]) -> Result<Option<OfLink>> {
         let found = self.together(
             |store| &store.pages.invitations,
             link,
@@ -571,8 +591,8 @@ impl Store {
         found.await
     }
 
-    /// What the links that were not used or ended say.
-    async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], Invited>> {
+    /// What the links that were not used or ended say, and which of the others wait for a yes.
+    async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], OfLink>> {
         let links: &Vec<&[u8]> = &links.iter().map(|link| &link[..]).collect();
         self.system(System::FindInvitation, |mut tx| async move {
             let there: Vec<(Uuid, [u8; 32])> = sqlx::query_as(
@@ -611,8 +631,35 @@ impl Store {
                     takes: rules.methods,
                     expires_at,
                 };
-                found.insert(link, invited);
+                found.insert(link, OfLink::Says(Box::new(invited)));
                 tx = finding.anywhere();
+            }
+            let others: Vec<&[u8]> = links
+                .iter()
+                .copied()
+                .filter(|link| !found.keys().any(|of| of == link))
+                .collect();
+            if others.is_empty() {
+                return Ok((tx, found));
+            }
+            // An agent has these already, and asked for the invitation that would have them.
+            let waiting: Vec<(Uuid, Uuid, [u8; 32])> = sqlx::query_as(
+                "SELECT organization_id, id, link_hash::bytea FROM approvals
+                WHERE link_hash = ANY($1) AND answered_at IS NULL",
+            )
+            .bind(&others)
+            .fetch_all(tx.connection())
+            .await?;
+            let now = OffsetDateTime::now_utc();
+            for (organization, approval, link) in waiting {
+                let organization = OrganizationId::from_uuid(organization);
+                let mut inside = tx.in_organization(organization).await?;
+                let approval = inside.approval(ApprovalId::from_uuid(approval), now);
+                // One whose day is over, or whose agent has ended, is over like any other link.
+                if approval.await?.state == ApprovalState::Waits {
+                    found.insert(link, OfLink::Waits);
+                }
+                tx = inside.anywhere();
             }
             Ok((tx, found))
         })

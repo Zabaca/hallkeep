@@ -561,6 +561,12 @@ pub trait Invitations: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<Invited>, Self::Error>> + Send;
 
+    /// Whether this link is that of an invitation that an agent asked for and that still waits for a yes.
+    fn waits_for_a_yes(
+        &self,
+        link: [u8; 32],
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
     /// What an invitation is for someone who is signed in. What they have just shown is not asked about, and
     /// without `by` nothing is known of that.
     fn invited_as(

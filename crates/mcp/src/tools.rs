@@ -580,6 +580,10 @@ fn waiting(approval: &Value) -> Value {
         "page": address(text(approval, "/page")),
         "until": own(text(approval, "/expires_at")),
     });
+    let why = text(approval, "/reason");
+    if !why.is_empty() {
+        put(&mut shown_as, "why_not_in_their_words", log_entry(why));
+    }
     let stopped_by = text(approval, "/stopped_by/name");
     if !stopped_by.is_empty() {
         put(&mut shown_as, "agent_ended_by", theirs(stopped_by));

@@ -20,6 +20,22 @@ pub fn say_of_new(changes: &[Change]) -> String {
     each.collect::<Vec<_>>().join(" ")
 }
 
+/// A sign-in rule by name, and what it says as it stands, for where what is now stands beside what would be.
+/// None for what is no rule of those.
+pub fn rule(field: &str, value: &str) -> Option<(&'static str, String)> {
+    Some(match field {
+        "methods" => ("Ways to sign in", methods(value)),
+        "second_step" if value == "true" => (
+            "A second step",
+            "asked of whoever signs in without a passkey".to_owned(),
+        ),
+        "second_step" => ("A second step", "not asked of anyone".to_owned()),
+        "idle_minutes" => ("Signs in again when away for", time(value, 1)),
+        "longest_hours" => ("Signs in again in any case after", time(value, 60)),
+        _ => return None,
+    })
+}
+
 /// What it is, and what it was where that is not said with it.
 fn one(change: &Change) -> (String, Option<String>) {
     let (from, to) = (change.from.as_str(), change.to.as_str());

@@ -1804,6 +1804,27 @@ async fn an_agent_is_told_that_a_change_waits_and_how_it_went_on() {
     assert!(said.contains("with the role admin"), "{said}");
     let said = owner.types(&format!("approval show {id}")).good();
     assert!(said.contains("Robin Vega said yes"), "{said}");
+    assert!(!said.contains("Why not"), "{said}");
+
+    // A no that says why: whoever asked reads it, as the words of a person.
+    let waits = owner.types("key create cron-agent --role admin");
+    assert_eq!(waits.exit, 9, "{}", waits.out);
+    let page = support::link_in(&waits.out).unwrap();
+    let id = page.rsplit('/').next().unwrap().to_owned();
+    let form = browser.get(&page).await;
+    let no = format!(
+        "form={}&answer=no&reason=Not+before+May.",
+        form.form_token()
+    );
+    assert_eq!(browser.submit(&page, no).await.status, 303);
+    let said = owner.types(&format!("approval show {id}")).good();
+    let why = said
+        .lines()
+        .find(|line| line.contains("Why not, in their words"));
+    assert!(
+        why.is_some_and(|line| line.ends_with("Not before May.")),
+        "{said}"
+    );
 
     // Narrower ones wait too when they change something, and one that only reads does not.
     let narrow = owner.types("key create robot --role admin --read-only");

@@ -487,6 +487,9 @@ pub enum Event {
     ApprovalAnswered {
         approval: ApprovalId,
         approved: bool,
+        /// Apart, or every event would be as large as this one.
+        #[serde(default, flatten)]
+        of: Box<Answered>,
     },
     /// Its keys ended with it.
     AgentEnded {
@@ -632,6 +635,21 @@ pub enum RequestFault {
     SignOutAddress,
     /// The ID token that says who signs out is not one of ours, or another app's.
     SignOutHint,
+}
+
+/// What a yes or no was to, as [`Event::ApprovalAsked`] says it, since the request itself is removed with
+/// time, and what was said with a no. An entry of an older version has none of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<Named<AgentId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+    #[serde(default, flatten)]
+    pub about: Gravest,
+    /// Why they said no, in their own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The gravest part of what an agent asked for. Which of these are there depends on what it is.
@@ -1483,9 +1501,29 @@ mod tests {
                 Event::ApprovalAnswered {
                     approval,
                     approved: false,
+                    of: Box::default(),
                 },
                 json!({ "kind": "approval_answered", "approval": id,
 "approved": false }),
+            ),
+            (
+                Event::ApprovalAnswered {
+                    approval,
+                    approved: false,
+                    of: Box::new(Answered {
+                        asked_by: Some(agent.clone()),
+                        what: Some("makes_admin".to_owned()),
+                        about: Gravest {
+                            member: Some(member.clone()),
+                            role: Some(Role::Admin),
+                            ..Gravest::default()
+                        },
+                        reason: Some("Not before May.".to_owned()),
+                    }),
+                },
+                json!({ "kind": "approval_answered", "approval": id, "approved": false,
+"asked_by": ops, "what": "makes_admin", "member": robin, "role": "admin",
+"reason": "Not before May." }),
             ),
             (
                 Event::AgentEnded {

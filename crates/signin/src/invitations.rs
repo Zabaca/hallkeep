@@ -47,6 +47,15 @@ const OVER: Problem = told(&Told {
     detail: "An invitation works once and for a week, and only the newest one counts. If you have joined already, just sign in. If not, ask whoever invited you to send it again.",
 });
 
+/// For whoever has the link that an agent was handed, before anybody said yes (refusal R45). It names
+/// nobody, and only the link itself gets this answer.
+const NOT_YET: Problem = told(&Told {
+    status: StatusCode::NOT_FOUND,
+    code: "invitation_not_ready",
+    title: "This invitation is not ready yet",
+    detail: "Somebody has to say yes to it first; try the same link later.",
+});
+
 const MEMBER_ALREADY: Problem = told(&Told {
     status: StatusCode::CONFLICT,
     code: "member_already",
@@ -273,7 +282,11 @@ async fn working<S: Storage>(
     let attempt = here.attempt(Try::Link, Some(&hash));
     app.may_try(attempt).await?;
     let invited = app.storage.invited(hash, OffsetDateTime::now_utc());
-    let invited = invited.await.map_err(Problem::stored::<S>)?.ok_or(OVER)?;
+    let Some(invited) = invited.await.map_err(Problem::stored::<S>)? else {
+        let waits = app.storage.waits_for_a_yes(hash).await;
+        let waits = waits.map_err(Problem::stored::<S>)?;
+        return Err(if waits { NOT_YET } else { OVER });
+    };
     app.storage.it_worked(attempt).await;
     Ok((hash, invited))
 }

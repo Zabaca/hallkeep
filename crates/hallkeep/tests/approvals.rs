@@ -637,6 +637,192 @@ async fn an_agent_is_handed_no_link_that_lets_somebody_in() {
     assert!(boss.body.get("secret").is_none(), "{}", boss.body);
 }
 
+/// Before anybody said yes there is no invitation, and the agent has its link already (refusal R45).
+#[tokio::test]
+async fn a_link_that_waits_for_a_yes_says_so_and_nothing_else() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    place.no_mail_server().await;
+    let invite = async |address: &str| {
+        let body = json!({ "address": address, "send": false, "hand_me_the_link": true });
+        let asked = place.post("/invitations", body, &agent).await;
+        let link = asked.body["secret"].as_str().unwrap().to_owned();
+        let link = link.strip_prefix(support::ISSUER).unwrap().to_owned();
+        (asked.page(), link)
+    };
+    let (asked, link) = invite("robin@example.com").await;
+    let mut robin = place.server.browser();
+    let waits = robin.get(&link).await;
+    assert_eq!(waits.status, 404, "{}", waits.body);
+    assert!(
+        waits.body.contains("This invitation is not ready yet")
+            && waits
+                .body
+                .contains("Somebody has to say yes to it first; try the same link later."),
+        "{}",
+        waits.body
+    );
+    for told in ["robin@example.com", "Org A", "ops-admin"] {
+        assert!(!waits.body.contains(told), "{told}: {}", waits.body);
+    }
+    // Nothing is joined by it either.
+    let join = format!("{link}/join");
+    let joined = robin.submit(&join, "form=x&session=x".to_owned()).await;
+    assert_ne!(joined.status, 303, "{}", joined.body);
+    // What never was a link is answered as what is over.
+    let never = RandomToken::new(TokenKind::Invitation).unwrap();
+    let never = robin.get(&format!("/invitation/{}", never.expose())).await;
+    assert!(
+        never
+            .body
+            .contains("This invitation does not work any more"),
+        "{}",
+        never.body
+    );
+
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    assert_eq!(answers(&mut admin, &asked, "yes").await.status, 303);
+    let ready = robin.get(&link).await;
+    assert_eq!(ready.status, 200, "{}", ready.body);
+
+    let over = async |link: &str| {
+        let page = place.server.browser().get(link).await;
+        assert_eq!(page.status, 404, "{}", page.body);
+        assert!(
+            page.body.contains("This invitation does not work any more"),
+            "{}",
+            page.body
+        );
+    };
+    let (asked, link) = invite("kim@example.com").await;
+    assert_eq!(answers(&mut admin, &asked, "no").await.status, 303);
+    over(&link).await;
+    let (_, link) = invite("lee@example.com").await;
+    place
+        .server
+        .database
+        .run("UPDATE approvals SET expires_at = now() WHERE answered_at IS NULL")
+        .await;
+    over(&link).await;
+}
+
+#[tokio::test]
+async fn a_no_can_say_why_and_whoever_asked_hears_it() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let member = place.a.member.membership.as_uuid();
+    let roles = format!("/people/{member}/roles");
+    let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    let (path, id) = (asked.page(), asked.body["approval"]["id"].clone());
+    let one = format!("/approvals/{}", id.as_str().unwrap());
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&path).await;
+    assert!(page.body.contains("name=\"reason\""), "{}", page.body);
+    let no = |reason: &str| format!("form={}&answer=no&reason={reason}", page.form_token());
+
+    // One that cannot be kept answers nothing, and is not lost.
+    let long = "n".repeat(501);
+    for unfit in [long.as_str(), "Not%E2%80%AEnow"] {
+        let shown = admin.submit(&path, no(unfit)).await;
+        assert_eq!(shown.status, 200, "{}", shown.body);
+        assert!(
+            shown.body.contains("Nothing was answered yet") && shown.body.contains("value=\""),
+            "{}",
+            shown.body
+        );
+        assert_eq!(place.get(&one, &agent).await["state"], "waits");
+    }
+
+    let sent = admin
+        .submit(&path, no("+Not+before+%3Cb%3EMay%3C%2Fb%3E+"))
+        .await;
+    assert_eq!(sent.status, 303, "{}", sent.body);
+    let heard = place.get(&one, &agent).await;
+    assert_eq!(
+        (&heard["state"], &heard["reason"]),
+        (&json!("refused"), &json!("Not before <b>May</b>"))
+    );
+    let shown = admin.get(&path).await;
+    assert!(
+        shown.body.contains("Not before &#60;b&#62;May"),
+        "{}",
+        shown.body
+    );
+    // The entry of the answer says which agent asked, and for what: the request is removed with time.
+    let log = place.get("/audit-log?kind=approval_answered", &agent).await;
+    let entry = &log["items"][0];
+    let sentence = entry["sentence"].as_str().unwrap();
+    assert!(
+        sentence.contains("said no to the agent ops-admin, which asked to make ")
+            && sentence.ends_with(", and said why: \"Not before <b>May</b>\"."),
+        "{sentence}"
+    );
+    assert_eq!(entry["details"]["asked_by"]["name"], "ops-admin");
+    assert_eq!(entry["details"]["member"]["id"], json!(member));
+    assert_eq!(entry["details"]["reason"], "Not before <b>May</b>");
+
+    // It is never asked for, and a yes has none.
+    let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    let one = format!(
+        "/approvals/{}",
+        asked.body["approval"]["id"].as_str().unwrap()
+    );
+    let page = admin.get(&asked.page()).await;
+    let no = format!("form={}&answer=no&reason=+", page.form_token());
+    assert_eq!(admin.submit(&asked.page(), no).await.status, 303);
+    assert_eq!(place.get(&one, &agent).await["reason"], Value::Null);
+    let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    assert_eq!(answers(&mut admin, &asked.page(), "yes").await.status, 303);
+    let log = place.get("/audit-log?kind=approval_answered", &agent).await;
+    let sentence = log["items"][0]["sentence"].as_str().unwrap();
+    assert!(
+        sentence.contains("said yes to the agent ops-admin, which asked to make "),
+        "{sentence}"
+    );
+}
+
+#[tokio::test]
+async fn a_change_of_the_rules_is_shown_beside_how_they_are() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let rules = json!({ "methods": ["passkey"], "idle_minutes": 45 });
+    let asked = place
+        .ask(Method::PATCH, "/rules", Some(rules), &agent)
+        .await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&asked.page()).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    for said in [
+        "<th scope=\"col\">Now</th><th scope=\"col\">Then</th>",
+        "<td>a passkey and a password</td><td>a passkey</td>",
+        "<td>1 day</td><td>45 minutes</td>",
+        "It counts at once, also for those who are signed in",
+        "/console/org-a/settings?open=setting.signin",
+    ] {
+        assert!(page.body.contains(said), "{said}: {}", page.body);
+    }
+    // It is said of whom it touches, in the counts that Settings has.
+    assert!(
+        (page.body.contains("has to set up something else first")
+            || page.body.contains("have to set up something else first")
+            || page.body.contains("could not get in any more")
+            || page.body.contains("Nobody has to set anything up")
+            || page.body.contains("obody has to set anything up"))
+            && !page.body.contains("could not be counted"),
+        "{}",
+        page.body
+    );
+    // Once answered there is nothing to compare: the rules are as the answer made them.
+    assert_eq!(answers(&mut admin, &asked.page(), "no").await.status, 303);
+    assert!(
+        !admin
+            .get(&asked.page())
+            .await
+            .body
+            .contains("class=\"compared\"")
+    );
+}
+
 /// An ordinary day where nobody set up a mail server: nobody is asked anything.
 #[tokio::test]
 async fn a_day_without_a_mail_server_asks_nobody() {

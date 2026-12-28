@@ -45,3 +45,13 @@ Every row of the first table but one. What was chosen where the ticket left it o
 - **An address in the headline** of a request is kept whole on each side of its @, and breaks inside only where no line could hold that side. A question of more than 60 letters is set smaller.
 
 **Left for `26c-approvals`:** "Robin Vega refused what an agent asked for" names neither. The entry of an answer holds only the approval's id and the answer, also with 17b, and the request itself is removed a week later, so the agent and what it asked have to be written into the entry. The journey's no with its reason comes there too.
+
+## Result of `26c-approvals` (2026-12-27)
+
+Every row of the second table. What was chosen where the ticket left it open:
+
+- **The reason of a no** is behind "Say why, if you say no", closed and never asked for, with the warning to put no secret in it. One that cannot be kept (over 500 letters, or with a mark that nobody sees) answers nothing and stays typed. The page of the answered request shows it too. It is in the entry of the answer as long as the log is kept, while the request goes after a week.
+- **The entry of an answer** names the agent and what it asked, for a yes as for a no: "Robin Vega said no to the agent deploy, which asked to change how everyone signs in". An entry from before says what it said.
+- **A change of the rules** is compared with the rules of the moment at which the page is read, not of when it was asked. Whoever may not change the rules is told "could not be counted".
+- **The link that waits** is known by the hash of its secret on the request (migration 0041). Only the holder of the link gets that answer, and it lasts as long as the request does.
+
