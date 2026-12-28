@@ -11,7 +11,7 @@ use crate::place::Place;
 use crate::problem::Problem;
 use crate::run::{ALL, Done, Said, app_shown, by_saml, named, notes, person_among, person_id};
 use crate::server::{Ask, Server};
-use crate::shown::{clean, flag, items, pairs, table, text};
+use crate::shown::{SHELLS, clean, flag, in_quotes, items, pairs, table, text};
 
 /// Bytes of a file that are read. The server takes no more of an app's metadata.
 const LONGEST_FILE: u64 = 256 * 1024;
@@ -458,7 +458,7 @@ fn metadata(said: &Value) -> String {
             if signs == "yes" || !items(said, "/certificates").is_empty() {
                 shown.push_str(" The command leaves out what the app signs with, so its requests are not checked. For an app that sends them by redirect, and only for one, that can be had: add --certificate with a file of each certificate, and --checks-requests true.");
             }
-            shown.push_str(&format!("\n\n  {command}"));
+            shown.push_str(&format!(" {SHELLS}\n\n  {command}"));
         }
         None => shown.push_str(" Something in them cannot be seen here, or is not the same to every shell, so there is no command to copy. Type it by hand: \"hallkeep saml add\", a short name, --id with what the app calls itself, and --address with each place where it takes answers. Take both from the app's own settings page, and quote them as your shell wants it."),
     }
@@ -466,21 +466,16 @@ fn metadata(said: &Value) -> String {
 }
 
 /// The command that adds an app as its metadata says. What stands there was written by whoever it is from,
-/// so each part is one word to a shell, whatever is in it. None when some of it cannot be shown as it is, or when
-/// it has a quote, a backslash or an exclamation mark in it, which shells read in different ways.
+/// so each part is one word to a shell, whatever is in it. None when some of it is not the same to every shell.
 fn adds(said: &Value) -> Option<String> {
-    let quoted = |text: &str| {
-        let is_one_word = clean(text) == text && !text.contains(['\'', '\\', '!']);
-        is_one_word.then(|| format!("'{text}'"))
-    };
     let id = said.get("id").and_then(Value::as_str)?;
-    let mut command = format!("hallkeep saml add NAME --id={}", quoted(id)?);
+    let mut command = format!("hallkeep saml add NAME --id={}", in_quotes(id)?);
     for one in items(said, "/addresses") {
         let mut address = one.get("address").and_then(Value::as_str)?.to_owned();
         if let Some(number) = one.get("number").and_then(Value::as_u64) {
             address = format!("{number}={address}");
         }
-        command.push_str(&format!(" --address={}", quoted(&address)?));
+        command.push_str(&format!(" --address={}", in_quotes(&address)?));
     }
     Some(command)
 }
@@ -592,7 +587,7 @@ mod tests {
                 "`touch ran`",
                 "https://notes.example.com/?a=1&b=2;touch ran",
             ),
-            ("-x", "\"#~*"),
+            ("-x", "#~*"),
         ] {
             let command = of(id, address).unwrap();
             let words = command.replacen("hallkeep", "printf '%s\\n'", 1);
@@ -620,7 +615,19 @@ mod tests {
             assert_eq!(of("notes", hidden), None);
         }
         // Nor is there one to copy with what is not the same to every shell.
-        for ends in ["a'b", "a\\b", "a\\';touch ran;\\'", "'\\''", "a!!b"] {
+        for ends in [
+            "a'b",
+            "a\\b",
+            "a\\';touch ran;\\'",
+            "'\\''",
+            "a!!b",
+            "a\"b",
+            "a\u{2018}b",
+            "a\u{2019}b",
+            "a\u{201a}b",
+            "a\u{201b}b",
+            "ä",
+        ] {
             assert_eq!(of(ends, "https://notes.example.com"), None);
             assert_eq!(of("notes", ends), None);
             let said = metadata(&json!({ "id": ends, "addresses": [
@@ -644,6 +651,7 @@ mod tests {
         };
         let left_out = "The command leaves out";
         assert!(!of(false, json!([])).contains(left_out));
+        assert!(of(false, json!([])).contains(SHELLS));
         assert!(of(true, json!([])).contains(left_out));
         let one =
             json!([{ "pem": "AAAA", "fingerprint": "AB", "ends_at": "2027-01-10T12:00:00Z" }]);

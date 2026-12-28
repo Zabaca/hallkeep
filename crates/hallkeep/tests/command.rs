@@ -354,6 +354,24 @@ async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
     let command = "hallkeep saml add NAME --id='https://notes.example.com/$(id)' --address='3=https://notes.example.com/saml'";
     assert!(read.contains(command), "{read}");
     assert!(
+        read.contains("for a Unix shell or PowerShell. Do not use it in cmd"),
+        "{read}"
+    );
+    // With what is not the same to every shell there is none to copy.
+    for mark in [
+        '\'', '"', '\\', '!', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}',
+    ] {
+        let written = if mark == '"' {
+            "&quot;".to_owned()
+        } else {
+            mark.to_string()
+        };
+        std::fs::write(file, NOTES.replace("$(id)", &written)).unwrap();
+        let read = owner.types_words(&["saml", "read", "--file", file]).good();
+        assert!(!read.contains("saml add NAME"), "{read}");
+        assert!(read.contains("Type it by hand"), "{read}");
+    }
+    assert!(
         read.contains("People are sent to these addresses"),
         "{read}"
     );
