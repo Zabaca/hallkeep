@@ -244,3 +244,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `json_takes` says "at most", and what is read can take up to 1.4 times that | A word in its comment, or the factor in it | PR 181 |
 | A file refused for what is in it says "Split it into several files" also when one list alone is too much (one app's `access` with over 36,000 people on tight lines) | Say it as the export does since `large-files` | PR 181 |
 | `scim`'s `courses::nobodys_account_gets_another_persons_address_by_itself` was red in 2 of 43 runs: too few rare courses by chance | The mend is in 33c (39a7430b); look whether it covers this one | PR 181 |
+| In the console "The command" for a public app shows ADDRESS without saying why, or which address belongs there; "Copy as" drops the command without a word | Say both, as the command line does | PR 173 |
+| In the console nothing says that a command with quotes is not for cmd; the command line says it | The same sentence | PR 173 |
+| A letter beyond ASCII in a title, saved into a script without a BOM and run by the old Windows PowerShell 5.1, may be read as another mark | Not confirmed; no Windows here | PR 173 |
