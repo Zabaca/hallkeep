@@ -953,13 +953,23 @@ mod tests {
                 search: Some(Words(vec!["many".to_owned()])),
                 ..MemberFilter::default()
             };
+            // Harder than anything Postgres expects of one that it does not know, so it takes that for the better
+            // plan and keeps it.
+            let hard = MemberFilter {
+                search: Some(Words(vec!["many".to_owned(); 20])),
+                group: Some({
+                    let id = "SELECT id FROM groups WHERE name = 'many-7'";
+                    GroupId::from_uuid(fixture.database.value(id).await.parse().unwrap())
+                }),
+                ..MemberFilter::default()
+            };
             let one = MemberFilter {
                 address: Some("many-2999@example.com".to_owned()),
                 ..MemberFilter::default()
             };
             // Counting ends the connections, so what is asked after something else is asked in the same turn.
             let mut read = Vec::new();
-            for then_one in [false, true] {
+            for then in [&[][..], &[(&hard, 45)], &[(&hard, 45), (&one, 1)]] {
                 let of_groups = fixture.all_read_of("group%").await;
                 let everybody = fixture.all_read_of("memberships").await;
                 for _ in 0..TIMES {
@@ -968,9 +978,11 @@ mod tests {
                     assert_eq!((found.items.len(), found.total), (10, 3000));
                     assert!(found.items.iter().all(|one| one.groups.len() == 3));
                 }
-                for _ in 0..if then_one { TIMES } else { 0 } {
-                    let found = fixture.store.people(&by, &one, &page(None, 10)).await;
-                    assert_eq!(found.unwrap().total, 1);
+                for (asked, total) in then {
+                    for _ in 0..TIMES {
+                        let found = fixture.store.people(&by, asked, &page(None, 10)).await;
+                        assert_eq!(found.unwrap().total, *total);
+                    }
                 }
                 let of_groups = fixture.all_read_of("group%").await - of_groups;
                 read.push((
@@ -978,8 +990,8 @@ mod tests {
                     fixture.all_read_of("memberships").await - everybody,
                 ));
             }
-            let (of_groups, before) = read[0];
-            let everybody = read[1].1.saturating_sub(before);
+            let of_groups = read[0].0;
+            let everybody = read[2].1.saturating_sub(read[1].1);
             let case = format!("counted as {counts:?}: {of_groups}, {everybody}");
             // For each of the page and the one after it: 3 rows in each table, and as many looks.
             assert!(of_groups < TIMES * 11 * 20, "{case}");

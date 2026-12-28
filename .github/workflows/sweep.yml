@@ -73,6 +73,7 @@ jobs:
       - run: |
           if scripts/due mutants.yml 24; then gh workflow run mutants.yml --ref main; fi
           if scripts/due large.yml 168; then gh workflow run large.yml --ref main; fi
+          if scripts/due gitlab.yml 168; then gh workflow run gitlab.yml --ref main; fi
         env:
           GH_TOKEN: ${{ github.token }}
 

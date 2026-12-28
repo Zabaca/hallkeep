@@ -200,6 +200,135 @@
               },
               "type": "object"
             },
+            "saml": {
+              "additionalProperties": false,
+              "description": "How an app uses SAML. Nothing of OpenID Connect, no template and no front check goes with it, and an app never goes from the one to the other.",
+              "properties": {
+                "addresses": {
+                  "description": "Where the app takes answers (assertion consumer service), the usual one first. A new app needs one. Those that are left out stop working.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "address": {
+                        "description": "Exactly as the app has it, since it compares it.",
+                        "maxLength": 1024,
+                        "type": "string"
+                      },
+                      "number": {
+                        "description": "What the app's metadata calls it by (index), for one whose requests give only that.",
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "address"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 100,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "another_account": {
+                  "description": "Whether it is another account at its service than the other apps that have or had its id, with people of its own. It counts when the app is made or gets another id or address, and cannot be taken back.",
+                  "type": "boolean"
+                },
+                "answers_anyway": {
+                  "description": "With true, people get in also where the app asks for a second step, for another way to sign in or for another kind of name than they have. Whom your own rules let in stays the same.",
+                  "type": "boolean"
+                },
+                "attributes": {
+                  "description": "All that the app is told of a person beside their name.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "from": {
+                        "description": "What it is filled from.",
+                        "enum": [
+                          "permanent_id",
+                          "address",
+                          "name",
+                          "given_name",
+                          "family_name",
+                          "groups",
+                          "roles"
+                        ]
+                      },
+                      "name": {
+                        "description": "As the app wants it.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "from"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
+                "certificates": {
+                  "description": "All that the app signs its requests with, each whole and in PEM. They are public, and count only with checks_requests.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "checks_requests": {
+                  "description": "Whether each request has to be signed with the key of one of them. Only for an app that sends its requests by redirect.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "What the app calls itself: its entity id. A new app needs it. One whose people were given ids by hand, or that was said to be another account, keeps its id.",
+                  "maxLength": 1024,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "naming": {
+                  "additionalProperties": false,
+                  "description": "What people are called at the app.",
+                  "properties": {
+                    "format": {
+                      "description": "The kind of name that the app is told it gets. Without it, the one that goes with \"from\".",
+                      "enum": [
+                        "unspecified",
+                        "email",
+                        "persistent"
+                      ]
+                    },
+                    "from": {
+                      "description": "Their address, or the id that never changes.",
+                      "enum": [
+                        "address",
+                        "permanent_id"
+                      ]
+                    },
+                    "meant_for": {
+                      "description": "For whom they are (SPNameQualifier). Few apps ask for it. Empty text for none.",
+                      "maxLength": 2000,
+                      "type": "string"
+                    },
+                    "within": {
+                      "description": "Within what the names are unique (NameQualifier). Few apps ask for it. Empty text for none.",
+                      "maxLength": 2000,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "signed": {
+                  "description": "Which parts of an answer are signed.",
+                  "enum": [
+                    "both",
+                    "answer",
+                    "assertion"
+                  ]
+                }
+              },
+              "type": "object"
+            },
             "secret": {
               "description": "Where the app's client secret is kept. Never the secret itself.",
               "oneOf": [

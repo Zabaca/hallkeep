@@ -647,6 +647,8 @@ impl Event {
             Self::AgentAdded { agent, .. } => Some(agent.id.as_uuid()),
             Self::KeyMade { key, .. } => Some(key.as_uuid()),
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
+            // The first one is made with the first app that uses SAML.
+            Self::SamlKeyAdded { key } => Some(key.as_uuid()),
             Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
@@ -1940,6 +1942,7 @@ mod tests {
             saml_id: "https://wiki.example.com".to_owned(),
             answers_to: Vec::new(),
             attributes: Vec::new(),
+            set_up: None,
             others: vec![crate::SamlAppBefore {
                 app: app.clone(),
                 now: crate::SamlAppNow::Removed,
@@ -2219,6 +2222,8 @@ mod tests {
         let (plan, file) = (PlanId::new(), "main".to_owned());
         let applied = Event::PlanApplied { plan, file };
         assert_eq!(applied.made(), Some(plan.as_uuid()));
+        let key = crate::SamlKeyId::new();
+        assert_eq!(Event::SamlKeyAdded { key }.made(), Some(key.as_uuid()));
         let removed = Event::AppRemoved {
             app,
             for_good: ForGood::default(),

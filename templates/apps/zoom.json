@@ -33,6 +33,10 @@
     {
       "type": "saml",
       "hallkeep": "ready",
+      "first": [
+        "An approved vanity URL: apply for it on your Account Profile page and wait for the answer, before anything here.",
+        "Zoom's page on setting this up names no way back in. Stay signed in as an admin in one browser while you try signing in from another."
+      ],
       "add": {
         "id": "{entity_id}",
         "addresses": ["{acs_address}"],
@@ -74,6 +78,7 @@
     }
   ],
   "unknown": [
+    { "what": "How to get back in when signing in through Hallkeep fails.", "looked": ["sso"] },
     { "what": "The ACS URL and the SP entity ID. They are in the metadata that Zoom gives once SSO is configured.", "looked": ["sso"] }
   ],
   "sources": [

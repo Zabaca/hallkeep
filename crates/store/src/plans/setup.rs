@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     AccessId, AgentId, AppId, AppRole, AppThere, ForGood, FrontCheck, FrontCheckThere, GrantThere,
     Group, GroupId, GroupThere, Holder, KeyId, KeyThere, Mark, MembershipId, Mention, Named,
-    OrganizationId, OwnApp, PersonThere, Role, RoleId, Rules, Settings, Setup,
+    OrganizationId, OwnApp, PersonThere, Role, RoleId, Rules, SamlSaid, Settings, Setup,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -39,7 +39,17 @@ const APPS: &str =
     "SELECT a.id, a.name::text, a.title::text, a.disabled_at, a.organization_id AS owner,
         a.version, s.app_id IS NOT NULL AS open, s.owner_title::text, c.client_secret_hash,
         f.host, f.proxy_key_hash, f.proxy_networks, f.refuse_sent_headers,
-        f.created_at AS checked_since
+        f.created_at AS checked_since,
+        EXISTS (SELECT FROM saml_person_ids p WHERE p.organization_id = $1 AND p.app_id = a.id)
+            AS has_own_ids,
+        EXISTS (SELECT FROM saml_other_accounts o JOIN saml_connections l
+            ON l.organization_id = $1 AND l.app_id = o.app_id AND l.entity_id = o.entity_id
+            WHERE o.organization_id = $1 AND o.app_id = a.id) AS another_account,
+        EXISTS (SELECT FROM saml_other_accounts o JOIN saml_connections l
+            ON l.organization_id = $1 AND l.app_id = o.other_app_id AND l.entity_id = o.entity_id
+            JOIN saml_connections says ON says.organization_id = $1 AND says.app_id = o.app_id
+                AND says.entity_id = o.entity_id
+            WHERE o.organization_id = $1 AND o.other_app_id = a.id) AS another_says_so
     FROM apps a
     LEFT JOIN app_organizations s ON s.app_id = a.id AND s.served_organization_id = $1
     LEFT JOIN oidc_connections c ON c.organization_id = $1 AND c.app_id = a.id
@@ -195,6 +205,11 @@ impl Rows {
                         app,
                         secret: hash(row, "client_secret_hash")?,
                         front_check: front_check(row, &name.name)?,
+                        said: SamlSaid {
+                            has_own_ids: row.try_get("has_own_ids")?,
+                            another_account: row.try_get("another_account")?,
+                            another_says_so: row.try_get("another_says_so")?,
+                        },
                         open_to: Vec::new(),
                     }),
                     None => None,
