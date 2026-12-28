@@ -1,10 +1,14 @@
 //! What a file is read as, and what is said of one that is wrong.
 
-use hallkeep_core::{Holder, Method, Role, WantedApp, Who};
+use hallkeep_core::{
+    Holder, Method, Role, SamlAddress, SamlCertificate, SamlNameFormat, SamlNameFrom, SamlSigned,
+    SamlSource, WantedApp, WantedSaml, Who,
+};
 use serde_json::Value;
 use toml::de::{DeTable, DeValue};
 
 use super::*;
+use crate::read::saml;
 use crate::shape::{COVERED, LEFT_OUT, SECTIONS, Section};
 
 const ISSUER: &str = "https://login.example.com";
@@ -118,6 +122,213 @@ fn the_example_is_good_and_has_every_setting() {
     );
 }
 
+/// What a file says of SAML is told apart from what it does not say, down to that there is none.
+#[test]
+fn how_an_app_uses_saml_is_read() {
+    let file = good(EXAMPLE);
+    let app = file.wanted.apps.iter().find(|app| app.saml.is_some());
+    let saml = app.unwrap().saml.as_deref().unwrap();
+    assert_eq!(saml.id.as_ref().unwrap().is, "https://notes.example.com");
+    let addresses = &saml.addresses.as_ref().unwrap().is;
+    assert_eq!(
+        addresses[..],
+        [SamlAddress {
+            address: "https://notes.example.com/saml".to_owned(),
+            number: Some(0),
+        }]
+    );
+    let naming = &saml.naming.as_ref().unwrap().is;
+    assert_eq!(
+        (&naming.within, &naming.meant_for),
+        (&Some(None), &Some(None))
+    );
+    assert_eq!(
+        (saml.signed, saml.answers_anyway),
+        (Some(SamlSigned::Both), Some(false))
+    );
+
+    let pem = "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
+    let text = format!(
+        "[apps.a.saml]\nnaming = {{ from = \"permanent_id\" }}\ncertificates = [\"\"\"\n{pem}\"\"\"]\n[apps.b.saml]\n"
+    );
+    let file = good(&text);
+    let [a, b] = &file.wanted.apps[..] else {
+        panic!()
+    };
+    let a = a.saml.as_deref().unwrap();
+    let naming = &a.naming.as_ref().unwrap().is;
+    assert_eq!((&naming.within, naming.format), (&None, None));
+    assert_eq!((&a.id, a.signed, a.answers_anyway), (&None, None, None));
+    let b = b.saml.as_deref().unwrap();
+    assert_eq!(
+        *b,
+        WantedSaml {
+            spot: b.spot,
+            ..WantedSaml::default()
+        }
+    );
+    let [one] = &file.certificates[..] else {
+        panic!()
+    };
+    assert_eq!(
+        (&*one.at, &*one.app, one.spot.line, &*one.text),
+        ("apps.a.saml.certificates[0]", "a", 3, pem)
+    );
+    let certificate = SamlCertificate {
+        der: vec![1, 2, 3],
+        fingerprint: [9; 32],
+    };
+    let wanted = file.with_hashes(|_| None, |_| [0; 32], |_| Some(certificate.clone()));
+    let certificates = |app: &hallkeep_core::WantedApp| {
+        let saml = app.saml.as_deref().unwrap();
+        saml.certificates.as_ref().map(|all| all.is.clone())
+    };
+    assert_eq!(certificates(&wanted.apps[0]), Some(vec![certificate]));
+    assert_eq!(certificates(&wanted.apps[1]), None);
+}
+
+#[test]
+fn the_schema_has_every_word_that_there_is_for_saml() {
+    fn words<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> Vec<&'static str> {
+        all.iter().map(|one| as_str(*one)).collect()
+    }
+    assert_eq!(shape::SOURCES, words(SamlSource::ALL, SamlSource::as_str));
+    assert_eq!(shape::SIGNED, words(SamlSigned::ALL, SamlSigned::as_str));
+    assert_eq!(
+        shape::NAME_FORMATS,
+        words(SamlNameFormat::ALL, SamlNameFormat::as_str)
+    );
+    assert_eq!(
+        shape::NAMES_FROM,
+        words(SamlNameFrom::ALL, SamlNameFrom::as_str)
+    );
+}
+
+#[test]
+fn what_does_not_go_with_saml_is_told_where_it_stands() {
+    let saml = |lines: &str| format!("[apps.a.saml]\n{lines}\n");
+    let pem = |text: &str| saml(&format!("certificates = [\"\"\"{text}\"\"\"]"));
+    for (text, at, code) in [
+        (
+            saml("acs_url = \"https://a.example.com\""),
+            "acs_url",
+            Code::SettingUnknown,
+        ),
+        (saml("id = \"\""), "id", Code::ValueWrong),
+        (saml("id = 7"), "id", Code::ValueWrong),
+        (saml("addresses = []"), "addresses", Code::ValueWrong),
+        (
+            saml("addresses = [\"https://a.example.com\"]"),
+            "addresses[0]",
+            Code::ValueWrong,
+        ),
+        (
+            saml("addresses = [{ number = 1 }]"),
+            "addresses[0].address",
+            Code::SettingMissing,
+        ),
+        (
+            saml("addresses = [{ address = \"https://a.example.com\", number = 65536 }]"),
+            "addresses[0].number",
+            Code::ValueWrong,
+        ),
+        (
+            saml("addresses = [{ address = \"https://a.example.com\", index = 1 }]"),
+            "addresses[0].index",
+            Code::SettingUnknown,
+        ),
+        (
+            saml("addresses = [{ address = \"a\" }, { address = \"a\", number = 2 }]"),
+            "addresses[1]",
+            Code::NamedTwice,
+        ),
+        (
+            saml("naming = { from = \"mail\" }"),
+            "naming.from",
+            Code::ValueWrong,
+        ),
+        (
+            saml("naming = { format = \"transient\" }"),
+            "naming.format",
+            Code::ValueWrong,
+        ),
+        (saml("signed = \"none\""), "signed", Code::ValueWrong),
+        (
+            saml("attributes = [{ name = \"a\" }]"),
+            "attributes[0].from",
+            Code::SettingMissing,
+        ),
+        (
+            saml("attributes = [{ name = \"a\", from = \"phone\" }]"),
+            "attributes[0].from",
+            Code::ValueWrong,
+        ),
+        (pem("AB:CD"), "certificates[0]", Code::ValueWrong),
+        (
+            pem("-----BEGIN PRIVATE KEY-----\nAQID"),
+            "certificates[0]",
+            Code::SecretInFile,
+        ),
+        (
+            pem(
+                "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n-----BEGIN RSA PRIVATE KEY-----",
+            ),
+            "certificates[0]",
+            Code::SecretInFile,
+        ),
+    ] {
+        let faults = read(&text, "a.toml", None).unwrap_err();
+        let told: Vec<_> = faults
+            .first
+            .iter()
+            .map(|one| (&*one.at, one.code))
+            .collect();
+        assert_eq!(told, [(&*format!("apps.a.saml.{at}"), code)], "{text}");
+        // What stands in the file is never repeated.
+        assert!(!format!("{:?}", faults.first).contains("AQID"));
+    }
+    for line in [
+        "public = true",
+        "redirect_addresses = [\"https://a.example.com/b\"]",
+        "logout_addresses = []",
+        "pkce_required = true",
+        "groups_in_id_token = true",
+        "profile_in_id_token = true",
+        "offline_access = false",
+        "outlasts_sign_out = false",
+        "tell_sign_out_address = \"\"",
+        "secret = { variable = \"A\" }",
+        "template = \"grafana\"",
+        "front_check = { host = \"a.example.com\" }",
+    ] {
+        let faults = read(&format!("[apps.a]\n{line}\nsaml = {{}}"), "a.toml", None).unwrap_err();
+        let told: Vec<_> = faults.first.iter().map(|one| &*one.at).collect();
+        let name = line.split(' ').next().unwrap();
+        assert_eq!(told, [format!("apps.a.{name}")], "{line}");
+        assert_eq!(faults.first[0].spot.line, 2);
+    }
+    // All that a file could say for an app that uses OpenID Connect is in the list above.
+    let of_every = [
+        "renamed_from",
+        "title",
+        "enabled",
+        "launch_address",
+        "needs_full_name",
+        "roles",
+        "access",
+        "saml",
+    ];
+    for setting in shape::settings("apps.*") {
+        let refused = saml::OF_OTHERS.contains(&setting.name);
+        assert_eq!(
+            refused,
+            !of_every.contains(&setting.name),
+            "{}",
+            setting.name
+        );
+    }
+}
+
 /// Only the hash of a secret goes into what is planned, under the app that it is for.
 #[test]
 fn a_secret_is_put_where_the_file_refers_to_it() {
@@ -127,11 +338,12 @@ fn a_secret_is_put_where_the_file_refers_to_it() {
         _ => None,
     };
     let mut next = 100;
-    let wanted = good(EXAMPLE).with_hashes(hash, |_| {
+    let new = |_| {
         next += 1;
         [next; 32]
-    });
-    let [grafana, _, wiki] = wanted.apps.as_slice() else {
+    };
+    let wanted = good(EXAMPLE).with_hashes(hash, new, |_| None);
+    let [grafana, _, wiki, _] = wanted.apps.as_slice() else {
         panic!()
     };
     assert_eq!(grafana.secret.as_ref().unwrap().is, [1; 32]);
@@ -653,6 +865,9 @@ fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
         "roles.owner",
         "roles.helper",
         "roles.auditor",
+        // Tables, whose own settings are looked at by themselves.
+        "apps.*.saml",
+        "apps.*.saml.naming",
     ];
     for Section { at, settings, .. } in SECTIONS.iter().filter(|section| !section.at.is_empty()) {
         for setting in *settings {

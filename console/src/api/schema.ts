@@ -4213,8 +4213,9 @@ export interface components {
              */
             needs_role: string;
             /**
-             * @description Each new app that signs people in itself, with what it has to be told of Hallkeep. Empty until the
-             *     plan was applied. An app that has only a front check needs none of this.
+             * @description Each new app that uses OpenID Connect, with what it has to be told of Hallkeep. Empty until the plan was
+             *     applied. An app that has only a front check needs none of this, and for one that uses SAML a note says
+             *     where it is.
              */
             new_apps: components["schemas"]["NewAppShown"][];
             /** @description What else there is to know, with what to do about it. */
