@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use tokio::task::JoinSet;
 
 use super::Part;
-use crate::{Api, As, HERE, Said, asked, leaves};
+use crate::{APPS, Api, As, HERE, Said, asked, leaves};
 
 pub const PART: Part = Part {
     needs: "
@@ -109,10 +109,12 @@ fn every_setting_of_the_api_is_in_a_file_or_left_out() {
     assert!(is.len() > 40, "{is:?}");
     let covered: BTreeSet<_> = COVERED.iter().map(|(name, _)| *name).collect();
     let left_out: BTreeSet<_> = LEFT_OUT.iter().map(|(name, _)| *name).collect();
-    // A whole route is left out with all that it takes.
+    // A whole route, or a part of one, is left out with all that it takes.
     let known = |name: &str| {
-        let route = name.split('.').next().unwrap();
-        covered.contains(name) || left_out.contains(name) || left_out.contains(route)
+        let mut wholes = name.match_indices('.').map(|(at, _)| &name[..at]);
+        covered.contains(name)
+            || left_out.contains(name)
+            || wholes.any(|whole| left_out.contains(whole))
     };
     let missing: Vec<_> = is.iter().filter(|name| !known(name)).collect();
     assert!(
@@ -255,6 +257,65 @@ async fn an_organization_is_applied_again_as_it_was_exported() {
     assert_eq!(api.exported(&owner).await, first);
     let plan = api.plan("a.toml", &first, json!({}), &owner).await.good();
     assert_eq!(plan["empty"], true, "{plan}");
+}
+
+/// How an app is connected by SAML is in no file yet. The export says so, and applied again, with leave to
+/// remove as well, it takes nothing of that away.
+#[tokio::test]
+async fn an_app_with_saml_stands_when_its_export_is_applied_again() {
+    let api = Api::start().await;
+    let none = "DELETE FROM saml_connections; DELETE FROM saml_keys";
+    api.fixture.database.run(none).await;
+    let owner = api.owner().await;
+    // An agent waits for somebody's word on an app that shares an id, and a person does not.
+    let admin = api.console(api.fixture.a.admin.person).await;
+    let saml = json!({
+        "id": "https://notes.example.com",
+        "addresses": [
+            { "address": "https://notes.example.com/saml", "number": 4 },
+            { "address": "https://notes.example.com/other" },
+        ],
+        "naming": { "from": "permanent_id" },
+        "attributes": [{ "name": "mail", "from": "address" }],
+        "signed": "answer",
+    });
+    let new = json!({ "name": "notes", "title": "Notes", "needs_full_name": true, "saml": saml });
+    api.post(APPS, new, &admin).await.good();
+    let notes = format!("{APPS}/notes");
+    let login = format!("{HERE}/saml");
+    let stands = async || {
+        let mut app = api.get(&notes, &owner).await.good();
+        let file = app["set_by_file"].take();
+        (app, api.get(&login, &owner).await.good(), file)
+    };
+    let (app, keys, _) = stands().await;
+
+    let text = api.exported(&owner).await;
+    let (_, of_notes) = text.split_once("[apps.notes]").unwrap();
+    let of_notes = of_notes.split("\n[").next().unwrap();
+    assert!(
+        of_notes.contains("A file does not say how, and cannot add such an app."),
+        "{text}"
+    );
+    // The second time the file has it already, so all that it does not name would go.
+    for more in [
+        json!({ "allow_remove": true, "takes_over": "main" }),
+        json!({ "allow_remove": true }),
+    ] {
+        let plan = api.plan("a.toml", &text, more, &owner).await.good();
+        assert_eq!(plan["empty"], true, "{plan}");
+        assert_eq!(plan["takes_away"], false, "{plan}");
+        api.apply(&plan, &owner).await.good();
+        assert_eq!(stands().await, (app.clone(), keys.clone(), json!("a.toml")));
+        assert_eq!(api.exported(&owner).await, text);
+    }
+
+    // Where the app is gone, the file does not make one with OpenID Connect in its place.
+    api.delete(&notes, &owner).await.good();
+    let said = api.plan("a.toml", &text, json!({}), &owner).await;
+    assert_eq!(said.problem(), "file_wrong");
+    let fault = &said.json()["faults"][0];
+    assert_eq!(fault["field"], "apps.notes.redirect_addresses", "{fault}");
 }
 
 /// Refusal R27, and what is left of a plan for whoever asks for it in vain.

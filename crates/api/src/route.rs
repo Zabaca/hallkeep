@@ -19,8 +19,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::{
-    Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, Thing, Words, json_takes,
-    without_marks,
+    Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, SamlSetup, Thing, Words,
+    json_takes, without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
 use serde::Serialize;
@@ -371,6 +371,7 @@ impl<S: Storage> Route<S> {
             storage: app.storage.clone(),
             ring: app.ring.clone(),
             post: app.post.clone(),
+            saml: app.saml.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -430,6 +431,7 @@ impl<S: Storage> Route<S> {
             storage,
             ring: app.ring.clone(),
             post: app.post.clone(),
+            saml: app.saml.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -656,6 +658,7 @@ pub struct Call<S> {
     /// For what is kept sealed, such as the password of a mail server.
     pub ring: Arc<KeyRing>,
     pub post: Arc<dyn Postbox>,
+    pub saml: Arc<dyn SamlSetup>,
     pub tests: Arc<Tests>,
     pub by: Acting,
     pub exports: Arc<Exports>,

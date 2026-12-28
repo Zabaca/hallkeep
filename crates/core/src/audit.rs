@@ -733,6 +733,9 @@ pub struct Gravest {
     /// The one that they would get or lose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
+    /// The key for SAML that every app would have to know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saml_key: Option<SamlKeyId>,
     /// How many people would lose something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,

@@ -11,7 +11,7 @@ use hallkeep_core::{
     Acting, AgainstTheApp, App, AppFound, AppId, AppSignIns, AppStanding, AppState, AskedAt,
     Attempted, EndedBy, Event, Explains, Failure, Fetched, Member, MembershipId, Mention, Named,
     NotKnown, OrganizationId, Proven, Reason, Ref, RequestFault, SignInFound, SignInStep, Thing,
-    Works,
+    Works, is_by_saml,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -923,7 +923,7 @@ impl Tx<InOrganization> {
             _ => None,
         };
         let fetched = match (sign_in, &opened) {
-            (Some(sign_in), Some((at, _))) => {
+            (Some(sign_in), Some((at, _))) if !is_by_saml(&entry.event) => {
                 let mut fetched = self.fetched(&[(sign_in, *at)], now).await?;
                 fetched.remove(&sign_in)
             }
