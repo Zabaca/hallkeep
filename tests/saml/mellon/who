@@ -1,0 +1,4 @@
+#!/bin/sh
+# The app itself: what Apache tells it of whoever came.
+printf 'Content-Type: text/plain\n\n'
+env | grep '^MELLON_\|^REMOTE_USER' | sort

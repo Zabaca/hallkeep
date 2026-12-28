@@ -24,9 +24,13 @@ export const browserSettings = {
   },
 };
 
-const files = ["compose.yaml", "tests/browser/apps/compose.yaml", `tests/browser/apps/${app}.yaml`];
+const files = process.env.FILES?.split(" ") ?? [
+  "compose.yaml",
+  "tests/browser/apps/compose.yaml",
+  `tests/browser/apps/${app}.yaml`,
+];
 
-/** `docker compose` on the three files of this run. */
+/** `docker compose` on the files of this run. */
 export function compose(...words: string[]): string {
   return composeIn(root, [...files.flatMap((file) => ["-f", file]), ...words]);
 }
