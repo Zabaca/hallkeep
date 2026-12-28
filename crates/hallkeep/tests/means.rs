@@ -1782,7 +1782,7 @@ async fn the_page_has_what_somebody_has_or_can_use() {
     // What was just done is said, and a name in the address that is none of these says nothing.
     let said = place.browser.get("/ways-in?said=password-set").await;
     // It takes the focus, so that a screen reader speaks it on a page that has just come.
-    let works = "<p class=\"lede\" role=\"status\" tabindex=\"-1\" autofocus>\
+    let works = "<p class=\"lede\" role=\"status\" tabindex=\"-1\" data-focus>\
         Your password works from now on.</p>";
     assert!(said.body.contains(works), "{}", said.body);
     let said = place.browser.get("/ways-in?said=anything").await;
