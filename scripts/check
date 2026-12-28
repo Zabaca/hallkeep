@@ -6,6 +6,7 @@
 #   scripts/check tests <store|others> <i/n> <filterset>
 #                                                   tests of the store or of all other crates, those that nextest
 #                                                   finds by it, and of these the i-th of n shares
+#   scripts/check dependencies                      vulnerabilities and licenses of what we use
 #   scripts/check busy                              how long people wait while others are busy
 #   scripts/check console                           console/ by itself
 #   scripts/check browser <i/n> [<file>...]         the pages in a browser, or only those files of tests/browser
@@ -44,18 +45,15 @@ part_source() {
   step cargo test --quiet --locked --workspace --bin hallkeep -- every_address_there_is_is_among_them
   step cargo test --quiet --locked --workspace --doc
   step scripts/test-touched
-  if command -v bun >/dev/null; then
-    step scripts/test-api-types
-    step bun --cwd=conformance test
-    step scripts/test-templates
-  else
-    printf '\n== bun is not installed, so CI makes types of the API and checks the app templates\n'
-  fi
-  if command -v cargo-deny >/dev/null; then
-    step cargo deny --locked check
-  else
-    printf '\n== cargo deny is not installed, so CI checks the dependencies when Cargo.lock changes\n'
-  fi
+  has_bun
+  step scripts/test-api-types
+  step bun --cwd=conformance test
+  step scripts/test-templates
+}
+
+part_dependencies() {
+  command -v cargo-deny >/dev/null || fail "install cargo deny first: cargo install --locked cargo-deny"
+  step cargo deny --locked check
 }
 
 # Always these crates together, whatever the filterset: with others beside them cargo would build the
@@ -119,6 +117,7 @@ part="${1:-}"
 case "$part" in
   '')
     part_source
+    part_dependencies
     part_tests others 1/1 'all()'
     part_tests store 1/1 'all()'
     part_busy
@@ -126,7 +125,7 @@ case "$part" in
     part_browser 1/1
     part_library
     ;;
-  source | busy | console | library)
+  source | dependencies | busy | console | library)
     [ $# -eq 1 ] || fail "'$part' takes nothing more"
     "part_$part"
     ;;

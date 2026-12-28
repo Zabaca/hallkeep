@@ -58,10 +58,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: matrix.job.cache != ''
+      - if: matrix.job.cache != '-'
         run: rustup toolchain install
       # Only main writes them: those of each pull request were more than GitHub keeps for all.
-      - if: matrix.job.cache != ''
+      - if: matrix.job.cache != '-'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ${{ matrix.job.cache }}
@@ -108,3 +108,24 @@ jobs:
     uses: ./.github/workflows/judges.yml
     with:
       which: ${{ needs.plan.outputs.judges }}
+
+  # What was planned and did not run is as red as what failed: GitHub shows a job that it skipped as if it
+  # were good.
+  verdict:
+    needs: [plan, run, judges]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "plan: $PLAN, run: $RUN, judges: $JUDGED of $JUDGES"
+          [ "$PLAN" = success ] || { echo "Nobody said what to run."; exit 1; }
+          jq -e 'length > 0' <<<"$JOBS" >/dev/null || { echo "Nothing was to be run, which never is so."; exit 1; }
+          [ "$RUN" = success ] || { echo "Not all of it is green."; exit 1; }
+          [ "$JUDGED" = success ] || [ "$JUDGES" = '[]' ] || { echo "Not every judge says yes."; exit 1; }
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RUN: ${{ needs.run.result }}
+          JUDGED: ${{ needs.judges.result }}
+          JOBS: ${{ needs.plan.outputs.jobs }}
+          JUDGES: ${{ needs.plan.outputs.judges }}

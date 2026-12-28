@@ -9,12 +9,13 @@
 #   scripts/touched --plan <base>     the same as JSON for CI, shared between machines
 #   scripts/touched --plan --all      everything there is, as JSON, each part whole
 #   scripts/touched --of <file>...    --say, as if these had changed
+#   scripts/touched --only-documents <base>
+#                                     fails unless nothing is made of all that changed
 #
 # **A file that has no place here means everything, never nothing.** So a new kind of file costs time
 # until somebody gives it a place in `place`, and scripts/test-touched says what the places are.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-. scripts/tests-of
 export LC_ALL=C
 
 fail() {
@@ -25,8 +26,8 @@ fail() {
 facts="$(mktemp)"
 trap 'rm -f "$facts"' EXIT
 
-# need <what> [<which>]: a line of what is needed. `file` is the one that needs it.
-need() { printf '%s\t%s\t%s\n' "$1" "${2:-}" "$file" >>"$facts"; }
+# need <what> [<which>]: a line of what is needed, and `cause`, the file that changed.
+need() { printf '%s\t%s\t%s\n' "$1" "${2:-}" "$cause" >>"$facts"; }
 
 # These have a judge of their own (.github/workflows/judges.yml). `dependencies` is one too.
 judges=(next-postgres saml outside scim dependencies journeys containers conformance authentik)
@@ -59,11 +60,13 @@ above() {
     }' <<<"$workspace" | sort
 }
 
-# The program's own tests go through every crate, and are more than those of all the others.
+# The program's own tests are where most refusals run against the real thing (docs/refusals.md).
 program_tests=crates/hallkeep/tests
 
+# For a file of a crate: its tests, and those of all that is built on it, whichever crate it is. So nobody
+# has to say of a new crate whether it decides who gets in.
 place_crate() {
-  local folder package words found one
+  local folder package found one
   folder="$(cut -d/ -f2 <<<"$file")"
   package="$(package_of "$folder")"
   if [ -z "$package" ]; then
@@ -77,6 +80,7 @@ place_crate() {
 
   case "$file" in
     crates/hallkeep/tests/*/*)
+      # The programs that this is a part of. All of them use `support`.
       one="$(cut -d/ -f4 <<<"$file")"
       found="$(git grep -lE "^mod $one;" -- "$program_tests/*.rs" || true)"
       if [ "$one" = support ] || [ -z "$found" ]; then
@@ -86,87 +90,44 @@ place_crate() {
       fi
       ;;
     crates/hallkeep/tests/*)
-      # One that is gone leaves nothing to run.
-      [ ! -e "$file" ] || need program "$(basename "$file" .rs)"
+      if [ -e "$file" ]; then need program "$(basename "$file" .rs)"; else need crate hallkeep; fi
       ;;
-    crates/hallkeep/*) need crate hallkeep ;;
-
     # Only tests, which nothing is built on.
     crates/*/tests/* | crates/*/tests.rs | crates/*/cases/*) need crate "$package" ;;
-
-    # What decides who gets in, and what every crate above stands on.
-    crates/core/* | crates/keys/* | crates/*/Cargo.toml | crates/*/build.rs) need above "$package" ;;
-    crates/store/migrations/* | crates/store/src/testing* | crates/store/src/rights.sql) need above "$package" ;;
-    crates/store/src/lib.rs | crates/store/src/scope.rs | crates/store/src/setup.rs | crates/store/src/walls.rs)
-      need above "$package"
-      ;;
-
-    *)
-      while read -r one; do
-        [ "$one" = hallkeep ] || need crate "$one"
-      done < <(above "$package")
-      if ! above "$package" | grep -qx hallkeep; then return; fi
-      # Its programs: named after the crate or the file, or because they say its name. All of them say
-      # that of the store, so there it is the tests with the word of the file in their name.
-      found="$(programs_about <<<"$file")"
-      if [ "$package" != hallkeep-store ]; then
-        found="$found
-$(git grep -lE "\b${package//-/_}::" -- "$program_tests/*.rs" | sed -E 's#.*/([^/]+)\.rs$#\1#' || true)"
-      fi
-      words="$(words_about <<<"$file" | sed -E 's/(.{3})s$/\1/')"
-      for one in $words; do
-        # In a name, as `app` in `an_app_is_told`: `apple` is another word.
-        if git grep -qE "fn ([a-z0-9]+_)*${one}s?[_(]" -- "$program_tests"; then
-          need word "$one"
-          [ "$package" != hallkeep-store ] || found="$found
-of the store"
-        fi
-      done
-      found="$(sed '/^$/d' <<<"$found" | sort -u)"
-      if [ -z "$found" ]; then
-        need crate hallkeep
-      else
-        while read -r one; do
-          [ ! -e "$program_tests/$one.rs" ] || need program "$one"
-        done <<<"$found"
-        need unit
-      fi
-      case "$file" in
-        crates/signin/*) need pages sign-in ;;
-        crates/console/*) need pages console ;;
-      esac
-      ;;
+    *) need above "$package" ;;
+  esac
+  case "$file" in
+    crates/signin/* | crates/hallkeep/examples/*) need pages sign-in ;;
+    crates/console/*) need pages console ;;
   esac
 }
 
-# What a crate has in it, or reads in a test: `include_str!("../../../docs/roles.md")`.
+# What a crate has in it or reads in a test, found by how it names it: `"../../../docs/roles.md"`, or the
+# folder that it is in.
 place_readers() {
-  local reader package
-  while read -r reader; do
-    [ -n "$reader" ] || continue
-    read_by_a_crate=yes
-    package="$(package_of "$(cut -d/ -f2 <<<"$reader")")"
-    case "$reader" in
-      crates/hallkeep/tests/*)
-        (
-          file="$reader"
-          place_crate
-        )
-        ;;
-      # A document changes nothing for those above.
-      *) if [[ "$file" == *.md ]]; then need crate "$package"; else
-        (
-          file="$reader"
-          place_crate
-        )
-      fi ;;
-    esac
-  done < <(git grep -lF -- "../$file\"" 'crates/*.rs' || true)
+  local reader path="$file"
+  while [ "$path" != . ]; do
+    while read -r reader; do
+      [ -n "$reader" ] || continue
+      read_by_a_crate=yes
+      case "$file" in
+        # Of a document only the test that reads it can say anything.
+        *.md)
+          case "$reader" in
+            "$program_tests"/*) (file="$reader" && place_crate) ;;
+            *) need crate "$(package_of "$(cut -d/ -f2 <<<"$reader")")" ;;
+          esac
+          ;;
+        *) (file="$reader" && place_crate) ;;
+      esac
+    done < <(git grep -lF -- "../$path\"" 'crates/*.rs' || true)
+    path="$(dirname "$path")"
+  done
 }
 
-# The one folder of the console's pages, and the files of tests/browser that are named after it.
+# place_page <folder of console/src>: the files of tests/browser that are named after it.
 place_page() {
-  local area="$1" found
+  local area="$1" found one
   found="$(cd tests/browser && find . -maxdepth 1 -name "console-${area%s}*.spec.ts" ! -name '*-grafana*' | sed 's#^\./##' | sort)"
   if [ -z "$found" ]; then
     need pages console
@@ -177,18 +138,43 @@ place_page() {
   fi
 }
 
+all_pages() {
+  need pages console
+  need pages sign-in
+}
+
 place() {
   local one read_by_a_crate=
-  case "$file" in
-    crates/*.md) ;;
-    crates/*)
-      place_crate
-      return
-      ;;
-  esac
+  if [[ "$file" == crates/* ]]; then
+    place_crate
+    return
+  fi
   place_readers
 
   case "$file" in
+    # What every test rests on. Some of it only another program can judge as well.
+    Cargo.lock | deny.toml)
+      need everything
+      need judge dependencies
+      ;;
+    Dockerfile | .dockerignore | compose.yaml | scripts/test-containers)
+      need everything
+      need judge containers
+      ;;
+    scripts/test-saml | scripts/test-outside | scripts/test-scim | scripts/test-authentik)
+      need everything
+      need judge "${file#scripts/test-}"
+      ;;
+    scripts/test-plans)
+      need everything
+      need judge next-postgres
+      ;;
+    .github/workflows/judges.yml)
+      need everything
+      for one in "${judges[@]}"; do need judge "$one"; done
+      ;;
+    scripts/* | .github/* | .cargo/* | .config/* | Cargo.toml | clippy.toml | rust-toolchain.toml) need everything ;;
+
     # The console by itself, and its pages in the real program.
     console/*.md | console/e2e/* | console/scripts/* | console/biome.json | console/playwright.config.ts) need console ;;
     # `schema.ts` is types and nothing else.
@@ -206,56 +192,33 @@ place() {
     tests/browser/grafana.spec.ts | tests/browser/front-check.spec.ts | tests/browser/console-apps-grafana.spec.ts)
       need judge containers
       ;;
-    tests/browser/*.spec.ts)
-      case "${file#tests/browser/}" in
-        journeys/*) need judge journeys ;;
-        library/*) need library ;;
-        # By hand, with an app that others wrote: scripts/try-app.
-        apps/*) need source ;;
-        *) if [ -e "$file" ]; then need page "${file#tests/browser/}"; else need source; fi ;;
-      esac
-      ;;
     tests/browser/journeys/* | tests/browser/journeys.config.ts) need judge journeys ;;
-    tests/browser/library/* | tests/browser/library.config.ts | packages/js/* | scripts/test-js) need library ;;
-    tests/browser/apps/* | scripts/try-app) need source ;;
-    tests/browser/* | scripts/test-browser)
-      need pages console
-      need pages sign-in
+    tests/browser/library/* | tests/browser/library.config.ts | packages/js/*) need library ;;
+    # By hand, with apps that others wrote: scripts/try-app.
+    tests/browser/apps/*) need source ;;
+    tests/browser/*.spec.ts) if [ -e "$file" ]; then need page "${file#tests/browser/}"; else all_pages; fi ;;
+    # What all of them stand on.
+    tests/browser/*)
+      all_pages
+      need library
+      need judge journeys
       ;;
 
     # What others say of ours, and what only they look at.
-    tests/saml/* | scripts/test-saml) need judge saml ;;
-    tests/outside/* | scripts/test-outside) need judge outside ;;
-    scripts/test-scim) need judge scim ;;
-    scripts/test-plans) need judge next-postgres ;;
-    scripts/test-authentik) need judge authentik ;;
+    tests/saml/*) need judge saml ;;
+    tests/outside/*) need judge outside ;;
     conformance/*) need judge conformance ;;
-    tests/front-check/* | docs/front-check/* | examples/* | Dockerfile | .dockerignore | compose.yaml | scripts/test-containers)
-      need judge containers
-      ;;
-    deny.toml) need judge dependencies ;;
-    Cargo.lock)
-      need judge dependencies
-      need everything
-      ;;
-    .github/workflows/judges.yml) for one in "${judges[@]}"; do need judge "$one"; done ;;
+    # A document in it is read by nobody.
+    docs/front-check/*.md | examples/*.md) need source ;;
+    tests/front-check/* | docs/front-check/* | examples/*) need judge containers ;;
 
     docs/api/openapi.json) need console ;;
-    templates/*)
-      need crate hallkeep-cli
-      need program cli
-      ;;
-    # `source` always runs these.
-    tests/api-types/* | tests/templates/* | scripts/test-api-types | scripts/test-templates) need source ;;
-
-    # What no pull request can try: it runs by hand, by night or on main.
-    .github/workflows/sweep.yml | .github/workflows/mutants.yml | .github/workflows/large.yml) need source ;;
-    .github/workflows/template-links.yml | scripts/template-links | scripts/mutants* | scripts/due | scripts/swept) need source ;;
-    scripts/large* | scripts/measure | scripts/demo* | scripts/common-passwords | scripts/throwaway-domains) need source ;;
-    scripts/join-refusals | scripts/memory-guard | scripts/guarded | fuzz/*) need source ;;
-
-    # Nothing is made of these. A document that a crate reads has been given to it above.
-    *.md | LICENSE | .gitignore | skills-lock.json | .claude/*) need document ;;
+    # `source` always runs what looks at these.
+    tests/api-types/* | tests/templates/* | templates/*) need source ;;
+    # Nothing here runs them.
+    fuzz/*) need source ;;
+    # Nothing is made of these. What a crate reads of them has been given to it above.
+    *.md | LICENSE | .gitignore | skills-lock.json | .claude/*) [ -n "$read_by_a_crate" ] || need document ;;
 
     *) [ -n "$read_by_a_crate" ] || need everything ;;
   esac
@@ -271,12 +234,13 @@ which_of() { awk -F '\t' -v what="$1" '$1 == what { print $2 }' "$facts" | sort 
 # four threads to themselves.
 seconds_of() {
   case "$1" in
-    store) echo 2050 ;;
-    all-programs) echo 3400 ;;
+    hallkeep-store) echo 2050 ;;
+    hallkeep) echo 3400 ;;
+    all-pages) echo 1900 ;;
     means) echo 1700 ;;
     oidc | api) echo 370 ;;
-    approvals | invitations | front_check | unit) echo 130 ;;
-    mcp | command | word | hallkeep-core) echo 100 ;;
+    approvals | invitations | front_check) echo 130 ;;
+    mcp | command | hallkeep-core) echo 100 ;;
     console-apps.spec.ts) echo 280 ;;
     console-people.spec.ts | console-agent-pages.spec.ts | sign-in.spec.ts | console.spec.ts) echo 180 ;;
     console-sign-in-again.spec.ts) echo 110 ;;
@@ -292,7 +256,7 @@ shares() {
   echo "$all"
 }
 
-# job <name> <cache> <seconds, or nothing for one that is not shared> <arguments of scripts/check, `#` for the share>
+# job <name> <cache, or `-`> <seconds, or nothing for one that is not shared> <arguments of scripts/check, `#` for the share>
 job() {
   local all i
   if [ -z "$3" ]; then
@@ -322,59 +286,46 @@ specs() {
 jobs() {
   local everything='' store='' filter='' seconds=0 one list
   ! have everything || everything=yes
-  if [ -z "$everything" ] && [ "$(cut -f1 "$facts" | sort -u)" = document ]; then return; fi
+  # Also for a document: so the list is never empty, and an empty one is always a fault.
   job source source '' source
 
   # The crates.
   if [ -n "$everything" ]; then
     store=yes
     filter='all()'
-    seconds=$(($(seconds_of all-programs) + 400))
+    seconds=$(($(seconds_of hallkeep) + 400))
   else
     list="$({
       which_of crate
       for one in $(which_of above); do above "$one"; done
     } | sort -u)"
     for one in $list; do
-      case "$one" in
-        hallkeep-store) store=yes ;;
-        hallkeep)
-          filter="$filter|package(=hallkeep)"
-          seconds=$((seconds + $(seconds_of all-programs)))
-          ;;
-        *)
-          filter="$filter|package(=$one)"
-          seconds=$((seconds + $(seconds_of "$one")))
-          ;;
-      esac
+      if [ "$one" = hallkeep-store ]; then
+        store=yes
+      else
+        filter="$filter|package(=$one)"
+        seconds=$((seconds + $(seconds_of "$one")))
+      fi
     done
     if ! grep -qx hallkeep <<<"$list"; then
       for one in $(which_of program); do
-        filter="$filter|binary(=$one)"
+        filter="$filter|(package(=hallkeep)&binary(=$one))"
         seconds=$((seconds + $(seconds_of "$one")))
       done
-      for one in $(which_of word); do
-        filter="$filter|(package(=hallkeep)&test(/(^|_|::)${one}s?(_|\$|::)/))"
-        seconds=$((seconds + $(seconds_of word)))
-      done
-      if have unit; then
-        filter="$filter|(package(=hallkeep)&kind(bin))"
-        seconds=$((seconds + $(seconds_of unit)))
-      fi
     fi
     filter="${filter#|}"
   fi
   if [ -n "$store" ]; then
-    job store store "$(seconds_of store)" "tests store # all()"
+    job store store "$(seconds_of hallkeep-store)" "tests store # all()"
     job busy store '' busy
   fi
   [ -z "$filter" ] || job crates rust "$seconds" "tests others # $filter"
 
   # The console and the pages.
-  if [ -n "$everything" ] || have console; then job console '' '' console; fi
+  if [ -n "$everything" ] || have console; then job console - '' console; fi
   if [ -n "$everything" ]; then
     # No names, so that a file that is new is among them.
-    job pages browser 1900 'browser #'
+    job pages browser "$(seconds_of all-pages)" 'browser #'
   else
     list="$(specs | sort -u)"
     if [ -n "$list" ]; then
@@ -386,22 +337,33 @@ jobs() {
   if [ -n "$everything" ] || have library; then job library browser '' library; fi
 }
 
-# say <jobs>: in words, with the files that led there.
+# say <jobs>: what is run and why, with the first files that led to each.
 say() {
-  local what which files
-  if [ -z "$1" ] && [ -z "$(which_of judge)" ]; then
-    echo "Nothing reads what changed, so there is nothing to run."
-  fi
+  local what which files one
+  echo "What is run:"
+  while IFS=$'\t' read -r what _ which; do printf '  %-14s scripts/check %s\n' "$what" "$which"; done <<<"$1"
+  for one in $(which_of judge); do printf '  %-14s .github/workflows/judges.yml\n' "$one"; done
+  echo "Why:"
   if [ "$mode" = plan ] && [ -z "$shared" ]; then
-    echo "Everything there is."
-  elif have everything; then
-    echo "Everything, because these have no other place in scripts/touched: $(awk -F '\t' '$1 == "everything" { print $3 }' "$facts" | sort -u | head -5 | xargs)"
+    echo "  everything was asked for"
+    return
   fi
-  [ -z "$1" ] || cut -f1,3 <<<"$1" | while IFS=$'\t' read -r what which; do printf '  %-18s scripts/check %s\n' "$what" "$which"; done
-  for what in $(which_of judge); do
-    if [ "$mode" = plan ] && [ -z "$shared" ]; then echo "  $what"; continue; fi
-    files="$(awk -F '\t' -v judge="$what" '$1 == "judge" && $2 == judge { print $3 }' "$facts" | sort -u | head -3 | xargs)"
-    printf '  %-18s in CI, for %s\n' "$what" "$files"
+  cut -f1,2 "$facts" | sort -u | while IFS=$'\t' read -r what which; do
+    files="$(awk -F '\t' -v what="$what" -v which="$which" '$1 == what && $2 == which { print $3 }' "$facts" | sort -u)"
+    case "$what" in
+      everything) one="everything rests on it, or it has no place in scripts/touched" ;;
+      above) one="$which and all that is built on it" ;;
+      crate) one="$which" ;;
+      program) one="$program_tests/$which.rs" ;;
+      page) one="tests/browser/$which" ;;
+      pages) one="all pages of the $which" ;;
+      judge) one="$which, which another program judges" ;;
+      document) one="nothing is made of it, so only what always runs" ;;
+      source) one="what always runs looks at it, or nothing does before main" ;;
+      *) one="$what" ;;
+    esac
+    printf '  %s: %s%s\n' "$one" "$(head -3 <<<"$files" | xargs)" \
+      "$([ "$(wc -l <<<"$files")" -le 3 ] || echo " and $(($(wc -l <<<"$files") - 3)) more")"
   done
 }
 
@@ -453,7 +415,7 @@ quick() {
 
 mode=run
 case "${1:-}" in
-  --quick | --say | --plan | --of)
+  --quick | --say | --plan | --of | --only-documents)
     mode="${1#--}"
     shift
     ;;
@@ -465,7 +427,7 @@ esac
 
 # Here all is done by one machine, one after the other.
 shared=
-file=
+cause=
 if [ "$mode" = of ]; then
   files="$(printf '%s\n' "$@")"
 elif [ "$mode" = plan ] && [ "${1:-}" = --all ]; then
@@ -481,17 +443,17 @@ else
   fi
   git rev-parse --quiet --verify "$base^{commit}" >/dev/null || fail "there is no commit '$base'"
   files="$(changed "$base" | sort -u)"
-  if [ -z "$files" ]; then
-    echo "scripts/touched: nothing has changed since $base." >&2
-    [ "$mode" != plan ] || need document
-  fi
+  [ -n "$files" ] || fail "nothing has changed since $base"
 fi
 while read -r file; do
+  cause="$file"
   [ -z "$file" ] || place
 done <<<"$files"
-file=
 
 case "$mode" in
+  only-documents)
+    [ "$(cut -f1 "$facts" | sort -u)" = document ]
+    ;;
   quick)
     quick
     ;;
@@ -519,5 +481,7 @@ case "$mode" in
     done <<<"$planned"
     [ -z "$red" ] || fail "red:$red"
     printf '\nscripts/touched: all good\n'
+    left="$(which_of judge | xargs)"
+    [ -z "$left" ] || echo "Not run here, but in CI: $left"
     ;;
 esac
