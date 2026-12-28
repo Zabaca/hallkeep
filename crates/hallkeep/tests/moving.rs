@@ -505,15 +505,26 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
         "{told:#}"
     );
 
-    // Refusal: a new yes to another login keeps no id by it, since the app would be told the one from before.
-    let (_, path) = there.asks();
-    let page = there.owner.0.get(&path).await;
-    assert!(
-        page.body
-            .contains("copied before with another sign-in name"),
-        "{}",
-        page.body
+    // Refusal: from then on no yes gives the app another name of Kim. Whom it was not told of gets theirs.
+    there.people.lock().unwrap()[0]["username"] = json!("kim");
+    let (id, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    for says in [
+        "Wiki was told the one here already",
+        "copied before with another sign-in name, which stays",
+        "1 person gets another sign-in name here",
+    ] {
+        assert!(page.contains(says), "{says}: {page}");
+    }
+    there.says_yes(&path).await;
+    let done = there.brings(&id, "");
+    assert_eq!(done["sign_in_names_put_right"], 1);
+    assert_eq!(
+        names(&done["other_sign_in_name"]),
+        [("Kim Aziz", "came_with_another_login")]
     );
+    let told = an_app_is_told_of(&there.server, &mut browser, "wiki").await;
+    assert_eq!(told["preferred_username"], "login1", "{told:#}");
 }
 
 /// Refusal R41: another app that shows digits, put in the place of the one that the owner read of, does not come, nor
@@ -697,8 +708,9 @@ async fn a_later_yes_puts_a_sign_in_name_right_until_an_app_was_told_it() {
         FROM known_elsewhere k JOIN app_person_ids i USING (organization_id, person_id)";
     let before = "login1 hash-1, login2 hash-2, login3 hash-3, login4 hash-4";
     assert_eq!(there.value(kept).await, before);
+    let people = there.people.clone();
     let by_now = |number: usize, login: &str| {
-        there.people.lock().unwrap()[number - 1]["username"] = json!(login);
+        people.lock().unwrap()[number - 1]["username"] = json!(login);
     };
     by_now(1, "login2");
     by_now(2, "login1");
@@ -713,8 +725,8 @@ async fn a_later_yes_puts_a_sign_in_name_right_until_an_app_was_told_it() {
         "Wiki can know people by it",
         "Look at this before you say yes",
         // From beside the button it leads there.
-        "<li><a href=\"#look-4\">3 people get another sign-in name here",
-        "<details class=\"one\" id=\"look-4\" open>",
+        "<li><a href=\"#look-3\">3 people get another sign-in name here",
+        "<details class=\"one\" id=\"look-3\" open>",
     ] {
         assert!(page.contains(says), "{says}: {page}");
     }

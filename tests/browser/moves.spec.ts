@@ -212,12 +212,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText('First read the 8 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText('First read the 9 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
       // Each thing to look at is one step from the yes, and the yes is in reach from there.
-      const leads = page.getByRole("link", { name: "2 people were copied with another sign-in name" });
+      const leads = page.getByRole("link", { name: "2 people keep another sign-in name here" });
       await leads.click();
-      await expect(page.locator("summary", { hasText: "2 people were copied with another sign-in name" })).toBeInViewport();
+      await expect(page.locator("summary", { hasText: "2 people keep another sign-in name here" })).toBeInViewport();
       if (width > 360) {
         const yes = page.getByRole("button", { name: "Yes, copy 12 people" });
         const before = await page.evaluate(() => scrollY);
