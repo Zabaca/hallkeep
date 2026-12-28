@@ -190,7 +190,7 @@ pub const BY_PASSKEY: &str = "phr";
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Named, OrganizationId, SecondStep};
+    use hallkeep_core::{Named, OrganizationId, OutsideLogin, OutsideLoginId, SecondStep};
     use serde_json::json;
     use time::OffsetDateTime;
 
@@ -328,7 +328,11 @@ mod tests {
         let passkey = Proven::SignIn(SignedInBy::Passkey);
         let password = Proven::SignIn(SignedInBy::Password);
         let code = Proven::SignIn(SignedInBy::EmailCode);
-        let outside = Proven::SignIn(SignedInBy::OutsideLogin(OrganizationId::new()));
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(OutsideLogin::of(
+            OrganizationId::new(),
+            OutsideLoginId::new(),
+            uuid::Uuid::nil(),
+        )));
         let step = Proven::SecondStep(SecondStep::Totp);
         for (proven, amr, acr) in [
             (vec![passkey], vec!["mfa", "pop"], Some("phr")),

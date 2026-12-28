@@ -1057,7 +1057,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::changes::Walk;
     use crate::testing::{
-        Fixture, Member as Person, Side, end_membership, keys_after_ending, open, until,
+        Fixture, Member as Person, Side, end_membership, keys_after_ending, nobodys_login, open,
+        until,
     };
 
     const HASH: [u8; 32] = [0xcd; 32];
@@ -1752,9 +1753,9 @@ pub(crate) mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         for (by, expected) in [
             (SignedInBy::Passkey, vec!["org-a", "org-b"]),
-            (SignedInBy::OutsideLogin(a.organization), vec!["org-a"]),
-            (SignedInBy::OutsideLogin(b.organization), vec!["org-b"]),
-            (SignedInBy::OutsideLogin(OrganizationId::new()), vec![]),
+            (SignedInBy::OutsideLogin(a.outside), vec!["org-a"]),
+            (SignedInBy::OutsideLogin(b.outside), vec!["org-b"]),
+            (SignedInBy::OutsideLogin(nobodys_login()), vec![]),
         ] {
             let session = Session {
                 id: SessionId::new(),
