@@ -48,6 +48,11 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
       [long("מרפאת שיניים בעמק הנהר התחתון"), long("يومية العيادة والسجلات")],
     ];
     await page.setViewportSize({ width: 360, height: 740 });
+    // With all the links that there can be, which stand above the last line.
+    await hallkeep.database`INSERT INTO looks
+      (organization_id, help_address, terms_address, privacy_address)
+      SELECT id, 'https://example.com/help', 'https://example.com/terms',
+        'https://example.com/privacy' FROM organizations`;
     for (const [organization, title] of titles) {
       await hallkeep.database`UPDATE organizations SET title = ${organization}`;
       await hallkeep.database`UPDATE apps SET title = ${title}`;
@@ -61,6 +66,42 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
       expect(button?.y).toBeLessThan(660);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    }
+  });
+});
+
+test("with a look, the sign-in page takes its colour and reads in either theme", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withApp(hallkeep, page, async (app) => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
+    await hallkeep.database`INSERT INTO looks (organization_id, colour, help_address, terms_address)
+      SELECT id, '#000000', 'https://example.com/help', 'https://example.com/terms'
+      FROM organizations`;
+    await page.setViewportSize({ width: 360, height: 740 });
+    // As far from the usual one as a colour can be, and one that glares.
+    for (const colour of ["#ffffff", "#000000", "#39ff14"]) {
+      await hallkeep.database`UPDATE looks SET colour = ${colour}`;
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.goto(app.address);
+        const accent = await page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+        );
+        expect(accent, colour).toBe(colour);
+        await expect(page.getByRole("link", { name: "Terms" })).toHaveAttribute(
+          "href",
+          "https://example.com/terms",
+        );
+        await expect(page.getByRole("link", { name: "Privacy" })).toHaveCount(0);
+        const button = await page.getByRole("button", { name: "Use your passkey" }).boundingBox();
+        expect(button?.y).toBeLessThan(660);
+        const found = (await new AxeBuilder({ page }).analyze()).violations;
+        expect(found, `${colour} in ${colorScheme}`).toEqual([]);
+      }
     }
   });
 });
