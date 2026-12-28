@@ -129,11 +129,14 @@ test("Enter does nothing on an app that cannot be added, nor before the list has
   await expect(title(page)).toHaveText("Add an app");
   await expect(page).toHaveURL(`${home}/apps?open=new-app`);
   come();
-  await find(page).fill("slack");
-  await expect(rows(page)).toHaveCount(2);
-  await find(page).press("Enter");
-  await expect(page).toHaveURL(`${home}/apps?open=new-app`);
-  await expect(rows(page).filter({ hasText: "Slack" })).toContainText("Cannot be added yet.");
+  // One that Hallkeep cannot connect, and one that has no form here.
+  for (const name of ["Microsoft 365", "Slack"]) {
+    await find(page).fill(name);
+    await expect(rows(page)).toHaveCount(2);
+    await find(page).press("Enter");
+    await expect(page).toHaveURL(`${home}/apps?open=new-app`);
+    await expect(rows(page).filter({ hasText: name }).getByRole("button")).toHaveCount(0);
+  }
 });
 
 test("a name that no template has is kept for the app of any kind", async ({ hallkeep, device: _, page }) => {
