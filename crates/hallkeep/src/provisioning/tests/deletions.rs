@@ -106,6 +106,10 @@ async fn many_who_lose_an_app_at_once_are_not_all_deleted() {
         let held = world.held(&peer).await;
         assert_eq!(held.len(), 5, "{held:?}");
         assert!(held.iter().all(|(_, is_open)| !is_open), "{held:?}");
+        // It is theirs as before.
+        let known = "SELECT count(*) FROM app_accounts
+            WHERE account_id = waits #>> '{step,close,account,id}'";
+        assert_eq!(world.value(known).await, "5");
         world.a_day_later().await;
         world.wants().await;
         world.closes_all(&peer).await;
