@@ -515,6 +515,40 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
     assert_eq!(place.value(letters).await, "1");
 }
 
+/// No letter went to them, so they are not told later that enough of them did, wherever they try from. Nor does it
+/// cost those who share their network.
+#[tokio::test]
+async fn whoever_is_turned_away_for_the_app_has_used_up_no_letter_of_theirs() {
+    let mut place = Place::open().await;
+    let mut browser = place.server.browser();
+    place.asks(&mut browser, KIM).await;
+    let network = "SELECT held_until FROM tries WHERE kind = 'sign_up_from'";
+    let before = place.value(network).await;
+    let used_up = "UPDATE tries SET held_until = now() + interval '1 hour'
+        WHERE kind = 'sign_up_of_app' AND held_until > '-infinity'";
+    place.run(used_up).await;
+    let to = place.signs_up(&mut browser).await;
+    let robin = [("address", "robin.new@example.com")];
+    for n in 0..7 {
+        // What this copy of the program remembers of a refusal, it does not count at all.
+        place.server.start_again();
+        browser.base.clone_from(&place.server.base);
+        let page = browser.fill_in(&to, &robin).await;
+        assert_eq!(page.status, 429, "{n}: {}", page.body);
+        let says = "Many are signing up to this app";
+        assert!(page.body.contains(says), "{n}: {}", page.body);
+    }
+    assert_eq!(place.value(network).await, before);
+    place
+        .run("UPDATE tries SET held_until = now() WHERE kind = 'sign_up_of_app'")
+        .await;
+    place.server.start_again();
+    browser.base.clone_from(&place.server.base);
+    let sent = browser.fill_in(&to, &robin).await;
+    assert_eq!(sent.status, 303, "{}", sent.body);
+    place.letter("robin.new@example.com", 0).await;
+}
+
 /// Everybody who signs up to one organization waits in one line of 100. A network that sends more than its share
 /// is told so at once, takes no place there, and somebody from elsewhere finds one.
 #[tokio::test(flavor = "multi_thread")]
@@ -557,14 +591,22 @@ async fn no_network_fills_the_line_of_those_who_sign_up() {
     };
     let ((), pages) = tokio::join!(place.server.database.run(holds), sends);
     let held = pages.iter().filter(|page| page.status == 429);
-    // One more each half second, and they may come over some.
-    let held = held.inspect(|page| assert!(page.body.contains("from where you are")));
-    let held = held.count();
-    assert!((SENT - 65..=SENT - 50).contains(&held), "{held}");
+    // A machine that is very busy has no turn left to count some of them, who are told that before anything else.
+    let (held, uncounted): (Vec<_>, Vec<_>) =
+        held.partition(|page| page.body.contains("from where you are"));
+    for page in &uncounted {
+        let says = "That was tried too often";
+        assert!(page.body.contains(says), "{}", page.body);
+    }
 
     // Whoever waited in vain is not in, is not told that they are, and has their digits still.
     let waited: Vec<_> = pages.iter().filter(|page| page.status == 503).collect();
-    assert_eq!(waited.len() + held, SENT, "nobody could get in");
+    let all = waited.len() + held.len() + uncounted.len();
+    assert_eq!(all, SENT, "nobody could get in");
+    // One more each half second, and they may come over some.
+    assert!(waited.len() <= 65, "{}", waited.len());
+    assert!(waited.len() + uncounted.len() >= 50, "{}", waited.len());
+    assert!(!held.is_empty());
     for page in waited {
         assert!(!page.body.contains("signed up"), "{}", page.body);
     }

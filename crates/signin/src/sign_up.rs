@@ -135,7 +135,8 @@ impl<S: Storage> App<S> {
         takes.ok_or(Problem::from(&NOT_OPEN))
     }
 
-    /// Counted before the address is looked at, and for every address alike. Not by session: whoever signs up has
+    /// Counted before the address is looked at, and for every address alike. As all three or none: whoever is told
+    /// that no letter goes out has used up none of theirs. Not by session: whoever signs up has
     /// none, and one that is there makes no difference.
     async fn may_be_written_to(
         &self,
@@ -144,18 +145,20 @@ impl<S: Storage> App<S> {
         takes: &TakesPeople,
     ) -> Result<(), Problem> {
         let app = takes.app.id.as_uuid();
-        for (what, about, by) in [
-            (Try::SignUpFrom, None, Held::Network),
-            (Try::SignUpLetter, Some(mailbox.as_bytes()), Held::Address),
-            (Try::SignUpOfApp, Some(&app.as_bytes()[..]), Held::App),
-        ] {
-            let attempt = here.attempt_of_nobody(what, about);
-            let may = self.storage.may_try(attempt, OffsetDateTime::now_utc());
-            if let MayTry::After(wait) = may.await.map_err(Problem::stored::<S>)? {
-                return Err(Problem::SignUpHeld { by, wait });
-            }
-        }
-        Ok(())
+        let attempts = [
+            here.attempt_of_nobody(Try::SignUpFrom, None),
+            here.attempt_of_nobody(Try::SignUpLetter, Some(mailbox.as_bytes())),
+            here.attempt_of_nobody(Try::SignUpOfApp, Some(app.as_bytes())),
+        ];
+        let may = self.storage.may_try_all(&attempts, now()).await;
+        may.map_err(Problem::stored::<S>)?.map_err(|(at, wait)| {
+            let by = match at {
+                0 => Held::Network,
+                1 => Held::Address,
+                _ => Held::App,
+            };
+            Problem::SignUpHeld { by, wait }
+        })
     }
 
     /// What the digits that they have typed are good for by now.

@@ -286,6 +286,15 @@ pub trait Tries: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MayTry, Self::Error>> + Send;
 
+    /// The same for something that counts as several tries: as all of them, or as none when one has to wait.
+    /// Which one that is, and for how long. No more than one of them can have a wait that grows
+    /// ([`TryLimits::of_one`]).
+    fn may_try_all(
+        &self,
+        attempts: &[Attempt<'_>],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Result<(), (usize, Duration)>, Self::Error>> + Send;
+
     /// The try was a good one, so it does not count against anybody. Whoever made it goes on whatever
     /// becomes of this: what cannot be put right now is put right a little later.
     fn it_worked(&self, attempt: Attempt<'_>) -> impl Future<Output = ()> + Send;
