@@ -142,6 +142,10 @@ fn a_small_firm_with_nothing_odd_has_little_to_read() {
         read.adds_up,
         "12 people are in the old login, and all of them come."
     );
+    // What does not come over by itself, in the place where an owner reads how they get in.
+    let first_time = &read.owner[1];
+    assert!(first_time.after[1].contains("still has the old one here"));
+    assert!(of(&read, "digits").then[0].contains("Recovery codes"));
     // The names of those who come are the only ones that are not closed.
     let open: Vec<_> = read
         .items()
@@ -149,10 +153,6 @@ fn a_small_firm_with_nothing_odd_has_little_to_read() {
         .collect();
     let expected = [("people", true), ("digits", false), ("apps", true)];
     assert_eq!(open, expected.map(|(key, open)| (key.to_owned(), open)));
-    // What does not come over by itself, in the place where an owner reads how they get in.
-    let first_time = &read.owner[1];
-    assert!(first_time.after[1].contains("still has the old one here"));
-    assert!(of(&read, "digits").then[0].contains("Recovery codes"));
     // No app, nothing on apps.
     let mut without = list(12);
     without.apps.clear();
