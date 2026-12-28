@@ -459,7 +459,6 @@ const HELD: &[(&str, Held)] = &[
     ("moving::end_unused_passwords", Not("the program itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
-
     ("waiting::requests", Together(&[REQUEST])),
     (
         "waiting::keep_request",

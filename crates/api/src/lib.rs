@@ -22,8 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations, Plans, Postbox, SamlApps,
-    SamlLogins, SamlSetup, Sessions, SignIns, Tries,
+    Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations, Plans, Postbox,
+    SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -41,10 +41,10 @@ mod front_check;
 mod groups;
 mod invitations;
 mod json;
-mod looks;
 mod keys;
 mod limits;
 mod log;
+mod looks;
 mod mail;
 mod me;
 mod organization;

@@ -58,10 +58,12 @@ fn one(change: &Change) -> (String, Option<String>) {
             let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
             return (now, Some(time(from, 24 * 60)));
         }
-        "colour" if to.is_empty() => return (
-            "No colour is set any more.".to_owned(),
-            Some(from.to_owned()),
-        ),
+        "colour" if to.is_empty() => {
+            return (
+                "No colour is set any more.".to_owned(),
+                Some(from.to_owned()),
+            );
+        }
         "colour" => {
             let before = (!from.is_empty()).then(|| from.to_owned());
             return (format!("The colour is {to}."), before);

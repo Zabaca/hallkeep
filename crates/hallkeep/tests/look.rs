@@ -44,7 +44,13 @@ fn halves(page: &Page) -> (&str, &str) {
 }
 
 fn shows_nothing(page: &Page, of: &str) {
-    for part in ["/look/", HELP, "example.com/terms", PRIVACY, "class=\"small links\""] {
+    for part in [
+        "/look/",
+        HELP,
+        "example.com/terms",
+        PRIVACY,
+        "class=\"small links\"",
+    ] {
         assert!(!page.body.contains(part), "{of}: {part}: {}", page.body);
     }
 }
@@ -73,7 +79,10 @@ async fn a_colour_that_cannot_be_read_and_a_link_that_is_not_safe_are_refused() 
         ("privacy_address", "https://sam:secret@example.com/privacy"),
         ("privacy_address", "https://example.com/a b"),
         ("privacy_address", "https://example.com/\u{202e}txt"),
-        ("privacy_address", "https://example.com\\@elsewhere.example.net/"),
+        (
+            "privacy_address",
+            "https://example.com\\@elsewhere.example.net/",
+        ),
         ("privacy_address", &long),
     ] {
         let said = owner.patch(LOOK, &json!({ part: sent })).await;
@@ -95,7 +104,12 @@ async fn nothing_of_a_look_but_the_colour_is_on_the_answer_side() {
     set(&mut owner, LOOK, organization).await;
     // The app's own stands over its organization's, part by part.
     let of_the_app = "/api/v1/organizations/northwind-dental/apps/wiki/look";
-    set(&mut owner, of_the_app, json!({ "privacy_address": PRIVACY })).await;
+    set(
+        &mut owner,
+        of_the_app,
+        json!({ "privacy_address": PRIVACY }),
+    )
+    .await;
     let is = owner.get(of_the_app).await.json();
     assert_eq!(is["set"]["colour"], Value::Null);
     assert_eq!(is["shown"]["colour"], "#1a7f64");
@@ -164,6 +178,37 @@ async fn nothing_of_a_look_but_the_colour_is_on_the_answer_side() {
     }
 }
 
+/// An invitation is the organization's, and the page of somebody's apps is that of the only one that they
+/// belong to. Neither has an app, and the links stay off the page of apps.
+#[tokio::test]
+async fn an_invitation_and_my_apps_look_as_their_organization() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let look = json!({ "colour": "#1a7f64", "terms_address": TERMS });
+    set(&mut owner, LOOK, look).await;
+    let invitations = "/api/v1/organizations/northwind-dental/invitations";
+    let body = json!({ "address": "kim@example.com" });
+    let made = owner.post(invitations, &body).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = made.json()["link"].as_str().unwrap().to_owned();
+    let page = server
+        .browser()
+        .get(link.strip_prefix(support::ISSUER).unwrap())
+        .await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    let (question, answer) = halves(&page);
+    assert!(question.contains("/look/1a7f64.css"), "{question}");
+    assert!(question.contains("example.com/terms"), "{question}");
+    for part in ["example.com/terms", "/look/"] {
+        assert!(!answer.contains(part), "{part}: {answer}");
+    }
+
+    let page = owner.get("/apps").await;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("/look/1a7f64.css"), "{}", page.body);
+    assert!(!page.body.contains("example.com/terms"), "{}", page.body);
+}
+
 /// A page that decides about Hallkeep itself, and a page that says that something is wrong, is never
 /// framed by what an organization chose.
 #[tokio::test]
@@ -177,7 +222,12 @@ async fn an_error_page_and_a_page_about_hallkeep_itself_show_no_look() {
         "privacy_address": PRIVACY,
     });
     set(&mut owner, LOOK, all).await;
-    for path in ["/approvals", "/invitation/nothing", "/nowhere", "/setup/nothing"] {
+    for path in [
+        "/approvals",
+        "/invitation/nothing",
+        "/nowhere",
+        "/setup/nothing",
+    ] {
         let page = owner.get(path).await;
         shows_nothing(&page, path);
     }
@@ -296,5 +346,9 @@ async fn an_agent_changes_where_a_sign_in_page_links_only_with_a_persons_yes() {
 
 fn shows_nothing_of_a_sheet(page: &Page) {
     assert!(!page.body.contains("/look/"), "{}", page.body);
-    assert!(!page.body.contains("class=\"small links\""), "{}", page.body);
+    assert!(
+        !page.body.contains("class=\"small links\""),
+        "{}",
+        page.body
+    );
 }

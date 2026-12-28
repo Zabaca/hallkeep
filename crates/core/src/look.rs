@@ -24,7 +24,11 @@ impl Look {
 
     #[must_use]
     pub fn has_links(&self) -> bool {
-        let links = [&self.help_address, &self.terms_address, &self.privacy_address];
+        let links = [
+            &self.help_address,
+            &self.terms_address,
+            &self.privacy_address,
+        ];
         links.iter().any(|one| one.is_some())
     }
 

@@ -143,11 +143,12 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             "Change how letters are sent".to_owned()
         }
         Event::LookChanged { app: Some(app), .. } => {
-            format!("Change where {} links to when signing in", short(&app.title))
+            format!(
+                "Change where {} links to when signing in",
+                short(&app.title)
+            )
         }
-        Event::LookChanged { app: None, .. } => {
-            "Change where the sign-in page links to".to_owned()
-        }
+        Event::LookChanged { app: None, .. } => "Change where the sign-in page links to".to_owned(),
         Event::OrganizationChanged { .. } if risk == Risk::ShortensLog => {
             "Remove old entries of the audit log".to_owned()
         }
@@ -831,7 +832,10 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Remove the mail settings, so letters go out by the server that everyone here shares."
                 .to_owned()
         }
-        Event::LookChanged { app: Some(app), changes } => format!(
+        Event::LookChanged {
+            app: Some(app),
+            changes,
+        } => format!(
             "Change what the sign-in pages of the app {} show. {}",
             of(app),
             settings::say(changes)

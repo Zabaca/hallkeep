@@ -68,7 +68,10 @@ impl Tx<InOrganization> {
         .bind(app.map(AppId::as_uuid))
         .fetch_optional(self.connection())
         .await?;
-        row.as_ref().map(look_of).transpose().map(Option::unwrap_or_default)
+        row.as_ref()
+            .map(look_of)
+            .transpose()
+            .map(Option::unwrap_or_default)
     }
 
     async fn look_now(&mut self, app: Option<&Ref<AppId>>) -> Result<LookNow> {

@@ -632,6 +632,7 @@ fn fields(changes: &[Change]) -> String {
         "given_name" => "first name".to_owned(),
         "family_name" => "last name".to_owned(),
         "needs_full_name" => "whether it needs a first and a last name".to_owned(),
+        "colour" => "the colour".to_owned(),
         "help_address" => "the address for help".to_owned(),
         "terms_address" => "the address of the terms".to_owned(),
         "privacy_address" => "the address of the privacy notice".to_owned(),
@@ -1152,7 +1153,9 @@ pub fn did(event: &Event) -> String {
         }
         Event::MailSettingsRemoved => "removed the mail settings".to_owned(),
         Event::LookChanged { app: one, changes } => {
-            let whose = one.as_ref().map_or_else(|| "the organization".to_owned(), app);
+            let whose = one
+                .as_ref()
+                .map_or_else(|| "the organization".to_owned(), app);
             format!("changed {} of the look of {whose}", fields(changes))
         }
         // 14

@@ -15,7 +15,7 @@ use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{AppId, CameFrom, Mention, PersonId, RequestId, StepId, Storage, Look, OfApp};
+use crate::{AppId, CameFrom, Look, Mention, OfApp, PersonId, RequestId, StepId, Storage};
 
 /// How long a passkey may take, from asking for it to using it.
 pub const STEP_LASTS: Duration = Duration::minutes(5);
@@ -94,7 +94,8 @@ pub trait Waiting: Storage {
 
     /// What a page of the way in shows of an app: the organization that it belongs to, which the page
     /// names, and the app's look over that organization's. None when there is no such app.
-    fn of_app(&self, app: AppId) -> impl Future<Output = Result<Option<OfApp>, Self::Error>> + Send;
+    fn of_app(&self, app: AppId)
+    -> impl Future<Output = Result<Option<OfApp>, Self::Error>> + Send;
 
     /// The look of the only organization there is, which a sign-in for no app shows. With several,
     /// none is set.

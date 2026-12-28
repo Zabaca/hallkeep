@@ -20,8 +20,8 @@ use axum::extract::rejection::{QueryRejection, RawFormRejection};
 use axum::extract::{Query, RawForm, RawQuery, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
-use hallkeep_core::{Look, 
-    AskedAt, CameFrom, ConnectedApp, OidcAddresses, PendingRequest, PersonId, RequestFault,
+use hallkeep_core::{
+    AskedAt, CameFrom, ConnectedApp, Look, OidcAddresses, PendingRequest, PersonId, RequestFault,
     SessionId, ToSignOut,
 };
 use hallkeep_keys::{Cookies, TokenKind};

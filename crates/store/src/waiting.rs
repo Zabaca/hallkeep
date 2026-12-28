@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    AppId, CameFrom, Look, OfApp, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER,
-    RequestId, STEP_LASTS, StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK,
-    WAITING_OF_A_PERSON, Waiting,
+    AppId, CameFrom, Look, OfApp, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId,
+    STEP_LASTS, StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON,
+    Waiting,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;

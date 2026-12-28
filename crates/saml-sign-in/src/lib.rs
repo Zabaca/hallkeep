@@ -19,8 +19,9 @@ use axum::http::HeaderMap;
 use axum::middleware::from_fn;
 use axum::response::Response;
 use axum::routing::get;
-use hallkeep_core::{OfApp, 
-    AccessStorage, CameFrom, Connections, SamlApps, SamlLogins, Sessions, SignIns, Tries, Waiting,
+use hallkeep_core::{
+    AccessStorage, CameFrom, Connections, OfApp, SamlApps, SamlLogins, Sessions, SignIns, Tries,
+    Waiting,
 };
 use hallkeep_keys::KeyRing;
 use hallkeep_visits::{Choosing, Issuer, Visits, no_head, protect};

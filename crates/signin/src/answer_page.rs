@@ -151,6 +151,7 @@ mod tests {
     use axum::body::to_bytes;
 
     use super::*;
+    use crate::pages::ChoosePage;
 
     async fn page(address: &str, state: &str) -> (HeaderMap, String) {
         let fields = vec![
@@ -181,6 +182,37 @@ mod tests {
         assert!(policy.contains("frame-ancestors 'none'"));
         assert_eq!(headers["x-frame-options"], "DENY");
         assert_eq!(headers["cache-control"], "no-store");
+    }
+
+    /// Refusal R59. These pages are drawn for a protocol, and take the app's look as the others do: the
+    /// colour, and the links on the side of the question alone.
+    #[tokio::test]
+    async fn a_page_of_a_protocol_has_no_link_of_a_look_on_its_answer_side() {
+        let of = OfApp {
+            owner: "Northwind Dental".to_owned(),
+            look: Look {
+                colour: Some("#1a7f64".to_owned()),
+                terms_address: Some("https://terms.example.org/".to_owned()),
+                ..Look::default()
+            },
+        };
+        let issuer = "https://login.example.com";
+        let app = "Wiki".to_owned();
+        let address = "https://wiki.example.com/saml".to_owned();
+        let answer = AnswerPage::answer(issuer, app.clone(), Some(of.clone()), address, Vec::new());
+        let choices = vec![("Southwind".to_owned(), "/on".to_owned())];
+        let choose = ChoosePage::answer(issuer, app, Some(of), choices);
+        for page in [answer, choose] {
+            let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
+            let page = String::from_utf8(page.to_vec()).unwrap();
+            let (question, answered) = page.split_once("<div class=\"answer").unwrap();
+            assert!(question.contains("/look/1a7f64.css"), "{question}");
+            assert!(
+                question.contains("href=\"https://terms.example.org/\""),
+                "{question}"
+            );
+            assert!(!answered.contains("terms.example.org"), "{answered}");
+        }
     }
 
     /// The page differs from all others in where its form may lead, and in nothing else.
