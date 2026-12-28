@@ -703,6 +703,43 @@ async fn what_is_not_kept_of_a_request_is_in_the_log() {
     assert_eq!(opened["not_kept"], json!(["limits", "attribute_set"]));
 }
 
+/// Someone with a first and a last name, with one of them, and with none (ticket 35c). What there is not is left
+/// out, and is no empty value.
+#[tokio::test]
+async fn an_app_reads_the_first_and_the_last_name_that_are_there() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |connection| {
+        let told = [
+            ("first", SamlSource::GivenName),
+            ("last", SamlSource::FamilyName),
+        ];
+        let told = told.map(|(name, from)| SamlAttribute {
+            name: name.to_owned(),
+            from,
+        });
+        connection.attributes = told.to_vec();
+    })
+    .await;
+    for (given, family) in [
+        (Some("Robin"), Some("Vega")),
+        (None, Some("Vega")),
+        (Some("Robin"), None),
+        (None, None),
+    ] {
+        let sql = |name: Option<&str>| name.map_or("NULL".to_owned(), |name| format!("'{name}'"));
+        let (first, last) = (sql(given), sql(family));
+        let set = format!("UPDATE memberships SET given_name = {first}, family_name = {last}");
+        server.database.run(set).await;
+        let said = app.answer(&browser.get(&app.asking("", "")).await).said;
+        for (name, value) in [("first", given), ("last", family)] {
+            let attribute = said.split_once(&format!("Name=\"{name}\""));
+            let there = attribute.map(|(_, after)| within(after, "AttributeValue").unwrap());
+            assert_eq!(there, value, "{said}");
+        }
+    }
+}
+
 /// Refusal R43. Everybody whose address is not said is asked before the app hears of them, and an app that calls
 /// people by it lets nobody in without one.
 #[tokio::test]

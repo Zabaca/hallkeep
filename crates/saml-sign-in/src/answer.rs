@@ -63,6 +63,8 @@ impl Decided {
         let anybody = Profile {
             subject: None,
             name: longest.clone(),
+            given_name: Some(longest.clone()),
+            family_name: Some(longest.clone()),
             address: Some(longest.clone()),
         };
         let ids = Ids {
@@ -95,6 +97,8 @@ impl Decided {
                 SamlSource::PermanentId => subject.as_deref().into_iter().collect(),
                 SamlSource::Address => profile.address.as_deref().into_iter().collect(),
                 SamlSource::Name => vec![profile.name.as_str()],
+                SamlSource::GivenName => profile.given_name.as_deref().into_iter().collect(),
+                SamlSource::FamilyName => profile.family_name.as_deref().into_iter().collect(),
                 SamlSource::Groups => {
                     let groups = self.tells.groups.iter().flatten();
                     groups.map(String::as_str).collect()

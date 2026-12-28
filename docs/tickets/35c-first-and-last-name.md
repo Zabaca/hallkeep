@@ -43,7 +43,7 @@ Built on 2026-12-27, migration 0036.
 
 **Left**
 
-- SAML: the two sources are there (`GivenName`, `FamilyName`), and nothing fills an answer yet. Whoever builds that (32d) takes them from the membership that the person came through and leaves an attribute out where there is none. Until then "signs in by SAML" cannot be tried.
+- SAML: the two sources are there (`GivenName`, `FamilyName`), and an answer has them since 32d-2 (`hallkeep` `saml::an_app_reads_the_first_and_the_last_name_that_are_there`).
 - A front check is not told them.
 - The API does not warn that a file sets something else of a person, since no file does.
 - Whoever signs in here already and joins another organization may give the two there, though the name is not asked on that page.
