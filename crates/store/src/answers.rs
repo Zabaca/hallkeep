@@ -20,18 +20,19 @@ use crate::settling::waits_about;
 
 /// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
 /// crate `scim` is written, which this reads. Of somebody who should have no account, one with an id from elsewhere is
-/// closed by hand in the app.
+/// closed by hand in the app. A deletion that the app refused, or did not do for a day, is asked about as before.
 macro_rules! question {
     () => {
         "CASE
         WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
-        WHEN waits #>> '{step,close,how}' = 'delete' THEN 'delete'
+        WHEN coalesce(waits #>> '{step,close,how}', waits #>> '{refused,step,close,how}',
+            waits #>> '{given_up,step,close,how}') = 'delete' THEN 'delete'
         WHEN waits #> '{step,close}' IS NOT NULL THEN 'turn_off'
         WHEN seen ->> 'should' IS DISTINCT FROM 'have' THEN NULL
         WHEN waits #> '{step,unclear,another_id}' IS NOT NULL THEN 'take_over'
         WHEN o.id IS NOT NULL THEN 'hand_over'
     END AS answer,
-    o.id IS NOT NULL OR jsonb_path_exists(waits, '$.step.*.strange[*].of[*]') AS is_alone,
+    o.id IS NOT NULL OR jsonb_path_exists(waits, '$.**.strange[*].of[*]') AS is_alone,
     o.id AS had_id, o.name::text AS had_by,
     sha256(convert_to(waits::text, 'UTF8')) AS read"
     };
@@ -218,7 +219,8 @@ impl Store {
             sqlx::query(
                 "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,
                     waits = jsonb_build_object('agreed', jsonb_build_object(
-                        'step', waits -> 'step', 'until', $5::bigint))
+                        'step', coalesce(waits -> 'step', waits #> '{refused,step}', waits #> '{given_up,step}'),
+                        'until', $5::bigint))
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)",
             )
             .bind(tx.organization())

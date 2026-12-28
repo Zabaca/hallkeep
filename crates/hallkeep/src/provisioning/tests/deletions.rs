@@ -199,3 +199,46 @@ async fn whoever_is_turned_off_is_deleted_by_a_yes_to_the_preview() {
     }
     assert_eq!(world.held(&peer).await, []);
 }
+
+/// Refusal R40. The app refuses a deletion that somebody said yes to, or is away for a day. Why is said beside the question,
+/// also after the next look, and nothing is deleted before somebody says yes once more.
+#[tokio::test]
+async fn why_an_app_did_not_delete_is_said_and_it_takes_another_yes() {
+    for (status, why) in [
+        (405, Fault::CannotDelete),
+        (403, Fault::NotAllowed),
+        (503, Fault::Busy { wait: None }),
+    ] {
+        let (peer, world) = deletes(STRICT).await;
+        world.have(&peer, "goes", 4).await;
+        let many = peer.all().await.len();
+        world.lose("goes").await;
+        world.closes_all(&peer).await;
+        let asked = world.asked().await.remove(0);
+        world.yes_to(&[&asked]).await.unwrap();
+        world.does_kind(&peer, "find_accounts").await;
+        let refuses = Way::new(&peer, async |_, method| {
+            (method == Method::Delete).then(|| says(status)).flatten()
+        });
+        world.does_kind(&refuses, "close_account").await;
+        let old = "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL";
+        world.run(old).await;
+        world.later().await;
+        world.does_kind(&refuses, "close_account").await;
+        for _ in 0..2 {
+            let waits = world.waits().await;
+            let Some((_, Waits::Refused(undone) | Waits::GivenUp(undone))) = waits.first() else {
+                panic!("{status} {waits:?}")
+            };
+            assert_eq!(undone.why, why.to_string());
+            assert_eq!(peer.all().await.len(), many - 3, "{status}");
+            world.wants().await;
+            world.closes_all(&peer).await;
+        }
+        let asked = world.asked().await.remove(0);
+        assert_eq!(asked.answer, Some(YesTo::Delete));
+        world.yes_to(&[&asked]).await.unwrap();
+        world.closes_all(&peer).await;
+        assert_eq!(peer.all().await.len(), many - 4, "{status}");
+    }
+}

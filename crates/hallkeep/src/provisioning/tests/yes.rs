@@ -321,6 +321,16 @@ async fn is_there(peer: &StandIn, one: &str) -> bool {
     peer.all().await.iter().map(address).any(|own| own == one)
 }
 
+/// Whether a person is asked about deleting an account, with or without why it was not done before.
+fn is_asked_to_delete(waits: Option<&Waits>) -> bool {
+    let deletes = |step: &Step| matches!(step, Step::Close { how, .. } if *how == Closing::Delete);
+    waits.is_some_and(|waits| {
+        !matches!(waits, Waits::Agreed { .. })
+            && waits.is_for_a_person()
+            && waits.step().is_some_and(deletes)
+    })
+}
+
 /// Refusal R40. A yes to deleting counts for a day as every other does. The app was away for that long, so a person is
 /// asked again.
 #[tokio::test]
@@ -334,9 +344,7 @@ async fn a_yes_to_deleting_is_over_after_a_day() {
         world.a_day_goes_by(&peer).await;
         assert!(is_there(&peer, "member-a@example.com").await);
         let waits = world.waits_with("member").await;
-        let Some(Waits::Step(Step::Close { .. })) = waits else {
-            panic!("{waits:?}")
-        };
+        assert!(is_asked_to_delete(waits.as_ref()), "{waits:?}");
     }
 }
 
@@ -369,9 +377,7 @@ async fn a_refusal_makes_no_yes_of_a_question() {
         world.works(&peer).await;
         assert!(is_there(&peer, "member-a@example.com").await, "{is_agreed}");
         let waits = world.waits_with("member").await;
-        let Some(Waits::Step(Step::Close { .. })) = waits else {
-            panic!("{is_agreed}: {waits:?}")
-        };
+        assert!(is_asked_to_delete(waits.as_ref()), "{is_agreed}: {waits:?}");
     }
 }
 
