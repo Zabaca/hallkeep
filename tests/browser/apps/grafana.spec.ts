@@ -50,7 +50,9 @@ async function signInLocally(page: Page) {
   await page.locator('input[name="user"]').fill("local-admin");
   await page.locator('input[name="password"]').fill(password);
   await page.getByRole("button", { name: /Log in/i }).click();
-  await expect.poll(async () => (await api(page, "GET", "/api/user")).body?.login).toBe("local-admin");
+  // Asked while the page is still on its way, the question is lost, and asked again.
+  const login = () => api(page, "GET", "/api/user").then((answer) => answer.body?.login, () => null);
+  await expect.poll(login).toBe("local-admin");
 }
 
 async function signIn(person: Person) {

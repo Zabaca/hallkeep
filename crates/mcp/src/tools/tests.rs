@@ -918,7 +918,7 @@ fn each_tool_says_whether_it_changes_something_and_what_it_takes() {
     assert_eq!(names.len(), Job::ALL.len());
     let what = &serde_json::to_value(Job::WhatIsHere.tool()).unwrap()["inputSchema"];
     let what = &what["properties"]["what"];
-    assert_eq!(what["enum"].as_array().unwrap().len(), 9, "{what}");
+    assert_eq!(what["enum"].as_array().unwrap().len(), 10, "{what}");
     let about = what["description"].as_str().unwrap();
     assert!(about.contains("waiting: Changes that wait"), "{about}");
 }

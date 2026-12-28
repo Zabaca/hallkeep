@@ -1236,7 +1236,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of the sign-in rules, and leaves the rest as it is.
-         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization. Needs the permission `change_organization`.
+         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.
          */
         patch: operations["change_rules"];
         trace?: never;
@@ -1255,6 +1255,26 @@ export interface paths {
          * @description Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. How many are signed in and would have to sign in again is not told either: it would show when somebody did. Ask again just before the change, since people come, go and set things up meanwhile. Needs the permission `change_organization`.
          */
         post: operations["weigh_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the apps that Hallkeep knows how to connect, with what each asks for.
+         * @description Give the name of one as "template" when an app is added, with what it asks for as "blanks". Needs the permission `read`.
+         */
+        get: operations["app_templates"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1651,6 +1671,8 @@ export interface components {
         };
         /** @description An app, with what to enter in its own settings. */
         AppInFull: components["schemas"]["App"] & {
+            /** @description What to put where in the app, when a template made it just now. */
+            in_the_app?: components["schemas"]["InTheApp"];
             /** @description What is still to be done, or to be known. */
             notes: components["schemas"]["Note"][];
             settings: components["schemas"]["Settings"];
@@ -1869,6 +1891,36 @@ export interface components {
          * @enum {string}
          */
         AppSignInsState: "never_tried" | "works" | "stopped" | "not_known";
+        /** @description An app that Hallkeep knows how to connect. */
+        AppTemplate: {
+            /** @description What has to be given, when it can be connected. */
+            blanks: components["schemas"]["TemplateBlank"][];
+            /**
+             * @description Why Hallkeep cannot connect it. Null when it can.
+             * @example null
+             */
+            cannot: string | null;
+            fills: components["schemas"]["TemplateFills"] | null;
+            /**
+             * @description Give this as "template" when the app is added.
+             * @example grafana
+             */
+            name: string;
+            plan: components["schemas"]["TemplatePlan"];
+            /** @example Grafana */
+            title: string;
+            /**
+             * @description Whether somebody signed in to it by what Hallkeep says of it, and did not only read its
+             *     documentation.
+             * @example true
+             */
+            tried: boolean;
+            /**
+             * @description The version of the app that was tried or read about.
+             * @example 13.4.1
+             */
+            version: string | null;
+        };
         /**
          * @description An app to add.
          * @example {
@@ -1882,16 +1934,35 @@ export interface components {
          *     }
          */
         AppToAdd: {
+            /**
+             * @description What the template asks for, by name, such as {"app_url": "https://grafana.example.com"}.
+             * @example {
+             *       "app_url": "https://grafana.example.com"
+             *     }
+             */
+            blanks?: {
+                [key: string]: string;
+            };
             /** @description Where the page with a person's apps leads. Without one the app is named there and is no link. */
             launch_address?: string;
-            /** @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens. */
-            name: string;
+            /**
+             * @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.
+             *     Has to be there without a template.
+             */
+            name?: string;
             /**
              * @description Whether it needs a first and a last name of each person, so that whoever lacks one is named.
              *     Without this, false.
              */
             needs_full_name?: boolean;
-            oidc: components["schemas"]["OidcToAdd"];
+            /** @description Has to be there without a template. */
+            oidc?: components["schemas"]["OidcToAdd"];
+            /**
+             * @description The name of a template (`GET .../templates`). What it says of the app stands for whatever is
+             *     left out here, and the answer says what to put where in the app.
+             * @example grafana
+             */
+            template?: string;
             /** @description What people read. Without it, the name. */
             title?: string;
         };
@@ -2846,6 +2917,26 @@ export interface components {
         } | {
             group: components["schemas"]["Short"];
         } | components["schemas"]["Short"];
+        /** @description What to put where in an app that a template made. */
+        InTheApp: {
+            /**
+             * @description What costs an hour if nobody says it.
+             * @example []
+             */
+            notes: string[];
+            /** @description In the order of doing it. */
+            settings: components["schemas"]["SettingInApp"][];
+            /** @example grafana */
+            template: string;
+            /** @example Grafana */
+            title: string;
+            /** @example true */
+            tried: boolean;
+            /** @example 13.4.1 */
+            version: string | null;
+            /** @description Where in the app its settings for signing in are. */
+            where: components["schemas"]["PlaceInApp"];
+        };
         /** @description An invitation, without its link. */
         Invitation: {
             /** @example robin@example.com */
@@ -3814,6 +3905,15 @@ export interface components {
         PersonToShow: components["schemas"]["Person"] & {
             recovery: components["schemas"]["RecoveryUnderWay"] | null;
         };
+        PlaceInApp: {
+            /**
+             * @description The page of the app, when it has one address.
+             * @example null
+             */
+            address: string | null;
+            /** @example In the settings, under Authentication, Generic OAuth. */
+            text: string;
+        };
         /** @description What a configuration file changes. */
         Plan: {
             /**
@@ -4169,6 +4269,31 @@ export interface components {
             then: components["schemas"]["PeopleByRules"];
             worse: components["schemas"]["PeopleWorseOff"];
         };
+        /** @description One setting of the app. */
+        SettingInApp: {
+            /**
+             * @description As the app calls it.
+             * @example client_id
+             */
+            field: string;
+            /** @example null */
+            note: string | null;
+            /**
+             * @description The app works without it.
+             * @example false
+             */
+            optional: boolean;
+            /**
+             * @description Whether it holds the secret.
+             * @example false
+             */
+            secret: boolean;
+            /**
+             * @description What to put there. Null when it holds the secret, which is shown only when it is made.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            value: string | null;
+        };
         /** @description A setting that changes. A secret is never among them. */
         SettingShown: {
             /** @example title */
@@ -4352,6 +4477,55 @@ export interface components {
          * @enum {string}
          */
         StepName: "request" | "signed_in" | "app" | "membership" | "access" | "rules" | "answered" | "fetched" | "renewed" | "signed_out";
+        TemplateBlank: {
+            /** @example https://grafana.example.com */
+            example: string;
+            /**
+             * @description Where to find it.
+             * @example The address at which people open Grafana.
+             */
+            find: string;
+            /** @example app_url */
+            name: string;
+            /** @example Grafana's address */
+            title: string;
+        };
+        /** @description What a template stands for when an app is added from it. */
+        TemplateFills: {
+            /** @example true */
+            groups_in_id_token: boolean;
+            /** @example true */
+            offline_access: boolean;
+            /** @example true */
+            pkce_required: boolean;
+            /** @example false */
+            profile_in_id_token: boolean;
+            /** @example false */
+            public: boolean;
+            /**
+             * @description With the name of a blank in braces where what was given goes.
+             * @example [
+             *       "{app_url}/login/generic_oauth"
+             *     ]
+             */
+            redirect_addresses: string[];
+        };
+        /** @description Whether the app has to be paid for before single sign-on works in it. */
+        TemplatePlan: {
+            /**
+             * @description Which plans of the app have it.
+             * @example null
+             */
+            needs: string | null;
+            /**
+             * @description `free`, `paid` or `unknown`.
+             * @example free
+             */
+            single_sign_on: string;
+        };
+        Templates: {
+            items: components["schemas"]["AppTemplate"][];
+        };
         /** @description What the app was answered. */
         ToldApp: {
             /** @example This redirect_uri is not one of the app's. */
@@ -6125,6 +6299,26 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "needs_full_name": false,
@@ -6198,6 +6392,26 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "needs_full_name": false,
@@ -6497,6 +6711,26 @@ export interface operations {
                      *       },
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "lacking_names": {
                      *         "people": [
                      *           {
@@ -6750,6 +6984,26 @@ export interface operations {
                      *       },
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "lacking_names": {
                      *         "people": [
                      *           {
@@ -8401,6 +8655,26 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "needs_full_name": false,
@@ -13384,6 +13658,65 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    app_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "blanks": [
+                     *             {
+                     *               "example": "https://grafana.example.com",
+                     *               "find": "The address at which people open Grafana.",
+                     *               "name": "app_url",
+                     *               "title": "Grafana's address"
+                     *             }
+                     *           ],
+                     *           "cannot": null,
+                     *           "fills": {
+                     *             "groups_in_id_token": true,
+                     *             "offline_access": true,
+                     *             "pkce_required": true,
+                     *             "profile_in_id_token": false,
+                     *             "public": false,
+                     *             "redirect_addresses": [
+                     *               "{app_url}/login/generic_oauth"
+                     *             ]
+                     *           },
+                     *           "name": "grafana",
+                     *           "plan": {
+                     *             "needs": null,
+                     *             "single_sign_on": "free"
+                     *           },
+                     *           "title": "Grafana",
+                     *           "tried": true,
+                     *           "version": "13.4.1"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Templates"];
                 };
             };
             default: components["responses"]["Problem"];

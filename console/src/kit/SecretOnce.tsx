@@ -19,8 +19,11 @@ export const SecretOnce = ({
   value,
   first,
   onKept,
+  inside = false,
   children,
 }: {
+  /** The children show the secret where it goes, so it does not stand by itself. */
+  inside?: boolean | undefined;
   /** What stands large in place of the bare secret, which it holds: then that is among the rest. */
   first?: { heading: string; value: string; what: string } | undefined;
   label: string;
@@ -63,7 +66,7 @@ export const SecretOnce = ({
     <section className="waiting secret" aria-labelledby={id}>
       <h2 id={id}>{words.title(label)}</h2>
       <p>{words.once}</p>
-      {first === undefined ? (
+      {inside ? null : first === undefined ? (
         <div className="secret-value">
           <code>{value}</code>
           <CopyButton text={value} what={label} />

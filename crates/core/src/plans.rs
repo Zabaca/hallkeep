@@ -5,6 +5,7 @@
 //! is applied, in the transaction that does it. Only when both say the same is anything done, so what
 //! is applied is what was read and agreed to.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
@@ -165,6 +166,47 @@ pub struct WantedApp {
     pub roles: Option<Vec<WantedAppRole>>,
     pub access: Option<Vec<WantedAccess>>,
     pub front_check: Option<WantedFrontCheck>,
+    /// What the template that the file names says of the app. It counts only when the app is made:
+    /// for one that is there it changes nothing and is compared with nothing.
+    #[serde(default)]
+    pub of_template: Option<Box<WantedApp>>,
+}
+
+impl WantedApp {
+    /// As it is made: what the template says stands for whatever the file does not.
+    pub fn when_made(&self) -> Cow<'_, Self> {
+        let Some(of) = self.of_template.as_deref() else {
+            return Cow::Borrowed(self);
+        };
+        let mut made = self.clone();
+        made.title = made.title.or_else(|| of.title.clone());
+        made.launch_address = made.launch_address.or_else(|| of.launch_address.clone());
+        made.public = made.public.or_else(|| of.public.clone());
+        made.redirect_addresses = made
+            .redirect_addresses
+            .or_else(|| of.redirect_addresses.clone());
+        made.logout_addresses = made
+            .logout_addresses
+            .or_else(|| of.logout_addresses.clone());
+        made.pkce_required = made.pkce_required.or_else(|| of.pkce_required.clone());
+        made.groups_in_id_token = made.groups_in_id_token.or(of.groups_in_id_token);
+        made.profile_in_id_token = made.profile_in_id_token.or(of.profile_in_id_token);
+        made.offline_access = made.offline_access.or(of.offline_access);
+        made.tell_sign_out_address = made
+            .tell_sign_out_address
+            .or_else(|| of.tell_sign_out_address.clone());
+        made.needs_full_name = made.needs_full_name.or(of.needs_full_name);
+        Cow::Owned(made)
+    }
+}
+
+/// An app of the file that is there already, so that the template named at it changed nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateLeft {
+    pub name: String,
+    pub title: String,
+    /// Where the blanks would have people sent back to, when the app sends them to none of it.
+    pub elsewhere: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -659,6 +701,8 @@ pub struct Tells {
     pub elsewhere: Vec<Elsewhere>,
     /// What would go if removing were allowed, and stays. The file goes on setting it.
     pub left: Vec<PlanEntry>,
+    #[serde(default)]
+    pub templates_left: Vec<TemplateLeft>,
     /// How many things the file sets that no file set until now.
     pub takes_up: usize,
     /// The file that this one takes the place of, and how many things it set that this one sets now.
