@@ -178,3 +178,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Ctrl C in `import authentik people` ends without the reminder about the database login made for it | The command without Ctrl C says it, and so does the page | PR 167 |
 | An empty `event_retention` gives "keeps this for .", one day gives "1 days" | Words | PR 167 |
 | Ids made by code there for 5,000 people and 40 apps: 20 MB of JSON, and the owner's page takes 0.5 s | Rare, and it works | PR 167 |
+| Where the stored rules name no way in that this version knows, all owners' unused brought passwords end (`moving.rs:731`: `has_other_owner` says yes for everyone then); nothing should end while `rules.fault()` is there | It takes rules saved by a newer version while an older program does the upkeep; a deleted password does not come back | PR 157 |
+| Two comments in `moving.rs` are not so any more: above `end_unused_passwords` ("or another way in for them") and at line 684 ("all that lets the last owner in") | Comments; the next who touches the file | PR 157 |
