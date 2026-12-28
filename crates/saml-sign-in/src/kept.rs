@@ -6,6 +6,7 @@ use std::fmt;
 use hallkeep_core::{AppId, OrganizationId, SamlApp};
 use hallkeep_saml::{App, Refusal, Registered, Request, Wants};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// Bytes that are kept of one request. Real ones have a few hundred. What an app gives to be sent back
 /// (`RelayState`) has up to 4096, and each of them can take six.
@@ -18,19 +19,39 @@ pub const LONGEST_KEPT: usize = 32 * 1024;
 pub struct KeptRequest {
     pub owner: OrganizationId,
     pub app: AppId,
-    /// The app's own id for it.
-    pub id: String,
-    /// Where the answer goes. It is held against the app again when it does.
-    pub address: String,
+    /// The app's own id for it. None for a sign-in that began here.
+    pub id: Option<String>,
+    /// Where the answer goes. It is held against the app again when it does. None where the app did not ask:
+    /// to the first that it has by then.
+    pub address: Option<String>,
     pub relay_state: Option<String>,
     pub again: bool,
     pub quietly: bool,
     pub proven: bool,
     pub wants: Wants,
+    /// When it came. Whoever has to sign in again does so after this.
+    #[serde(with = "time::serde::timestamp::microseconds")]
+    pub at: OffsetDateTime,
 }
 
 impl KeptRequest {
-    pub fn of(app: &SamlApp, request: Request<'_>) -> Self {
+    /// Somebody opens the app from here, and it asked for nothing.
+    pub fn begun_here(app: &SamlApp, now: OffsetDateTime) -> Self {
+        Self {
+            owner: app.owner,
+            app: app.app.id,
+            id: None,
+            address: None,
+            relay_state: None,
+            again: false,
+            quietly: false,
+            proven: false,
+            wants: Wants::default(),
+            at: now,
+        }
+    }
+
+    pub fn of(app: &SamlApp, request: Request<'_>, now: OffsetDateTime) -> Self {
         let Request {
             id,
             to,
@@ -43,13 +64,14 @@ impl KeptRequest {
         Self {
             owner: app.owner,
             app: app.app.id,
-            id,
-            address: to.address().to_owned(),
+            id: Some(id),
+            address: Some(to.address().to_owned()),
             relay_state,
             again,
             quietly,
             proven,
             wants,
+            at: now,
         }
     }
 
@@ -69,7 +91,16 @@ impl KeptRequest {
 
     /// Where the answer goes, if the app still has the address.
     pub fn to<'a>(&self, app: &'a App) -> Result<Registered<'a>, Refusal> {
-        app.address(&self.address)
+        match &self.address {
+            Some(address) => app.address(address),
+            None => app.first_address(),
+        }
+    }
+
+    /// Whether a sign-in is recent enough for it. `is_back` is whether they were sent to sign in for it, and
+    /// are back: nothing else shows that somebody did so again.
+    pub fn takes(&self, signed_in_at: OffsetDateTime, is_back: bool) -> bool {
+        !self.again || is_back && signed_in_at >= self.at
     }
 }
 
@@ -84,6 +115,7 @@ impl fmt::Debug for KeptRequest {
             .field("quietly", &self.quietly)
             .field("proven", &self.proven)
             .field("wants", &self.wants)
+            .field("at", &self.at)
             .finish_non_exhaustive()
     }
 }
@@ -94,6 +126,8 @@ mod tests {
     use hallkeep_saml::{
         Address, Comparison, NameFormat, Requests, WantedFormat, WantedName, WantedWay,
     };
+
+    use time::Duration;
 
     use super::*;
 
@@ -111,13 +145,14 @@ mod tests {
         KeptRequest {
             owner: OrganizationId::new(),
             app: AppId::new(),
-            id: "_1".to_owned(),
-            address: HERE.to_owned(),
+            id: Some("_1".to_owned()),
+            address: Some(HERE.to_owned()),
             relay_state: relay_state.map(str::to_owned),
             again: true,
             quietly: false,
             proven: true,
             wants,
+            at: OffsetDateTime::UNIX_EPOCH,
         }
     }
 
@@ -195,7 +230,10 @@ mod tests {
             app: saved.app.id,
             ..kept(wants_all(), Some("back"))
         };
-        assert_eq!(KeptRequest::of(&saved, request), expected);
+        assert_eq!(
+            KeptRequest::of(&saved, request, OffsetDateTime::UNIX_EPOCH),
+            expected
+        );
         assert!(!format!("{expected:?}").contains("back"));
     }
 
@@ -208,6 +246,7 @@ mod tests {
             data.replacen('{', r#"{"with_a_key": true,"#, 1),
             data.replace(r#""conditions":false"#, r#""conditions":false,"scoping":1"#),
             data.replace(r#""again":true,"#, ""),
+            data.replace(r#","at":0"#, ""),
         ] {
             assert_ne!(broken, data);
             assert_eq!(KeptRequest::read(&broken), None, "{broken}");
@@ -215,6 +254,30 @@ mod tests {
         // The app was set up to take answers somewhere else since.
         assert!(was.to(&app("https://wiki.example.com/other")).is_err());
         assert_eq!(was.to(&app(HERE)).unwrap().address(), HERE);
+        // Nobody asked for one, so it is the one that there is by then.
+        let begun_here = KeptRequest {
+            address: None,
+            ..was
+        };
+        let other = app("https://wiki.example.com/other");
+        let to = begun_here.to(&other).unwrap();
+        assert_eq!(to.address(), "https://wiki.example.com/other");
+    }
+
+    /// Refusal R49.
+    #[test]
+    fn who_has_to_sign_in_again_did_so_for_this() {
+        let was = kept(Wants::default(), None);
+        let (before, after) = (was.at - Duration::SECOND, was.at + Duration::SECOND);
+        assert!(was.takes(after, true) && was.takes(was.at, true));
+        assert!(!was.takes(before, true));
+        // They came with a request that was made just before, by somebody who has the clock ahead.
+        assert!(!was.takes(after, false));
+        let usual = KeptRequest {
+            again: false,
+            ..was
+        };
+        assert!(usual.takes(before, false) && usual.takes(before, true));
     }
 
     #[test]

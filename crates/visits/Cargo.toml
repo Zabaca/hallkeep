@@ -1,0 +1,23 @@
+[package]
+name = "hallkeep-visits"
+description = "What every connection does alike with somebody whom an app sent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+hallkeep-core.workspace = true
+hallkeep-keys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

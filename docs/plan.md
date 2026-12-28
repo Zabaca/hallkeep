@@ -50,7 +50,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 27 | Private trial with a real Grafana (its files are written and reviewed, outside this repository, and the owner has said yes) | 24b, 26, 15b | doing |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
-| 31 | Contract for stage 4, what is left of it | 27, 30 | doing |
+| 31 | Contract for stage 4, what is left of it | 27, 30 | merged 0738443 |
 | 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
 | 32 | SAML sign-in, checked by outside judges (32b and 32c are in, then 32d-1 to 32h) | 32a | doing |
 | 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | merged fe6ca66 |

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
+    MembershipId, Mention, MoveId, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
     SamlIdHolder, SamlKeyId, SignInRefusal, SignedInBy,
 };
 
@@ -136,6 +136,8 @@ pub enum Event {
         /// is told of it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         with: Vec<Proven>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        not_kept: Vec<NotKept>,
     },
     /// The decision said no, in the logs of the organizations that it is about. An app that is turned
     /// off, or closed to whoever came, is its owner's business as well, who is not told who it was.
@@ -548,6 +550,29 @@ pub enum Event {
         changes: Vec<Change>,
     },
 
+    // 31
+    /// An owner said yes to all that comes from another login server.
+    MoveAgreed {
+        #[serde(rename = "move")]
+        id: MoveId,
+    },
+    /// Somebody came with it. Each time that a run brings them, since it can bring a newer password.
+    MemberBrought {
+        member: Named<MembershipId>,
+        /// They were a member before, and keep all that they had.
+        was_here: bool,
+        /// The password that they had there opens their place here.
+        with_password: bool,
+    },
+    /// Nobody used the password that came with them in its time, so it opens nothing any more.
+    BroughtPasswordEnded {
+        member: Named<MembershipId>,
+    },
+    /// The app knows them by the id that they had there before it came here.
+    AppPersonIdKept {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+    },
     // 32d
     /// Somebody could not open an app that uses SAML, because it knows somebody else by what they would be
     /// called there. In the log of the organization that they came through.
@@ -558,6 +583,11 @@ pub enum Event {
         was: Vec<SamlIdHolder>,
         /// It was somebody's of another organization too, whom nobody here can see.
         elsewhere: bool,
+    },
+    /// Somebody could not open an app that uses SAML, because it would be told more of them than an app takes.
+    /// Only their groups and roles can be so many. In the same log.
+    SamlAnswerTooLong {
+        app: Mention<AppId>,
     },
     /// An app was added or changed that can be taken for others: see [`SamlAppBefore`]. It says how it is set up
     /// now, since an entry that an app was added does not.
@@ -570,6 +600,16 @@ pub enum Event {
         attributes: Vec<String>,
         others: Vec<SamlAppBefore>,
     },
+}
+
+/// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotKept {
+    /// On how long the answer counts, or for whom (`Conditions`). It has our own.
+    Limits,
+    /// Which of the sets of attributes that its metadata has. It gets those that are set up here.
+    AttributeSet,
 }
 
 /// What an app was told of somebody's address, as far as the log says it.
@@ -808,8 +848,14 @@ impl Event {
             | Self::SamlKeyAdded { .. }
             // 32c. They can open the app as before.
             | Self::SamlPersonIdChanged { .. }
+            // 31
+            | Self::MoveAgreed { .. }
+            | Self::MemberBrought { .. }
+            | Self::BroughtPasswordEnded { .. }
+            | Self::AppPersonIdKept { .. }
             // 32d
             | Self::SamlNameRefused { .. }
+            | Self::SamlAnswerTooLong { .. }
             | Self::SamlIdShared { .. } => false,
         }
     }
@@ -906,7 +952,13 @@ impl Event {
         "saml_key_ended",
         // 32c
         "saml_person_id_changed",
+        // 31
+        "move_agreed",
+        "member_brought",
+        "brought_password_ended",
+        "app_person_id_kept",
         "saml_name_refused",
+        "saml_answer_too_long",
         "saml_id_shared",
     ];
 }
@@ -1059,6 +1111,7 @@ mod tests {
                     email: Some(EmailTold::NotShown),
                     sign_in: None,
                     with: Vec::new(),
+                    not_kept: Vec::new(),
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": ["openid"],
                     "email": "not_shown" }),
@@ -1070,9 +1123,11 @@ mod tests {
                     email: None,
                     sign_in: Some(id),
                     with: vec![totp],
+                    not_kept: vec![NotKept::Limits, NotKept::AttributeSet],
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": [],
-                    "sign_in": id, "with": [{ "second_step": "totp" }] }),
+                    "sign_in": id, "with": [{ "second_step": "totp" }],
+                    "not_kept": ["limits", "attribute_set"] }),
             ),
             (
                 Event::AppRefused {
@@ -1628,6 +1683,34 @@ mod tests {
                     "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
                 }),
             ),
+            // 31
+            (
+                Event::MoveAgreed {
+                    id: MoveId::from_uuid(id),
+                },
+                json!({ "kind": "move_agreed", "move": id }),
+            ),
+            (
+                Event::MemberBrought {
+                    member: member.clone(),
+                    was_here: false,
+                    with_password: true,
+                },
+                json!({ "kind": "member_brought", "member": robin, "was_here": false, "with_password": true }),
+            ),
+            (
+                Event::BroughtPasswordEnded {
+                    member: member.clone(),
+                },
+                json!({ "kind": "brought_password_ended", "member": robin }),
+            ),
+            (
+                Event::AppPersonIdKept {
+                    app: app.clone(),
+                    member: member.clone(),
+                },
+                json!({ "kind": "app_person_id_kept", "app": wiki, "member": robin }),
+            ),
             // 32d
             (
                 Event::SamlNameRefused {
@@ -1647,6 +1730,10 @@ mod tests {
                     elsewhere: true,
                 },
                 json!({ "kind": "saml_name_refused", "app": wiki, "elsewhere": true }),
+            ),
+            (
+                Event::SamlAnswerTooLong { app: app.clone() },
+                json!({ "kind": "saml_answer_too_long", "app": wiki }),
             ),
             (
                 Event::SamlIdShared {
@@ -1690,6 +1777,7 @@ mod tests {
                 "app_signed_out",
                 "refresh_replayed",
                 "sign_out_not_told",
+                "saml_answer_too_long",
                 "saml_name_refused",
             ];
             if stored["kind"]

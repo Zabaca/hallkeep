@@ -15,10 +15,13 @@ use std::pin::Pin;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_api::table;
 use hallkeep_core::{
-    Attempt, CameFrom, CodeTaken, ConnectedFrom, Connections, Event, Mail, MayTry, OrganizationId,
-    OwnMailServer, Postbox, RequestFault, Tokens, Tries, Try, Undelivered,
+    Acting, AppId, Attempt, CameFrom, CodeTaken, ConnectedFrom, Connections, Event, Mail, MayTry,
+    OrganizationId, OwnMailServer, Postbox, RequestFault, SamlLogins, Tokens, Tries, Try,
+    Undelivered,
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
@@ -28,6 +31,7 @@ use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
+use url::form_urlencoded;
 use uuid::Uuid;
 
 use crate::keys::Opened;
@@ -47,6 +51,9 @@ struct Stranger {
     app: String,
     /// The host of an app behind a front check. They come to it through its proxy, which has this key.
     host: String,
+    /// Where an organization signs people in with SAML, and an app of it.
+    saml: String,
+    saml_app: AppId,
     proxy_key: String,
 }
 
@@ -176,6 +183,17 @@ impl Stranger {
         self.sends_as_an_app(path, body)
     }
 
+    /// Sent on by an app with SAML. What it says is packed as one piece that is not made any shorter.
+    fn sent_by_saml(&self, id: &str, answer_at: &str, more: &str) -> Asked {
+        let request = saml_request(id, answer_at, more);
+        let length = u16::try_from(request.len()).unwrap();
+        let (first, second) = (length.to_le_bytes(), (!length).to_le_bytes());
+        let packed = [&[1], &first[..], &second, request.as_bytes()].concat();
+        let sent = STANDARD.encode(packed);
+        let sent: String = form_urlencoded::byte_serialize(sent.as_bytes()).collect();
+        self.opens(&format!("{}/sign-in?SAMLRequest={sent}", self.saml))
+    }
+
     /// What a proxy sends of its own, for a visitor with a cookie that they made up.
     fn through_a_proxy(&self, path: &str, host: &str, key: &str) -> Asked {
         let cookies = cookie(TokenKind::Front);
@@ -193,6 +211,20 @@ impl Stranger {
         ];
         self.asks("GET", path, &headers, String::new())
     }
+}
+
+/// The app with SAML that a fixture has.
+const WIKI: &str = "https://wiki.example.com";
+const WIKI_AT: &str = "https://wiki.example.com/saml";
+
+/// What an app with this id sends, to be answered there.
+fn saml_request(id: &str, answer_at: &str, more: &str) -> String {
+    let (one, now) = (Uuid::now_v7(), OffsetDateTime::now_utc());
+    let now = now.format(&time::format_description::well_known::Rfc3339);
+    format!(
+        r#"<p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" ID="_{one}" Version="2.0" IssueInstant="{}" AssertionConsumerServiceURL="{answer_at}" {more}><a:Issuer>{id}</a:Issuer></p:AuthnRequest>"#,
+        now.unwrap()
+    )
 }
 
 const ATTESTED: fn() -> Value = || json!({ "attestationObject": "AAAA", "clientDataJSON": "AAAA" });
@@ -703,6 +735,51 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         "oidc TRIED",
         Ok(&[|they| they.opens(&format!("/oauth/tried?request={}", Uuid::now_v7()))]),
     ),
+    // saml-sign-in
+    (
+        "saml-sign-in \"/saml/{organization}\"",
+        Ok(&[
+            |they| they.opens(&they.saml),
+            |they| they.opens(&format!("/saml/{}", Uuid::now_v7())),
+            |they| they.opens("/saml/northwind"),
+        ]),
+    ),
+    (
+        "saml-sign-in \"/saml/{organization}/sign-in\"",
+        Ok(&[
+            |they| they.sent_by_saml(WIKI, WIKI_AT, ""),
+            |they| they.sent_by_saml(WIKI, "https://elsewhere.example.com", ""),
+            |they| they.sent_by_saml(&format!("https://{}", Uuid::now_v7()), WIKI_AT, ""),
+            |they| they.sent_by_saml(WIKI, WIKI_AT, "Destination=\"https://example.com\""),
+            // It is answered at once, with a signature.
+            |they| they.sent_by_saml(WIKI, WIKI_AT, "IsPassive=\"true\""),
+            |they| they.opens(&format!("{}/sign-in?SAMLRequest=AAAA", they.saml)),
+            |they| {
+                they.opens(&format!(
+                    "/saml/{}/sign-in?SAMLRequest=AAAA",
+                    Uuid::now_v7()
+                ))
+            },
+            |they| {
+                let request = STANDARD.encode(saml_request(WIKI, WIKI_AT, ""));
+                let request: String = form_urlencoded::byte_serialize(request.as_bytes()).collect();
+                let form = [("content-type", "application/x-www-form-urlencoded")];
+                let path = format!("{}/sign-in", they.saml);
+                they.on_a_page("POST", &path, &form, format!("SAMLRequest={request}"))
+            },
+        ]),
+    ),
+    (
+        "saml-sign-in \"/saml/{organization}/open/{app}\"",
+        Ok(&[
+            |they| they.opens(&format!("{}/open/{}", they.saml, they.saml_app)),
+            |they| they.opens(&format!("{}/open/{}", they.saml, Uuid::now_v7())),
+        ]),
+    ),
+    (
+        "saml-sign-in CONTINUE",
+        Ok(&[|they| they.opens(&format!("/saml/continue?request={}", Uuid::now_v7()))]),
+    ),
     // front-check
     (
         "front-check ASKED_BY_NGINX",
@@ -1029,6 +1106,14 @@ impl Everything {
         let now = OffsetDateTime::now_utc();
         opened.rotate_signing_keys(now).await.unwrap();
 
+        // Nor its key for SAML.
+        fixture.database.run("DELETE FROM saml_keys").await;
+        let of_a = fixture.a.organization;
+        let key = hallkeep_saml_sign_in::new_key(&opened.ring(), of_a, now).unwrap();
+        let by = Acting::operator(of_a);
+        let begun = opened.store().begin_saml(&by, &key, now);
+        begun.await.unwrap();
+
         let (a, b) = (fixture.a.app, fixture.b.app);
         // One that is known here, and its hash as the database has it.
         let new = |kind| {
@@ -1061,6 +1146,8 @@ impl Everything {
             form: String::new(),
             public: of("client_id FROM oidc_connections", b).await,
             app: of("client_id FROM oidc_connections", a).await,
+            saml: format!("/saml/{organization}"),
+            saml_app: a,
             host: of("host FROM front_checks", a).await,
             proxy_key,
         };

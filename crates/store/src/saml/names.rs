@@ -105,7 +105,18 @@ impl Tx<InOrganization> {
         } else {
             last.iter().any(|one| !one.is_theirs)
         };
-        let whose = if is_anothers {
+        // What the app called somebody before it came here is theirs for good, whoever was told of since.
+        let is_kept: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM app_person_ids WHERE organization_id = $1 AND app_id = $2
+                AND person_id <> $3 AND folded = saml_fold($4))",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(person)
+        .bind(name)
+        .fetch_one(self.connection())
+        .await?;
+        let whose = if is_anothers || is_kept {
             NameOf::Another
         } else if last.iter().any(|one| one.app == app.as_uuid()) {
             NameOf::Theirs
@@ -180,6 +191,9 @@ impl Tx<InOrganization> {
             "UNION ALL SELECT person_id, 0, NULL FROM memberships
                     WHERE organization_id = $1 AND person_id <> $4
                         AND address_key = saml_fold($3)
+                UNION ALL SELECT person_id, 0, NULL FROM app_person_ids
+                    WHERE organization_id = $1 AND app_id = $2 AND person_id <> $4
+                        AND folded = saml_fold($3)
                 UNION ALL SELECT s.person_id, 0, NULL FROM subjects s
                     JOIN memberships b ON b.organization_id = $1 AND b.person_id = s.person_id
                     WHERE s.organization_id = $1 AND s.person_id <> $4
@@ -223,12 +237,15 @@ impl Tx<InOrganization> {
                 OR coalesce(saml_fold($4) = saml_fold($3), false)
                 OR EXISTS (SELECT FROM subjects s WHERE s.organization_id = $1
                     AND s.person_id = m.person_id AND s.subject::text = saml_fold($3))
+                OR EXISTS (SELECT FROM app_person_ids i WHERE i.organization_id = $1 AND i.app_id = $5
+                    AND i.person_id = m.person_id AND i.folded = saml_fold($3))
             FROM memberships m WHERE m.organization_id = $1 AND m.id = $2",
         )
         .bind(self.organization())
         .bind(member.as_uuid())
         .bind(name)
         .bind(until_now)
+        .bind(app.as_uuid())
         .fetch_one(self.connection())
         .await?;
         self.hold_saml_name(name).await?;
@@ -367,6 +384,44 @@ mod tests {
                     FROM jsonb_array_elements(details -> 'was') WITH ORDINALITY AS w (w, n)))
             FROM audit_log WHERE kind = 'saml_name_refused' ORDER BY id DESC LIMIT 1";
         fixture.database.value(sql.to_owned()).await
+    }
+
+    /// Refusal R44. The app knew somebody by it before it came here, and nobody was told of there by it since.
+    #[tokio::test]
+    async fn what_an_app_called_somebody_before_it_came_here_is_nobody_elses() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (me, them) = (&a.member, &a.admin);
+        let address = name(opened(store, a.app, me).await);
+        fixture.database.run("DELETE FROM saml_names").await;
+        let gone = "SET session_replication_role = replica; DELETE FROM app_person_ids";
+        fixture.database.run(gone).await;
+        let kept = format!(
+            "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+            VALUES ('{}', '{}', '{}', '{}')",
+            a.organization,
+            a.app,
+            them.person.as_uuid(),
+            address.to_uppercase()
+        );
+        fixture.database.run(kept).await;
+        assert_eq!(opened(store, a.app, me).await, SamlOpened::AnothersName);
+        let refused = last_refused(&fixture).await;
+        assert!(
+            refused.ends_with(&format!("false {}", them.membership)),
+            "{refused}"
+        );
+        // Also once they are gone.
+        let left = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+            them.membership
+        );
+        fixture.database.run(left).await;
+        assert_eq!(opened(store, a.app, me).await, SamlOpened::AnothersName);
+        // By the same name anybody was told of before.
+        told(&fixture, a, &address, 1, me).await;
+        assert_eq!(opened(store, a.app, me).await, SamlOpened::AnothersName);
     }
 
     /// Refusal R44. Whoever has it would be them at the app, and nobody here can say whether that is right.
