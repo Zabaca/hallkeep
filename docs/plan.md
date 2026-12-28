@@ -59,7 +59,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 35a | The data of the templates, ahead of 35, ten of them tried with the real app | 22 | merged b6a3bbf |
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | merged 58ca771 |
 | 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | merged d0fdfaa |
-| 35 | Templates: 25 apps and two general ones, picked and tried (those of OpenID Connect first) | 35a, then 32 | doing |
+| 35 | Templates: 25 apps and two general ones, picked and tried (those of OpenID Connect first) | 35a, then 32 | merged 1dc49a9 |
 | 36a | Reading an authentik, ahead of 31 | 16 | merged 2b698a6 |
 | 36 | Importer from authentik | 31, 36a | doing |
 | | **5. App login** | | |
