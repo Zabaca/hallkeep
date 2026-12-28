@@ -235,6 +235,7 @@ test("what an app says of itself in a file fills in what is asked of it", async 
   await expect(beside(page)).toContainText("Have Zoom ask for emailAddress or persistent");
   await read(file);
   await expect(beside(page)).not.toContainText("nobody gets in");
+  await expect(beside(page)).toContainText("Look at the addresses: people are sent there, with who they are.");
   await expect(page.getByLabel("Entity ID in Zoom's metadata")).toHaveValue("northwind-dental.zoom.us");
   await expect(page.getByLabel("ACS address in Zoom's metadata")).toHaveValue("https://app.example.com/saml/acs");
   await page.getByLabel("Your vanity URL's first part").fill("northwind-dental");
@@ -265,6 +266,12 @@ test("what goes into an app says that nothing is tried there before the app is a
     // The app's own last act waits.
     await expect(there).not.toContainText(/ACCEPT|comes last|Enforce/);
   }
+});
+
+test("what a blank is when it is left empty is said beside it", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.notion`);
+  await expect(beside(page)).toContainText("Left empty, it is https://notion.com/sso/saml.");
 });
 
 test("a second app with an id is said to share it, and can be said to be another account", async ({

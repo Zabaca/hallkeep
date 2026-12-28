@@ -237,6 +237,9 @@ test("what is wrong with what an app says is said, and what was typed stays", as
   await expect(wrong).toContainText("Paste the file's text or the link first.");
   await read(page, "<EntityDescriptor");
   await expect(wrong).toContainText("The app's id and its address can be typed too.");
+  // Nobody answers there.
+  await read(page, "https://127.0.0.1:9/metadata");
+  await expect(wrong).toContainText("Open the link yourself and paste what is there, or type the two values below.");
   // People take the one for the other, in both places.
   for (const ours of [login.metadata_address, metadata({ id: login.id })]) {
     await read(page, ours);
@@ -313,6 +316,45 @@ test("an app that calls itself what another does is not added before somebody sa
   await expect(page).toHaveURL(new RegExp(`open=app.${first.id}`));
 });
 
+test("the certificate that others made or changed meanwhile is the one that is shown", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.any-saml`);
+  const make = page.getByRole("button", { name: "Make the certificate" });
+  await expect(make).toBeVisible();
+  const keys = async () => (await ask<{ keys: { id: string }[] }>(page, hallkeep, "GET", "/saml")).keys;
+  await ask(page, hallkeep, "POST", "/saml/keys");
+  const theirs = await keys();
+  await make.click();
+  await expect(page.getByText("The certificate is made.")).toBeFocused();
+  expect((await keys()).map((one) => one.id)).toEqual(theirs.map((one) => one.id));
+  const two = page.getByText("Your organization has two certificates at the moment.");
+  await expect(two).toHaveCount(0);
+
+  await ask(page, hallkeep, "POST", "/saml/keys");
+  expect(await keys()).toHaveLength(2);
+  await page.reload();
+  await expect(two).toBeVisible();
+
+  // One that does not open is said by the API, and there is nothing to copy.
+  await page.route("**/api/v1/organizations/*/saml", async (route) => {
+    const answer = await route.fetch();
+    const said = await answer.json();
+    const notes = [{ code: "saml_key_closed", detail: "It does not open.", fix: "Go over to the other." }];
+    const keys = said.keys.map((one: object) => ({ ...one, certificate: null }));
+    await route.fulfill({ response: answer, json: { ...said, keys, notes } });
+  });
+  await page.reload();
+  await expect(page.getByText("It does not open. Go over to the other.")).toBeVisible();
+  await page.getByText("It asks for them one at a time").click();
+  await expect(page.getByRole("button", { name: "Copy Sign-in address, or SSO URL" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy Certificate" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Save Certificate as a file" })).toHaveCount(0);
+});
+
 test("it fits a phone and a desk, light and dark, by keyboard", async ({ hallkeep, device: _, page }) => {
   const { home } = await northwind(hallkeep, page);
   const id = "https://chat.example.com";
@@ -337,6 +379,7 @@ test("it fits a phone and a desk, light and dark, by keyboard", async ({ hallkee
   await see("empty");
   await page.getByLabel("What is it called?").fill("Labs chat");
   await read(page, metadata({ id, signs: true, addresses: [`${id}/two`] }));
+  await expect(which(page)).toBeVisible();
   await page.locator("details.advanced > summary").click();
   await page.getByLabel("Its requests have to be signed").check();
   await add(page).click();

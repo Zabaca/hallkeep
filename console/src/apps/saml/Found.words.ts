@@ -3,6 +3,7 @@ export const words = {
   help: "Hallkeep reads the two values below from it. No metadata? Type them: the app shows them beside its settings for signing in.",
   read: "Read it",
   reading: "Reading…",
+  openIt: "Open the link yourself and paste what is there, or type the two values below.",
   pasted: "what you pasted",
   from: (where: string) => `Read from ${where}.`,
   nothing: "Nothing is saved yet.",

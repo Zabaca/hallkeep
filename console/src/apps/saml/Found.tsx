@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useApi } from "../../api/organization.ts";
 import { ActionButton } from "../../kit/Button.tsx";
 import { Field } from "../../kit/Form.tsx";
-import { ProblemError } from "../../lib/problem.ts";
+import { ProblemError, toProblem } from "../../lib/problem.ts";
 import { words } from "./Found.words.ts";
 import type { Ours } from "./OurSide.tsx";
 import { readTheirs, type Theirs } from "./read-theirs.ts";
@@ -25,9 +25,13 @@ export const Found = ({
     if (isOurs(pasted, ours)) {
       throw new ProblemError({ code: "value_wrong", title: words.ours, detail: "" });
     }
-    const said = await readTheirs(api, pasted);
-    fill(said);
     const asked = asAsked(pasted);
+    const said = await readTheirs(api, pasted).catch((thrown) => {
+      if (!("address" in asked)) throw thrown;
+      // Many show it only to whoever is signed in there, and people can do that where Hallkeep cannot.
+      throw new ProblemError({ ...toProblem(thrown), fix: words.openIt });
+    });
+    fill(said);
     setFound({ from: "address" in asked ? asked.address : words.pasted, said });
   };
   return (
