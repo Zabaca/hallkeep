@@ -148,15 +148,13 @@ impl Store {
             if tx.is_name_there_taken(&who.name_there).await? {
                 return Ok((tx, Err(MoveRefused::NameTaken)));
             }
-            let mut finding = tx.enter(System::FindPerson).await?;
-            if let Some(person) = finding.person_at(&who.address).await? {
-                let mut tx = finding.in_organization(to).await?;
-                match tx.place_of(person).await? {
-                    Some((member, None)) => return tx.was_here(member, person, who, now).await,
-                    Some((_, Some(_))) => return Ok((tx, Err(MoveRefused::Left))),
-                    None => finding = tx.enter(System::FindPerson).await?,
+            if let Some((member, person, is_here)) = tx.member_at(&who.address).await? {
+                if is_here {
+                    return tx.was_here(member, person, who, now).await;
                 }
+                return Ok((tx, Err(MoveRefused::Left)));
             }
+            let finding = tx.enter(System::FindPerson).await?;
             // Of somebody who belongs nowhere any more it is taken, as when it is shown by a letter.
             let (finding, is_free) = finding.let_go(&who.address, now).await?;
             if !is_free {
@@ -427,6 +425,25 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// The member whom this organization shows with an address, and whether they are here still. It goes by nothing
+    /// but what the organization has written itself, before it is asked who has shown the address anywhere:
+    /// otherwise the answer would tell of an address that an admin guessed whether it is right (R43).
+    async fn member_at(&mut self, address: &str) -> Result<Option<(MembershipId, PersonId, bool)>> {
+        let found: Option<(Uuid, Uuid, bool)> = sqlx::query_as(
+            "SELECT id, person_id, ended_at IS NULL FROM memberships
+            WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")
+            ORDER BY ended_at IS NULL DESC, address_said DESC, id LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(found.map(|(member, person, is_here)| {
+            let (member, person) = (MembershipId::from_uuid(member), PersonId::from_uuid(person));
+            (member, person, is_here)
+        }))
+    }
+
     /// Somebody who is a member keeps all that they have, and it is only kept who they were there.
     async fn was_here(
         mut self,
@@ -438,17 +455,21 @@ impl Tx<InOrganization> {
         let found: (Called, bool, bool) = sqlx::query_as(
             "SELECT m.name::text, EXISTS (SELECT FROM known_elsewhere k
                     WHERE k.organization_id = m.organization_id AND k.membership_id = m.id),
-                m.address_said AND m.address_key = lower($3 COLLATE \"C\")
+                m.address_said
             FROM memberships m WHERE m.organization_id = $1 AND m.id = $2",
         )
         .bind(self.organization())
         .bind(member.as_uuid())
-        .bind(&who.address)
         .fetch_one(self.connection())
         .await?;
         let (Called(name), came_as_another, is_said) = found;
-        // The log of the organization would tell that somebody has shown an address that an admin wrote (R43).
-        if !is_said {
+        // Without their word nothing is asked of what they have shown, and the answer is the same either way (R43).
+        let is_shown = "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1
+            AND verified_at IS NOT NULL AND address_key = lower($2 COLLATE \"C\"))";
+        let is_shown = sqlx::query_scalar(is_shown)
+            .bind(person.as_uuid())
+            .bind(who.address.clone());
+        if !is_said || !self.ask_as(person, is_shown).await? {
             return Ok((self, Err(MoveRefused::NotSaid)));
         }
         if came_as_another {
@@ -548,15 +569,16 @@ impl Tx<InOrganization> {
         .into_iter()
         .collect();
         // Whom the app would take for whom: by an id that is kept, or by the one that all apps are told.
-        let called: Vec<&str> = known.values().map(String::as_str).collect();
-        let ours = called.iter().filter_map(|called| {
+        // Without regard to capitals, as the table has it.
+        let folded: Vec<String> = known.values().map(|id| id.to_ascii_lowercase()).collect();
+        let ours = folded.iter().filter_map(|called| {
             let one = Uuid::parse_str(called).ok()?;
             (one.to_string() == *called).then_some(one)
         });
         let ours: Vec<Uuid> = ours.collect();
         let taken: Vec<(String, Uuid, bool)> = sqlx::query_as(
             "SELECT called, person_id, true FROM app_person_ids
-                WHERE organization_id = $1 AND app_id = $2 AND called = ANY($3)
+                WHERE organization_id = $1 AND app_id = $2 AND folded = ANY($3)
             UNION SELECT called, person_id, true FROM app_person_ids
                 WHERE organization_id = $1 AND app_id = $2 AND person_id = ANY($4)
             UNION ALL SELECT subject::text, person_id, false FROM subjects
@@ -564,15 +586,15 @@ impl Tx<InOrganization> {
         )
         .bind(self.organization())
         .bind(app.as_uuid())
-        .bind(&called)
+        .bind(&folded)
         .bind(&people)
         .bind(&ours)
         .fetch_all(self.connection())
         .await?;
-        let mut whose: HashMap<&str, Uuid> = HashMap::new();
+        let mut whose: HashMap<String, Uuid> = HashMap::new();
         let mut has: HashMap<Uuid, &str> = HashMap::new();
         for (called, person, is_kept) in &taken {
-            whose.insert(called, *person);
+            whose.insert(called.to_ascii_lowercase(), *person);
             if *is_kept {
                 has.insert(*person, called);
             }
@@ -588,7 +610,7 @@ impl Tx<InOrganization> {
             };
             let person = one.person.as_uuid();
             if whose
-                .insert(called, person)
+                .insert(called.to_ascii_lowercase(), person)
                 .is_some_and(|was| was != person)
             {
                 return refuse(MoveRefused::IdTaken);
@@ -770,6 +792,7 @@ mod tests {
         FIRST_LINK_LASTS, JobId, JustShown, LINK_LASTS, Management, Means, NewKey, NewMeans,
         RecoverWith, Sessions, SignedInBy, StartedBy, UNUSED_PASSWORD_LASTS, decide_key,
     };
+    use sqlx::Executor;
     use time::Duration;
 
     use super::*;
@@ -1319,6 +1342,7 @@ mod tests {
         let left = "SELECT address FROM person_emails WHERE verified_at IS NOT NULL AND person_id";
         let left = format!("{left} = '{}'", a.ended.person.as_uuid());
         let left = database.value(&left).await;
+        moving.fixture.joined_with(a.ended.membership, &left).await;
         refuses(&comes("2", &left), MoveRefused::Left).await;
         assert_eq!(means().await, before);
         assert_eq!(moving.count("known_elsewhere").await, "1");
@@ -1339,6 +1363,13 @@ mod tests {
         moving.came(&a.shared, "2").await;
         let one = |who: &str, why| Err((Some(who.to_owned()), why));
         // Both have opened it.
+        let opened = moving.keep(&[("1", "robin")], false).await;
+        assert_eq!(opened, one("1", MoveRefused::OpenedAlready));
+        // It is known also of whoever is in it no more.
+        let in_no_more = "SET session_replication_role = replica; DELETE FROM auth_codes;
+            DELETE FROM refresh_tokens; DELETE FROM front_sessions; DELETE FROM app_sessions";
+        database.run(in_no_more).await;
+        assert_ne!(moving.count("last_opened").await, "0");
         let opened = moving.keep(&[("1", "robin")], false).await;
         assert_eq!(opened, one("1", MoveRefused::OpenedAlready));
         moving.nobody_opened_it().await;
@@ -1362,12 +1393,16 @@ mod tests {
             a.admin.person.as_uuid()
         );
         let their = database.value(&their).await;
+        let shout = their.to_uppercase();
         let long = "k".repeat(256);
         for (known, who, why) in [
             (vec![("1", "robin"), ("3", "kim")], "3", MoveRefused::Nobody),
             (vec![("1", "kim"), ("2", "kim")], "2", MoveRefused::IdTaken),
+            // Not every app minds capitals.
+            (vec![("1", "kim"), ("2", "KIM")], "2", MoveRefused::IdTaken),
             // Everybody else is told their id here, and nobody else may be told it.
             (vec![("1", their.as_str())], "1", MoveRefused::IdTaken),
+            (vec![("1", shout.as_str())], "1", MoveRefused::IdTaken),
             (vec![("1", "")], "1", MoveRefused::IdInvalid),
             (vec![("1", "robin ")], "1", MoveRefused::IdInvalid),
             (vec![("1", "r\u{f6}bin")], "1", MoveRefused::IdInvalid),
@@ -1390,15 +1425,17 @@ mod tests {
         assert_eq!(moving.count("app_person_ids").await, "0");
 
         assert_eq!(
-            moving.keep(&[("1", "robin"), ("2", "Robin")], true).await,
+            moving.keep(&[("1", "robin"), ("2", "Kim")], true).await,
             Ok(())
         );
         // Once more the same, as when the first answer was lost, and then others.
         assert_eq!(moving.keep(&[("1", "robin")], true).await, Ok(()));
         let another = moving.keep(&[("1", "robin-2")], true).await;
         assert_eq!(another, one("1", MoveRefused::HasAnother));
-        let theirs = moving.keep(&[("2", "robin")], true).await;
-        assert_eq!(theirs, one("2", MoveRefused::IdTaken));
+        for robins in ["robin", "ROBIN"] {
+            let theirs = moving.keep(&[("1", "robin"), ("2", robins)], true).await;
+            assert_eq!(theirs, one("2", MoveRefused::IdTaken));
+        }
         assert_eq!(moving.count("app_person_ids").await, "2");
         assert_eq!(
             moving
@@ -1442,10 +1479,11 @@ mod tests {
         let kept = |person: PersonId| {
             format!(
                 "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
-                VALUES ('{}', '{}', '{}', '{id}')",
+                VALUES ('{}', '{}', '{}', '{}')",
                 a.organization,
                 a.app,
-                person.as_uuid()
+                person.as_uuid(),
+                id.to_string().to_uppercase()
             )
         };
         let gone = "SET session_replication_role = replica; DELETE FROM subjects";
@@ -1480,6 +1518,125 @@ mod tests {
         let constraint = error.as_database_error().unwrap().constraint();
         assert_eq!(constraint, Some("one_person_by_an_id"));
         database.run(kept(a.shared.person)).await;
+    }
+
+    /// Refusal R43: what comes of an address that an admin wrote for a member does not tell whether somebody has
+    /// shown it, or whether it is right.
+    #[tokio::test]
+    async fn an_address_that_an_admin_wrote_says_nothing_of_whose_it_is() {
+        const GUESS: &str = "guess@example.com";
+        let said = |is_right: &str| format!("address_said = {is_right}");
+        for (shown_by, says, is_here) in [
+            (None, said("false"), true),
+            (Some("them"), said("false"), true),
+            (Some("somebody else"), said("false"), true),
+            // They said so once, and it is somebody else's by now.
+            (Some("somebody else"), said("true"), true),
+            (None, said("true"), true),
+            (None, said("false"), false),
+            (Some("them"), said("true"), false),
+            (Some("somebody else"), said("true"), false),
+        ] {
+            let moving = Moving::begin().await;
+            let (database, a, b) = (
+                &moving.fixture.database,
+                &moving.fixture.a,
+                &moving.fixture.b,
+            );
+            let them = &a.shared;
+            let shown = match shown_by {
+                Some("them") => them.person,
+                _ => b.member.person,
+            };
+            let shows = format!(
+                "INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), '{}', '{GUESS}', now())",
+                shown.as_uuid()
+            );
+            let shows = if shown_by.is_some() {
+                shows
+            } else {
+                String::new()
+            };
+            let ended = if is_here { "NULL" } else { "now()" };
+            let written = format!(
+                "SET session_replication_role = replica;
+                UPDATE memberships SET address = '{GUESS}', {says}, ended_at = {ended} WHERE id = '{}';
+                {shows}",
+                them.membership
+            );
+            database.run(written).await;
+            let all = async || {
+                let people = moving.count("people").await;
+                (people, moving.count("audit_log").await)
+            };
+            let before = all().await;
+            let why = if is_here {
+                MoveRefused::NotSaid
+            } else {
+                MoveRefused::Left
+            };
+            let brought = moving.bring(&comes("9", "Guess@example.com")).await;
+            assert_eq!(brought, Err(why), "{shown_by:?} {says}");
+            assert_eq!(all().await, before);
+        }
+
+        // Of a member who has shown an address that is written for nobody here, the answer is that for anybody.
+        let moving = Moving::begin().await;
+        let other = format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{}', '{GUESS}', now())",
+            moving.fixture.a.member.person.as_uuid()
+        );
+        moving.fixture.database.run(other).await;
+        let brought = moving.bring(&comes("9", GUESS)).await;
+        assert_eq!(brought, Err(MoveRefused::BelongsElsewhere));
+    }
+
+    /// Refusal: the yes of an owner who has left since is none.
+    #[tokio::test]
+    async fn an_owner_who_left_agreed_to_nothing() {
+        let moving = Moving::begin().await;
+        let a = &moving.fixture.a;
+        let left = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+            a.admin.membership
+        );
+        moving.fixture.database.run(left).await;
+        let brought = moving.bring(&comes("7", NEW)).await;
+        assert_eq!(brought, Err(MoveRefused::NotAgreed));
+        let kept = moving.keep(&[], false).await;
+        assert_eq!(kept, Err((None, MoveRefused::NotAgreed)));
+    }
+
+    /// Refusal: whoever comes while a second run is about to replace their password keeps the one that they chose.
+    #[tokio::test]
+    async fn whoever_comes_during_a_second_run_keeps_what_they_chose() {
+        let moving = Moving::begin().await;
+        let (store, database) = (&moving.fixture.store, &moving.fixture.database);
+        let mut who = comes("7", NEW);
+        let brought = moving.bring(&who).await;
+        assert!(matches!(brought, Ok(Brought::New(_))));
+        who.password = password("newer there", Beside::Nothing);
+
+        let mut coming = database.superuser().await;
+        let person = who.person.as_uuid();
+        let holds = format!("BEGIN; SELECT FROM people WHERE id = '{person}' FOR UPDATE");
+        coming.execute(AssertSqlSafe(holds)).await.unwrap();
+        let comes = async {
+            // The run has read by now that they did not come yet.
+            database.until_one_waits().await;
+            let came = format!(
+                "UPDATE passwords SET hash = 'chosen here' WHERE person_id = '{person}';
+                UPDATE known_elsewhere SET came_at = now() WHERE person_id = '{person}'; COMMIT"
+            );
+            coming.execute(AssertSqlSafe(came)).await.unwrap();
+        };
+        let (again, ()) = tokio::join!(moving.bring(&who), comes);
+        assert!(matches!(again, Ok(Brought::Again(_))));
+        let hash = store.password_of(NEW).await.unwrap().hash;
+        assert_eq!(hash.as_deref(), Some("chosen here"));
     }
 
     /// An app that is removed while people are signed in to it is told by the id that it knows them by. When all is

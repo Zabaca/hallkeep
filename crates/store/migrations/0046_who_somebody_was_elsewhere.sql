@@ -44,19 +44,20 @@ CREATE TABLE app_person_ids (
     -- No foreign key, because it outlives the app. A policy asks for the app when it is written.
     app_id uuid NOT NULL,
     person_id uuid NOT NULL REFERENCES people,
-    -- OpenID Connect Core, section 2: ASCII, 255 at most, and an A is no a. A front check sends it in a header,
-    -- which loses a space at either end.
+    -- OpenID Connect Core, section 2: ASCII, 255 at most. A front check sends it in a header, which loses a space
+    -- at either end.
     called text COLLATE "C" NOT NULL CHECK (length(called) <= 255 AND called ~ '^[!-~]([ -~]*[!-~])?$'),
-    -- With SAML an app may read a capital as a small letter.
+    -- An A is no a in OpenID Connect, but not every app minds that, and with SAML it may not. So no two people
+    -- have ids that differ in nothing else.
     folded text COLLATE "C" NOT NULL GENERATED ALWAYS AS (saml_fold(called)) STORED,
     -- The app was told `name_there` of `known_elsewhere` as well, and goes on being told it. No other app is.
     tells_name boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (organization_id, app_id, person_id),
-    CONSTRAINT app_person_ids_one_person_key UNIQUE (organization_id, called, app_id)
+    CONSTRAINT app_person_ids_one_person_key UNIQUE (organization_id, folded, app_id)
 );
 CREATE INDEX app_person_ids_of_person ON app_person_ids (person_id);
-CREATE INDEX app_person_ids_folded ON app_person_ids (app_id, organization_id, folded);
+CREATE INDEX app_person_ids_of_app ON app_person_ids (app_id);
 CREATE TRIGGER permanent BEFORE UPDATE ON app_person_ids FOR EACH ROW
     EXECUTE FUNCTION refuse('what an app calls somebody never changes');
 
@@ -85,7 +86,7 @@ CREATE POLICY person_comes ON known_elsewhere FOR UPDATE USING (person_id = scop
 CREATE POLICY person_reads ON app_person_ids FOR SELECT USING (person_id = scope_person());
 CREATE POLICY ending_reads ON app_person_ids FOR SELECT USING (scope_purpose() = 'ending');
 -- For `one_person_by_an_id`: whoever is called what this person is.
-CREATE POLICY person_meets ON app_person_ids FOR SELECT USING (called IN (
+CREATE POLICY person_meets ON app_person_ids FOR SELECT USING (folded IN (
     SELECT s.subject::text FROM subjects s
     WHERE s.organization_id = app_person_ids.organization_id AND s.person_id = scope_person()));
 
@@ -96,12 +97,12 @@ BEGIN
     IF (CASE TG_TABLE_NAME
         WHEN 'subjects' THEN EXISTS (SELECT FROM hallkeep.app_person_ids i
             WHERE i.organization_id = NEW.organization_id AND i.person_id <> NEW.person_id
-                AND i.called = to_jsonb(NEW) ->> 'subject')
+                AND i.folded = to_jsonb(NEW) ->> 'subject')
         ELSE EXISTS (SELECT FROM hallkeep.subjects s
             WHERE s.organization_id = NEW.organization_id AND s.person_id <> NEW.person_id
-                AND s.subject = CASE WHEN to_jsonb(NEW) ->> 'called'
+                AND s.subject = CASE WHEN to_jsonb(NEW) ->> 'folded'
                         ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-                    THEN (to_jsonb(NEW) ->> 'called')::uuid END)
+                    THEN (to_jsonb(NEW) ->> 'folded')::uuid END)
     END) THEN
         RAISE EXCEPTION 'an app would take one person for another by this id'
             USING ERRCODE = 'unique_violation', CONSTRAINT = 'one_person_by_an_id';

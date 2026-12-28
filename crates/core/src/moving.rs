@@ -104,14 +104,16 @@ pub enum MoveRefused {
     )]
     Changed,
     #[error(
-        "This address belongs to somebody who is not a member of this organization. Invite them instead."
+        "Somebody has shown that this address is theirs, and it is that of no member here. Invite them instead."
     )]
     BelongsElsewhere,
     #[error(
         "It is the address of a member who has not said here that it is theirs. Ask them to sign in and say so, and bring them then."
     )]
     NotSaid,
-    #[error("They were a member here and left. If they are to come back, invite them.")]
+    #[error(
+        "It is the address of a member who left. If they are to come back, or if somebody else has it now, invite them."
+    )]
     Left,
     #[error(
         "Somebody else who came signed in with this name there, or with one that reads the same. Give one of them another name there."
@@ -137,7 +139,7 @@ pub enum MoveRefused {
         "The app is open to another organization too, and who opened it from there cannot be seen here. Close it to the others first."
     )]
     ServesOthers,
-    #[error("The app knows somebody else by this id.")]
+    #[error("The app knows somebody else by this id, or by one that differs only in capitals.")]
     IdTaken,
     #[error("An id for an app has 1 to 255 letters, digits and signs, and no space at either end.")]
     IdInvalid,
