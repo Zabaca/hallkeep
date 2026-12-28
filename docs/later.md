@@ -278,3 +278,10 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A limit of memory that stands on a group outside the container (a whole pod or task) is not seen, and then as many connections are let in as before | The README says to set `HALLKEEP_OPEN_CONNECTIONS` there. With 54 | PR 185 |
 | A request with more than 32 KB of address and headers gets an empty 431, so the browser's own page; nothing says what it means. By the front check a browser that keeps more than that in cookies for one host meets it | A line in the README and in the guide on the front check, and a page if somebody meets it | PR 185 |
 | `POST /oauth/userinfo` with a token in its header, `/mcp/token` and unknown paths answer only when the body has begun, where they answered before it | Same answers; look at it when an app waits | PR 185 |
+| `forget_taken_back` takes away all rows of one maker in one statement. 3 million took 2.7 s of the 4 s that a change has; one key can make some 430,000 in a day | A `LIMIT` | PR 191 |
+| Three guards of `offers_taken_back` can be taken out without a red test: `served_removes` open to all (the walls' tests miss a DELETE too wide), the trigger's "not to itself", and `forget_taken_back` | A test for each, and the walls' tests try a DELETE without WHERE for every table | PR 191 |
+| An offer that was accepted leaves older rows of that app among those taken back, so a no to an old one leaves the app open and begins the day all the same | The accept clears them | PR 191 |
+| The API's description of `refuse_offer` does not say that an offer just taken back can still be refused | One sentence | PR 191 |
+| At an app with SAML the owner's title is asked for after the opening is written (`open` in `saml-sign-in/src/visit.rs`), so when that fails somebody sees a 500 and their session and its entry are there | Ask before | PR 190 |
+| No test is red when the line that says whose sign-in it is loses its app after a wrong password or at the second step | One journey | PR 190 |
+| Titles of 200 of the very widest letters (U+FDFD) push the passkey button to 2,400 px on a phone | Cut titles by height too | PR 190 |
