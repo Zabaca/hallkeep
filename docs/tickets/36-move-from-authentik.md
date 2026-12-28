@@ -200,3 +200,4 @@ SAML apps come after 32e, by the ids that 32c keeps.
 - **An address from there counts as shown, and a name there can be an id here.** Wherever people can change their own address or name at the source, somebody could write Kim's before the look. The page says which of the two they can change there, and names whoever changed theirs lately; with that open, nobody is brought by address alone.
 - An app that comes after the day of the yes needs another look and another yes.
 - Keeping the ids of 10,000 people took some 20 s, and their new sign-ins wait meanwhile: go by portions, and measure it.
+- **Whoever is locked or turned off there** stays behind, and the page names them. An owner can choose to bring them, and then they are turned off here too.
