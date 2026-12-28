@@ -272,3 +272,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Two addresses with a comma between them at a blank for one address (figma) become one address | Refuse it as at AWS | PR 189 |
 | Where our id replaces another system's, a yes to take the account over does not close it yet when its person leaves: a person is asked again | 33d-2 | PR 172 |
 | When a known account is gone and a yes gave another, a person is asked about that one when its owner leaves | Seen seldom; with 33f | PR 172 |
+| No test holds that a quiet refusal of somebody who left, at an app that names no organization, still goes into that organization's log (`organization.is_some()` in the quiet branch of `refuse`), nor whose log a wrong request goes into in `judge_again` | A test for each | PR 186 |
