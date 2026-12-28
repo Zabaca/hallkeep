@@ -390,3 +390,11 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | With a database that hardly answers, some who sign in by password read "That was tried too often", though they had not tried often (`NO_ROOM` in `tries.rs`) | The words for a server that has much to do | PR 206 |
 | Whoever has a password whose hash came from elsewhere (bcrypt; none of authentik's) reads that address and password "do not go together" when it was not looked at in time. Weighed in ticket 12: the page says to try once more in a moment | Other words, if they tell a stranger nothing of who is known | PR 206 |
 | A quiet request by POST is counted twice, when it is kept and at `/continue` | Once | PR 206 |
+| Adding any app with SAML: a second address typed by hand goes when a file is read; the file's addresses are shown, the loss is not said | Keep it, or say it | PR 208 |
+| Adding any app with SAML: a page to sign in that was pasted or stands behind the link is told as "It has a DOCTYPE", and a pasted certificate or JSON is taken for an address | "This is a web page" and "This is a certificate", with what to do | PR 208 |
+| Adding any app with SAML: over 512 KiB the page says "Send less at once", and not that the two values can be typed | Say so | PR 208 |
+| Adding any app with SAML: a metadata link without https:// is refused, where the address field below adds it | Add it there too | PR 208 |
+| Adding any app with SAML: of one attribute twice, or an answer address with a fragment or a name in it, the reason stands at no field and Advanced stays shut; what to do speaks of the app's metadata also for the attribute | At its field, opened | PR 208 |
+| Adding any app with SAML: `unspecified` is told as "It takes an email address" | "It takes any kind" | PR 208 |
+| Words of the page for any app with SAML: a sentence that begins small (`OurKey.words.ts`), and "Give access to whoever tries it first" also when "Me" is ticked | Words | PR 208 |
+
