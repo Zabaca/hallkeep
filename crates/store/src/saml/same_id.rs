@@ -17,8 +17,14 @@ use crate::scope::{InOrganization, Tx};
 impl Tx<InOrganization> {
     /// What the app calls itself and where it takes answers stays as it is until this transaction ends, and
     /// so what is told to it is told to the one that was read. The app is held first, as by whoever removes it.
+    ///
+    /// Before both there is a queue for each app, because Postgres lets any number share a row past whoever waits
+    /// to have it alone. Somebody could open the app over and over, and nobody would get to change it. In the
+    /// queue, who comes after [`Tx::hold_saml_sign_ins`] waits behind it.
     pub(super) async fn hold_saml_connection(&mut self, app: AppId) -> Result<()> {
         for held in [
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended(
+                concat_ws(' ', 'saml app', $1::uuid::text, $2::uuid::text), 0))",
             "SELECT FROM apps WHERE organization_id = $1 AND id = $2 FOR KEY SHARE",
             "SELECT FROM saml_connections WHERE organization_id = $1 AND app_id = $2 FOR SHARE",
         ] {
@@ -28,6 +34,21 @@ impl Tx<InOrganization> {
                 .execute(self.connection())
                 .await?;
         }
+        Ok(())
+    }
+
+    /// Waits for whoever is on their way in to one of these apps by SAML. Whoever comes later waits until this
+    /// transaction ends. It is asked for before anything of the app that they hold.
+    pub(crate) async fn hold_saml_sign_ins(&mut self, apps: &[AppId]) -> Result<()> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended(
+                concat_ws(' ', 'saml app', $1::uuid::text, app::text), 0))
+            FROM (SELECT app FROM unnest($2::uuid[]) AS app ORDER BY app OFFSET 0) AS apps",
+        )
+        .bind(self.organization())
+        .bind(each(apps, |app| app.as_uuid()))
+        .execute(self.connection())
+        .await?;
         Ok(())
     }
 
@@ -72,6 +93,7 @@ impl Tx<InOrganization> {
     /// whether that is news.
     pub(super) async fn say_another_account(&mut self, app: AppId) -> Result<bool> {
         // Whoever comes to the app at this moment comes before it was said.
+        self.hold_saml_sign_ins(&[app]).await?;
         sqlx::query(
             "SELECT FROM saml_connections WHERE organization_id = $1 AND app_id = $2 FOR UPDATE",
         )
@@ -183,8 +205,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use hallkeep_core::{
-        Approvals, Asked, Holder, Management, MembershipId, Ref, Risk, SamlAddress, SamlApp,
-        SamlApps, SamlChange, SamlFailure, SamlOpened, SamlSource, Yes,
+        Approvals, Asked, Holder, Management, MembershipId, Permission, Ref, Risk, SamlAddress,
+        SamlApp, SamlApps, SamlChange, SamlFailure, SamlOpened, SamlSource, Yes,
     };
     use sqlx::{AssertSqlSafe, Connection, Executor};
     use std::time::Duration;
@@ -199,7 +221,7 @@ mod tests {
     use crate::approvals::to_ask;
     use crate::error::Error;
     use crate::manage::tests::agent;
-    use crate::testing::{Fixture, Member, Side, open};
+    use crate::testing::{Fixture, Member, Side, open, patient};
 
     const ID: &str = "https://notes.example.com";
 
@@ -650,6 +672,79 @@ mod tests {
             (came.name.as_str(), kept),
             ("member-a@example.com", came.app.connection.id)
         );
+    }
+
+    /// Postgres lets any number share a row past whoever waits to have it alone. Somebody who opened the app over
+    /// and over would keep an admin from changing it, or from removing it, for as long as they like.
+    #[tokio::test]
+    async fn whoever_keeps_opening_an_app_keeps_nobody_from_changing_it() {
+        for what in ["change", "another account", "removal"] {
+            let fixture = shown().await;
+            let (a, store) = (&fixture.a, &patient(&fixture.store));
+            let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
+            // Both can come, and each stops at their own name until the test lets them go on.
+            let hold = |member: &Member| {
+                format!(
+                    "SELECT pg_advisory_lock(hashtextextended(concat_ws(' ', 'saml name', '{}',
+                        hallkeep.saml_fold(address::text)), 0)) FROM hallkeep.memberships
+                    WHERE id = '{}'",
+                    a.organization, member.membership
+                )
+            };
+            let mut holder = fixture.database.superuser().await;
+            holder
+                .execute(AssertSqlSafe(hold(&a.member)))
+                .await
+                .unwrap();
+            let one = granted(store, a.app, &a.member).await;
+            let another = granted(store, a.app, &a.member).await;
+
+            let is_changed = std::cell::Cell::new(false);
+            let first = store.open_by_saml(one, BEGUN_HERE, now());
+            let changes = async {
+                fixture.database.until_waiting(1, || false).await;
+                match what {
+                    "removal" => {
+                        let removed =
+                            store.take_away(&by, Permission::ManageApps, |mut tx, taking| {
+                                let by = &by;
+                                async move {
+                                    let mention = tx.saml_app(&Ref::Id(a.app)).await?.app;
+                                    let ended = tx.remove_apps(&taking, by, &[mention]).await?;
+                                    Ok((tx, (), ended))
+                                }
+                            });
+                        removed.await.unwrap();
+                    }
+                    _ => {
+                        let change = SamlChange {
+                            another_account: what == "another account",
+                            ..answers_at("https://notes.example.com/new")
+                        };
+                        let changed = store.change_saml_app(&by, &app, None, &change);
+                        changed.await.unwrap();
+                    }
+                }
+                is_changed.set(true);
+            };
+            let second = async {
+                fixture.database.until_waiting(2, || false).await;
+                let came = store
+                    .open_by_saml(another, BEGUN_HERE, now())
+                    .await
+                    .unwrap();
+                assert!(is_changed.get(), "{what}: they came past whoever waits");
+                came
+            };
+            let lets_go = async {
+                fixture.database.until_waiting(3, || false).await;
+                // The first is still on their way. Without them, only whoever waits for the app is left.
+                holder.close().await.unwrap();
+            };
+            let (first, (), second, ()) = tokio::join!(first, changes, second, lets_go);
+            assert!(matches!(first, Ok(SamlOpened::Opened(_))), "{what}");
+            assert_eq!(matches!(second, SamlOpened::AddressGone), what == "removal");
+        }
     }
 
     /// Neither has seen the other when they begin. Changes of one organization wait for each other.

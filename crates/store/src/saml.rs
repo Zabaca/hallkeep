@@ -475,6 +475,7 @@ impl Tx<InOrganization> {
         app: AppId,
         is: &SamlConnection,
     ) -> Result<Vec<AppId>> {
+        self.hold_saml_sign_ins(&[app]).await?;
         let addresses = each(&is.addresses, |one| one.address.clone());
         let over = self.end_other_accounts(app, &addresses).await?;
         sqlx::query("DELETE FROM saml_addresses WHERE organization_id = $1 AND app_id = $2")

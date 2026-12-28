@@ -455,6 +455,7 @@ impl Tx<InOrganization> {
         apps: &[Mention<AppId>],
     ) -> Result<Ended> {
         let ids = each(apps, |app| app.id);
+        self.hold_saml_sign_ins(&ids).await?;
         // An organization that accepts an offer meanwhile is waited for, or it would not be told below. One
         // that comes later waits, and finds no offer.
         sqlx::query(

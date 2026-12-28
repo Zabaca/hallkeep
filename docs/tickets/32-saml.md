@@ -275,6 +275,7 @@ Built 2026-12-27: the way in. Nothing makes an app with SAML on `main` until 32e
 - **What would be too long for an app** is found before the opening is written down, by making the answer once on trial when there are more than 200 groups and roles. The person is told, and the log has `saml_answer_too_long`.
 - **If signing fails after the opening is written down,** the entry and the sign-in to the app stay, though the app heard nothing. Everything that can be tried before is: the key is opened first.
 - **Going back** does not send an answer a second time.
+- **Whoever opens an app over and over keeps nobody from changing or removing it** (from the review of 32d-1). Postgres lets any number share a row past whoever waits to have it alone. So there is a queue for each app before its connection is held, as there is one for each person, and whoever comes after an admin waits behind them.
 
 **Tried:** the whole way against the running program (`hallkeep` `saml`); with an app that python3-saml makes, which signs its requests (`scripts/test-saml`); in Chromium, Firefox and WebKit with a password, to an app that leads on to another host, by redirect and by POST, with the script and without. In this walk only Chromium stopped when the app's address was named in the policy, and not WebKit as in the try above. 100 requests at once by a stranger take 5 transactions at most.
 
