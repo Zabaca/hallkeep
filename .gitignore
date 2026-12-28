@@ -14,6 +14,8 @@ conformance/results/
 console/dist/
 console/test-results/
 console/playwright-report/
+# What `tsc --build` keeps to go faster the next time
+console/*.tsbuildinfo
 # Pictures of the kit: CI keeps them with each run (`bun run shots` makes them here).
 console/shots/
 
