@@ -1,9 +1,10 @@
 //! Apps with their OpenID Connect connection. Whoever adds one is told everything that the app's own
 //! settings page asks for.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::http::Method;
+use hallkeep_config::templates::Own;
 use hallkeep_core::{
     App, AppChange, AppId, AppSignIns, AppStanding, Made, NewApp, NotKnown, OidcAddresses,
     Permission, Pointed, Ref, Thing, Works,
@@ -22,6 +23,7 @@ use crate::plans::words::named;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Route, SEARCH, page, search};
 use crate::shown::{List, Note};
+use crate::templates::{InTheApp, from_template};
 use crate::{Storage, rules};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -334,6 +336,10 @@ pub struct AppInFull {
     settings: Settings,
     /// What is still to be done, or to be known.
     notes: Vec<Note>,
+    /// What to put where in the app, when a template made it just now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    in_the_app: Option<InTheApp>,
 }
 
 /// An app, with the configuration file that it comes from.
@@ -464,6 +470,7 @@ impl AppInFull {
             app: app.into(),
             settings,
             notes,
+            in_the_app: None,
         }
     }
 }
@@ -477,9 +484,21 @@ impl AppInFull {
 }))]
 #[allow(dead_code, reason = "it describes what `add` reads")]
 pub struct AppToAdd {
+    /// The name of a template (`GET .../templates`). What it says of the app stands for whatever is
+    /// left out here, and the answer says what to put where in the app.
+    #[schema(nullable = false, example = "grafana")]
+    template: Option<String>,
+    /// What the template asks for, by name, such as {"app_url": "https://grafana.example.com"}.
+    #[schema(nullable = false, example = json!({"app_url": "https://grafana.example.com"}))]
+    blanks: Option<BTreeMap<String, String>>,
     /// Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.
-    #[schema(max_length = 63, pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")]
-    name: String,
+    /// Has to be there without a template.
+    #[schema(
+        max_length = 63,
+        pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        nullable = false
+    )]
+    name: Option<String>,
     /// What people read. Without it, the name.
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
@@ -490,7 +509,9 @@ pub struct AppToAdd {
     /// Without this, false.
     #[schema(nullable = false)]
     needs_full_name: Option<bool>,
-    oidc: OidcToAdd,
+    /// Has to be there without a template.
+    #[schema(nullable = false)]
+    oidc: Option<OidcToAdd>,
 }
 
 /// How to connect it.
@@ -644,6 +665,7 @@ const PKCE_NEEDED: (&str, &str) = (
 
 async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
+    let filled = from_template(&mut body)?;
     let name = body.need("name", "\"grafana-prod\"", rules::name);
     let title = body.may("title", rules::title);
     let launch_address = body.may("launch_address", rules::web_address);
@@ -697,7 +719,15 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let version = app.version;
     // The secret made just now is nobody's when the app was there before.
     let secret = Some(&secret).filter(|_| !before && !app.oidc.public);
-    let app = AppInFull::of(app, &call, secret);
+    let mut app = AppInFull::of(app, &call, secret);
+    app.in_the_app = filled.map(|filled| {
+        let own = Own {
+            issuer: &app.settings.issuer,
+            client_id: &app.settings.client_id,
+            client_secret: app.settings.client_secret.as_deref(),
+        };
+        InTheApp::of(&filled, &own)
+    });
     Ok(Answer::made(&app, before).at_version(version))
 }
 

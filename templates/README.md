@@ -1,6 +1,8 @@
 # App templates
 
-What Hallkeep knows about connecting one well-known product: one JSON file for each in [`apps/`](apps), in the shape of [`schema.json`](schema.json). `hallkeep import authentik look` reads from them where an app has its issuer, client id and secret, for whoever [moves in](../docs/moving/README.md). The picker, `hallkeep app add --template` and the docs pages are the rest of [ticket 35](../docs/tickets/35-app-templates.md).
+What Hallkeep knows about connecting one well-known product: one JSON file for each in [`apps/`](apps), in the shape of [`schema.json`](schema.json). An app is added from one by `hallkeep app add --template`, by the agents' tool `add_app`, by a [file of settings](../docs/configuration-files/README.md) and by `POST .../apps`: what the file here says stands for whatever was not given, and then is checked as if it had been typed. `hallkeep import authentik look` reads from them where an app has its issuer, client id and secret, for whoever [moves in](../docs/moving/README.md). The console's picker and the docs pages are the rest of [ticket 35](../docs/tickets/35-app-templates.md).
+
+One function makes the app of a template: `Template::app` in [`crates/config/src/templates.rs`](../crates/config/src/templates.rs). The files are built into the program, so a new or changed one is there with the next build. SAML and provisioning add their fields there.
 
 A file says, in the order in which somebody needs it:
 
@@ -15,7 +17,7 @@ A file says, in the order in which somebody needs it:
 
 In a value, `{name}` is a blank of the file or one of Hallkeep's own: `{issuer}`, `{client_id}`, `{client_secret}`, `{discovery_address}`, `{authorization_address}`, `{token_address}`, `{userinfo_address}`, `{keys_address}`, `{sign_out_address}`, and for SAML, which is still to come, `{saml_sso_address}`, `{saml_issuer}`, `{saml_certificate}`, `{saml_metadata_address}`.
 
-A blank that stands in a host name has a `pattern`, which the whole value has to match, so that no value can name another host. After a blank that is a whole address comes only `/` or nothing.
+A blank that stands in a host name has a `pattern`, which the whole value has to match, so that no value can name another host. After a blank that is a whole address comes only `/` or nothing. `{app_url}` may be given without `https://`, loses a slash at its end, and is where the page with a person's apps then leads; any other whole address is taken letter for letter, since the app compares it so.
 
 A setting is needed unless it says `optional`. Needed are the fewest that somebody has to fill in for signing in to work; what the product already has right, and what is only nicer, is optional. A picker shows the needed ones first.
 
