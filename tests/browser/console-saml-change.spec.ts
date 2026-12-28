@@ -312,15 +312,13 @@ test("the page says who was last sent there, and never that they got in", async 
   await expect.poll(() => wiki.answers).toBe(2);
 
   // What anybody can send in its name says nothing against it.
-  const { sign_in_address } = await ask<{ sign_in_address: string }>(
-    page,
-    hallkeep,
-    "GET",
-    "/saml",
-  );
-  await page.goto(`${hallkeep.address}${new URL(sign_in_address).pathname}?SAMLRequest=nothing`);
+  wiki.wants = "https://elsewhere.example.com/acs";
+  await page.goto(wiki.address);
   await page.goto(`${home}/apps?open=app.${app.id}`);
   await expect(beside(page)).toContainText("You were the last who was sent to Wiki");
+  await expect(beside(page)).not.toContainText("stopped here");
+  await beside(page).getByText("A request in its name was refused since, today at").click();
+  await expect(beside(page)).toContainText("leave this as it is. Nothing is broken by it.");
   wiki.stop();
 });
 
