@@ -4,10 +4,11 @@ use super::super::support::helper::everything;
 use super::*;
 
 /// Something that was signed, or that was made only to be measured (dated 1970), as it is or as it is sent.
-const SIGNED: [&str; 5] = [
+const SIGNED: [&str; 6] = [
     "SignatureValue",
     "DigestValue",
     "PHNhbWw",
+    "PD94bWwg",
     "1970-01-01",
     "_0101010101",
 ];
