@@ -11,6 +11,7 @@ use sqlx::{AssertSqlSafe, Executor};
 use time::OffsetDateTime;
 
 use crate::approvals::{to_ask, waits};
+use crate::manage::tests::agent;
 use crate::testing::{Fixture, Member, nobodys_login};
 
 const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
@@ -541,9 +542,8 @@ async fn a_key_keeps_the_logins_behind_it() {
     allowed.add_key(&with_key, &made, None, now).await.unwrap();
     assert_eq!(behind([40; 32]).await, both.join(" "));
 
-    let operator = Acting::operator(a.organization);
-    let made = new_key("agent-of-operator".to_owned(), [9; 32]);
-    store.add_key(&operator, &made, None, now).await.unwrap();
+    // One that is made at the machine itself has nobody behind it.
+    let _ = agent(store, a, "agent-of-operator", [9; 32]).await;
     assert_eq!(behind([9; 32]).await, "");
 
     // What stood there is still known when the login is gone, or it could not be asked for then.
