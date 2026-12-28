@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use hallkeep_core::{OnlyIf, OutsideKind};
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use url::Url;
@@ -38,6 +39,25 @@ pub enum Kind {
     /// GitHub's own steps. Its published pages have no ID token, so its word is what its API answers to the
     /// token of whoever signs in.
     GitHub,
+}
+
+impl Kind {
+    /// As an admin set it up. What an organization cannot keep is none: a condition at GitHub.
+    pub fn of(kind: &OutsideKind, only: Option<&OnlyIf>) -> Self {
+        match kind {
+            OutsideKind::OpenId { issuer } => Self::OpenId {
+                issuer: issuer.clone(),
+                only: only.map(|only| OnlyWith {
+                    claim: only.claim.clone(),
+                    is: only.is.clone(),
+                }),
+            },
+            OutsideKind::Google => Self::Google {
+                only_domain: only.map(|only| only.is.clone()),
+            },
+            OutsideKind::GitHub => Self::GitHub,
+        }
+    }
 }
 
 /// A claim that the signed token must have, with this text and nothing else, or nobody is signed in. It is

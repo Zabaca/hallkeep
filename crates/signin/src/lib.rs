@@ -17,10 +17,11 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
-    AccessStorage, Approvals, Approves, Asks, Invitations, LetsAgentsIn, Means, Moves, Sessions,
-    SignIns, Tries, Waiting,
+    AccessStorage, Approvals, Approves, Asks, Invitations, LetsAgentsIn, Means, Moves,
+    OutsideLogins, Sessions, SignIns, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
+use hallkeep_outside::Sends;
 use tokio::sync::Notify;
 
 mod address;
@@ -34,6 +35,7 @@ mod home;
 mod invitations;
 mod means;
 mod moves;
+mod outside;
 mod pages;
 mod passkeys;
 mod problem;
@@ -71,6 +73,7 @@ pub trait Storage:
     + Approvals
     + Moves
     + Asks
+    + OutsideLogins
     + Clone
     + 'static
 {
@@ -87,6 +90,7 @@ impl<S> Storage for S where
         + Approvals
         + Moves
         + Asks
+        + OutsideLogins
         + Clone
         + 'static
 {
@@ -106,12 +110,14 @@ struct App<S> {
     hashing: Hashing,
 }
 
-/// What a person decides here about agents.
-pub struct ForAgents<A, L> {
-    /// Makes the changes that they allow.
+/// What the rest of the program does for the pages.
+pub struct Others<A, L, O> {
+    /// Makes the changes of agents that a person allows.
     pub approves: A,
     /// Lets in the programs that they say yes to.
     pub lets_in: L,
+    /// Asks the servers of outside logins.
+    pub sends: O,
 }
 
 /// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done:
@@ -123,7 +129,7 @@ pub fn routes<S: Storage>(
     keys: KeysNow,
     ring: Arc<KeyRing>,
     sends_mail: bool,
-    for_agents: ForAgents<impl Approves, impl LetsAgentsIn>,
+    others: Others<impl Approves, impl LetsAgentsIn, impl Sends + Send + 'static>,
 ) -> Router {
     let app = App {
         storage,
@@ -180,9 +186,10 @@ pub fn routes<S: Storage>(
         .route("/setup/{link}/finish", post(setup::finish::<S>))
         .merge(means::routes())
         .merge(invitations::routes())
-        .merge(approvals::routes(for_agents.approves))
+        .merge(approvals::routes(others.approves))
         .merge(moves::routes())
-        .merge(connect::routes(for_agents.lets_in))
+        .merge(connect::routes(others.lets_in))
+        .merge(outside::routes(others.sends))
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))

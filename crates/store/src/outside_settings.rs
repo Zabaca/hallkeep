@@ -2,8 +2,8 @@
 //! people is in [`crate::sessions`], and nothing here leads there: a try is kept with who tried, and gives that back.
 
 use hallkeep_core::{
-    Acting, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS, Named,
-    NewOutsideLogin, NotAllowed, OnlyIf, OrganizationId, OutsideKind, OutsideLoginChange,
+    Acting, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS, Made, Named,
+    NewOutsideLogin, NotAllowed, Once, OnlyIf, OrganizationId, OutsideKind, OutsideLoginChange,
     OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins,
     Permission, PersonId, SealedOutsideSecret, WAITING_OF_A_PERSON,
 };
@@ -46,9 +46,18 @@ impl OutsideLogins for Store {
         &self,
         by: &Acting,
         new: &NewOutsideLogin,
+        once: Option<&Once>,
         now: OffsetDateTime,
-    ) -> Result<OutsideLoginSettings> {
+    ) -> Result<Made<OutsideLoginSettings>> {
         self.change(by, NEEDS, |mut tx, _| async move {
+            if let Some(id) = tx.once(by, once, new.id.as_uuid(), now).await? {
+                let made = tx.outside_login(OutsideLoginId::from_uuid(id)).await;
+                let gone = Error::from(OutsideLoginFailure::NotThere);
+                return match made {
+                    Err(why) if why == gone => Err(Failure::OnceGone.into()),
+                    made => Ok((tx, Made::Before(made?))),
+                };
+            }
             let there: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM outside_logins WHERE organization_id = $1",
             )
@@ -83,7 +92,7 @@ impl OutsideLogins for Store {
             };
             tx.record(by.actor(), &event).await?;
             let login = tx.outside_login(login.id).await?;
-            Ok((tx, login))
+            Ok((tx, Made::Now(login)))
         })
         .await
     }
@@ -350,7 +359,7 @@ impl Tx<InOrganization> {
 pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let (store, by, now) = (walk.store, walk.by, OffsetDateTime::now_utc());
     let new = tests::google();
-    let done = store.add_outside_login(by, &new, now).await;
+    let done = store.add_outside_login(by, &new, None, now).await;
     walk.did("add_outside_login", done).await;
     let change = OutsideLoginChange {
         title: Some("Work account".to_owned()),
@@ -411,7 +420,8 @@ mod tests {
         let (store, now) = (&fixture.store, OffsetDateTime::now_utc());
         let by = inside(store, &fixture.a, &fixture.a.admin).await;
         let new = google();
-        let made = store.add_outside_login(&by, &new, now).await.unwrap();
+        let made = store.add_outside_login(&by, &new, None, now).await;
+        let made = made.unwrap().into_inner();
         assert!(made.has_secret && made.tried_at.is_none());
         let state = format!(
             "SELECT concat(disabled_at IS NOT NULL, ' ',
@@ -458,7 +468,8 @@ mod tests {
         let by = inside(store, &fixture.a, &fixture.a.admin).await;
         let new = google();
         let id = new.id;
-        store.add_outside_login(&by, &new, now).await.unwrap();
+        let made = store.add_outside_login(&by, &new, None, now).await;
+        made.unwrap();
         let only = Some(OnlyIf {
             claim: "hd".to_owned(),
             is: "northwind.example".to_owned(),
@@ -550,7 +561,8 @@ mod tests {
             &fixture.a,
             inside(&fixture.store, &fixture.a, &fixture.a.admin).await,
         );
-        let login = store.add_outside_login(&by, &google(), now).await.unwrap();
+        let login = store.add_outside_login(&by, &google(), None, now).await;
+        let login = login.unwrap().into_inner();
         let one = begun(a, login.id, login.version, 7);
         store.begin_outside_try(&one, now).await.unwrap();
         assert_eq!(store.take_outside_try([8; 32], now).await, Ok(None));
@@ -592,7 +604,8 @@ mod tests {
         let (store, now) = (&fixture.store, OffsetDateTime::now_utc());
         let by = inside(store, &fixture.a, &fixture.a.admin).await;
         let new = google();
-        store.add_outside_login(&by, &new, now).await.unwrap();
+        let made = store.add_outside_login(&by, &new, None, now).await;
+        made.unwrap();
 
         let elsewhere = inside(store, &fixture.b, &fixture.b.admin).await;
         let there = store.outside_logins(&elsewhere).await.unwrap();
@@ -614,7 +627,7 @@ mod tests {
         assert_eq!(found, Err(refused.into()));
         let tried = store.outside_login_tried(&member, new.id, 0, now).await;
         assert_eq!(tried, Err(refused.into()));
-        let added = store.add_outside_login(&member, &google(), now).await;
+        let added = store.add_outside_login(&member, &google(), None, now).await;
         assert_eq!(added, Err(refused.into()));
     }
 }

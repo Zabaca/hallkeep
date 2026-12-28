@@ -424,6 +424,11 @@ pub async fn dress(request: Request, next: Next) -> Response {
             let headers = dressed.headers_mut();
             headers.append(header::SET_COOKIE, cookie.clone());
         }
+        // A page whose own address is a secret says so itself.
+        if let Some(policy) = response.headers().get(header::REFERRER_POLICY) {
+            let headers = dressed.headers_mut();
+            headers.insert(header::REFERRER_POLICY, policy.clone());
+        }
         return dressed;
     }
     protect(response.headers_mut());

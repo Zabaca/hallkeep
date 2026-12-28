@@ -45,6 +45,7 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{self, ClientConfig, crypto::aws_lc_rs};
 use tower_service::Service;
 use url::{Host, Url};
+use zeroize::Zeroizing;
 
 use crate::config::{Faults, Setting};
 
@@ -568,6 +569,55 @@ impl Sends for Outgoing {
             retry_after: retry_after.and_then(|after| after.to_str().ok().map(str::to_owned)),
             body: answer.into_body(),
         })
+    }
+}
+
+/// Another login server, for the outside logins of organizations.
+impl hallkeep_outside::Sends for Outgoing {
+    async fn send(
+        &self,
+        request: hallkeep_outside::Request,
+    ) -> Result<hallkeep_outside::Answer, hallkeep_outside::NotSent> {
+        use hallkeep_outside::{Answer, LONGEST_ANSWER, Method, NotSent};
+        let mut asks = match request.method {
+            Method::Get => Request::get("/"),
+            Method::Post => Request::post("/"),
+        }
+        .header(header::ACCEPT, request.accept);
+        if let Some(shown) = request.authorization() {
+            let mut shown = HeaderValue::from_str(&shown).map_err(|_| NotSent::Address)?;
+            shown.set_sensitive(true);
+            asks = asks.header(header::AUTHORIZATION, shown);
+        }
+        if request.form.is_some() {
+            asks = asks.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        }
+        // Whoever answers says who somebody is, so nobody on the way may.
+        if request.address.scheme() != "https" {
+            return Err(NotSent::Address);
+        }
+        let form = request
+            .form
+            .map_or_else(String::new, |form| form.to_string());
+        // One byte more, to see that there is more.
+        let answer = self.ask(
+            request.address.as_str(),
+            asks,
+            form,
+            LONGEST_ANSWER + 1,
+            LASTS,
+        );
+        let answer = answer.await.map_err(|error| match error {
+            NotTaken::Address | NotTaken::NotPublic => NotSent::Address,
+            NotTaken::TooMuch => NotSent::TooMuch,
+            _ => NotSent::NoAnswer,
+        })?;
+        let status = answer.status().as_u16();
+        let body = Zeroizing::new(answer.into_body());
+        if body.len() > LONGEST_ANSWER {
+            return Err(NotSent::TooMuch);
+        }
+        Ok(Answer { status, body })
     }
 }
 

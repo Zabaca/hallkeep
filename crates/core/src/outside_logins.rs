@@ -9,7 +9,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::manage::Setter;
-use crate::{Acting, Change, OrganizationId, OutsideLoginId, PersonId, Storage};
+use crate::{Acting, Change, Made, Once, OrganizationId, OutsideLoginId, PersonId, Storage};
 
 /// How many an organization can have. A sign-in page with more buttons than this helps nobody.
 pub const MOST_OUTSIDE_LOGINS: u32 = 20;
@@ -19,6 +19,21 @@ pub const BEGUN_LASTS: Duration = Duration::minutes(10);
 
 /// The claim by which Google says whose accounts it is that a company manages there.
 pub const GOOGLE_COMPANY: &str = "hd";
+
+/// Where the other server sends people back to. **Each login has its own,** by which one server is told from
+/// another. `origin` is the installation's.
+pub fn outside_returns_to(origin: &str, login: OutsideLoginId) -> String {
+    format!("{origin}/outside/back/{login}")
+}
+
+/// The page on which an admin tries a login.
+pub fn outside_tried_at(
+    origin: &str,
+    organization: OrganizationId,
+    login: OutsideLoginId,
+) -> String {
+    format!("{origin}/outside/try/{organization}/{login}")
+}
 
 /// Which server says who somebody is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -258,8 +273,9 @@ pub trait OutsideLogins: Storage {
         &self,
         by: &Acting,
         new: &NewOutsideLogin,
+        once: Option<&Once>,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<OutsideLoginSettings, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Made<OutsideLoginSettings>, Self::Error>> + Send;
 
     /// `version` is the one that the change was made for: without it, any will do.
     fn change_outside_login(
