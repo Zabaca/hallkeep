@@ -33,6 +33,38 @@ test("an app signs someone in, and later without a word", async ({ hallkeep, dev
   });
 });
 
+test("with the longest titles there can be, the passkey is still on a phone's first screen", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withApp(hallkeep, page, async (app) => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
+    // As long as a title can be, with words and in letters that are read from right to left.
+    const long = (words: string) => `${words} `.repeat(30).slice(0, 199).trim();
+    const titles = [
+      [long("Northwind Dental and Oral Surgery"), long("Appointment Notes for Every Chair")],
+      [long("מרפאת שיניים בעמק הנהר התחתון"), long("يومية العيادة والسجلات")],
+    ];
+    await page.setViewportSize({ width: 360, height: 740 });
+    for (const [organization, title] of titles) {
+      await hallkeep.database`UPDATE organizations SET title = ${organization}`;
+      await hallkeep.database`UPDATE apps SET title = ${title}`;
+      await page.goto(app.address);
+      // The last line says both whole, whatever is cut short above it.
+      const { host } = new URL(hallkeep.address);
+      await expect(page.locator(".line")).toHaveText(
+        `${title} asked for this sign-in. It is ${organization}'s, at ${host}.`,
+      );
+      const button = await page.getByRole("button", { name: "Use your passkey" }).boundingBox();
+      expect(button?.y).toBeLessThan(660);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    }
+  });
+});
+
 test("tabs opened at once each end where they were going", async ({
   hallkeep,
   device,

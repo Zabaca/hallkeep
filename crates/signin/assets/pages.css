@@ -200,6 +200,33 @@ code {
   font-size: 3rem;
   line-height: 1.08;
 }
+/* A title can be 200 characters. The last line of the question says it whole, so above that line it is
+   cut short, and the answer stays near. */
+.door .place,
+.door h1.named {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.door h1.named {
+  -webkit-line-clamp: 4;
+  /* Room for what hangs below the last line. */
+  line-height: 1.1;
+}
+
+/* Whose sign-in this is, under the note. A title can be as long as a paragraph, with no space in it. */
+.last {
+  overflow-wrap: anywhere;
+}
+.last .line {
+  margin-top: var(--space-3);
+}
+.last p:empty + .line {
+  margin-top: 0;
+}
+
 /* Kept whole, and broken inside only where no line could hold it. */
 .unbroken {
   display: inline-block;

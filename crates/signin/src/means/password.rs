@@ -29,13 +29,14 @@ fn and_after_password(recover: &str) -> String {
 }
 
 pub async fn page<S: Storage>(
-    State(_): State<App<S>>,
+    State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let asked = Asked::of(asked);
+    let by = app.on_the_way(&here, &asked).await?;
     show(&PasswordPage {
-        frame: Frame::of(&here),
+        frame: Frame::of(&here).by(by),
         recover: asked.at("/recover"),
         asked,
         address: String::new(),
@@ -59,8 +60,9 @@ pub async fn typed<S: Storage>(
     Posted(here, asked, typed): Posted<Typed>,
 ) -> Result<Response, Problem> {
     let came = Instant::now();
+    let for_app = app.on_the_way(&here, &asked).await?;
     let again = |wrong_address, wrong| PasswordPage {
-        frame: Frame::of(&here),
+        frame: Frame::of(&here).by(for_app.clone()),
         asked: asked.clone(),
         recover: asked.at("/recover"),
         address: typed.address.trim().to_owned(),
@@ -188,7 +190,9 @@ pub async fn set_page<S: Storage>(
     if !means.has.address {
         return Err(Problem::from(&NO_ADDRESS));
     }
-    show(&set_as(&here, asked, &means, None))
+    let mut page = set_as(&here, asked, &means, None);
+    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    show(&page)
 }
 
 #[derive(Deserialize)]
@@ -212,7 +216,8 @@ pub async fn set<S: Storage>(
     {
         New::Kept(hash) => hash,
         New::Unfit(message) => {
-            let page = set_as(&here, asked, &means, Some(message));
+            let mut page = set_as(&here, asked, &means, Some(message));
+            page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
             return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
         }
     };
@@ -222,7 +227,7 @@ pub async fn set<S: Storage>(
     let shown = here.shown(&app, person, by, None, version, now);
     let cookie = shown.await?.map_err(|_| Problem::SignInAgain)?;
     let to = Said::PasswordSet.then_on(&app, &here, &asked).await?;
-    to.answer_with(&here, cookie)
+    to.answer_with(&app, &here, cookie).await
 }
 
 pub async fn remove<S: Storage>(

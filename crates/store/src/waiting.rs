@@ -1,17 +1,19 @@
 //! Requests and passkey steps that wait for someone who has not signed in, and who has to make room
 //! when there is none (ticket 10b).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use hallkeep_core::{
-    AppId, CameFrom, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId, STEP_LASTS,
-    StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON, Waiting,
+    AppId, CameFrom, OrganizationId, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER,
+    RequestId, STEP_LASTS, StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK,
+    WAITING_OF_A_PERSON, Waiting,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::Called;
 use crate::error::Result;
 use crate::manage::mention;
 use crate::scope::{System, Tx};
@@ -57,6 +59,40 @@ impl Store {
                 Ok((named, Kept { request, until }))
             });
             let found = found.collect::<Result<_>>()?;
+            Ok((tx, found))
+        })
+        .await
+    }
+
+    /// The title of the organization that each of these apps belongs to. An organization is seen from
+    /// inside it alone, so each is gone into in turn.
+    async fn app_owners(self, apps: Vec<AppId>) -> Result<HashMap<AppId, String>> {
+        let ids: &Vec<Uuid> = &apps.iter().map(|app| app.as_uuid()).collect();
+        self.system(System::FindApp, |mut tx| async move {
+            let owned: Vec<(Uuid, Uuid)> =
+                sqlx::query_as("SELECT organization_id, id FROM apps WHERE id = ANY($1)")
+                    .bind(ids)
+                    .fetch_all(tx.connection())
+                    .await?;
+            let mut of_one = BTreeMap::<Uuid, Vec<AppId>>::new();
+            for (organization, app) in owned {
+                of_one
+                    .entry(organization)
+                    .or_default()
+                    .push(AppId::from_uuid(app));
+            }
+            let (mut tx, mut found) = (tx.anywhere(), HashMap::new());
+            for (organization, apps) in of_one {
+                let organization = OrganizationId::from_uuid(organization);
+                let mut inside = tx.in_organization(organization).await?;
+                let title: Called =
+                    sqlx::query_scalar("SELECT title::text FROM organizations WHERE id = $1")
+                        .bind(organization.as_uuid())
+                        .fetch_one(inside.connection())
+                        .await?;
+                found.extend(apps.into_iter().map(|app| (app, title.0.clone())));
+                tx = inside.anywhere();
+            }
             Ok((tx, found))
         })
         .await
@@ -240,6 +276,12 @@ impl Waiting for Store {
         let kept = self.together(|store| &store.pages.requests, named, Self::requests);
         let kept = kept.await?.filter(|kept| kept.until > now);
         Ok(kept.map(|kept| kept.request))
+    }
+
+    async fn owner_of(&self, app: AppId) -> Result<Option<String>> {
+        // A page names it to whoever has begun to sign in, and anyone can begin.
+        self.together(|store| &store.pages.app_owners, app, Self::app_owners)
+            .await
     }
 
     async fn take_request(

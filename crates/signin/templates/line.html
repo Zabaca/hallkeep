@@ -1,0 +1,2 @@
+{#- Whose sign-in this is, in Hallkeep's own words. Nothing of an organization's comes after it. -#}
+<p class="soft small line">{% if let Some(by) = &line.by %}<bdi>{{ by.app }}</bdi> asked for this sign-in. It is <bdi>{{ by.owner }}</bdi>'s, at <bdi>{{ line.at }}</bdi>.{% else %}This is the sign-in at <bdi>{{ line.at }}</bdi>.{% endif %}</p>

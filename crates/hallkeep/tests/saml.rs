@@ -1152,7 +1152,13 @@ async fn someone_in_two_organizations_chooses_and_comes_to_the_app() {
     );
     let quiet = browser.get(&app.asking("IsPassive=\"true\"", "")).await;
     assert_eq!(app.error(&quiet), "NoPassive");
-    app.answer(&browser.get(&choice).await);
+    // The page that carries the answer says whose sign-in it was, as the one that asked did.
+    let line = "<bdi>Wiki</bdi> asked for this sign-in. It is <bdi>Northwind Dental</bdi>'s, at \
+        <bdi>login.example.com</bdi>.";
+    assert!(page.body.contains(line), "{}", page.body);
+    let answer = browser.get(&choice).await;
+    assert!(answer.body.contains(line), "{}", answer.body);
+    app.answer(&answer);
     let opened = "SELECT o.name FROM app_sessions s
         JOIN memberships m ON m.id = s.membership_id JOIN organizations o ON o.id = m.organization_id";
     assert_eq!(server.database.value(opened).await, "south");
