@@ -1,17 +1,19 @@
 //! `hallkeep import authentik people`: an owner is asked whether these people may come from an authentik (ticket
 //! 36d). It is done at the machine itself, since it takes the word of whoever runs Hallkeep for what it read. An
-//! owner says yes to it on their page (`signin`), and nobody is brought here before.
+//! owner says yes to it on their page (`signin`), and nobody is brought before ([`bring`]).
+
+mod bring;
 
 use std::collections::BTreeMap;
 
 use hallkeep_authentik::Reading;
-use hallkeep_cli::{Exit, PeopleToBring, Problem, Source};
+use hallkeep_cli::{Exit, PeopleToBring, Problem, SHELLS, Source, one_word};
 use hallkeep_core::{
     ComesIn, HereAlready, MOVE_LASTS, Mention, MoveId, MoveList, NewMove, OrganizationId, SignIns,
     day_and_time,
 };
 use hallkeep_keys::text_print;
-use hallkeep_store::Store;
+use hallkeep_store::{SetupError, Store};
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -41,7 +43,7 @@ pub async fn ask(
 ) -> Result<String, Problem> {
     let url = asked.machine.alone();
     let url = url.map_err(|faults| at_the_machine(faults.to_string()))?;
-    let store = open(&url).await.map_err(at_the_machine)?;
+    let store = open(&url).await.map_err(not_opened)?;
     let Some(installation) = store.installation().await.map_err(stored)? else {
         return Err(Problem::new(
             Exit::Failed,
@@ -52,6 +54,10 @@ pub async fn ask(
     };
     let all = store.organizations().await.map_err(stored)?;
     let to = the_one(&all, asked.organization.as_deref())?;
+    if let Some(id) = &asked.agreed {
+        let brought = bring::bring(id, asked, source, &url, to, json).await;
+        return brought.map_err(|problem| reminded(problem, source));
+    }
     let read = read(asked, source, &store, to).await;
     let (reading, list) = read.map_err(|problem| reminded(problem, source))?;
     let (shown, print) = written(&list)?;
@@ -72,6 +78,7 @@ pub async fn ask(
     });
     let by_letter = by_letter.count();
     let reminder = source.has_database().then(|| reminder(&reading));
+    let next = next(asked, source, to, new.id);
     if json {
         let asked = json!({
             "move": new.id,
@@ -80,6 +87,7 @@ pub async fn ask(
             "come": list.people.len(),
             "stay": list.stay.len(),
             "need_a_letter": by_letter,
+            "then": next,
             "reminder": reminder,
         });
         return Ok(format!("{asked:#}"));
@@ -98,9 +106,52 @@ pub async fn ask(
             to.title,
             day_and_time(until),
         ),
+        format!("Once they have said yes, this brings them, until then too:\n\n  {next}"),
     ];
+    said.extend(about(&next));
     said.extend(reminder);
     Ok(said.join("\n\n"))
+}
+
+/// What to type after the yes. Neither the token nor a password is in it.
+fn next(
+    asked: &PeopleToBring<DatabaseSetting>,
+    source: &Source,
+    to: &Mention<OrganizationId>,
+    id: MoveId,
+) -> String {
+    let mut words = vec![
+        "hallkeep import authentik people".to_owned(),
+        typed(asked.address.trim()),
+    ];
+    if let Some(database) = &asked.authentik_database {
+        words.push(format!("--authentik-database {}", typed(database)));
+    }
+    if asked.organization.is_some() {
+        words.push(format!("--organization {}", to.name));
+    }
+    if source.allow_http {
+        words.push("--allow-http".to_owned());
+    }
+    words.push(format!("--move {id} --into from-authentik"));
+    words.join(" ")
+}
+
+/// Stands for an address that shells do not read the same.
+const TYPED: &str = "ADDRESS";
+
+/// What somebody has to know who copies the command.
+fn about(next: &str) -> impl Iterator<Item = String> {
+    let by_hand = next.contains(TYPED).then(|| {
+        format!("{TYPED} is an address that you gave in this command. Not every shell reads it the same: type it there by hand, quoted as yours wants it.")
+    });
+    let quoted = next.contains('\'').then(|| SHELLS.to_owned());
+    quoted.into_iter().chain(by_hand)
+}
+
+/// What was typed in this command, as every shell reads it.
+fn typed(word: &str) -> String {
+    one_word(word).unwrap_or_else(|| TYPED.to_owned())
 }
 
 async fn read(
@@ -178,6 +229,20 @@ fn at_the_machine(said: String) -> Problem {
     }
 }
 
+/// The words for a Hallkeep that starts are not those for a command, which is given once more.
+fn not_opened(said: String) -> Problem {
+    let interrupted = SetupError::Interrupted;
+    if said.ends_with(&format!("[{}]", interrupted.code())) {
+        return Problem::new(
+            Exit::Failed,
+            interrupted.code(),
+            "The database went away before this command had begun, and nobody was brought by it.",
+            "Give the same command again once the database is back. Whoever was brought before is here whole and stays.",
+        );
+    }
+    at_the_machine(said)
+}
+
 fn stored(error: hallkeep_store::Error) -> Problem {
     at_the_machine(format!("{error} [{}]", error.code()))
 }
@@ -203,4 +268,85 @@ fn the_one<'a>(
             ),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use hallkeep_core::{AppComes, ChangedThere, IdsOf, WhyNoId};
+
+    use super::*;
+
+    /// Refusal: a yes is to what the page marks as well. To a page that marks less it is no yes to this one.
+    #[test]
+    fn whatever_the_page_marks_is_in_the_print() {
+        let list = || MoveList {
+            page: MoveList::PAGE,
+            from: "https://authentik.example.com".to_owned(),
+            release: "2026.11.1".to_owned(),
+            people: BTreeMap::new(),
+            stay: Vec::new(),
+            owners_wait: Vec::new(),
+            changed: ChangedThere::default(),
+            apps: vec![AppComes {
+                app: "wiki".to_owned(),
+                name: None,
+                title: "Wiki".to_owned(),
+                open_there: 1,
+                open_here: 1,
+                only_there: Vec::new(),
+                closed_to: Vec::new(),
+                shut: Vec::new(),
+                ids: IdsOf::Kind("user_username".to_owned()),
+                tells_login: false,
+                without: BTreeMap::new(),
+                lose_nothing: BTreeSet::new(),
+                nobody_knows: Vec::new(),
+            }],
+            let_past: Vec::new(),
+            unused_days: 90,
+            login: None,
+        };
+        let who = || "7".to_owned();
+        let changes: [&dyn Fn(&mut MoveList); 6] = [
+            &|_| {},
+            &|list| list.page += 1,
+            &|list| list.changed.logins = [who()].into(),
+            &|list| list.apps[0].tells_login = true,
+            &|list| list.apps[0].nobody_knows = vec![who()],
+            &|list| list.apps[0].without = [(who(), WhyNoId::Written)].into(),
+        ];
+        let prints = changes.iter().map(|change| {
+            let mut list = list();
+            change(&mut list);
+            written(&list).unwrap().1
+        });
+        let prints: BTreeSet<_> = prints.collect();
+        assert_eq!(prints.len(), changes.len());
+    }
+
+    #[test]
+    fn an_address_is_one_word_to_every_shell_or_is_typed_by_hand() {
+        for (address, stands, much) in [
+            ("https://authentik.example.com:9443", None, 0),
+            (
+                "postgres://it%20@example.com/a",
+                Some("'postgres://it%20@example.com/a'"),
+                1,
+            ),
+            (
+                "postgres://it@example.com/a;b",
+                Some("'postgres://it@example.com/a;b'"),
+                1,
+            ),
+            ("postgres://it@example.com/a'b", Some("ADDRESS"), 1),
+            ("postgres://it@example.com/a\u{202e}b", Some("ADDRESS"), 1),
+        ] {
+            let word = typed(address);
+            assert_eq!(word, stands.unwrap_or(address));
+            assert_eq!(about(&word).count(), much, "{address}");
+        }
+        assert_eq!(about(&format!("'a%b' {TYPED}")).count(), 2);
+    }
 }

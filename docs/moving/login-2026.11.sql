@@ -18,6 +18,6 @@ GRANT USAGE ON SCHEMA public TO hallkeep_import;
 GRANT SELECT (id, uuid) ON public.authentik_core_user TO hallkeep_import;
 GRANT SELECT (user_id, password, password_change_date, locked_at)
   ON public.authentik_stages_password_passworddevice TO hallkeep_import;
-GRANT SELECT (user_id, key, step, t0, digits, confirmed)
+GRANT SELECT (id, user_id, key, step, t0, digits, confirmed)
   ON public.authentik_stages_authenticator_totp_totpdevice TO hallkeep_import;
 COMMIT;
