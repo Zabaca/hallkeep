@@ -510,7 +510,9 @@ impl Problem {
                 (false, true) => "a shorter time, with \"from\" and \"until\"",
                 (false, false) => return self,
             };
-            self.fix = format!("Ask for less at once: {less}.");
+            self.fix = format!(
+                "Ask for less at once: {less}. If that does not help, tell whoever runs Hallkeep."
+            );
         }
         self
     }
@@ -749,8 +751,8 @@ impl From<Failure> for Problem {
             },
             Failure::TooMuchToRead => Self::new(
                 Code::TooMuchToRead,
-                "It took too long, so Hallkeep stopped looking. Nothing is wrong with what was asked, but there is too much to look through.",
-                "Try again in a moment. If it goes on, tell whoever runs Hallkeep, because nothing that you send makes this less.",
+                "It took too long, so Hallkeep stopped looking. Nothing is wrong with what was asked.",
+                "Try again in a moment. If it goes on, tell whoever runs Hallkeep.",
             ),
             Failure::OnceReused => Fault::new(
                 "Idempotency-Key",

@@ -2567,16 +2567,19 @@ async fn what_takes_too_long_is_told_with_what_this_question_can_leave_out() {
     for (said, less) in [
         (
             log,
-            "Ask for less at once: a smaller \"limit\", or a shorter time, with \"from\" and \"until\".",
+            "Ask for less at once: a smaller \"limit\", or a shorter time, with \"from\" and \"until\". If that does not help, tell whoever runs Hallkeep.",
         ),
-        (groups, "Ask for less at once: a smaller \"limit\"."),
+        (
+            groups,
+            "Ask for less at once: a smaller \"limit\". If that does not help, tell whoever runs Hallkeep.",
+        ),
         (
             export,
-            "Ask for less at once: a shorter time, with \"from\" and \"until\".",
+            "Ask for less at once: a shorter time, with \"from\" and \"until\". If that does not help, tell whoever runs Hallkeep.",
         ),
         (
             touches,
-            "Try again in a moment. If it goes on, tell whoever runs Hallkeep, because nothing that you send makes this less.",
+            "Try again in a moment. If it goes on, tell whoever runs Hallkeep.",
         ),
     ] {
         assert_eq!(
