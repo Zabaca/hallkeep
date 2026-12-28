@@ -82,7 +82,7 @@ export const NewSecret = ({
             const path = "/apps/{app}/secret";
             const request = api.post(path, { app: app.id }, undefined, { version });
             const made = await orLost(app.id, "secret", request);
-            keep(app.id, "secret", made.value.settings.client_secret);
+            keep(app.id, "secret", made.value.settings?.client_secret ?? null);
             readAgain();
           }),
       }}
