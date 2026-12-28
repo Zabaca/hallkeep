@@ -367,7 +367,7 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 |---|---|---|---|---|
 | **36d-1 The yes** | `people` as far as the link: who comes and who stays, the list and its print, who changed their own details, the page. The machine reads a move with its list, which has no hash in it. The three errors | 148, 149 | two | 1,100 |
 | **36d-2 Bringing** | `people --move`: people, passwords, digits, the ids of apps; what it says afterwards; `check` without its warning where ids are kept; the second half of the guide. A real authentik of both releases into a real Hallkeep, and the "Done when" of 36 for who can open what | 36d-1 | two | 1,000 |
-| **36d-3 Who has not come** | The list in the console, its home from day 60 on, letters to several at once | 36d-2 | two, for the letters | 800 |
+| **36d-3 Who has not come** | The list in the console, its home from day 60 on, letters to several at once. From day 60 on it also names each owner whose password from there stays past its days though nobody has used it, because no other owner can surely get in (contract 31, since PR 157), and says what ends that: another owner signs in, or says that their address is theirs | 36d-2 | two, for the letters | 800 |
 | **36d-4 Brought and turned off** | For whoever is locked or disabled there: a member who does not get in until an admin says so | 36e | two | 600, a migration |
 
 **To measure in 36d-2:** the ids of 10,000 people, which held up their new sign-ins for some 20 s. The command compares all ids with each other first and then keeps them 500 at a time. Those that are kept already are passed over, so a run that broke off goes on where it was.
@@ -387,21 +387,25 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 
 **Decided here, where it differs from the above**
 
-- *"Look at this first" stands before the names,* and only when there is something in it.
+- *The page has two readers, each with a part* (its first reading by somebody who had seen nothing, 2026-12-28). First what the yes changes, and that nothing changes tomorrow; the two servers by their addresses; how many there are, come and stay. Then, framed, what would go wrong for many: an app that would take everybody for somebody new, and people who could open nothing here. Then what only an owner can say, with no word of authentik's in it. Then what whoever runs the move has to do, with authentik's names; the login that can do more than read is the first of it. Last what cannot be undone and what that does to somebody. The yes says how many things are better put right first, and each of them is marked.
+- *Whoever signed themselves up there is named before all else in the owner's part,* since they wrote their own address. So is whoever changed theirs, also when an admin did it while acting as them. authentik knows neither for longer than its log goes back, so the page has how many were made before that, by name.
+- *How somebody gets in is said by the rules here and by whether mail is sent,* and not by whether a password comes: with the usual rules a password alone opens no app before a second step is set up, and that takes a code by mail.
+- *Whoever came before stands with the address here,* and the one from authentik beside it where it is another by now. Nothing takes over the one from there: an admin changes it here. Whoever came and has left here since stays behind.
+- *What an app goes on being told people sign in as is shown person by person,* once for all apps that are told the same of the same people. An app's own ids are not shown.
 - *The print is SHA-256 over the list as it is written down,* JSON made from the same type each time, and not over lines of our own with lengths. That is as clear, and there is no second form that could leave something out. What the database makes of the text does not matter, since the print is worked out from the list that is read back.
 - *What the print does not hold:* the hash and the key of digits, nor anything worked out from them. It has the rounds of a password and the moment it was set, so another password is another moment.
-- *Ids are kept for whoever comes, of every kind that an app there uses,* and not only for those who can open that app today. Where somebody's code makes them, they are kept as authentik told them, so only for those who can open it.
+- *Ids are kept for whoever comes, of every kind that an app there uses,* and not only for those who can open that app today. Where somebody's code makes them, they are kept as authentik told them, so only for those who can open it, and for nobody who can write what the code may read: what they sign in as, their name or an attribute of theirs. Whether a page there writes attributes is read from its fields (`stages/prompt/prompts`). Whoever signed themselves up counts too. The same goes for the attribute `upn`. A new id is better than somebody else's.
 - *An app keeps no ids when it knows people by what they sign in as, or is told it, and somebody who comes can write theirs.* The same where authentik does not say whether it is told ("Include claims in id_token" is off), since what is kept is kept for good. Of an app behind a proxy or with SAML nothing is kept, and the page says so.
 - *Two apps that show digits, or more, for one person:* a letter. Hallkeep takes one, and nobody can say which phone they still have.
 - *What somebody signs in as there with letters that cannot be seen,* or that reads the same as another's: they stay behind, and it is said before the yes.
 - *An address that is somebody's in another organization is not told on the page* (R43). Only bringing them refuses it.
-- *Owners whom an earlier run brought and who have not been here yet are named at the top,* also when they do not come this time or are gone from authentik. While no other owner can get in, their password from there stays past its days (contract 31).
+- *Owners whom an earlier run brought and who have not been here yet are named,* also when they do not come this time or are gone from authentik. While no other owner can get in, their password from there stays past its days (contract 31).
 - *With nobody to bring, no owner is asked,* and the command says why each stays.
 - *The command names no refusal of authentik's database without the reminder* of `login-remove.sql` once a login was given, also when it failed.
-- *A list of more than 200 names is closed and one of more than 500 has pages of its own.* Whoever is a member here already is named at the top.
+- *A list of more than 200 names is closed and one of more than 500 has pages of its own.*
 - Of whoever is disabled there the page has what they sign in as, and not their name.
 
-**Tried against both releases:** authentik writes `user_write` when somebody changes their own details on its page. An admin's change of somebody's name, a password that an admin sets and a company of 200 that is filled in over the API do not look like it.
+**Tried against both releases:** authentik writes `user_write` when somebody changes their own details on its page. An admin's change of somebody's name, a password that an admin sets and a company of 200 that is filled in over the API do not look like it. Whoever signs up on a page there is in it with `created`, by their own number. An admin who acts as somebody is the one that the entry names, with the other in `on_behalf_of`.
 
 **What 36d-2 has to do besides**
 

@@ -68,9 +68,10 @@ hallkeep import authentik people https://authentik.example.com --authentik-datab
 - Run it **at Hallkeep's own machine,** with the settings that Hallkeep runs with. It needs the token of step 1 in `AUTHENTIK_TOKEN`, and the same `--let-past` as before.
 - For passwords and the digits of apps it reads **the database that authentik runs on, never a copy or a backup.** Make a login for that with [login-2026.11.sql](login-2026.11.sql) or [login-2026.8.sql](login-2026.8.sql), and give its password in `AUTHENTIK_DATABASE_PASSWORD`. Never put it into the address, where the shell's history keeps it.
 - Without `--authentik-database` it works too, and then everybody needs a letter to get in.
+- Without a mail server of Hallkeep's own nobody gets a letter, and whoever comes with a password alone cannot set up the second step that the usual rules ask for. Name one first: `HALLKEEP_MAIL_HOST` and the settings beside it.
 - `--unused-days` is how long a password from there is good if nobody uses it here: 90 unless you say otherwise.
 
-The page names who comes and with which address, how each of them gets in, who stays behind and what to do about it, and which apps know them again. **Read "Look at this first" with somebody who knows the people:** an address that somebody wrote for themselves there may be another person's. The yes lasts for a day.
+The page has a part for the owner: whose addresses to look at, who comes and who does not, how each gets in the first time, and what they find in their apps. **Only somebody who knows the people can read that part:** an address that somebody wrote for themselves there may be another person's. The part under it, "For whoever runs the move", is yours. Read it before the owner says yes, put right what it names, and run the command again: that makes a new page. The yes lasts for a day.
 
 **The login can read every password hash until it is removed.** Run [login-remove.sql](login-remove.sql) on the same day.
 
