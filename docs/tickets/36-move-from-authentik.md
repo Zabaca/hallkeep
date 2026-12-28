@@ -431,3 +431,65 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 - *Who checked the ids?* They cannot be undone, and an owner cannot check them. The owner's part has to say that whoever runs the move answers for them, and by what they were checked.
 
 **Not done:** the page in the guide past the link, and `people --move`.
+
+## 36d-2, before any code
+
+Written 2026-12-28 on top of 36d-1 (PR 167). Read in the code that is there; nothing was run.
+
+### In three parts
+
+| Part | What | Needs | Migration | Lines without tests |
+|---|---|---|---|---|
+| **36d-2a The people** | `people --move ID`: reads authentik once more, holds each person against the line that the owner read, brings whoever still is as it says, and tells both numbers. The files for `plan`, with only those in them who were brought. The rest of the page's words | 36d-1 | none | 900 |
+| **36d-2b The ids** | The same command once more, after `apply`: keeps the ids of the apps that are here by then. `check` without its warning where they are kept. "Done when" of 36 against both real releases: who can open what, and one app that signs the same person in to the same account | 36d-2a | none | 700 |
+| **36d-2c Taking it back** | An owner takes back a yes, and the people whom it brought and who have not been here | 36d-2a | 0051 | 600 |
+
+Each can be merged by itself. After 36d-2a people can sign in here and open no app that came over, so nothing of an app's can go wrong. Until 36d-2b is in, the guide says to switch no app, and `check` says of each that it would take everybody for somebody new.
+
+### What one yes makes, in which order
+
+1. **The yes is held against what is kept:** the list of the move, its print worked out anew, whether an owner said yes and still is one, and whether its day lasts. Otherwise nothing is read at all.
+2. **authentik and its database are read as before the yes,** and a list is made of it by the same code. Only what an owner read is compared: name, address, what they sign in as, ids, how they get in. Who is here already is left out of it, since our own first run changes that.
+3. **One person after the other,** each in a change of their own: the person, the membership, who they were there, the password as it is there, their digits sealed with our key. All of that or nothing of them.
+   - Another password than at the yes: they come without it, and are named.
+   - Anything else is another: they do not come, and are named.
+   - Whoever has written their own details since the yes: the same, since their line does not hold any more.
+4. **What it says:** "Brought 180 of 187. 7 were not brought.", each of the 7 with the reason and what to do, the next command, and the reminder of the login to the database.
+5. **The files** (`--into`), with the groups and apps as `look` writes them, but only with those who are members now. `look` cannot know that, and `apply` refuses a file with anybody else in it. It writes over no file that somebody changed.
+6. `plan` and `apply`, by whoever has a key, as for any other file. Not by this yes.
+7. **The same command once more: the ids** (36d-2b). For each app that is here: whom the list has, who is a member, and whose id authentik tells today as it did then. If one differs, that person is left out and named, and the others are kept. *This changes what was agreed* ("an app of whose ids one differs keeps none"): in a company of 200 somebody's always differs, and whoever is left out starts from nothing either way. For an app that knows people by what they sign in as or by code it stays all or nothing, because there one that differs can mean that two were changed for each other.
+   All of an app's ids are compared with each other first, and then kept 500 at a time.
+
+Nobody is written to at any point.
+
+### Broken off halfway
+
+| It stops | What stands | How it goes on |
+|---|---|---|
+| While authentik is read | Nothing is changed | The same command |
+| Among the people | Whoever was brought is whole, and can sign in. The rest is not here | The same command within the day. Whoever came is passed over, unless they have another password there by now and have not been here |
+| Before the files | People without groups or apps: they open nothing | The same command |
+| Among an app's ids | Some of 500 each are kept. The app must not be switched, and `check` says so with both numbers | The same command: those that are kept are passed over |
+| The day is over | All of the above stays | A new list and a new yes. It shows whoever has come as "copied before" |
+| The machine was started twice at once | Each person is held while they are brought, so nobody is made twice | Nothing to do; the second one says "came before" |
+
+No record is kept of how far it is. What is there says it.
+
+### If the owner changes their mind the same day
+
+| When | What is taken back | What stays |
+|---|---|---|
+| After the yes, before the command | The yes. A button on the page takes the move away, and the command then says that nobody agreed | Nothing |
+| After the people | On the same page: whoever this move brought, who has not been here, has no role and was given nothing by hand, is ended. Their password and digits go with them. By a sign-in from the last 15 minutes, as the yes | Whoever has been here, or was a member before. They are named, and an admin ends them one by one |
+| After the files | Nothing more by this. Groups and apps are taken out by a plan or by hand, and whoever is ended is out of them | The apps, open to those who are left |
+| After the ids | **They go only with the app.** As long as it is not switched, take it out here and bring it again: that is whole, since nobody has opened it through us | Once it is switched and somebody has opened it, its ids are for good |
+
+**What it needs beside a button.** Whoever is ended today is "came from there before, and left here since", and no later move brings them: so taking back would shut them out of ever coming with their ids. So `known_elsewhere` gets a mark that they were taken back, and the next move brings the same person again. That is 0051.
+
+Until 36d-2c is in, the page says too much with "All else can be undone. You can remove anybody at any time": whoever is removed can only be invited after that. 36d-2a puts it right in words.
+
+### What is still open
+
+- *A log with a hole in the middle* cannot be seen in its entries. authentik counts them by six hours (`events/events/volume`), for a time of its own at most. To look at: how far back that goes, and whether days without any entry are worth a line for whoever runs the move. It can be a quiet week as well.
+- *The ids of 10,000 people* held up their new sign-ins for some 20 s. To measure with 500 at a time.
+- *A yes for ids that nobody can check.* The page is to say who checked them: whoever runs the move. How they can: 36d-2b prints for each app three people with the id that is kept and the one that the app has, to compare in the app itself.
