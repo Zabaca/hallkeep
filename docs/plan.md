@@ -63,7 +63,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 36 | Importer from authentik | 31, 36a | doing |
 | | **5. App login** | | |
 | 40a | The large database, ahead of 40 | 17 | merged 7de643f |
-| 40b | The wall on apps, written so that it reads only what is asked for | 40a | doing |
+| 40b | The wall on apps, written so that it reads only what is asked for | 40a | merged ff4ae82 |
 | 40c | The rest of what is slow in a large organization, or fails there | 40a | doing |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | merged 06019c3 |
 | 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), its shape is written | 34, 40a | todo |
