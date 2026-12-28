@@ -32,8 +32,8 @@ use tokio::time::{Instant, sleep};
 
 use crate::connections::network;
 
-/// How much of a body counts for nothing. The longest that a page or an app sends to sign somebody in has
-/// some 5,000 bytes.
+/// How much of a body counts for nothing. What a page or an app sends to sign somebody in has a few
+/// thousand bytes at most.
 const FREE: usize = 8 * 1024;
 /// What is kept beyond that, of all requests together...
 const MOST: usize = 32 * 1024 * 1024;
