@@ -124,3 +124,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The list of throwaway domains is as old as its last run of `scripts/throwaway-domains` | It is renewed before a release, and somebody has to think of it (54) | PR 147 |
 | An organization with more than some 20,000 grants to single people for an app of another cannot give it up (`TooLong`, 15 s): the statement that looks for who still has another way in | It is refused each time, and nothing is lost. A grant to a group counts as one | PR 146 |
 | Giving up an app at the moment in which its owner closes it can answer with a fault of ours (`row not found`) in place of "not there". Once in 498 | Somebody reads the wrong words | PR 146 |
+| Giving access to an app that needs neither a first nor a last name also says that what it needs could not be looked up, when the look-up fails | A sentence that worries for nothing | PR 145 |
