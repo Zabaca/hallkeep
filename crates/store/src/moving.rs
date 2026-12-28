@@ -646,7 +646,7 @@ impl Tx<AsPerson> {
             "INSERT INTO passwords (person_id, hash, changed_at, unused_until) VALUES ($1, $2, $3, $4)",
         )
         .bind(self.person())
-        .bind(&password.hash)
+        .bind(password.hash.as_str())
         .bind(password.since)
         .bind(password.unused_until)
         .execute(self.connection())
@@ -827,7 +827,7 @@ mod tests {
 
     fn password(hash: &str, beside: Beside) -> Option<ComesPassword> {
         Some(ComesPassword {
-            hash: hash.to_owned(),
+            hash: hash.to_owned().into(),
             since: now() - Duration::days(400),
             unused_until: now() + UNUSED_PASSWORD_LASTS,
             beside,

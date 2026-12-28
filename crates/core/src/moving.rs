@@ -5,6 +5,7 @@ use std::fmt;
 
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{MembershipId, MoveId, Named, PersonId};
 
@@ -18,7 +19,9 @@ pub const UNUSED_PASSWORD_LASTS: Duration = Duration::days(90);
 #[derive(Clone, Debug)]
 pub struct NewMove {
     pub id: MoveId,
-    /// SHA-256 over all that was read. The yes is to this and to nothing else.
+    /// SHA-256 over what is to come: the people, what each app calls them, and of each password its form and the
+    /// moment it was set. The yes is to this and to nothing else. Never over a hash or a key, since it is kept,
+    /// and whoever reads it could try passwords against it.
     pub print: [u8; 32],
     /// What the page shows, as one JSON object. Never a hash or a key: it is kept as it is.
     pub shown: String,
@@ -36,7 +39,7 @@ pub struct Move {
 }
 
 /// Somebody who comes.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Comes {
     /// A new id, or the one they came with before. What is sealed for them is sealed for this one.
     pub person: PersonId,
@@ -50,10 +53,9 @@ pub struct Comes {
     pub password: Option<ComesPassword>,
 }
 
-/// The password that somebody had there.
-#[derive(Clone)]
+/// The password that somebody had there. It is wiped when it goes, and there is no second one.
 pub struct ComesPassword {
-    pub hash: String,
+    pub hash: Zeroizing<String>,
     /// When they chose it.
     pub since: OffsetDateTime,
     /// When upkeep ends it, unless it was used by then.
@@ -62,7 +64,6 @@ pub struct ComesPassword {
 }
 
 /// What was asked for there beside the password.
-#[derive(Clone)]
 pub enum Beside {
     Nothing,
     /// The digits of an app, under a key that is sealed for this step of this person.
