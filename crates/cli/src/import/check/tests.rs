@@ -196,6 +196,83 @@ fn an_app_that_is_not_here_is_a_difference() {
     assert!(words(&answer).contains("Not here yet, or under another short name: wiki."));
 }
 
+/// Nobody can find these here by their address, so "no difference" would be a guess.
+#[test]
+fn whoever_cannot_be_compared_is_no_proof_that_there_is_no_difference() {
+    // Who can open the app there has no address.
+    let mut nobody = there();
+    let second = nobody.0.people.get_mut(&TheirPerson(2)).unwrap();
+    second.address = None;
+    second.known_as.login = "nobody2".to_owned();
+    let mut ours = here(&[1, 3, 4], &[1]);
+    let first = answer(&nobody, &ours);
+    let expected = json!([{ "called": "nobody2", "why": "no_address_there" }]);
+    assert_eq!(first["same"], false);
+    assert_eq!(first["not_compared"], expected);
+    assert_eq!(first["apps"][0]["not_compared"], expected);
+    let said = words(&first);
+    assert!(said.contains("so nobody can say who they are here: nobody2"));
+    assert!(said.contains("No difference was found, but not all could be compared"));
+    // The same when one app was asked for.
+    let (moving, says) = &nobody;
+    let one = compared(moving, &moving.app_names(), says, &ours, false);
+    assert_eq!(one["same"], false);
+    assert!(!words(&one).contains("There is no difference."));
+    // With a real difference beside it, it is not said that there is none.
+    ours.apps.insert("wiki".to_owned(), addresses(&[1, 3]));
+    assert!(!words(&answer(&nobody, &ours)).contains("No difference was found"));
+
+    // Several there have one address.
+    let mut several = there();
+    several.0.left.push(Left {
+        about: About::Installation,
+        called: "person2@example.com".to_owned(),
+        why: Why::SameAddress(vec![TheirPerson(2), TheirPerson(3)]),
+    });
+    let several = answer(&several, &here(&[1, 2, 3, 4], &[1, 2]));
+    assert_eq!(several["same"], false);
+    assert_eq!(
+        several["apps"][0]["not_compared"],
+        json!([{ "called": "person2", "why": "several_there_have_the_address" }])
+    );
+
+    // Two members here have one address, and by it nobody can see which of them can open the app.
+    let mut twice = here(&[1, 2, 3, 4], &[1, 2]);
+    let address = "person2@example.com".to_owned();
+    twice.people.insert("another id".to_owned(), address);
+    let twice = answer(&there(), &twice);
+    let expected =
+        json!([{ "called": "person2@example.com", "why": "several_here_have_the_address" }]);
+    assert_eq!(twice["same"], false);
+    assert_eq!(twice["apps"][0]["not_compared"], expected);
+    assert_eq!(twice["not_compared"], expected);
+}
+
+/// People can write their own address there, and whoever moves copies what stands here.
+#[test]
+fn an_address_is_one_word_of_a_command_that_is_copied() {
+    let evil = |number: i64| format!("'$(id)'{number}@example.com");
+    let (mut moving, says) = there();
+    moving.people.get_mut(&TheirPerson(1)).unwrap().address = Some(evil(1));
+    moving.disabled = BTreeMap::from([(TheirPerson(5), evil(5))]);
+    let there = (moving, says);
+    let is_quoted = |ours: &Here, command: &str, number: i64| {
+        let said = words(&answer(&there, ours));
+        let line = said.lines().find(|line| line.contains(command));
+        let line = line.unwrap_or_else(|| panic!("{command}\n{said}"));
+        assert!(line.contains(&quoted(&evil(number))), "{line}");
+    };
+    let mut ours = here(&[2, 3, 4], &[2]);
+    is_quoted(&ours, "hallkeep person invite", 1);
+    ours.people.insert("1".to_owned(), evil(1));
+    ours.people.insert("5".to_owned(), evil(5));
+    is_quoted(&ours, "hallkeep person end", 5);
+    is_quoted(&ours, "hallkeep explain --person", 1);
+    is_quoted(&ours, "hallkeep group add-member clinic --person", 1);
+    ours.groups[0].members.insert(evil(5));
+    is_quoted(&ours, "hallkeep group remove-member clinic --person", 5);
+}
+
 /// authentik says yes to everybody of whom its flow turns some away.
 #[test]
 fn what_authentiks_answer_leaves_out_is_said() {
@@ -215,5 +292,8 @@ fn what_authentiks_answer_leaves_out_is_said() {
         names(&answer, "/apps/0/not_counted"),
         ["the flow staff-only can turn people away on their way to it"]
     );
-    assert!(words(&answer).contains("does not count this: the flow staff-only"));
+    let said = words(&answer);
+    assert!(said.contains("does not count this: the flow staff-only"));
+    assert_eq!(answer["same"], false);
+    assert!(said.contains("No difference was found, but not all could be compared"));
 }

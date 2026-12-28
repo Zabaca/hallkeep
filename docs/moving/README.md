@@ -59,9 +59,9 @@ For an app that comes for nobody, write into its file whom it is for, in `access
 
 ## 4. Bring the groups and the apps
 
-Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. `hallkeep person invite` brings each of them in.
+Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. `hallkeep person invite` sends each of them a link, and they are a member once they have used it. This and all that follows needs a key for your Hallkeep, as every command does: `hallkeep profile save` keeps it.
 
-Then the groups, and after them one app after the other:
+Then the groups, which are in `groups-2.toml` and so on too when there are very many, and after them one app after the other:
 
 ```sh
 hallkeep plan from-authentik/groups.toml       # says what it would do, and to whom
@@ -75,13 +75,15 @@ Nobody notices anything yet. The app still asks authentik.
 
 ## 5. Before you move an app
 
-Make a new token as in step 1, and hold the two against each other:
+Make a new token as in step 1, put it into `AUTHENTIK_TOKEN` again, and hold the two against each other:
 
 ```sh
 hallkeep import authentik check https://authentik.example.com wiki
 ```
 
 It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, and who is no member here yet, each with the command to run next. Without the name of an app it goes through all of them, and through the groups.
+
+People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Look at those by hand, or mend their addresses and check again.
 
 Then try the app without touching it, with `hallkeep try wiki`.
 
@@ -92,10 +94,11 @@ For each app you change **three settings, once: the issuer, the client id and th
 1. Make sure that an admin of the app gets in without any login server. The app's own documentation says how.
 2. Write down what the three are now, with the names of the settings that have them. Some apps want the issuer in pieces, as an address for each thing. `look` named the settings, if it knows the app.
 3. Make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account.
-4. Let one person sign in who is no admin, and see that they find what is theirs.
+4. If the app gives rights by a group's name, write the new name of the group into its settings, where `look` said "It has another name here". Write down the old one for the way back.
+5. Let one person sign in who is no admin, and see that they find what is theirs.
 
 An app behind a front check has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
 
-**Back:** the three old values from step 2, in the same settings. authentik knows nothing of the move, so they work at once, and for as long as it runs. So keep it running, and the app in it, until you are sure of the last one.
+**Back:** the three old values from step 2, in the same settings, and the old names of groups if you changed any. authentik knows nothing of the move, so they work at once, and for as long as it runs. So keep it running, and the app in it, until you are sure of the last one.
 
 End the token when you are done with `check`.

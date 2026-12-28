@@ -507,8 +507,9 @@ fn what_next(report: &Value) -> String {
     let folder = crate::shown::text(report, "/folder");
     let first = crate::shown::text(first, "");
     format!(
-        "Wrote {} into {folder}, which only you can open. They hold no secret.\nThe people have to be members first. Then begin with \"hallkeep plan {folder}/{first}\", and go on with one app after the other.\nEnd the token in authentik now. To look or check again, make another.",
-        many(files.len(), "file", "files")
+        "Wrote {} into {folder}, which only you can open. They hold no secret.\nThe people have to be members first. Then begin with this, and go on with one app after the other:\n  hallkeep plan {}\nEnd the token in authentik now. To look or check again, make another.",
+        many(files.len(), "file", "files"),
+        crate::explain::quoted(&format!("{folder}/{first}"))
     )
 }
 
