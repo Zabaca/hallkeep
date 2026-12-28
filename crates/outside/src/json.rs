@@ -3,12 +3,17 @@
 
 use std::fmt;
 
+use hallkeep_core::json_takes;
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
+use crate::sending::LONGEST_ANSWER;
+
 /// How deep it may be nested. A server's keys are three deep, and claims a few more.
 const DEEPEST: u8 = 16;
+/// Bytes that its values may take once they are read, beside its texts.
+const MOST_TAKEN: usize = 20 * LONGEST_ANSWER;
 
 /// An object of theirs.
 #[derive(Clone, Default, Serialize)]
@@ -16,7 +21,7 @@ pub(crate) struct Object(Map<String, Value>);
 
 impl Object {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        serde_json::from_slice(bytes).ok()
+        serde_json::from_slice(fit(bytes)?).ok()
     }
 
     pub(crate) fn of(value: Value) -> Option<Self> {
@@ -59,13 +64,18 @@ impl<'de> Deserialize<'de> for Object {
 
 /// A list of theirs that stands alone.
 pub(crate) fn list(bytes: &[u8]) -> Option<Vec<Value>> {
-    let mut reader = serde_json::Deserializer::from_slice(bytes);
+    let mut reader = serde_json::Deserializer::from_slice(fit(bytes)?);
     let read = Level(0).deserialize(&mut reader).ok()?;
     reader.end().ok()?;
     match read {
         Value::Array(list) => Some(list),
         _ => None,
     }
+}
+
+/// What does not take too much once it is read.
+fn fit(bytes: &[u8]) -> Option<&[u8]> {
+    (json_takes(bytes) <= MOST_TAKEN).then_some(bytes)
 }
 
 #[derive(Clone, Copy)]

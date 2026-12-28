@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
+use axum::body::{Body, to_bytes};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
-use hallkeep_core::{AgentToken, Attempt, CameFrom, MayTry, Try, WithKey, judge_key};
+use hallkeep_core::{AgentToken, Attempt, CameFrom, MayTry, Try, WithKey, json_takes, judge_key};
 use hallkeep_keys::{TokenHash, TokenKind};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -21,6 +22,9 @@ use crate::{Storage, authorizes_as, resource, token};
 
 /// The longest that an agent may send. A plan of a configuration file is the largest thing.
 const LONGEST: usize = 2 * 1024 * 1024;
+/// Bytes that the values in it may take beside its texts, as at the API. The library keeps them up to three
+/// times at once.
+const MOST_TAKEN: usize = 20 * 64 * 1024;
 /// Of what a program sends to get tokens.
 const LONGEST_FORM: usize = 16 * 1024;
 
@@ -124,6 +128,24 @@ fn away<S: Storage>(error: &S::Error) -> Response {
         "error_description": "Hallkeep cannot find out who this is at the moment. Try again shortly.",
     });
     (StatusCode::SERVICE_UNAVAILABLE, not_kept(), Json(said)).into_response()
+}
+
+/// What an agent sent, when it is no more than is read. The library that reads it looks at its length alone.
+async fn no_more_than_is_read(request: Request) -> Result<Request, Response> {
+    let too_much = |detail: &str| {
+        let said = json!({ "error": "invalid_request", "error_description": detail });
+        (StatusCode::PAYLOAD_TOO_LARGE, not_kept(), Json(said)).into_response()
+    };
+    let (parts, body) = request.into_parts();
+    let sent = to_bytes(body, LONGEST).await.map_err(|_| {
+        too_much("The call is longer than 2 MiB, or it ended too early. Nothing was changed. Send less at once, such as a part of the file.")
+    })?;
+    if json_takes(&sent) > MOST_TAKEN {
+        return Err(too_much(
+            "There are too many objects and values in the call. Nothing was changed. Send less at once: a file goes as one text.",
+        ));
+    }
+    Ok(Request::from_parts(parts, Body::from(sent)))
 }
 
 /// Said to whoever has to wait before they ask again.
@@ -233,6 +255,10 @@ async fn call<S: Storage>(State(app): State<App<S>>, request: Request) -> Respon
         }
         Err(error) => return away::<S>(&error),
     }
+    let request = match no_more_than_is_read(request).await {
+        Ok(request) => request,
+        Err(refused) => return refused,
+    };
     let asks = Within {
         api: app.api.clone(),
         key: WithKey(key),

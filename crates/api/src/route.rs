@@ -19,7 +19,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::{
-    Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, Thing, Words, without_marks,
+    Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, Thing, Words, json_takes,
+    without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
 use serde::Serialize;
@@ -43,6 +44,9 @@ use crate::{App, Storage, approvals, json, me, plans, rules};
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
 /// For whatever is no configuration file.
 const LONGEST_BODY: usize = 64 * 1024;
+/// Bytes that the values in a body may take once they are read, beside its texts. The secrets of a file are
+/// the most that anybody sends, and take 1 MB.
+const MOST_TAKEN: usize = 20 * LONGEST_BODY;
 const LONGEST_ONCE: usize = 200;
 const LONGEST_SEARCH: usize = 200;
 const USUAL_LIMIT: u16 = 50;
@@ -602,6 +606,16 @@ fn parsed(parts: &Parts, bytes: &[u8]) -> Result<Map<String, Value>, Problem> {
             Code::ContentTypeWrong,
             "The request does not say that its body is JSON. Nothing was changed.",
             "Send the body as JSON, with the header \"Content-Type: application/json\".",
+        ));
+    }
+    if json_takes(bytes) > MOST_TAKEN {
+        return Err(Problem::new(
+            Code::BodyTooLong,
+            format!(
+                "There are too many objects and values in the body: they would take more than {} KiB once they are read. Nothing was changed.",
+                MOST_TAKEN / 1024
+            ),
+            "Send less at once.",
         ));
     }
     match json::read(bytes) {

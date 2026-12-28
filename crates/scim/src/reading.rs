@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use hallkeep_core::{CUT, is_unseen};
+use hallkeep_core::{CUT, is_unseen, json_takes};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -17,6 +17,8 @@ const ERROR: &str = "urn:ietf:params:scim:api:messages:2.0:Error";
 const SHOWN: usize = 300;
 /// Addresses that are kept of one account.
 const MOST_ADDRESSES: usize = 20;
+/// Bytes that the values in an answer may take once they are read, beside its texts.
+const MOST_TAKEN: usize = 20 * LONGEST_ANSWER;
 const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Takes the place of a letter that nobody sees. No id or address of ours has it, so a text that had one is
@@ -141,7 +143,7 @@ pub fn one(body: &[u8], token: &Token) -> Result<Read, Fault> {
 }
 
 fn object(body: &[u8]) -> Result<Map<String, Value>, Fault> {
-    if body.len() > LONGEST_ANSWER {
+    if body.len() > LONGEST_ANSWER || json_takes(body) > MOST_TAKEN {
         return Err(Fault::TooMuch);
     }
     match serde_json::from_slice(body) {
