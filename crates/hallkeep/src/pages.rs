@@ -3,10 +3,13 @@
 
 use axum::http::HeaderMap;
 use axum::response::Response;
-use hallkeep_core::Outage;
+use hallkeep_core::{Outage, SamlFault, SamlNameFrom};
 use hallkeep_oidc::{PageProblem, Pages, SignedOut, Trial};
 use hallkeep_saml_sign_in::Posting;
-use hallkeep_signin::{AnswerPage, ChoosePage, Problem, SignedOutPage, TrialFault, TrialPage};
+use hallkeep_signin::{
+    AnswerPage, ByRequest, ChoosePage, InAnswer, KeptOut, Problem, SignedOutPage, TrialFault,
+    TrialPage, TrialTold,
+};
 use hallkeep_visits::Choosing;
 use time::Duration;
 
@@ -50,7 +53,7 @@ impl Pages for Drawn {
 
     fn tried(&self, trial: Trial) -> Response {
         let fault = trial.fault.map(|fault| TrialFault {
-            code: fault.why.code(),
+            code: Some(fault.why.code()),
             detail: fault.detail,
             sent: fault.sent,
             allowed: fault.allowed,
@@ -61,11 +64,14 @@ impl Pages for Drawn {
             name: trial.name,
             fault,
             refused: trial.refused,
-            address: trial.address,
-            id_token: trial.id_token,
-            userinfo: trial.userinfo,
-            is_without_address: trial.is_without_address,
+            told: trial.address.map(|address| TrialTold::Oidc {
+                address,
+                id_token: trial.id_token,
+                userinfo: trial.userinfo,
+                is_without_address: trial.is_without_address,
+            }),
             is_its_own: trial.is_its_own,
+            saml: None,
         };
         page.answer()
     }
@@ -89,6 +95,7 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
             PageProblem::RequestOver => Problem::RequestOver,
             PageProblem::NoAddress => Problem::app_needs_address(),
             PageProblem::AnothersName { reference } => Problem::app_knows_someone_else(reference),
+            PageProblem::NotToTry => Problem::not_to_try(),
             PageProblem::TooMuchToSay { reference } => Problem::app_told_too_much(reference),
             PageProblem::TooManyTries { wait } => Problem::TooManyTries { wait },
             PageProblem::NotSetUp => Problem::NotSetUp,
@@ -112,6 +119,49 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
         let mut fields = vec![("SAMLResponse", posting.answer)];
         fields.extend(posting.relay_state.map(|state| ("RelayState", state)));
         AnswerPage::answer(posting.app, posting.address, fields)
+    }
+
+    fn tried(&self, trial: hallkeep_saml_sign_in::Trial) -> Response {
+        use hallkeep_saml_sign_in::KeptOut as Found;
+        let fault = trial.fault.map(|fault| TrialFault {
+            code: fault.code.map(SamlFault::code),
+            detail: fault.detail,
+            sent: fault.sent,
+            allowed: fault.allowed,
+            compared: fault.compared,
+        });
+        let kept_out = trial.kept_out.map(|found| match found {
+            Found::Way(what) => KeptOut::Way(what),
+            Found::TooMuchToSay => KeptOut::TooMuchToSay,
+            Found::Stop(stop) => KeptOut::Stop(stop),
+        });
+        let naming = trial.told.as_ref().map(|told| &told.naming);
+        let saml = ByRequest {
+            kept_out,
+            is_old: trial.is_old,
+            is_answered_anyway: trial.is_answered_anyway,
+            asks_for_way: trial.asks_for_way,
+            is_by_address: naming.is_some_and(|naming| naming.from == SamlNameFrom::Address),
+        };
+        let told = trial.told.map(|told| InAnswer {
+            address: told.address,
+            name: told.name,
+            naming: told.naming,
+            attributes: told.attributes,
+            way: told.way,
+            signed: told.signed,
+            certificate: told.certificate,
+        });
+        let page = TrialPage {
+            app: trial.app,
+            name: trial.name,
+            fault,
+            refused: trial.refused,
+            told: told.map(|told| TrialTold::Saml(Box::new(told))),
+            is_its_own: trial.is_its_own,
+            saml: Some(saml),
+        };
+        page.answer()
     }
 }
 

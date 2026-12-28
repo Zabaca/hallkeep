@@ -162,6 +162,8 @@ pub struct Tried {
     /// What the app would be told of them, if it were turned on and open to its own organization, and
     /// they had access to it.
     pub tells: SignInTells,
+    /// [`Granted::taken`].
+    pub taken: Vec<Proven>,
 }
 
 /// One of a person's places: an organization, and their membership there.
@@ -728,6 +730,7 @@ fn judge_trying(
         Ok(Decision::Granted(granted)) => Some(Tried {
             now: as_it_is,
             tells: granted.tells,
+            taken: granted.taken,
         }),
         // They may act there, so nothing else is in the way.
         Ok(Decision::Choose(_) | Decision::Refused(_)) | Err(_) => None,

@@ -796,6 +796,32 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         ]),
     ),
     (
+        "saml-sign-in \"/saml/{organization}/try/{app}\"",
+        Ok(&[
+            |they| they.opens(&format!("{}/try/{}", they.saml, they.saml_app)),
+            |they| they.opens(&format!("{}/try/{}", they.saml, Uuid::now_v7())),
+            |they| they.opens("/saml/northwind/try/wiki"),
+            |they| {
+                let request = "a".repeat(8000);
+                they.opens(&format!(
+                    "{}/try/{}?SAMLRequest={request}",
+                    they.saml, they.saml_app
+                ))
+            },
+            |they| {
+                let request = "a".repeat(30_000);
+                they.opens(&format!(
+                    "{}/try/{}?SAMLRequest={request}",
+                    they.saml, they.saml_app
+                ))
+            },
+        ]),
+    ),
+    (
+        "saml-sign-in TRIED",
+        Ok(&[|they| they.opens(&format!("/saml/tried?request={}", Uuid::now_v7()))]),
+    ),
+    (
         "saml-sign-in CONTINUE",
         Ok(&[|they| they.opens(&format!("/saml/continue?request={}", Uuid::now_v7()))]),
     ),

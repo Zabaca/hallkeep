@@ -31,6 +31,7 @@ mod kept;
 mod keys;
 mod problem;
 mod setup;
+mod trial;
 mod visit;
 mod ways;
 
@@ -41,9 +42,12 @@ pub use kept::{KeptRequest, LONGEST_KEPT};
 pub use keys::{Certificates, KeyError, certificates, metadata, new_key, open};
 pub use problem::PageProblem;
 pub use setup::{ReadsMetadata, Setup};
+pub use trial::{KeptOut, Trial, TrialFault, WouldBeTold};
 
 /// Where a person comes back to from the sign-in pages.
 pub const CONTINUE: &str = "/saml/continue";
+/// And whoever tries an app.
+const TRIED: &str = "/saml/tried";
 
 /// Bytes of a form with a request in it. The longest request that is read has 88 KB as a form writes it, and
 /// real ones have a few thousand.
@@ -100,6 +104,9 @@ pub trait Pages: Clone + Send + Sync + 'static {
 
     /// Sends the browser on to the app with the answer.
     fn post(&self, posting: Posting) -> Response;
+
+    /// What came of a test sign-in. Only whoever looks after the app sees it.
+    fn tried(&self, trial: Trial) -> Response;
 }
 
 #[derive(Clone)]
@@ -132,6 +139,14 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, ring: Arc<KeyRing>) ->
         .route(
             "/saml/{organization}/open/{app}",
             get(visit::begin_here::<S, P>).head(async || no_head("GET")),
+        )
+        .route(
+            "/saml/{organization}/try/{app}",
+            get(trial::begin::<S, P>).head(async || no_head("GET")),
+        )
+        .route(
+            TRIED,
+            get(trial::go_on::<S, P>).head(async || no_head("GET")),
         )
         .route(
             CONTINUE,

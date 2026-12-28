@@ -2,7 +2,7 @@
 
 use hallkeep_core::{
     Granted, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat, SamlSigned,
-    SamlSource, SignInTells,
+    SamlSource, SignInTells, Tried,
 };
 use hallkeep_saml::{
     Answer, App, Attribute, Called, Ids, NameFormat, Posted, Refusal, Signed, Signer, WantedFormat,
@@ -38,6 +38,14 @@ impl Decided {
         }
     }
 
+    pub fn tried(tried: &Tried, connection: &SamlConnection) -> Self {
+        Self {
+            tells: tried.tells.clone(),
+            taken: tried.taken.clone(),
+            anyway: connection.answers_anyway,
+        }
+    }
+
     /// Whether they signed in as the app asked, by what the organization's own rules took.
     pub fn is_as_asked(&self, request: &KeptRequest) -> bool {
         as_asked(request, &classes(&self.taken)).class().is_some()
@@ -51,6 +59,36 @@ impl Decided {
             asked: way.asked.filter(|_| !is_left_open),
             ..way
         }
+    }
+
+    /// The class that the answer names. None where there would be no answer.
+    pub fn class(&self, request: &KeptRequest) -> Option<String> {
+        let proven = classes(&self.taken);
+        self.way(request, &proven).class().map(str::to_owned)
+    }
+
+    /// What the app is told beside a name, in the order of its settings.
+    pub fn attributes<'a>(
+        &'a self,
+        connection: &'a SamlConnection,
+        profile: &'a Profile,
+    ) -> Vec<Attribute<'a>> {
+        let attributes = connection.attributes.iter().map(|one| Attribute {
+            name: &one.name,
+            values: match one.from {
+                SamlSource::PermanentId => profile.subject.as_deref().into_iter().collect(),
+                SamlSource::Address => profile.address.as_deref().into_iter().collect(),
+                SamlSource::Name => vec![profile.name.as_str()],
+                SamlSource::GivenName => profile.given_name.as_deref().into_iter().collect(),
+                SamlSource::FamilyName => profile.family_name.as_deref().into_iter().collect(),
+                SamlSource::Groups => {
+                    let groups = self.tells.groups.iter().flatten();
+                    groups.map(String::as_str).collect()
+                }
+                SamlSource::Roles => self.tells.roles.iter().map(String::as_str).collect(),
+            },
+        });
+        attributes.collect()
     }
 
     /// Whether the app would take it all. The person is anybody here, whose name is as long as any can be.
@@ -101,21 +139,6 @@ impl Decided {
     ) -> Result<Posted, Refusal> {
         let connection = &saved.connection;
         let app: App = app(connection)?;
-        let attributes = connection.attributes.iter().map(|one| Attribute {
-            name: &one.name,
-            values: match one.from {
-                SamlSource::PermanentId => profile.subject.as_deref().into_iter().collect(),
-                SamlSource::Address => profile.address.as_deref().into_iter().collect(),
-                SamlSource::Name => vec![profile.name.as_str()],
-                SamlSource::GivenName => profile.given_name.as_deref().into_iter().collect(),
-                SamlSource::FamilyName => profile.family_name.as_deref().into_iter().collect(),
-                SamlSource::Groups => {
-                    let groups = self.tells.groups.iter().flatten();
-                    groups.map(String::as_str).collect()
-                }
-                SamlSource::Roles => self.tells.roles.iter().map(String::as_str).collect(),
-            },
-        });
         let proven = classes(&self.taken);
         let answer = Answer {
             to: request.to(&app)?,
@@ -135,7 +158,7 @@ impl Decided {
                 within: connection.naming.within.as_deref(),
                 meant_for: connection.naming.meant_for.as_deref(),
             },
-            attributes: attributes.collect(),
+            attributes: self.attributes(connection, profile),
             signed: match connection.signed {
                 SamlSigned::Both => Signed::Both,
                 SamlSigned::Answer => Signed::Answer,

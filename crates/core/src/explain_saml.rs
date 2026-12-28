@@ -76,6 +76,33 @@ impl SamlFault {
         Self::WayNotMet,
         Self::WayNotThere,
     ];
+
+    /// As the log has it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoApp => "no_app",
+            Self::SeveralApps => "several_apps",
+            Self::Address => "address",
+            Self::NotSigned => "not_signed",
+            Self::WrongSignature => "wrong_signature",
+            Self::UnfitSignature => "unfit_signature",
+            Self::SignedInside => "signed_inside",
+            Self::TooLong => "too_long",
+            Self::Unreadable => "unreadable",
+            Self::NoIssuer => "no_issuer",
+            Self::UnfitId => "unfit_id",
+            Self::TooOld => "too_old",
+            Self::NotYet => "not_yet",
+            Self::ForAnotherAddress => "for_another_address",
+            Self::AnotherVersion => "another_version",
+            Self::AnotherBinding => "another_binding",
+            Self::AsksForSomeone => "asks_for_someone",
+            Self::NameKind => "name_kind",
+            Self::NameMeantFor => "name_meant_for",
+            Self::WayNotMet => "way_not_met",
+            Self::WayNotThere => "way_not_there",
+        }
+    }
 }
 
 /// What keeps somebody out of an app with SAML whom the decision lets in, as things are now.
@@ -90,4 +117,16 @@ pub enum SamlStop {
         /// Somebody of another organization, too.
         elsewhere: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_is_called_what_the_log_calls_it() {
+        for fault in SamlFault::ALL {
+            assert_eq!(serde_json::to_value(fault).unwrap(), fault.code());
+        }
+    }
 }

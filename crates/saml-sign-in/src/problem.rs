@@ -44,6 +44,8 @@ pub enum PageProblem {
     TooMuchToSay {
         reference: String,
     },
+    /// It is not theirs to try, or there is no such app. Which of the two is not said.
+    NotToTry,
     TooManyTries {
         wait: Duration,
     },

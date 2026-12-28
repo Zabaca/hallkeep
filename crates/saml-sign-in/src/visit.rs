@@ -64,7 +64,7 @@ pub async fn describe<S: Storage, P: Pages>(
 }
 
 /// Where apps send people, as the metadata says it.
-fn sign_in_at(keys: &SamlKeys) -> String {
+pub fn sign_in_at(keys: &SamlKeys) -> String {
     saml_signs_in_at(keys.id())
 }
 
@@ -186,11 +186,15 @@ impl Fields {
 }
 
 impl<S: Storage, P: Pages> Visiting<S, P> {
-    fn show(&self, answer: Result<Response, PageProblem>, asked: &HeaderMap) -> Response {
+    pub(crate) fn show(
+        &self,
+        answer: Result<Response, PageProblem>,
+        asked: &HeaderMap,
+    ) -> Response {
         answer.unwrap_or_else(|problem| self.pages.problem(problem, asked))
     }
 
-    async fn issuer(&self) -> Result<Arc<str>, PageProblem> {
+    pub(crate) async fn issuer(&self) -> Result<Arc<str>, PageProblem> {
         let issuer = self.visits().issuer().await?;
         issuer.ok_or(PageProblem::NotSetUp)
     }
@@ -204,7 +208,11 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         keys.ok_or(PageProblem::NotFound)
     }
 
-    async fn to_open(&self, owner: OrganizationId, app: AppId) -> Result<Option<SamlApp>, Failed> {
+    pub(crate) async fn to_open(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+    ) -> Result<Option<SamlApp>, Failed> {
         let app = self.storage.saml_app_to_open(owner, app).await;
         app.map_err(Failed::stored::<S>)
     }
