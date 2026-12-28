@@ -69,8 +69,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), in three parts | 40b | doing |
 | 41a | Throwaway domains, ahead of 40 (a sum for the browser was measured and left out) | 11 | doing |
 | 43a | Pictures made harmless, and the shades of a colour, ahead of 40 | 25 | doing |
-| 45a | The decision on reading a customer's signed XML, by trying, ahead of 40 | 32a | doing |
-| 46a | The TypeScript library over what 11 has, ahead of 40 | 11 | doing |
+| 45a | The decision on reading a customer's signed XML, by trying, ahead of 40 | 32a | merged 86ffc9e |
+| 46a | The TypeScript library over what 11 has, ahead of 40 | 11 | merged 101a6c7 |
 | 41 | Open sign-up, protection from fake sign-ups | 40 | todo |
 | 42 | Customer organizations | 40 | todo |
 | 43 | Look for each organization and app | 40 | todo |
