@@ -174,3 +174,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The newest 200 noes are read for all agents of a list together: with 1,000 of another agent the list says nothing where the approval itself tells of the no | It takes more than 200 noes within about 8 days | PR 165 |
 | 200 noes to plans with 900 roles each make a look at the approvals take 3 to 11 s (debug build, busy machine) against 50 to 80 ms | 200 noes by hand to very large plans; 1,000 small ones make no difference | PR 165 |
 | No test goes red when a key keeps only the logins that still stand, though the comment at `outside_logins_of` promises the others too (his trial: `zz_off_is_kept`) | It is right as it stands | PR 154 |
+| Service accounts of an authentik are in no number and not named, by the owner's page of the move or by the command | Nobody signs in with them; whoever runs the move may miss a word | PR 167 |
+| Ctrl C in `import authentik people` ends without the reminder about the database login made for it | The command without Ctrl C says it, and so does the page | PR 167 |
+| An empty `event_retention` gives "keeps this for .", one day gives "1 days" | Words | PR 167 |
+| Ids made by code there for 5,000 people and 40 apps: 20 MB of JSON, and the owner's page takes 0.5 s | Rare, and it works | PR 167 |
