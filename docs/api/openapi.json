@@ -7194,6 +7194,14 @@
           },
           {
             "properties": {
+              "first": {
+                "description": "What to read before anything is done in the app: what it costs there, and what else has to be so.",
+                "example": [],
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "in_the_app": {
                 "oneOf": [
                   {
@@ -7214,6 +7222,7 @@
               }
             },
             "required": [
+              "first",
               "in_the_app",
               "notes"
             ],
@@ -20184,6 +20193,7 @@
                       "{app_url}/login/generic_oauth"
                     ]
                   },
+                  "first": [],
                   "in_the_app": {
                     "first": [],
                     "notes": [],

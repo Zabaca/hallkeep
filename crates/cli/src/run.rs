@@ -698,14 +698,7 @@ fn in_the_app(app: &Value, begins: &str) -> String {
         false => format!(" ({address})"),
     };
     let mut said = format!("{begins} Put these into {}.", at("title"));
-    // What costs money there, or has to be so there, is read before anything is done there.
-    let first = items(app, "/in_the_app/first");
-    if !first.is_empty() {
-        said.push_str("\n\nBefore you start:");
-        for one in first {
-            said.push_str(&format!("\n  - {}", text(one, "")));
-        }
-    }
+    said.push_str(&before_you_start(app, "/in_the_app/first"));
     said.push_str(&format!(
         "\n\n{}{address}\n\n{}",
         at("where/text"),
@@ -734,6 +727,18 @@ fn in_the_app(app: &Value, begins: &str) -> String {
         (false, _) => "Read in its documentation, and not tried.".to_owned(),
     };
     format!("{said}\n\n{checked}{}", notes(app))
+}
+
+/// What costs money in the app, or has to be so there, is read before anything is done there.
+fn before_you_start(of: &Value, at: &str) -> String {
+    let all: String = items(of, at)
+        .iter()
+        .map(|one| format!("\n  - {}", text(one, "")))
+        .collect();
+    match all.is_empty() {
+        true => all,
+        false => format!("\n\nBefore you start:{all}"),
+    }
 }
 
 /// One template, with what to do in the app before it is added.
@@ -765,7 +770,8 @@ fn template_shown(template: &Value) -> String {
     let mut said = match template.pointer("/in_the_app").filter(|one| !one.is_null()) {
         Some(_) => in_the_app(template, &format!("{title}, before it is added.")),
         None => format!(
-            "{title} is connected with OpenID Connect.{}",
+            "{title} is connected with OpenID Connect.{}{}",
+            before_you_start(template, "/first"),
             notes(template)
         ),
     };

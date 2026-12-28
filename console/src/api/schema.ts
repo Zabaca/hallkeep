@@ -5166,6 +5166,11 @@ export interface components {
         };
         /** @description One app that Hallkeep knows how to connect, with what to do in it before it is added. */
         TemplateInFull: components["schemas"]["AppTemplate"] & {
+            /**
+             * @description What to read before anything is done in the app: what it costs there, and what else has to be so.
+             * @example []
+             */
+            first: string[];
             in_the_app: components["schemas"]["InTheApp"] | null;
             /** @description What to know of the organization's key for SAML. */
             notes: components["schemas"]["Note"][];
@@ -16119,6 +16124,7 @@ export interface operations {
                      *           "{app_url}/login/generic_oauth"
                      *         ]
                      *       },
+                     *       "first": [],
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],

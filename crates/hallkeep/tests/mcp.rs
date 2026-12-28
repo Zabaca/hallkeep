@@ -457,7 +457,19 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
     }
     assert!(!added.contains("secret"), "{added}");
 
+    // One with OpenID Connect says what has to be so there too, and has nothing to enter yet.
+    let (ok, google, wrong) = command(&["app", "templates", "google-workspace"]);
+    assert!(
+        ok && google.contains("Before you start:\n  - "),
+        "{wrong}{google}"
+    );
+
     let mut agent = place.agent(&key);
+    let google = agent.does(
+        "what_is_here",
+        json!({ "what": "templates", "search": "google-workspace" }),
+    );
+    assert!(google["before_you_start"][0].is_string(), "{google}");
     let one = agent.does(
         "what_is_here",
         json!({ "what": "templates", "search": "figma" }),

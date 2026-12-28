@@ -396,8 +396,7 @@ impl Template {
         match self.oidc() {
             Some(oidc) => oidc.cannot().map_or(Ok(oidc), |why| Err(why.to_owned())),
             None => {
-                let never = self.saml().filter(|one| one.hallkeep == "no");
-                Err(never.and_then(Saml::cannot).map_or_else(
+                Err(self.saml().and_then(Saml::cannot).map_or_else(
                     || format!(
                         "{} signs people in by SAML: it is added with \"hallkeep app add --template {}\".",
                         self.title, self.name

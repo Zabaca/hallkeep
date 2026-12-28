@@ -191,6 +191,9 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 pub struct TemplateInFull {
     #[serde(flatten)]
     template: Template,
+    /// What to read before anything is done in the app: what it costs there, and what else has to be so.
+    #[schema(example = json!([]))]
+    first: Vec<String>,
     /// For an app with SAML, what to put where in it. What waits for a blank stands with the blank's name
     /// in braces. Null for any other app.
     #[schema(required = true)]
@@ -214,6 +217,7 @@ async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     }
     Ok(Answer::of(&TemplateInFull {
         template: shown(template),
+        first: template.first(),
         in_the_app,
         notes,
     }))

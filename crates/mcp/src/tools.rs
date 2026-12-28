@@ -888,13 +888,16 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
         What::Templates if sent.search.is_some() => {
             let name = sent.search.as_deref().unwrap_or_default();
             let one = ask(asks, Ask::get(["templates", name])).await?;
-            answer = json!({
-                "template": template_of(&one),
-                "notes": notes(&one),
-                "next": "add_app takes it as template, with its blanks.",
-            });
+            answer = json!({ "template": template_of(&one), "notes": notes(&one) });
+            if one.get("cannot").is_none_or(Value::is_null) {
+                let next = "add_app takes it as template, with its blanks.";
+                put(&mut answer, "next", next.into());
+            }
             if let Some(told) = one.get("in_the_app").filter(|told| !told.is_null()) {
                 put(&mut answer, "enter_in_the_app", in_the_app(told));
+            } else {
+                let first = one.get("first").cloned().unwrap_or_default();
+                put(&mut answer, "before_you_start", first);
             }
         }
         What::Templates => {
