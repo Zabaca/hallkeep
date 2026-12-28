@@ -1,0 +1,544 @@
+{
+ "given": {
+  "at": "2027-01-10T12:01:00Z",
+  "us": "https://login.example.com/outside/7/metadata",
+  "back_to": "https://login.example.com/outside/7/answer",
+  "them": "https://sso.northwind.example/metadata",
+  "asked": "_asked-1",
+  "nobody_signed": "olive@northwind.example",
+  "certificate": "northwind.pem"
+ },
+ "cases": [
+  {
+   "name": "good-assertion",
+   "what": "The assertion is signed",
+   "takes": "robin@northwind.example"
+  },
+  {
+   "name": "good-response",
+   "what": "The answer is signed, the assertion in it is not by itself",
+   "takes": "robin@northwind.example"
+  },
+  {
+   "name": "good-both",
+   "what": "Both are signed",
+   "takes": "robin@northwind.example"
+  },
+  {
+   "name": "good-no-key-info",
+   "what": "No certificate comes along",
+   "takes": "robin@northwind.example"
+  },
+  {
+   "name": "good-letters",
+   "what": "Letters of other alphabets and an ampersand",
+   "takes": "zoë.山田&co@northwind.example"
+  },
+  {
+   "name": "good-written-otherwise",
+   "what": "The same XML written in another way: an order of attributes, short tags, quotes, references",
+   "takes": "robin@northwind.example"
+  },
+  {
+   "name": "good-lines",
+   "what": "The signature stands in lines, as many servers write it",
+   "takes": "robin@northwind.example"
+  },
+  {
+   "name": "wrapped-1",
+   "what": "The signed answer inside the signature of a forged one",
+   "refuses": "signature"
+  },
+  {
+   "name": "wrapped-2",
+   "what": "The signed answer beside its signature, in a forged one",
+   "refuses": "signature"
+  },
+  {
+   "name": "wrapped-3",
+   "what": "A forged assertion before the signed one",
+   "refuses": "signature"
+  },
+  {
+   "name": "wrapped-4",
+   "what": "The signed assertion inside a forged one",
+   "refuses": "signature"
+  },
+  {
+   "name": "wrapped-5",
+   "what": "A forged assertion with the signature, the signed one behind it",
+   "refuses": "signature"
+  },
+  {
+   "name": "wrapped-6",
+   "what": "The signed assertion inside the signature of a forged one",
+   "refuses": "signature"
+  },
+  {
+   "name": "wrapped-7",
+   "what": "A forged assertion in Extensions, before the signed one",
+   "refuses": "signature"
+  },
+  {
+   "name": "wrapped-8",
+   "what": "The signed assertion in an Object of the signature of a forged one",
+   "refuses": "signature"
+  },
+  {
+   "name": "same-id-before",
+   "what": "As 3, and the forged one has the same ID",
+   "refuses": "signature"
+  },
+  {
+   "name": "same-id-behind",
+   "what": "The forged one with the same ID stands behind",
+   "refuses": "signature"
+  },
+  {
+   "name": "same-id-around",
+   "what": "As 4, with the same ID",
+   "refuses": "signature"
+  },
+  {
+   "name": "same-id-signature-moved",
+   "what": "As 5, with the same ID",
+   "refuses": "signature"
+  },
+  {
+   "name": "unsigned-behind",
+   "what": "One that nobody signed behind the signed one",
+   "refuses": "one-assertion"
+  },
+  {
+   "name": "in-advice",
+   "what": "The signed one, in the advice of a forged one",
+   "refuses": "form"
+  },
+  {
+   "name": "signature-in-extensions",
+   "what": "The signature stands in Extensions with the signed one, the forged one where it belongs",
+   "refuses": "signature"
+  },
+  {
+   "name": "signature-in-status",
+   "what": "The signed one is hidden in the details of the status",
+   "refuses": "signature"
+  },
+  {
+   "name": "two-signed",
+   "what": "Two assertions, both signed",
+   "refuses": "one-assertion"
+  },
+  {
+   "name": "two-in-signed-response",
+   "what": "Two assertions in an answer that is signed",
+   "refuses": "one-assertion"
+  },
+  {
+   "name": "another-id-attribute",
+   "what": "The answer has the ID of the signed one in another namespace",
+   "refuses": "signature"
+  },
+  {
+   "name": "id-twice-by-namespace",
+   "what": "The forged one has two IDs, one of them that of the signed one",
+   "refuses": "signature"
+  },
+  {
+   "name": "id-in-two-letters",
+   "what": "The forged one has the ID of the signed one as Id",
+   "refuses": "signature"
+  },
+  {
+   "name": "id-in-small-letters",
+   "what": "The forged one has the ID of the signed one as id",
+   "refuses": "signature"
+  },
+  {
+   "name": "id-of-xml",
+   "what": "The forged one has the ID of the signed one as xml:id",
+   "refuses": "signature"
+  },
+  {
+   "name": "signature-under-xml-xmlns",
+   "what": "A signature whose namespace is declared where none can be (The Fragile Lock, 2025)",
+   "refuses": "form"
+  },
+  {
+   "name": "unsigned",
+   "what": "Nothing is signed",
+   "refuses": "signature"
+  },
+  {
+   "name": "signature-empty",
+   "what": "The signature has no value",
+   "refuses": "signature"
+  },
+  {
+   "name": "altered-name",
+   "what": "Another name after signing",
+   "refuses": "signature"
+  },
+  {
+   "name": "altered-around",
+   "what": "The answer is signed, and its assertion was changed",
+   "refuses": "signature"
+  },
+  {
+   "name": "altered-digest",
+   "what": "Another name, with the right digest for it",
+   "refuses": "signature"
+  },
+  {
+   "name": "digest-in-a-comment",
+   "what": "The right digest for another name, in a comment (CVE-2025-29775)",
+   "refuses": "signature"
+  },
+  {
+   "name": "two-signed-infos",
+   "what": "Two lists of what is signed, the forged one first (CVE-2025-29774)",
+   "refuses": "signature"
+  },
+  {
+   "name": "two-signed-infos-behind",
+   "what": "The same, the forged one behind",
+   "refuses": "signature"
+  },
+  {
+   "name": "void-digest",
+   "what": "A relative namespace, where some libraries take the digest of nothing, which was signed once",
+   "refuses": "signature"
+  },
+  {
+   "name": "void-signature",
+   "what": "The same for the list of what is signed, with a signature over nothing",
+   "refuses": "signature"
+  },
+  {
+   "name": "covers-nothing",
+   "what": "Signed, and the list of what is signed is empty",
+   "refuses": "signature"
+  },
+  {
+   "name": "covers-something-else",
+   "what": "Signed is something with another ID that is not there",
+   "refuses": "signature"
+  },
+  {
+   "name": "covers-another-site",
+   "what": "What is signed stands at another site",
+   "refuses": "signature"
+  },
+  {
+   "name": "covers-a-file",
+   "what": "What is signed is a file of ours",
+   "refuses": "signature"
+  },
+  {
+   "name": "two-references",
+   "what": "Two things are signed by one signature",
+   "refuses": "form"
+  },
+  {
+   "name": "name-left-out",
+   "what": "A rule in the signature leaves the name out of what is signed",
+   "refuses": "form"
+  },
+  {
+   "name": "a-program-in-it",
+   "what": "A stylesheet in the signature says what is signed",
+   "refuses": "form"
+  },
+  {
+   "name": "comments-signed",
+   "what": "The comment in the name was signed with it",
+   "refuses": "form",
+   "or_reads": "olive@northwind.example.evil.example"
+  },
+  {
+   "name": "sha1",
+   "what": "Signed with SHA-1",
+   "refuses": "algorithm"
+  },
+  {
+   "name": "sha1-digest",
+   "what": "Signed with SHA-256, over a digest with SHA-1",
+   "refuses": "algorithm"
+  },
+  {
+   "name": "hmac-with-certificate",
+   "what": "A signature with a shared secret, which is the certificate",
+   "refuses": "algorithm"
+  },
+  {
+   "name": "hmac-with-public-key",
+   "what": "A signature with a shared secret, which is the public key",
+   "refuses": "algorithm"
+  },
+  {
+   "name": "hmac-with-nothing",
+   "what": "A signature with a shared secret, which is the nothing",
+   "refuses": "algorithm"
+  },
+  {
+   "name": "another-certificate",
+   "what": "Signed by another customer, whose certificate comes along",
+   "refuses": "certificate"
+  },
+  {
+   "name": "another-certificate-hidden",
+   "what": "Signed by another customer, with the right certificate beside it",
+   "refuses": "certificate"
+  },
+  {
+   "name": "another-certificate-both",
+   "what": "Both certificates come along",
+   "refuses": "certificate"
+  },
+  {
+   "name": "old-certificate",
+   "what": "Signed with the key that they had before",
+   "refuses": "certificate"
+  },
+  {
+   "name": "bare-key",
+   "what": "A bare key comes along in place of a certificate",
+   "refuses": "certificate"
+  },
+  {
+   "name": "inside-is-another",
+   "what": "The assertion is signed by a stranger, inside an answer that nobody signed",
+   "refuses": "certificate"
+  },
+  {
+   "name": "comment-in-name",
+   "what": "A comment put into the name, which no signature notices (2018)",
+   "refuses": "form",
+   "or_reads": "olive@northwind.example.evil.example"
+  },
+  {
+   "name": "comment-in-attribute",
+   "what": "The same in an attribute",
+   "refuses": "form",
+   "or_reads": "olive@northwind.example.evil.example"
+  },
+  {
+   "name": "cdata-in-name",
+   "what": "A part of the name stands in CDATA, which no signature notices",
+   "refuses": "form",
+   "or_reads": "olive@northwind.example.evil.example"
+  },
+  {
+   "name": "comment-in-audience",
+   "what": "A comment in whom it is for",
+   "refuses": "form",
+   "or_reads": "robin@northwind.example"
+  },
+  {
+   "name": "instruction-in-name",
+   "what": "An instruction to a program inside the name, signed with it",
+   "refuses": "form",
+   "or_reads": "olive@northwind.example.evil.example"
+  },
+  {
+   "name": "element-in-name",
+   "what": "An element inside the name",
+   "refuses": "form"
+  },
+  {
+   "name": "two-names",
+   "what": "Two names",
+   "refuses": "form"
+  },
+  {
+   "name": "no-name",
+   "what": "An empty name",
+   "refuses": "form"
+  },
+  {
+   "name": "doctype",
+   "what": "A DOCTYPE",
+   "refuses": "form"
+  },
+  {
+   "name": "doctype-in-small-letters",
+   "what": "A doctype, which is no XML",
+   "refuses": "form"
+  },
+  {
+   "name": "doctype-entity",
+   "what": "An entity that writes the name",
+   "refuses": "form"
+  },
+  {
+   "name": "doctype-file",
+   "what": "An entity that is a file of ours",
+   "refuses": "form"
+  },
+  {
+   "name": "doctype-attribute",
+   "what": "An attribute that the DOCTYPE makes an ID",
+   "refuses": "form"
+  },
+  {
+   "name": "doctype-laughs",
+   "what": "Entities in entities, a thousand million times",
+   "refuses": "form"
+  },
+  {
+   "name": "two-roots",
+   "what": "A second answer behind the first",
+   "refuses": "form"
+  },
+  {
+   "name": "attribute-twice",
+   "what": "An attribute twice",
+   "refuses": "form"
+  },
+  {
+   "name": "undeclared-prefix",
+   "what": "A prefix that nobody declared",
+   "refuses": "form"
+  },
+  {
+   "name": "cut",
+   "what": "The end is missing",
+   "refuses": "form"
+  },
+  {
+   "name": "another-namespace",
+   "what": "Elements with the right names in a namespace that looks right",
+   "refuses": "form"
+  },
+  {
+   "name": "another-root",
+   "what": "An answer about signing out",
+   "refuses": "form"
+  },
+  {
+   "name": "assertion-alone",
+   "what": "An assertion that is in no answer",
+   "refuses": "form"
+  },
+  {
+   "name": "encoding-that-lies",
+   "what": "It says that it is in an encoding in which it reads otherwise",
+   "refuses": "form"
+  },
+  {
+   "name": "encrypted",
+   "what": "An encrypted assertion",
+   "refuses": "encrypted"
+  },
+  {
+   "name": "encrypted-beside",
+   "what": "An encrypted one beside the signed one",
+   "refuses": "encrypted"
+  },
+  {
+   "name": "for-another-app",
+   "what": "For another app of theirs",
+   "refuses": "audience"
+  },
+  {
+   "name": "for-nobody-in-particular",
+   "what": "It does not say for whom",
+   "refuses": "audience"
+  },
+  {
+   "name": "for-us-and-only-another",
+   "what": "Two restrictions, and only one has us in it",
+   "refuses": "audience"
+  },
+  {
+   "name": "unknown-condition",
+   "what": "A condition that we do not know",
+   "refuses": "audience"
+  },
+  {
+   "name": "to-another-address",
+   "what": "It is for another address",
+   "refuses": "address"
+  },
+  {
+   "name": "sent-to-another-address",
+   "what": "The answer around it is for another address",
+   "refuses": "address"
+  },
+  {
+   "name": "from-another-issuer",
+   "what": "Signed by them in the name of another",
+   "refuses": "issuer"
+  },
+  {
+   "name": "issuer-of-the-answer",
+   "what": "The answer around it names another",
+   "refuses": "issuer"
+  },
+  {
+   "name": "to-another-request",
+   "what": "It answers a request that this browser did not make",
+   "refuses": "request"
+  },
+  {
+   "name": "to-another-request-inside",
+   "what": "The answer around it says ours, what is signed says another",
+   "refuses": "request"
+  },
+  {
+   "name": "to-no-request",
+   "what": "Nobody asked",
+   "refuses": "request"
+  },
+  {
+   "name": "to-no-request-inside",
+   "what": "Only the part that nobody signed says that it answers ours",
+   "refuses": "request"
+  },
+  {
+   "name": "too-late",
+   "what": "It was over a while ago",
+   "refuses": "time"
+  },
+  {
+   "name": "too-early",
+   "what": "It begins in an hour",
+   "refuses": "time"
+  },
+  {
+   "name": "without-end",
+   "what": "It says of no end",
+   "refuses": "time"
+  },
+  {
+   "name": "not-for-whoever-brings-it",
+   "what": "Whoever brings it has to show a key",
+   "refuses": "form"
+  },
+  {
+   "name": "without-confirmation",
+   "what": "It does not say how whoever brings it is known",
+   "refuses": "form"
+  },
+  {
+   "name": "old-version",
+   "what": "Version 1.1",
+   "refuses": "form"
+  },
+  {
+   "name": "they-said-no",
+   "what": "They said no, with an assertion all the same",
+   "refuses": "status"
+  },
+  {
+   "name": "they-said-no-alone",
+   "what": "They said no",
+   "refuses": "status"
+  },
+  {
+   "name": "no-assertion",
+   "what": "They said yes and nothing else, signed",
+   "refuses": "one-assertion"
+  }
+ ]
+}
