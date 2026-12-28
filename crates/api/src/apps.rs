@@ -24,8 +24,9 @@ use crate::plans::words::named;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, page, search};
 use crate::saml::{Basics, STAY_IN, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent};
+use crate::saml_keys;
 use crate::shown::{List, Note};
-use crate::templates::{InTheApp, from_template};
+use crate::templates::{InTheApp, OfTemplate, from_template, own};
 use crate::{Storage, rules, saml};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -760,9 +761,13 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let by_saml = body.has("saml");
     if by_saml && body.has("oidc") {
         let (detail, fix) = match &filled {
-            Some(_) => (
+            Some(OfTemplate::Oidc(_)) => (
                 "The template connects the app with OpenID Connect, and SAML was sent too.",
                 "Leave \"saml\" out, or the template with its blanks.",
+            ),
+            Some(OfTemplate::Saml(_)) => (
+                "The template connects the app with SAML, and OpenID Connect was sent too.",
+                "Leave \"oidc\" out, or the template with its blanks.",
             ),
             None => (
                 "An app signs people in with OpenID Connect or with SAML, and both were sent.",
@@ -824,6 +829,24 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         let version = app.version;
         let mut app = AppInFull::of(app, &call, None).await;
         app.notes.extend(note);
+        if let Some(OfTemplate::Saml(filled)) = filled {
+            // The app is there, so what cannot be read now is left out, and is asked for again.
+            match saml_keys::to_an_app(&call).await {
+                Ok(login) => {
+                    let told = filled.told(&own(&login));
+                    app.in_the_app = Some(InTheApp::new(filled.template, told));
+                    let known = |note: &Note| app.notes.iter().any(|one| one.code == note.code);
+                    let new: Vec<_> = login.notes.into_iter().filter(|one| !known(one)).collect();
+                    app.notes.extend(new);
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        code = "saml_keys_not_read",
+                        "An app was added from a template, and what to put where in it could not be read."
+                    );
+                }
+            }
+        }
         return Ok(Answer::made(&app, before).at_version(version));
     }
     let new = name.zip(oidc).map(|(name, oidc)| NewApp {
@@ -843,6 +866,10 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     // The secret made just now is nobody's when the app was there before.
     let secret = Some(&secret).filter(|_| !before && app.oidc().is_some_and(|oidc| !oidc.public));
     let mut app = AppInFull::of(app, &call, secret).await;
+    let filled = filled.and_then(|one| match one {
+        OfTemplate::Oidc(filled) => Some(filled),
+        OfTemplate::Saml(_) => None,
+    });
     app.in_the_app = filled.zip(app.settings.as_ref()).map(|(filled, settings)| {
         let own = Own {
             issuer: &settings.issuer,

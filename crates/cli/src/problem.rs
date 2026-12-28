@@ -497,6 +497,7 @@ fn command_for(request: &str) -> Option<String> {
     Some(match (method, parts.as_slice()) {
         ("GET", ["people"]) => "hallkeep person list".to_owned(),
         ("GET", ["templates"]) => "hallkeep app templates".to_owned(),
+        ("GET", ["templates", name]) => format!("hallkeep app templates {name}"),
         ("GET", ["invitations"]) => "hallkeep invitation list".to_owned(),
         ("POST", ["invitations"]) => "hallkeep person invite".to_owned(),
         ("GET", ["invitations?state=open"]) => "hallkeep invitation list --state open".to_owned(),

@@ -121,6 +121,35 @@ impl Saml {
         &self.place.text
     }
 
+    /// What to put where in the app, with the organization's own values and with what `blank` says was
+    /// given.
+    fn told<'a>(&'a self, own: &OwnSaml<'_>, blank: impl Fn(&str) -> Option<String>) -> Told<'a> {
+        let value = |name: &str| {
+            let of_hallkeep = match name {
+                "saml_issuer" => own.id,
+                "saml_sso_address" => own.sign_in_address,
+                "saml_metadata_address" => own.metadata_address,
+                "saml_certificate" => own.certificate?,
+                "saml_certificate_base64" => return own.certificate.map(bare),
+                other => return blank(other),
+            };
+            Some(of_hallkeep.to_owned())
+        };
+        let settings = self.settings.iter().map(|one| Enter {
+            field: &one.field,
+            value: put(&one.value, value),
+            secret: false,
+            optional: one.optional,
+            note: one.note.as_deref(),
+        });
+        let address = self.place.address.as_deref();
+        Told {
+            place: self.place.text.clone(),
+            place_address: address.and_then(|address| put(address, value)),
+            settings: settings.collect(),
+        }
+    }
+
     /// Every text of it that can hold a blank.
     fn texts(&self) -> impl Iterator<Item = &String> {
         let add = self.add.iter().flat_map(|add| {
@@ -137,6 +166,13 @@ impl Saml {
 }
 
 impl Template {
+    /// What to put where in the app before anything is given for it: most apps want Hallkeep's values
+    /// first and show their own after. What waits for a blank stands with the blank's name in braces.
+    pub fn told_before(&self, own: &OwnSaml<'_>) -> Option<Told<'_>> {
+        let saml = self.saml().filter(|_| self.is_by_saml())?;
+        Some(saml.told(own, |blank| Some(format!("{{{blank}}}"))))
+    }
+
     /// The blanks that connecting it by SAML takes.
     pub fn saml_asks(&self) -> Vec<&Blank> {
         let Some(saml) = self.saml() else {
@@ -232,30 +268,7 @@ fn bare(pem: &str) -> String {
 impl<'a> FilledSaml<'a> {
     /// What to put where in the app, with what was given and with the organization's own values.
     pub fn told(&self, own: &OwnSaml<'_>) -> Told<'a> {
-        let value = |name: &str| {
-            let of_hallkeep = match name {
-                "saml_issuer" => own.id,
-                "saml_sso_address" => own.sign_in_address,
-                "saml_metadata_address" => own.metadata_address,
-                "saml_certificate" => own.certificate?,
-                "saml_certificate_base64" => return own.certificate.map(bare),
-                blank => return self.blanks.get(blank).cloned(),
-            };
-            Some(of_hallkeep.to_owned())
-        };
-        let saml = self.saml;
-        let settings = saml.settings.iter().map(|one| Enter {
-            field: &one.field,
-            value: put(&one.value, value),
-            secret: false,
-            optional: one.optional,
-            note: one.note.as_deref(),
-        });
-        let address = saml.place.address.as_deref();
-        Told {
-            place: saml.place.text.clone(),
-            place_address: address.and_then(|address| put(address, value)),
-            settings: settings.collect(),
-        }
+        let given = |name: &str| self.blanks.get(name).cloned();
+        self.saml.told(own, given)
     }
 }

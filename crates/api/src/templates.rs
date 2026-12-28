@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use axum::http::Method;
-use hallkeep_config::templates::{self, Filled, NotMade, Own};
+use hallkeep_config::templates::{self, Filled, FilledSaml, NotMade, Own, OwnSaml, Told};
 use hallkeep_core::Permission;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -16,9 +16,17 @@ use crate::description::Shape;
 use crate::fields::{Fields, Read, shortened, text, wrong};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
+use crate::saml_keys::{self, ToAnApp};
+use crate::shown::Note;
 
 /// The most blanks that are read. No template has nearly as many.
 const MOST_BLANKS: usize = 20;
+
+/// What the names in its paths stand for.
+pub const NAMES: &[(&str, &str)] = &[(
+    "template",
+    "The name of a template, from `GET .../templates`, or what people call its app.",
+)];
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -32,6 +40,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             list,
         )
         .more("Give the name of one as \"template\" when an app is added, with what it asks for as \"blanks\"."),
+        Route::inside(
+            Method::GET,
+            "/templates/{template}",
+            "app_template",
+            "Shows one app that Hallkeep knows how to connect, with what to do in it before it is added.",
+            Permission::Read,
+            Shape::of::<TemplateInFull>(),
+            show,
+        )
+        .more("An app with SAML mostly wants the organization's values first and shows its own after, so its settings are here before it is added. They are the same for every app. Nothing is changed: where there is no key for SAML yet, \"notes\" says so, and making one is a request of its own."),
     ]
 }
 
@@ -60,10 +78,13 @@ pub struct Template {
     /// Why Hallkeep cannot connect it. Null when it can.
     #[schema(required = true, example = json!(null))]
     cannot: Option<String>,
+    /// `oidc` or `saml`. Null when it cannot be connected.
+    #[schema(required = true, example = "oidc")]
+    connects_with: Option<&'static str>,
     /// What has to be given, when it can be connected.
     blanks: Vec<TemplateBlank>,
-    /// What the template says of the app, so that it can be told before it is made. Null when the
-    /// app cannot be connected.
+    /// What the template says of an app with OpenID Connect, so that it can be told before it is made.
+    /// Null for any other.
     #[schema(required = true)]
     fills: Option<TemplateFills>,
 }
@@ -108,13 +129,20 @@ pub struct TemplateBlank {
     find: &'static str,
     #[schema(example = "https://grafana.example.com")]
     example: &'static str,
+    /// What is taken when nothing is given. Null when it has to be given.
+    #[schema(required = true, example = json!(null))]
+    usual: Option<&'static str>,
+    /// Whether it takes several addresses, with a space or a new line between them.
+    #[schema(example = false)]
+    several: bool,
 }
 
 fn shown(template: &'static templates::Template) -> Template {
-    let cannot = template.connect().err();
-    let blanks = match cannot {
-        Some(_) => Vec::new(),
-        None => template.asks(),
+    let cannot = template.cannot();
+    let (connects_with, blanks) = match &cannot {
+        Some(_) => (None, Vec::new()),
+        None if template.is_by_saml() => (Some("saml"), template.saml_asks()),
+        None => (Some("oidc"), template.asks()),
     };
     Template {
         name: &template.name,
@@ -126,6 +154,7 @@ fn shown(template: &'static templates::Template) -> Template {
             needs: template.plan.needs.as_deref(),
         },
         cannot,
+        connects_with,
         fills: template.fills().map(|add| TemplateFills {
             redirect_addresses: &add.redirect_addresses,
             public: add.public,
@@ -141,6 +170,8 @@ fn shown(template: &'static templates::Template) -> Template {
                 title: &blank.title,
                 find: &blank.find,
                 example: &blank.example,
+                usual: blank.usual.as_deref(),
+                several: blank.several,
             })
             .collect(),
     }
@@ -155,13 +186,65 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     }))
 }
 
-/// What to put where in an app that a template made.
+/// One app that Hallkeep knows how to connect, with what to do in it before it is added.
+#[derive(Serialize, ToSchema)]
+pub struct TemplateInFull {
+    #[serde(flatten)]
+    template: Template,
+    /// For an app with SAML, what to put where in it. What waits for a blank stands with the blank's name
+    /// in braces. Null for any other app.
+    #[schema(required = true)]
+    in_the_app: Option<InTheApp>,
+    /// What to know of the organization's key for SAML.
+    notes: Vec<Note>,
+}
+
+async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    std::mem::take(&mut call.query).done(Some(()))?;
+    let named = call.name("template");
+    let found = templates::find(named).filter(|one| one.is_of_a_product() || one.name == named);
+    let template = found.ok_or_else(|| no_such(named))?;
+    let mut notes = Vec::new();
+    let mut in_the_app = None;
+    if template.is_by_saml() {
+        let login = saml_keys::to_an_app(&call).await?;
+        let told = template.told_before(&own(&login));
+        in_the_app = told.map(|told| InTheApp::new(template, told));
+        notes = login.notes;
+    }
+    Ok(Answer::of(&TemplateInFull {
+        template: shown(template),
+        in_the_app,
+        notes,
+    }))
+}
+
+fn no_such(named: &str) -> Problem {
+    let detail = format!("There is no template called \"{}\".", shortened(named));
+    let fix = "\"GET /api/v1/organizations/{organization}/templates\" lists them.";
+    faulty(vec![Fault::new("template", Code::ValueWrong, detail, fix)])
+}
+
+/// The organization's values, as a template writes them into an app's settings.
+pub(crate) fn own(login: &ToAnApp) -> OwnSaml<'_> {
+    OwnSaml {
+        id: &login.id,
+        sign_in_address: &login.sign_in_address,
+        metadata_address: &login.id,
+        certificate: login.certificate.as_deref(),
+    }
+}
+
+/// What to put where in an app that a template makes.
 #[derive(Serialize, ToSchema)]
 pub struct InTheApp {
     #[schema(example = "grafana")]
     template: &'static str,
     #[schema(example = "Grafana")]
     title: &'static str,
+    /// What to read before the first setting: what it costs in the app, and what else has to be so there.
+    #[schema(example = json!([]))]
+    first: Vec<String>,
     /// Where in the app its settings for signing in are.
     r#where: PlaceInApp,
     /// In the order of doing it.
@@ -190,7 +273,8 @@ pub struct SettingInApp {
     /// As the app calls it.
     #[schema(example = "client_id")]
     field: &'static str,
-    /// What to put there. Null when it holds the secret, which is shown only when it is made.
+    /// What to put there. Null when it holds the secret, which is shown only when it is made, or the
+    /// certificate for SAML while there is no key.
     #[schema(required = true, example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     value: Option<String>,
     /// Whether it holds the secret.
@@ -205,11 +289,18 @@ pub struct SettingInApp {
 
 impl InTheApp {
     pub(crate) fn of(filled: &Filled<'static>, own: &Own<'_>) -> Self {
-        let told = filled.told(own);
-        let template = filled.template;
+        Self::new(filled.template, filled.told(own))
+    }
+
+    pub(crate) fn new(template: &'static templates::Template, told: Told<'static>) -> Self {
+        let unchecked = template
+            .opened_unchecked()
+            .filter(|_| template.is_by_saml());
+        let notes = template.notes.iter().map(|one| &*one.text);
         Self {
             template: &template.name,
             title: &template.title,
+            first: template.first(),
             r#where: PlaceInApp {
                 text: told.place,
                 address: told.place_address,
@@ -225,7 +316,7 @@ impl InTheApp {
                     note: one.note,
                 })
                 .collect(),
-            notes: template.notes.iter().map(|one| &*one.text).collect(),
+            notes: unchecked.into_iter().chain(notes).collect(),
             tried: template.is_tried(),
             version: template.checked.version.as_deref(),
         }
@@ -257,8 +348,34 @@ fn faulty(faults: Vec<Fault>) -> Problem {
     Problem::first_faults(faults, count)
 }
 
+/// The app that a template made of what was sent, by the way it is connected.
+pub(crate) enum OfTemplate {
+    Oidc(Box<Filled<'static>>),
+    Saml(Box<FilledSaml<'static>>),
+}
+
+/// Why no app was made, for the caller.
+fn not_made(template: &templates::Template, why: NotMade) -> Problem {
+    let fault =
+        |field: &str, detail: &str, fix: &str| Fault::new(field, Code::ValueWrong, detail, fix);
+    match why {
+        NotMade::Cannot(why) => {
+            let detail = format!("Hallkeep cannot connect {} yet. {why}", template.title);
+            let fix =
+                "Leave \"template\" out, if the app can also do OpenID Connect in another way.";
+            faulty(vec![fault("template", &detail, fix)])
+        }
+        NotMade::Blanks(faults) => {
+            let faults = faults
+                .into_iter()
+                .map(|one| fault(&format!("blanks.{}", one.blank), &one.detail, &one.fix));
+            faulty(faults.collect())
+        }
+    }
+}
+
 /// Reads "template" and "blanks", and puts what the template says in the place of what was not sent.
-pub(crate) fn from_template(body: &mut Fields) -> Result<Option<Filled<'static>>, Problem> {
+pub(crate) fn from_template(body: &mut Fields) -> Result<Option<OfTemplate>, Problem> {
     let named = body.may("template", |value| text(value).map(str::to_owned));
     let sent = body.may("blanks", blanks);
     body.stop()?;
@@ -273,28 +390,66 @@ pub(crate) fn from_template(body: &mut Fields) -> Result<Option<Filled<'static>>
         }
         return Ok(None);
     };
-    let fault =
-        |field: &str, detail: &str, fix: &str| Fault::new(field, Code::ValueWrong, detail, fix);
     let Some(template) = templates::find(&named) else {
-        let detail = format!("There is no template called \"{}\".", shortened(&named));
-        let fix = "\"GET /api/v1/organizations/{organization}/templates\" lists them.";
-        return Err(faulty(vec![fault("template", &detail, fix)]));
+        return Err(no_such(&named));
     };
-    let filled = template.app(&sent.unwrap_or_default());
-    let filled = filled.map_err(|why| match why {
-        NotMade::Cannot(why) => {
-            let detail = format!("Hallkeep cannot connect {} yet. {why}", template.title);
-            let fix =
-                "Leave \"template\" out, if the app can also do OpenID Connect in another way.";
-            faulty(vec![fault("template", &detail, fix)])
+    let sent = sent.unwrap_or_default();
+    body.unless_sent("name", template.name.clone().into());
+    body.unless_sent("title", template.title.clone().into());
+    let made = match template.is_by_saml() {
+        true => {
+            let filled = template.saml_app(&sent);
+            let filled = filled.map_err(|why| not_made(template, why))?;
+            saml_as_sent(body, &filled);
+            OfTemplate::Saml(Box::new(filled))
         }
-        NotMade::Blanks(faults) => {
-            let faults = faults
-                .into_iter()
-                .map(|one| fault(&format!("blanks.{}", one.blank), &one.detail, &one.fix));
-            faulty(faults.collect())
+        false => {
+            let filled = template.app(&sent);
+            let filled = filled.map_err(|why| not_made(template, why))?;
+            oidc_as_sent(body, &filled);
+            OfTemplate::Oidc(Box::new(filled))
         }
-    })?;
+    };
+    Ok(Some(made))
+}
+
+/// The "saml" that a template stands for.
+fn saml_as_sent(body: &mut Fields, filled: &FilledSaml<'_>) {
+    let connection = &filled.connection;
+    let addresses = connection.addresses.iter();
+    let addresses: Vec<_> = addresses
+        .map(|one| json!({ "address": one.address }))
+        .collect();
+    let attributes = connection.attributes.iter();
+    let attributes: Vec<_> = attributes
+        .map(|one| json!({ "name": one.name, "from": one.from.as_str() }))
+        .collect();
+    let naming = &connection.naming;
+    let mut name = Map::new();
+    name.insert("format".to_owned(), naming.format.as_str().into());
+    name.insert("from".to_owned(), naming.from.as_str().into());
+    for (field, qualifier) in [("within", &naming.within), ("meant_for", &naming.meant_for)] {
+        if let Some(qualifier) = qualifier {
+            name.insert(field.to_owned(), qualifier.clone().into());
+        }
+    }
+    if let Some(address) = &filled.launch_address {
+        body.unless_sent("launch_address", address.clone().into());
+    }
+    body.unless_sent("needs_full_name", filled.needs_full_name.into());
+    body.unless_sent(
+        "saml",
+        json!({
+            "id": connection.id,
+            "addresses": addresses,
+            "naming": name,
+            "attributes": attributes,
+        }),
+    );
+}
+
+/// The "oidc" that a template stands for.
+fn oidc_as_sent(body: &mut Fields, filled: &Filled<'_>) {
     let add = &filled.add;
     let mut oidc = Map::new();
     let mut put = |name: &str, value: Option<Value>| {
@@ -322,12 +477,9 @@ pub(crate) fn from_template(body: &mut Fields) -> Result<Option<Filled<'static>>
         "tell_sign_out_address",
         add.tell_sign_out_address.clone().map(Value::from),
     );
-    body.unless_sent("name", template.name.clone().into());
-    body.unless_sent("title", template.title.clone().into());
     if let Some(address) = &filled.launch_address {
         body.unless_sent("launch_address", address.clone().into());
     }
     body.unless_sent("needs_full_name", filled.needs_full_name.into());
     body.unless_sent("oidc", Value::Object(oidc));
-    Ok(Some(filled))
 }
