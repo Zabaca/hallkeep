@@ -90,7 +90,11 @@ pub fn router(
         .route("/healthz", get(async || health(StatusCode::OK, "ok\n")))
         .route("/readyz", get(ready))
         .with_state((store.clone(), keys.clone()));
-    let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post.clone());
+    let saml = hallkeep_saml_sign_in::Setup {
+        ring: ring.clone(),
+        reads: outgoing.clone(),
+    };
+    let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post.clone(), Arc::new(saml));
     let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),
@@ -280,6 +284,8 @@ mod tests {
     use crate::keys::Opened;
     use crate::proxies::Proxies;
 
+    /// For what is given up on. A machine that is busy with other things takes longer than this for an answer that is
+    /// right, so a test of what is said has [`LIMITS`].
     const SHORT: Limits = Limits {
         request: Duration::from_millis(400),
         header: Duration::from_millis(400),
@@ -385,12 +391,13 @@ mod tests {
     #[tokio::test]
     async fn a_request_that_waits_for_the_database_ends_and_leaves_nothing_behind() {
         let fixture = Fixture::create().await;
-        let server = serve(whole(&fixture.store, SHORT)).await;
+        let server = serve(whole(&fixture.store, LIMITS)).await;
         // Without keys nothing is signed, and an app is told that it passes.
         let keys = server.get("/oauth/keys").await;
         assert!(keys.starts_with("HTTP/1.1 503"), "{keys}");
         assert!(keys.contains("temporarily_unavailable"), "{keys}");
         assert!(server.get("/sign-in").await.starts_with("HTTP/1.1 200"));
+        let server = serve(whole(&fixture.store, SHORT)).await;
         fixture
             .database
             .run(
@@ -433,7 +440,7 @@ mod tests {
     async fn health_says_whether_the_database_answers() {
         let database = TestDatabase::create().await;
         let store = Store::open(&database.url()).await.unwrap();
-        let server = serve(whole(&store, SHORT)).await;
+        let server = serve(whole(&store, LIMITS)).await;
         for path in ["/healthz", "/readyz"] {
             let answer = server.get(path).await;
             assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -453,7 +460,7 @@ mod tests {
     #[tokio::test]
     async fn without_a_signing_key_hallkeep_says_that_it_is_starting() {
         let fixture = Fixture::create().await;
-        let server = serve(whole(&fixture.store, SHORT)).await;
+        let server = serve(whole(&fixture.store, LIMITS)).await;
         let page = "/oauth/sign-out?id_token_hint=hint";
         for (path, says) in [
             ("/readyz", unready(NoKeys::NotYet)),
@@ -478,7 +485,7 @@ mod tests {
     #[tokio::test]
     async fn a_signing_key_that_does_not_open_is_for_whoever_runs_hallkeep() {
         let fixture = Fixture::create().await;
-        let routes = without_keys(&fixture.store, SHORT, NoKeys::Closed);
+        let routes = without_keys(&fixture.store, LIMITS, NoKeys::Closed);
         let server = serve(routes).await;
         let page = "/oauth/sign-out?id_token_hint=hint";
         for (path, says) in [
@@ -510,7 +517,15 @@ mod tests {
             outgoing: crate::outgoing::outgoing(""),
             post,
         };
-        let routes = router(store, address(), Arc::default(), keys, ring, outside, SHORT);
+        let routes = router(
+            store,
+            address(),
+            Arc::default(),
+            keys,
+            ring,
+            outside,
+            LIMITS,
+        );
         let server = serve(routes).await;
         let now = OffsetDateTime::now_utc();
         for (read, status) in [(now - READ_AGAIN_WITHIN, 503), (now, 200)] {

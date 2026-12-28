@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{IDS, ToLookAt, many, no_file, not_read, some, with, write_all};
 use crate::run::{Done, Said};
-use crate::shown::{clean, table};
+use crate::shown::{clean, one_word, table};
 use crate::templates::{self, Oidc, Stands, Template, Which};
 
 /// All that was asked there.
@@ -507,7 +507,7 @@ fn what_next(report: &Value) -> String {
     format!(
         "Wrote {} into {folder}, which only you can open. They hold no secret.\nThe people have to be members first. Then begin with this, and go on with one app after the other:\n  hallkeep plan {}\nEnd the token in authentik now. To look or check again, make another.",
         many(files.len(), "file", "files"),
-        crate::explain::quoted(&format!("{folder}/{first}"))
+        one_word(&format!("{folder}/{first}")).unwrap_or_else(|| "FILE".to_owned())
     )
 }
 

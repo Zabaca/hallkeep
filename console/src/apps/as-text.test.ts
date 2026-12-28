@@ -3,7 +3,7 @@ import { type AsText, commandOf, fileOf } from "./as-text.ts";
 
 const wiki: AsText = {
   name: "wiki",
-  title: "Robin's $(wiki)",
+  title: "Büro $(wiki)",
   enabled: true,
   launch_address: "https://wiki.example.com/",
   public: false,
@@ -28,7 +28,7 @@ describe("an app as text", () => {
   test("is commands that a shell reads as they stand", () => {
     expect(commandOf(wiki)).toBe(
       [
-        "hallkeep app add wiki --title 'Robin'\\''s $(wiki)' \\",
+        "hallkeep app add wiki --title 'Büro $(wiki)' \\",
         "  --redirect 'https://wiki.example.com/back?a=1&b=2' \\",
         "  --launch https://wiki.example.com/ \\",
         "  --groups-in-id-token \\",
@@ -40,9 +40,20 @@ describe("an app as text", () => {
     );
   });
 
+  test("is no command with what is not the same to every shell, and the file has it", () => {
+    for (const mark of ["'", '"', "\\", "!", "\u2018", "\u2019", "\u201a", "\u201b", "\n"]) {
+      const app = { ...wiki, title: `Robin${mark}s` };
+      expect(commandOf(app)).toBeUndefined();
+      expect(
+        commandOf({ ...wiki, redirect_addresses: [`https://a.example/${mark}`] }),
+      ).toBeUndefined();
+      expect(fileOf(app)).toContain(`title = ${JSON.stringify(app.title)}`);
+    }
+  });
+
   test("is a part of a configuration file, with each role and whom it goes to", () => {
     const file = fileOf(wiki);
-    expect(file).toContain('title = "Robin\'s $(wiki)"');
+    expect(file).toContain('title = "Büro $(wiki)"');
     expect(file).toContain(
       'access = [{ to = "front-desk", role = "editor" }, "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"]',
     );

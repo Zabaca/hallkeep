@@ -4,6 +4,7 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
+use hallkeep_core::is_plain;
 use serde_json::Value;
 
 /// The text on one line, without what cannot be seen. A whole sequence that a terminal would obey
@@ -28,6 +29,26 @@ pub fn clean(text: &str) -> String {
     }
     shown
 }
+
+/// One word of a command that is printed to be copied, in single quotes. What stands there can come from anyone,
+/// so there is none unless a Unix shell and PowerShell both read it as it is: with what cannot be seen, with a
+/// letter beyond ASCII or with one of these they do not.
+pub fn in_quotes(word: &str) -> Option<String> {
+    let is_the_same = word.is_ascii() && !word.contains(['\'', '"', '\\', '!']);
+    (is_the_same && clean(word) == word).then(|| format!("'{word}'"))
+}
+
+/// The same without quotes where it needs none.
+pub fn one_word(word: &str) -> Option<String> {
+    if is_plain(word) {
+        Some(word.to_owned())
+    } else {
+        in_quotes(word)
+    }
+}
+
+/// Stands beside a command with quotes in it.
+pub const SHELLS: &str = "The command is for a Unix shell or PowerShell. Do not use it in cmd, where single quotes are no quotes.";
 
 /// Whether it is one of the two joiners, in the middle of a word that is written with them. In a name the
 /// server leaves no others.

@@ -355,7 +355,10 @@ fn fix_of(fault: &Value) -> String {
 /// How a field of the API is given to the command.
 fn given(field: &str) -> String {
     let (name, number) = match field.split_once('[') {
-        Some((name, number)) => (name, number.trim_end_matches(']').parse::<usize>().ok()),
+        Some((name, number)) => {
+            let number = number.split(']').next().unwrap_or_default();
+            (name, number.parse::<usize>().ok())
+        }
         None => (field, None),
     };
     let flag = match name {
@@ -378,6 +381,20 @@ fn given(field: &str) -> String {
         "oidc.offline_access" => "--offline-access",
         "oidc.outlasts_sign_out" => "--outlasts-sign-out",
         "oidc.tell_sign_out_address" => "--tell-sign-out",
+        "saml.id" => "--id",
+        "saml.addresses" => "--address",
+        "saml.certificates" => "--certificate",
+        "saml.checks_requests" => "--checks-requests",
+        "saml.answers_anyway" => "--answers-anyway",
+        "saml.naming.from" => "--name-from",
+        "saml.naming.format" => "--name-format",
+        "saml.naming.within" => "--name-within",
+        "saml.naming.meant_for" => "--name-for",
+        "saml.attributes" => "--attribute",
+        "saml.signed" => "--signed",
+        "saml.another_account" => "--another-account",
+        "id_there" => "--id-there",
+        "text" => "--file",
         "launch_address" => "--launch",
         "host" => "--host",
         "address" => "The address",
@@ -433,6 +450,17 @@ pub(crate) fn with_commands(text: &str) -> String {
     }
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
+    let text = text.replace("\"another_account\": true", "--another-account");
+    let text = text.replace("\"saml.answers_anyway\": true", "--answers-anyway true");
+    let text = text.replace("\"answers_anyway\": true", "--answers-anyway true");
+    let text = ["from", "format"].iter().fold(text, |text, part| {
+        text.replace(
+            &format!("\"saml.naming.{part}\": \""),
+            &format!("\"--name-{part} "),
+        )
+    });
+    let text = text.replace(", with \"saml\"", ", with \"hallkeep saml add\"");
+    let text = text.replace("in `was`", "with --was");
     let parts: Vec<_> = text
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
@@ -466,6 +494,12 @@ fn command_for(request: &str) -> Option<String> {
     ) {
         return Some(given(request));
     }
+    if matches!(request, "saml.answers_anyway" | "saml.naming.meant_for") {
+        return Some(given(request));
+    }
+    if matches!(request, "saml.checks_requests" | "checks_requests") {
+        return Some("--checks-requests".to_owned());
+    }
     if matches!(
         request,
         "redirect_addresses" | "logout_addresses" | "profile_in_id_token"
@@ -488,6 +522,8 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["invitations", id, "send-again"]) => {
             format!("hallkeep invitation send-again {id}")
         }
+        ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
+        ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
@@ -615,6 +651,34 @@ mod tests {
             (
                 "\"GET /api/v1/organizations/northwind/invitations?state=open\" lists them.",
                 "\"hallkeep invitation list --state open\" lists them.",
+            ),
+            (
+                "Look: \"GET /api/v1/organizations/northwind/saml\". Or \"POST /api/v1/organizations/northwind/saml/keys\".",
+                "Look: \"hallkeep saml show\". Or \"hallkeep saml new-key\".",
+            ),
+            (
+                "Say so before anybody opens it: \"another_account\": true.",
+                "Say so before anybody opens it: --another-account.",
+            ),
+            (
+                "Add it again under another short name, with \"saml\".",
+                "Add it again under another short name, with \"hallkeep saml add\".",
+            ),
+            (
+                "Send it again with everybody who had it in `was`: 7.",
+                "Send it again with everybody who had it with --was: 7.",
+            ),
+            (
+                "If it posts its requests, change \"saml.checks_requests\" to false.",
+                "If it posts its requests, change \"--checks-requests\" to false.",
+            ),
+            (
+                "If it cannot be told to, \"saml.answers_anyway\": true lets people in all the same.",
+                "If it cannot be told to, --answers-anyway true lets people in all the same.",
+            ),
+            (
+                "Give it those with \"saml.naming.from\": \"permanent_id\", or set \"saml.naming.meant_for\".",
+                "Give it those with \"--name-from permanent_id\", or set \"--name-for\".",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             (

@@ -19,6 +19,7 @@ use crate::error::{Error, Result};
 use crate::manage::{each, mention};
 use crate::organization::expected;
 use crate::scope::{InOrganization, Tx};
+use crate::settling::known_account;
 
 impl From<ProvisioningFailure> for Error {
     fn from(why: ProvisioningFailure) -> Self {
@@ -41,10 +42,15 @@ fn connection(row: &PgRow) -> Result<Connection> {
     })
 }
 
+/// What stands in the place of why it has stopped while nobody knows yet whether a new token is for the same app.
+/// It is in `save_connection` as well.
+const NEW_TOKEN: &str = "new_token";
+
 fn state(row: &PgRow) -> Result<State> {
     let agreed_at: Option<OffsetDateTime> = row.try_get("agreed_at")?;
     let stopped: Option<String> = row.try_get("stopped")?;
     Ok(match stopped {
+        Some(why) if why == NEW_TOKEN => State::NewToken,
         Some(why) => State::Stopped(known(Stopped::from_word(&why))?),
         None if agreed_at.is_some() => State::On,
         None => State::SettingUp,
@@ -87,6 +93,8 @@ impl Provisioning for Store {
             }
             tx.save_connection(id, &becomes, change.token.as_ref())
                 .await?;
+            // One that had stopped can go on, and has much to catch up with.
+            tx.begin_finds(tx.organization(), Some(id), None).await?;
             tx.count_app_change(id).await?;
             let is = tx.provisioned(id).await?;
             let is = is.ok_or(ProvisioningFailure::NotConnected)?;
@@ -130,27 +138,7 @@ impl Provisioning for Store {
         app: AppId,
     ) -> Result<Option<OwnConnection>> {
         self.in_organization(owner, |mut tx| async move {
-            let row = sqlx::query(
-                "SELECT c.address, c.token, c.ways, c.closing, c.puts_right, c.agreed_at, c.stopped,
-                    c.place, a.needs_full_name
-                FROM provisioning c
-                JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
-                WHERE c.organization_id = $1 AND c.app_id = $2",
-            )
-            .bind(tx.organization())
-            .bind(app.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let read = |row: &PgRow| -> Result<OwnConnection> {
-                Ok(OwnConnection {
-                    connection: connection(row)?,
-                    token: SealedToken(row.try_get("token")?),
-                    state: state(row)?,
-                    needs_full_name: row.try_get("needs_full_name")?,
-                    place: row.try_get("place")?,
-                })
-            };
-            let found = row.as_ref().map(read).transpose()?;
+            let found = tx.own_connection(app).await?;
             Ok((tx, found))
         })
         .await
@@ -163,22 +151,20 @@ impl Provisioning for Store {
         found_with: &OwnConnection,
         why: Stopped,
     ) -> Result<bool> {
-        let ways = &ways(&found_with.connection)?;
         self.in_organization(owner, |mut tx| async move {
-            // Each token that is given is sealed anew, so the same one is the same time that it was given.
-            let stopped = sqlx::query(
-                "UPDATE provisioning SET stopped = $6 WHERE organization_id = $1 AND app_id = $2
-                    AND address = $3 AND token = $4 AND ways = $5 AND stopped IS NULL",
+            let is = tx.hold_as_found(app, found_with).await?;
+            if !matches!(is, Some(State::SettingUp | State::On | State::NewToken)) {
+                return Ok((tx, false));
+            }
+            sqlx::query(
+                "UPDATE provisioning SET stopped = $3 WHERE organization_id = $1 AND app_id = $2",
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
-            .bind(&found_with.connection.address)
-            .bind(&found_with.token.0)
-            .bind(ways)
             .bind(why.as_str())
             .execute(tx.connection())
             .await?;
-            Ok((tx, stopped.rows_affected() == 1))
+            Ok((tx, true))
         })
         .await
     }
@@ -200,13 +186,9 @@ impl Provisioning for Store {
             .bind(each(members, |one| one.as_uuid()))
             .fetch_all(tx.connection())
             .await?;
-            let read = |row: &PgRow| -> Result<KnownAccount> {
-                Ok(KnownAccount {
-                    member: MembershipId::from_uuid(row.try_get("membership_id")?),
-                    id: row.try_get("account_id")?,
-                    known_as: row.try_get("known_as")?,
-                    other_id: row.try_get("other_id")?,
-                })
+            let read = |row: &PgRow| {
+                let member = MembershipId::from_uuid(row.try_get("membership_id")?);
+                known_account(row, member)
             };
             let found = rows.iter().map(read).collect::<Result<_>>()?;
             Ok((tx, found))
@@ -221,19 +203,23 @@ impl Provisioning for Store {
         found_with: &OwnConnection,
         member: MembershipId,
         address: &str,
+        is_unsure: bool,
     ) -> Result<()> {
         self.in_organization(owner, |mut tx| async move {
             tx.hold_connection_at(app, found_with.place).await?;
             sqlx::query(
-                "INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, known_as)
-                VALUES ($1, $2, $3, ARRAY[$4])
-                ON CONFLICT (organization_id, app_id, membership_id)
-                    DO UPDATE SET known_as = last_names(k.known_as || excluded.known_as)",
+                "INSERT INTO app_accounts AS k
+                    (organization_id, app_id, membership_id, known_as, unsure_since)
+                VALUES ($1, $2, $3, ARRAY[$4], CASE WHEN $5 THEN clock_timestamp() END)
+                ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
+                    known_as = last_names(k.known_as || excluded.known_as),
+                    unsure_since = coalesce(excluded.unsure_since, k.unsure_since)",
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
             .bind(member.as_uuid())
             .bind(address)
+            .bind(is_unsure)
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))
@@ -251,24 +237,17 @@ impl Provisioning for Store {
         self.in_organization(owner, |mut tx| async move {
             // Of two people who are to have one account at once, the second finds it with the first.
             tx.hold_connection_at(app, found_with.place).await?;
-            let had = sqlx::query_scalar(
-                "UPDATE app_accounts SET account_id = NULL, other_id = NULL
-                WHERE organization_id = $1 AND app_id = $2 AND account_id = $3
-                    AND membership_id <> $4 RETURNING membership_id",
-            )
-            .bind(tx.organization())
-            .bind(app.as_uuid())
-            .bind(&is.id)
-            .bind(is.member.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
+            let id = is.id.as_deref();
+            tx.hold_accounts(app, is.member, id).await?;
+            let had = tx.take_account(app, is.member, id).await?;
             sqlx::query(
-                "INSERT INTO app_accounts AS k
-                    (organization_id, app_id, membership_id, account_id, known_as, other_id)
-                VALUES ($1, $2, $3, $4, last_names($5), $6)
+                "INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, account_id,
+                    known_as, other_id, wanted, seen, seen_at)
+                VALUES ($1, $2, $3, $4, last_names($5), $6, 1, '{}', clock_timestamp())
                 ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                     account_id = excluded.account_id, other_id = excluded.other_id,
-                    known_as = last_names(k.known_as || excluded.known_as)",
+                    known_as = last_names(k.known_as || excluded.known_as),
+                    wanted = k.wanted + 1, seen = excluded.seen, seen_at = excluded.seen_at",
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
@@ -279,7 +258,8 @@ impl Provisioning for Store {
             .bind(is.id.as_ref().and(is.other_id.as_ref()))
             .execute(tx.connection())
             .await?;
-            Ok((tx, had.map(MembershipId::from_uuid)))
+            tx.begin_finds(owner.as_uuid(), Some(app), None).await?;
+            Ok((tx, had))
         })
         .await
     }
@@ -337,6 +317,31 @@ fn ways(connection: &Connection) -> Result<Value> {
 }
 
 impl Tx<InOrganization> {
+    /// None when it is not connected.
+    pub(crate) async fn own_connection(&mut self, app: AppId) -> Result<Option<OwnConnection>> {
+        let row = sqlx::query(
+            "SELECT c.address, c.token, c.ways, c.closing, c.puts_right, c.agreed_at, c.stopped,
+                c.place, a.needs_full_name
+            FROM provisioning c
+            JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
+            WHERE c.organization_id = $1 AND c.app_id = $2",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let read = |row: &PgRow| -> Result<OwnConnection> {
+            Ok(OwnConnection {
+                connection: connection(row)?,
+                token: SealedToken(row.try_get("token")?),
+                state: state(row)?,
+                needs_full_name: row.try_get("needs_full_name")?,
+                place: row.try_get("place")?,
+            })
+        };
+        row.as_ref().map(read).transpose()
+    }
+
     async fn app_version(&mut self, app: AppId) -> Result<i64> {
         let version =
             sqlx::query_scalar("SELECT version FROM apps WHERE organization_id = $1 AND id = $2")
@@ -352,7 +357,8 @@ impl Tx<InOrganization> {
             "SELECT a.id, a.name::text, a.title::text, a.version, c.address, c.ways, c.closing,
                 c.puts_right, c.agreed_at, c.stopped,
                 (SELECT count(*) FROM app_accounts k WHERE k.organization_id = $1
-                    AND k.app_id = $2 AND k.account_id IS NOT NULL) AS known
+                    AND k.app_id = $2
+                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}')) AS known
             FROM provisioning c
             JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
             WHERE c.organization_id = $1 AND c.app_id = $2",
@@ -390,7 +396,7 @@ impl Tx<InOrganization> {
     }
 
     /// For what was found at a place: at another one it is of somebody else.
-    async fn hold_connection_at(&mut self, app: AppId, place: Uuid) -> Result<()> {
+    pub(crate) async fn hold_connection_at(&mut self, app: AppId, place: Uuid) -> Result<()> {
         if self.hold_connection(app).await? != place {
             return Err(ProvisioningFailure::NotConnected.into());
         }
@@ -412,7 +418,8 @@ impl Tx<InOrganization> {
     }
 
     /// The token that is there stays when none is given. The yes was to what the app had at its address, and
-    /// whatever stopped it can have been put right by another address, token or way.
+    /// whatever stopped it can have been put right by another address, token or way. With another token it can be
+    /// another app at the same address, unless nothing is known of the one before.
     async fn save_connection(
         &mut self,
         app: AppId,
@@ -428,8 +435,13 @@ impl Tx<InOrganization> {
                 token = excluded.token, ways = excluded.ways, closing = excluded.closing,
                 puts_right = excluded.puts_right,
                 agreed_at = CASE WHEN c.address = excluded.address THEN c.agreed_at END,
-                stopped = CASE WHEN (c.address, c.token, c.ways)
-                    = (excluded.address, excluded.token, excluded.ways) THEN c.stopped END",
+                stopped = CASE
+                    WHEN c.address = excluded.address AND c.agreed_at IS NOT NULL
+                        AND (c.token <> excluded.token OR c.stopped = 'new_token')
+                        AND EXISTS (SELECT FROM app_accounts k WHERE k.organization_id = $1
+                            AND k.app_id = $2 AND k.account_id IS NOT NULL) THEN 'new_token'
+                    WHEN (c.address, c.token, c.ways)
+                        = (excluded.address, excluded.token, excluded.ways) THEN c.stopped END",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -749,6 +761,26 @@ mod tests {
                 .unwrap();
         }
         assert!(store.remove_provisioning(&by, &app, None).await.is_ok());
+
+        // The app was told an address, and nobody knows yet whether it has an account with it.
+        let connected = store.change_provisioning(&by, &app, None, &first()).await;
+        connected.unwrap();
+        let at = found(store, a).await;
+        let robin = a.member.membership;
+        let told =
+            store.note_address_told(a.organization, a.app, &at, robin, "a@example.com", false);
+        told.await.unwrap();
+        let waits = store.remove_provisioning(&by, &app, None).await;
+        let waits = waits.map(|was| was.known);
+        assert!(
+            matches!(
+                waits,
+                Err(Error::Management(Failure::Approval(
+                    ApprovalFailure::Waits(_)
+                )))
+            ),
+            "{waits:?}"
+        );
     }
 
     #[tokio::test]
@@ -1010,7 +1042,7 @@ mod tests {
         let now = store.known_accounts(own, app, &[kim]).await.unwrap();
         assert_eq!(now, [kims]);
         let shown = store.provisioning(&by, &Ref::Id(app)).await.unwrap();
-        assert_eq!(shown.unwrap().known, 1);
+        assert_eq!(shown.unwrap().known, 2);
 
         // Many at once: one of them has it in the end, and nobody is refused.
         let barrier = Arc::new(Barrier::new(10));
@@ -1045,7 +1077,7 @@ mod tests {
                 .all(|one| one.id.is_none() && one.other_id.is_none())
         );
         let was = store.remove_provisioning(&by, &Ref::Id(app), None).await;
-        assert_eq!(was.unwrap().known, 0);
+        assert_eq!(was.unwrap().known, 2);
         assert_eq!(known().await, []);
     }
 
@@ -1109,7 +1141,7 @@ mod tests {
         let none = || refused(ProvisioningFailure::NotConnected);
         let late = async |at: &OwnConnection| {
             assert_eq!(store.keep_account(own, app, at, &kims).await, none());
-            let told = store.note_address_told(own, app, at, kim, "kim@example.com");
+            let told = store.note_address_told(own, app, at, kim, "kim@example.com", false);
             assert_eq!(told.await, none().map(drop));
             assert_eq!(count().await, "0 0");
         };
@@ -1132,7 +1164,9 @@ mod tests {
         let (store, a) = (&fixture.store, &fixture.a);
         let by = admin(&fixture, a).await;
         let (own, app, robin) = (a.organization, a.app, a.member.membership);
-        let none = store.note_address_told(own, app, &gone(), robin, "a").await;
+        let none = store
+            .note_address_told(own, app, &gone(), robin, "a", false)
+            .await;
         assert_eq!(none, refused(ProvisioningFailure::NotConnected));
         store
             .change_provisioning(&by, &Ref::Id(app), None, &first())
@@ -1142,7 +1176,7 @@ mod tests {
         let other = open(&fixture.database.url()).await;
         for address in ["old@example.com", "new@example.com", "old@example.com"] {
             store
-                .note_address_told(own, app, &at, robin, address)
+                .note_address_told(own, app, &at, robin, address, false)
                 .await
                 .unwrap();
         }

@@ -13,30 +13,50 @@
       "title": "Your vanity URL's first part",
       "find": "It is what stands before .zoom.us in the address that Zoom approved for your account, shown in your Account Profile.",
       "example": "northwind-dental",
-      "pattern": "^[A-Za-z0-9-]+$"
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+    },
+    {
+      "name": "entity_id",
+      "title": "Entity ID in Zoom's metadata",
+      "find": "Once Hallkeep's values are saved, open /saml/metadata/sp at your vanity address: it is the entityID there.",
+      "example": "northwind-dental.zoom.us",
+      "pattern": "^[!-~]{1,1024}$"
+    },
+    {
+      "name": "acs_address",
+      "title": "ACS address in Zoom's metadata",
+      "find": "In the same metadata: the Location of the AssertionConsumerService.",
+      "example": "https://app.example.com/saml/acs"
     }
   ],
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "Zoom takes SAML only here, and Hallkeep does not sign in by SAML yet.",
-      "app": {
-        "metadata_address": "https://{vanity}.zoom.us/saml/metadata/sp"
+      "hallkeep": "ready",
+      "add": {
+        "id": "{entity_id}",
+        "addresses": ["{acs_address}"],
+        "naming": { "format": "email", "from": "address" },
+        "attributes": [
+          { "name": "urn:oid:0.9.2342.19200300.100.1.3", "from": "address" },
+          { "name": "urn:oid:2.5.4.42", "from": "given_name" },
+          { "name": "urn:oid:2.5.4.4", "from": "family_name" }
+        ]
       },
-      "name_id": { "value": "Something of the person that never changes, or their email address." },
-      "attributes": [
-        { "name": "urn:oid:0.9.2342.19200300.100.1.3", "value": "email", "required": false },
-        { "name": "urn:oid:2.5.4.4", "value": "last_name", "required": false },
-        { "name": "urn:oid:2.5.4.42", "value": "first_name", "required": false }
-      ],
+      "metadata_address": "https://{vanity}.zoom.us/saml/metadata/sp",
       "where": {
         "text": "Admin Center, Security and Trust, Single Sign-On."
       },
       "settings": [
-        { "field": "Issuer (IDP Entity ID)", "value": "{saml_issuer}" },
         { "field": "Sign-in page URL", "value": "{saml_sso_address}" },
-        { "field": "Identity Provider Certificate", "value": "{saml_certificate}", "note": "Without the lines that begin and end it." }
+        {
+          "field": "Identity Provider Certificate",
+          "value": "{saml_certificate_base64}",
+          "note": "The certificate without the lines that begin and end it."
+        },
+        { "field": "Issuer (IDP Entity ID)", "value": "{saml_issuer}" },
+        { "field": "Binding", "value": "HTTP Redirect" },
+        { "field": "Signature Hash Algorithm", "value": "SHA-256" }
       ],
       "from": ["sso"]
     }
@@ -57,7 +77,7 @@
     { "what": "The ACS URL and the SP entity ID. They are in the metadata that Zoom gives once SSO is configured.", "looked": ["sso"] }
   ],
   "sources": [
-    { "id": "sso", "url": "https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060673", "read": "2026-12-27" }
+    { "id": "sso", "url": "https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060673", "read": "2026-12-28" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+  "checked": { "kind": "read", "date": "2026-12-28", "version": null }
 }

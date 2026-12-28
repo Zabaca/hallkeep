@@ -30,6 +30,7 @@ export const words = {
   signed: "What is signed",
   parts: (signed: string) => parts[signed] ?? signed,
   checks: "Its requests have to be signed",
+  anyway: "People get in also where it asks for more than they have",
   yes: "Yes",
   no: "No",
   certificate: "Fingerprint of its certificate (SHA-256)",

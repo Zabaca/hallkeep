@@ -14,18 +14,17 @@
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "Microsoft takes SAML or WS-Federation to sign in a domain elsewhere, and Hallkeep does neither yet.",
-      "app": {
-        "acs_address": "https://login.microsoftonline.com/login.srf",
-        "entity_id": "urn:federation:MicrosoftOnline",
-        "metadata_address": "https://nexus.microsoftonline-p.com/federationmetadata/saml20/federationmetadata.xml"
+      "hallkeep": "no",
+      "why": "Microsoft's page for a domain that signs in elsewhere names SHA-1 alone for the signature. Hallkeep signs with SHA-256 alone, and nobody has tried whether Microsoft takes that. A wrong guess stops everybody at the domain from signing in, so it is not offered.",
+      "add": {
+        "id": "urn:federation:MicrosoftOnline",
+        "addresses": ["https://login.microsoftonline.com/login.srf"],
+        "naming": { "format": "persistent", "from": "permanent_id" },
+        "attributes": [
+          { "name": "IDPEmail", "from": "address", "required": true }
+        ]
       },
-      "name_id": {
-        "format": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
-        "value": "The person's ImmutableID in Microsoft Entra ID, at most 64 letters and digits."
-      },
-      "attributes": [{ "name": "IDPEmail", "value": "The person's userPrincipalName, which is in the form of an email address.", "required": true }],
+      "metadata_address": "https://nexus.microsoftonline-p.com/federationmetadata/saml20/federationmetadata.xml",
       "where": {
         "text": "Microsoft Graph PowerShell, New-MgDomainFederationConfiguration, for the domain. Running it comes last: from then on everybody at the domain signs in through Hallkeep. Keep first an admin whose address ends in onmicrosoft.com, which cannot be turned over. That admin goes back with Remove-MgDomainFederationConfiguration, which takes up to two hours and means a new password for every person."
       },
@@ -33,7 +32,11 @@
         { "field": "DomainId", "value": "{domain}" },
         { "field": "IssuerUri", "value": "{saml_issuer}" },
         { "field": "PassiveSignInUri", "value": "{saml_sso_address}" },
-        { "field": "SigningCertificate", "value": "{saml_certificate}", "note": "In base64, without its first and last lines." },
+        {
+          "field": "SigningCertificate",
+          "value": "{saml_certificate_base64}",
+          "note": "The certificate without its first and last lines."
+        },
         { "field": "PreferredAuthenticationProtocol", "value": "saml" }
       ],
       "from": ["saml-idp"]
@@ -61,8 +64,8 @@
     {
       "id": "saml-idp",
       "url": "https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-fed-saml-idp",
-      "read": "2026-12-27"
+      "read": "2026-12-28"
     }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+  "checked": { "kind": "read", "date": "2026-12-28", "version": null }
 }

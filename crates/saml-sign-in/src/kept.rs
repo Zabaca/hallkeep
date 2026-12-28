@@ -214,6 +214,7 @@ mod tests {
                 },
                 attributes: Vec::new(),
                 signed: hallkeep_core::SamlSigned::Both,
+                answers_anyway: false,
             },
         };
         let request = Request {
