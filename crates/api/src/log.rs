@@ -372,18 +372,86 @@ pub struct Details {
     for_good: Option<GoneForGood>,
 }
 
-#[derive(ToSchema)]
-#[allow(dead_code, reason = "it describes what the log holds")]
+/// What goes for good with an app that is removed.
+#[derive(Serialize, ToSchema)]
 pub struct GoneForGood {
-    /// How many people it knew by an id of their own.
+    /// How many people the app knows by an id of their own.
     #[schema(example = 37)]
     ids: usize,
-    /// Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
-    /// that nobody had come to so, and that knew nobody by an id of their own.
+    /// Whether what was set up in it for SAML goes too, its addresses and its certificates. It is false of an app
+    /// that nobody came to so, and that knows nobody by an id of their own.
+    #[schema(example = true)]
     saml: bool,
-    /// Of how many people an account there was known, or an address by which there can be one.
+    /// Of how many people an account there is known, or an address by which there can be one.
     #[schema(example = 0)]
     accounts: usize,
+    /// Whether one of these accounts is known by its id. A yes to a known account goes too then. A yes to what a
+    /// preview showed is not counted, since a person can say it again.
+    #[schema(example = false)]
+    accounts_known: bool,
+}
+
+const IDS: &str = "ids";
+const SAML: &str = "saml";
+const ACCOUNTS: &str = "accounts";
+const ACCOUNTS_KNOWN: &str = "accounts_known";
+
+/// The kinds of what goes, by the names of their fields.
+pub fn kinds_of(goes: &ForGood) -> String {
+    let ForGood {
+        ids,
+        saml,
+        accounts,
+        accounts_known,
+    } = *goes;
+    let kinds = [
+        (IDS, ids > 0),
+        (SAML, saml),
+        (ACCOUNTS, accounts > 0),
+        (ACCOUNTS_KNOWN, accounts_known),
+    ];
+    let kinds = kinds.into_iter().filter(|(_, goes)| *goes);
+    kinds.map(|(kind, _)| kind).collect::<Vec<_>>().join(",")
+}
+
+/// The same read. An empty text is none.
+pub fn known_kinds(value: &Value) -> Read<ForGood> {
+    let mut known = ForGood::default();
+    let kinds = text(value)?.split(',').map(str::trim);
+    for kind in kinds.filter(|kind| !kind.is_empty()) {
+        match kind {
+            IDS => known.ids = 1,
+            SAML => known.saml = true,
+            ACCOUNTS => known.accounts = 1,
+            ACCOUNTS_KNOWN => known.accounts_known = true,
+            _ => {
+                return wrong(
+                    "Nothing of this kind goes for good with an app.",
+                    format!(
+                        "Give those of \"{IDS}\", \"{SAML}\", \"{ACCOUNTS}\" and \"{ACCOUNTS_KNOWN}\" that you know of, with commas between them."
+                    ),
+                );
+            }
+        }
+    }
+    Ok(known)
+}
+
+impl From<ForGood> for GoneForGood {
+    fn from(lost: ForGood) -> Self {
+        let ForGood {
+            ids,
+            saml,
+            accounts,
+            accounts_known,
+        } = lost;
+        Self {
+            ids,
+            saml,
+            accounts,
+            accounts_known,
+        }
+    }
 }
 
 #[derive(ToSchema)]
@@ -687,6 +755,8 @@ fn lost(for_good: &ForGood) -> String {
         ids,
         saml,
         accounts,
+        // What it says is of how many. The entry itself has this.
+        accounts_known: _,
     } = *for_good;
     let ids = (ids > 0).then(|| {
         let people = count(ids, "person", "people");
@@ -695,7 +765,7 @@ fn lost(for_good: &ForGood) -> String {
     let saml = saml.then(|| "what was set up for SAML".to_owned());
     let accounts = (accounts > 0).then(|| {
         let people = count(accounts, "person", "people");
-        format!("what was known of the accounts of {people} in it")
+        format!("what was known of the accounts that {people} had or may have had in it")
     });
     let lost: Vec<_> = ids.into_iter().chain(saml).chain(accounts).collect();
     if lost.is_empty() {
@@ -766,6 +836,8 @@ pub fn did(event: &Event) -> String {
                 SignInRefusal::PersonDisabled => "their sign-in is turned off",
                 SignInRefusal::NotAMember =>
                     "they are no member of the organization whose login it was",
+                SignInRefusal::OutsideLoginChanged =>
+                    "the outside login was removed, turned off or changed while they signed in",
             }
         ),
         Event::PasskeyAdded => "added a passkey".to_owned(),
@@ -1010,11 +1082,13 @@ pub fn did(event: &Event) -> String {
                     app(one)
                 )
             } else {
-                format!(
-                    "set up {}, which can be taken for {}",
-                    app(one),
-                    each.join(" and ")
-                )
+                let mut accounts = others.iter().map(|other| other.account);
+                let how = if accounts.all(|one| one == SamlAccount::AnotherId) {
+                    "gets its answers at the same server as"
+                } else {
+                    "can be taken for"
+                };
+                format!("set up {}, which {how} {}", app(one), each.join(" and "))
             }
         }
         // 33
@@ -1816,6 +1890,34 @@ mod tests {
             let event = super::event(kind, &details);
             assert_eq!(sentence("ops", kind, event.as_ref()), said);
         }
+    }
+
+    /// Whoever reads what goes for good can say each kind of it back, by the name that it has there.
+    #[test]
+    fn each_kind_that_goes_for_good_can_be_said_back() {
+        let all = ForGood {
+            ids: 37,
+            saml: true,
+            accounts: 3,
+            accounts_known: true,
+        };
+        let shown = serde_json::to_value(GoneForGood::from(all)).unwrap();
+        let mut names: Vec<_> = shown.as_object().unwrap().keys().cloned().collect();
+        let kinds = kinds_of(&all);
+        let mut said: Vec<_> = kinds.split(',').collect();
+        names.sort();
+        said.sort_unstable();
+        assert_eq!(names, said);
+        assert_eq!(known_kinds(&json!(kinds)).unwrap(), all.kinds());
+        for name in &names {
+            let one = known_kinds(&json!(name)).unwrap();
+            assert_eq!(&kinds_of(&one), name);
+            assert!(all.has_more_than(&one) && !one.has_more_than(&all));
+        }
+        for none in ["", " ", ","] {
+            assert_eq!(known_kinds(&json!(none)).unwrap(), ForGood::default());
+        }
+        assert!(known_kinds(&json!("ids,of_tomorrow")).is_err());
     }
 
     #[test]

@@ -12,14 +12,41 @@ import { nested } from "../save/draft.ts";
 import { NotShown, SavingForm } from "../save/SavingForm.tsx";
 import { useWasKept } from "../save/use-kept.ts";
 import { type FieldOf, useSaving } from "../save/use-saving.ts";
+import { type OidcApp, usesOidc } from "./oidc.ts";
 import { words } from "./Settings.words.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 type Check = Answer<"get", "/apps/{app}/front-check">;
 
-/** What this page has a place for. What the API says beside these is named. */
+/**
+ * What this page has a place for, of any app. What the API says beside these is named. One that this version
+ * of the API tells already does not build until it is here.
+ */
+const OF_ANY = Object.keys({
+  id: true,
+  name: true,
+  title: true,
+  enabled: true,
+  version: true,
+  grants: true,
+  created_at: true,
+  settings: true,
+  notes: true,
+  launch_address: true,
+  set_by_file: true,
+  sign_ins: true,
+  needs_full_name: true,
+  // Shown with who can use it.
+  lacking_names: true,
+  lacking_names_not_looked_up: true,
+  // Told once, when a template made it.
+  in_the_app: true,
+  // Said before it is removed.
+  for_good: true,
+} satisfies Record<Exclude<keyof AppInFull, "oidc" | "saml">, true>);
 const KNOWN = [
-  ...["id", "name", "title", "enabled", "version", "grants", "created_at", "settings", "notes"],
+  ...OF_ANY,
+  "saml",
   ...["client_id", "public", "pkce_required", "redirect_addresses", "logout_addresses"].map(
     (name) => `oidc.${name}`,
   ),
@@ -27,13 +54,13 @@ const KNOWN = [
     (name) => `oidc.${name}`,
   ),
   ...["offline_access", "outlasts_sign_out", "tell_sign_out_address"].map((name) => `oidc.${name}`),
-  "launch_address",
-  "set_by_file",
-  "sign_ins",
-  "needs_full_name",
-  // Shown with who can use it.
-  "lacking_names",
-  "lacking_names_not_looked_up",
+];
+/** Of an app that uses SAML. How it is connected stands above, whole. */
+const KNOWN_BY_SAML = [
+  ...OF_ANY,
+  ...["oidc", "saml.id", "saml.addresses", "saml.certificates", "saml.checks_requests"],
+  ...["format", "from", "within", "meant_for"].map((name) => `saml.naming.${name}`),
+  ...["saml.attributes", "saml.signed"],
 ];
 
 const CHECK_KNOWN = [
@@ -41,10 +68,15 @@ const CHECK_KNOWN = [
   ...["own_path", "version", "created_at", "notes"],
 ];
 
-const fieldsOf = ({ title, name, launch_address, needs_full_name, oidc }: AppInFull) => ({
+const generalOf = ({ title, name, launch_address, needs_full_name }: AppInFull) => ({
   title,
   name,
   launch_address: launch_address ?? "",
+  needs_full_name,
+});
+
+const fieldsOf = ({ oidc, ...app }: OidcApp) => ({
+  ...generalOf({ oidc, ...app }),
   "oidc.redirect_addresses": oidc.redirect_addresses as readonly string[],
   "oidc.logout_addresses": oidc.logout_addresses as readonly string[],
   "oidc.tell_sign_out_address": oidc.tell_sign_out_address ?? "",
@@ -53,7 +85,6 @@ const fieldsOf = ({ title, name, launch_address, needs_full_name, oidc }: AppInF
   "oidc.profile_in_id_token": oidc.profile_in_id_token,
   "oidc.offline_access": oidc.offline_access,
   "oidc.outlasts_sign_out": oidc.outlasts_sign_out,
-  needs_full_name,
 });
 
 const checkFieldsOf = ({ host, proxy_networks, refuse_sent_headers }: Check) => ({
@@ -62,7 +93,7 @@ const checkFieldsOf = ({ host, proxy_networks, refuse_sent_headers }: Check) => 
   refuse_sent_headers,
 });
 
-const unusualOf = (app: AppInFull, check: Check | undefined): number =>
+const unusualOf = (app: OidcApp, check: Check | undefined): number =>
   [
     !app.oidc.pkce_required,
     app.oidc.groups_in_id_token,
@@ -87,7 +118,7 @@ export const Settings = ({
   /** What ends it, at the end of all that. */
   end?: ReactNode;
   read: Read<AppInFull>;
-  app: AppInFull;
+  app: OidcApp;
   /** Its front check, when it has one and it was read. */
   front: Read<Check> | undefined;
 }) => {
@@ -143,13 +174,91 @@ function Shown<K extends string>({
 const trimmed = (all: readonly string[]) =>
   all.map((one) => one.trim()).filter((one) => one !== "");
 
-const AppSettings = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) => {
+/** What any app has, for one that uses SAML. */
+export const GeneralSettings = ({
+  read,
+  app,
+  end,
+}: {
+  read: Read<AppInFull>;
+  app: AppInFull;
+  end?: ReactNode;
+}) => {
+  const may = useOrganization().may("manage_apps");
+  const open = useWasKept(`app.${app.id}`);
+  const { title, name, launch_address, needs_full_name } = words.labels;
+  const labels = { title, name, launch_address, needs_full_name };
+  const values = generalOf(app);
+  return (
+    <Advanced count={Object.keys(labels).length} unusual={app.needs_full_name ? 1 : 0} open={open}>
+      {may ? (
+        <GeneralForm read={read} app={app} labels={labels} />
+      ) : (
+        <Shown labels={labels} values={values} />
+      )}
+      <Elsewhere app={app.id} />
+      {end}
+    </Advanced>
+  );
+};
+
+const GeneralForm = ({
+  read,
+  app,
+  labels,
+}: {
+  read: Read<AppInFull>;
+  app: AppInFull;
+  labels: Record<"title" | "name" | "launch_address" | "needs_full_name", string>;
+}) => {
   const api = useApi();
   const saving = useSaving({
     name: `app.${app.id}`,
     read,
     value: app,
-    fields: fieldsOf,
+    fields: generalOf,
+    send: ({ launch_address, ...changes }, version) => {
+      const address =
+        launch_address === undefined ? {} : { launch_address: launch_address || null };
+      return api.patch("/apps/{app}", { app: app.id }, { ...changes, ...address }, { version });
+    },
+  });
+  return (
+    <>
+      <SavingForm
+        saving={saving}
+        label={words.form}
+        submit={words.save}
+        busy={words.busy}
+        labels={labels}
+      >
+        <Field {...saving.field("title")} label={labels.title} />
+        <Field {...saving.field("name")} label={labels.name} help={words.help.name} mono />
+        <Field
+          {...saving.field("launch_address")}
+          label={labels.launch_address}
+          help={words.help.launch_address}
+          mono
+        />
+        <Tick
+          {...saving.field("needs_full_name")}
+          label={labels.needs_full_name}
+          note={words.help.needs_full_name}
+        />
+      </SavingForm>
+      <NotShown of={app} known={KNOWN_BY_SAML} />
+    </>
+  );
+};
+
+const AppSettings = ({ read, app }: { read: Read<AppInFull>; app: OidcApp }) => {
+  const api = useApi();
+  const saving = useSaving({
+    name: `app.${app.id}`,
+    read,
+    value: app as AppInFull,
+    // How an app signs people in never changes.
+    fields: (now) => fieldsOf(usesOidc(now) ? now : app),
     send: (changes, version) => {
       // As the API takes them: an empty address ends it, and an empty line is none.
       const sent: Record<string, unknown> = { ...changes };

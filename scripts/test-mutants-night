@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Does scripts/mutants-night take its time from when it begins, and say so when it judged nothing? In a
+# history of its own, with something in place of scripts/mutants that judges nothing. Part of `scripts/check source`.
+set -euo pipefail
+script="$(cd "$(dirname "$0")" && pwd)/mutants-night"
+
+there="$(mktemp -d)"
+trap 'rm -rf "$there"' EXIT
+cd "$there"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+
+bad=
+wrong() {
+  echo "scripts/test-mutants-night: $*" >&2
+  bad=yes
+}
+
+mkdir -p bin scripts crates/one/src target/night/state
+cp "$script" scripts/mutants-night
+# Whoever it is, it says for how long it was let run, and gives no verdict.
+printf '#!/usr/bin/env bash\necho "$2" >target/night/given\n' >bin/timeout
+printf '#!/usr/bin/env bash\n' >scripts/mutants
+chmod +x bin/timeout scripts/mutants
+echo 'fn one() {}' >crates/one/src/lib.rs
+git init -q
+git add crates
+git -c user.name=test -c user.email=test@example.com commit -q -m one
+export PATH="$there/bin:$PATH"
+
+night=target/night
+one='crates/one/src/lib.rs:1:1: replace one with ()'
+two='crates/one/src/lib.rs:2:1: replace two with ()'
+version="$(git rev-parse HEAD:crates/one/src/lib.rs)"
+printf '%s\n' "$one" "$two" >"$night/todo"
+cp "$night/todo" "$night/names"
+git rev-parse HEAD >"$night/head"
+echo "the commit before" >"$night/state/base"
+: >"$night/still"
+: >"$night/state/judged"
+
+# Three hours are three hours, whatever the clock says and whenever GitHub begins.
+MINUTES=180 scripts/mutants-night share 0 2 2>/dev/null
+[ "$(cat "$night/given")" = 10800 ] || wrong "three hours are 10800 seconds, and it was given $(cat "$night/given")"
+
+# Nothing judged: red, the first line says so, and no name reads as if it had survived.
+if scripts/mutants-night end >/dev/null; then wrong "a night that judged nothing is not green"; fi
+[[ "$(head -1 "$night/told")" == "## Nothing could be judged: 2 mutants "* ]] ||
+  wrong "the first line does not say that nothing was judged: $(head -1 "$night/told")"
+if grep -q "replace" "$night/told"; then wrong "it lists what nobody judged"; fi
+[ "$(cat "$night/state/base")" = "the commit before" ] || wrong "the next night would pass over what is left"
+
+# One of two judged: green, the other is named as left, and the next night begins where this one did.
+echo "caught $one" >"$night/verdicts.0"
+scripts/mutants-night end >/dev/null || wrong "a night that got through a part of it is green"
+grep -qF "$two" "$night/told" || wrong "it does not name what is left"
+[ "$(cat "$night/state/judged")" = "caught $version $one" ] || wrong "the verdict is lost: $(cat "$night/state/judged")"
+[ "$(cat "$night/state/base")" = "the commit before" ] || wrong "the next night would pass over the other"
+
+# A night after it that judges nothing takes away no verdict of the one before.
+cp "$night/state/judged" "$night/still"
+echo "$two" >"$night/todo"
+rm "$night/verdicts.0"
+if scripts/mutants-night end >/dev/null; then wrong "that night is not green either"; fi
+[ "$(cat "$night/state/judged")" = "caught $version $one" ] || wrong "it took away what was judged before"
+
+# Both judged: the next night begins at this commit.
+echo "missed $two" >"$night/verdicts.1"
+scripts/mutants-night end >/dev/null || wrong "a survivor is told, and makes nothing red"
+grep -q "Survivors that are new: 1" "$night/told" || wrong "the survivor is not told"
+[ "$(cat "$night/state/base")" = "$(git rev-parse HEAD)" ] || wrong "the next night does not begin here"
+
+[ -z "$bad" ] || exit 1
+echo "The night keeps its time and says what it did."

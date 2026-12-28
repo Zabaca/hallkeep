@@ -154,6 +154,9 @@ pub struct ForGood {
     /// Of how many people an account there is known, or an address by which there can be one. People said yes to
     /// it, or it is found again only for those who are still here: nobody closes the account of whoever has left.
     pub accounts: usize,
+    /// Whether one of these accounts is known by its id. A yes to a known account goes too then. A yes to what a
+    /// preview showed is not counted, since a person can say it again.
+    pub accounts_known: bool,
 }
 
 impl ForGood {
@@ -162,21 +165,39 @@ impl ForGood {
             ids,
             saml,
             accounts,
+            accounts_known,
         } = *self;
-        ids == 0 && !saml && accounts == 0
+        ids == 0 && !saml && accounts == 0 && !accounts_known
     }
 
-    /// Of what there is something, without how much.
-    fn kinds(self) -> Self {
+    /// Whether something goes of a kind that is not among these. How much of each is no matter.
+    pub fn has_more_than(&self, known: &Self) -> bool {
         let Self {
             ids,
             saml,
             accounts,
+            accounts_known,
+        } = known.kinds();
+        let goes = self.kinds();
+        goes.ids > ids
+            || goes.saml && !saml
+            || goes.accounts > accounts
+            || goes.accounts_known && !accounts_known
+    }
+
+    /// Of what there is something, without how much.
+    pub fn kinds(self) -> Self {
+        let Self {
+            ids,
+            saml,
+            accounts,
+            accounts_known,
         } = self;
         Self {
             ids: ids.min(1),
             saml,
             accounts: accounts.min(1),
+            accounts_known,
         }
     }
 }
@@ -621,6 +642,8 @@ pub struct Did {
     pub reach: BTreeMap<AppId, Reach>,
     /// Whether somebody was ever given an app that uses SAML. None when nobody looked.
     pub saml_given: Option<bool>,
+    /// What whoever it invites is to be called, where that was given. The log does not have it.
+    pub names_given: Vec<String>,
 }
 
 /// Who has an app, and where it sent them until now.
@@ -819,6 +842,9 @@ pub struct Asked {
     /// Whom all of it is about, also what is not among `events`.
     #[serde(default)]
     pub about: BTreeSet<MembershipId>,
+    /// [`Did::names_given`], by which one that invites is told from another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names_given: Vec<String>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
@@ -863,6 +889,7 @@ impl Asked {
             not_known: 0,
             alone_at: Vec::new(),
             about: BTreeSet::new(),
+            names_given: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -1048,6 +1075,24 @@ pub struct Approval {
     pub done_already: bool,
     /// Who did it meanwhile, as they were called then. None when the audit log does not say that one alone did.
     pub done_by: Option<EntryActor>,
+    /// Of one that waits: that a person said no to the same before. Nothing is refused by it.
+    pub said_no_before: Option<Box<SaidNo>>,
+}
+
+/// That a person said no to what an agent asks for again: the same act on the same thing with the same values,
+/// asked by the same agent with any of its keys. It is known for as long as that no is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaidNo {
+    /// The last time.
+    pub at: OffsetDateTime,
+    /// Who said it then.
+    pub by: Option<Named<MembershipId>>,
+    /// Why, when they said why, in their own words.
+    pub reason: Option<String>,
+    /// How often it was said this week, the last time among them: a no is kept for about that long.
+    pub times: usize,
+    /// Only the newest were looked at, so it may have been said more often.
+    pub or_more: bool,
 }
 
 /// What whoever reads an approval can do about it, by the check that their yes goes through.

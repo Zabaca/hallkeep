@@ -871,7 +871,11 @@ mod tests {
     use hallkeep_core::Connections;
     use std::collections::BTreeSet;
 
-    use hallkeep_core::OrganizationId;
+    use hallkeep_core::{
+        AppSessionId, OrganizationId, PersonId, ProofRow, Proven, SecondStep, Sessions, SignedInBy,
+        decide_again,
+    };
+    use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -1401,6 +1405,60 @@ mod tests {
             VALUES (gen_random_uuid(), md5('org')::uuid, md5('new')::uuid, 'new', 'new@example.com')";
         superuser(&database, more.to_owned()).await;
         assert_eq!(database.value(said).await, "back, joined");
+        assert_eq!(forced(&database).await.len(), walled(&database).await);
+    }
+
+    /// What people showed before a proof named its login goes on, here and in an app. An outside login that
+    /// nobody can name says nothing, if there ever was one.
+    #[tokio::test]
+    async fn what_was_proven_before_logins_were_named_goes_on() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(48, &url).await;
+        let ids = [(); 7].map(|()| uuid::Uuid::now_v7());
+        let [organization, person, member, app, issuer, session, sign_in] = ids;
+        let rows = format!(
+            "SET search_path = hallkeep;
+            INSERT INTO issuers (id, origin, passkey_domain)
+                VALUES ('{issuer}', 'https://id.example.com', 'id.example.com');
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');
+            INSERT INTO people (id, name) VALUES ('{person}', 'Robin Vega');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES ('{member}', '{organization}', '{person}', 'Robin Vega', 'robin@example.com');
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                VALUES ('{app}', '{organization}', '{issuer}', 'wiki', 'Wiki');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{organization}', '{app}', '{organization}');
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                VALUES (gen_random_uuid(), '{organization}', '{app}', '{member}');
+            INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                VALUES ('{session}', '{person}', decode(repeat('07', 32), 'hex'), now() + interval '1 day');
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
+                SELECT gen_random_uuid(), '{session}', '{person}', method,
+                    CASE method WHEN 'outside_login' THEN '{organization}'::uuid END, now()
+                FROM unnest(ARRAY['passkey', 'password', 'totp', 'outside_login']) method;
+            INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    session_id, issuer_id, auth_time, methods)
+                VALUES ('{sign_in}', '{organization}', '{app}', '{member}', '{person}', '{session}',
+                    '{issuer}', now(), '{{passkey,password,totp,outside_login}}')"
+        );
+        superuser(&database, rows).await;
+        let store = open(&url).await.unwrap();
+        let (person, now) = (PersonId::from_uuid(person), OffsetDateTime::now_utc());
+        let found = store.session([7; 32], now).await.unwrap().unwrap();
+        let own = [
+            Proven::SignIn(SignedInBy::Passkey),
+            Proven::SignIn(SignedInBy::Password),
+            Proven::SecondStep(SecondStep::Totp),
+        ];
+        let is_own = |proofs: &[ProofRow]| {
+            proofs.len() == own.len() && proofs.iter().all(|proof| own.contains(&proof.proven))
+        };
+        assert!(is_own(&found.proofs), "{found:?}");
+        let again = decide_again(&store, person, AppSessionId::from_uuid(sign_in), now).await;
+        let granted = again.unwrap().unwrap();
+        assert!(is_own(granted.proofs()), "{granted:?}");
         assert_eq!(forced(&database).await.len(), walled(&database).await);
     }
 

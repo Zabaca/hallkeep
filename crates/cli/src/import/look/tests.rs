@@ -10,7 +10,11 @@ fn person(number: i64) -> Person {
         name: format!("Person {number}"),
         address: Some(format!("person{number}@example.com")),
         changes_address: number == 2,
+        changes_login: false,
+        locked: false,
         password_set_at: None,
+        changes_name: false,
+        made_at: std::time::SystemTime::UNIX_EPOCH.into(),
         known_as: KnownAs {
             hashed: String::new(),
             number: TheirPerson(number),
@@ -82,6 +86,7 @@ fn there(title: &str) -> Seen {
         otherwise: BTreeSet::from([TheirPerson(1)]),
         alike: vec![BTreeSet::from([TheirPerson(1), TheirPerson(3)])],
         login: Some(true),
+        ..Told::default()
     };
     Seen {
         moving: Moving {
@@ -96,6 +101,9 @@ fn there(title: &str) -> Seen {
                 (id("vault"), app("Vault", &[])),
             ]),
             gates: vec![gate],
+            log_kept: "days=365".to_owned(),
+            writes_attributes: false,
+            writes_upn: false,
             left: vec![
                 left(About::Person(TheirPerson(7)), "person7", Why::Disabled),
                 left(About::Person(TheirPerson(8)), title, Why::Disabled),

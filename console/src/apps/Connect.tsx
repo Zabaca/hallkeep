@@ -5,6 +5,7 @@ import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { words } from "./Connect.words.ts";
 import { GiveBack } from "./GiveBack.tsx";
+import type { OidcApp } from "./oidc.ts";
 import { PutInto, PutNotes } from "./PutInto.tsx";
 import { ClientSecret, type Users } from "./Secret.tsx";
 import { toldOf } from "./told.ts";
@@ -19,7 +20,7 @@ export const Connect = ({
   users,
 }: {
   read: Read<AppInFull>;
-  app: AppInFull;
+  app: OidcApp;
   step?: number | undefined;
   /** How many can open it, for what a new secret would stop. */
   users: Users;

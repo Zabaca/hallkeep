@@ -4,7 +4,7 @@
 
 use hallkeep_core::{
     Acting, AppId, Event, Mention, OrganizationId, SamlAccount, SamlAppBefore, SamlAppNow,
-    SamlAttribute, SamlConnection,
+    SamlAttribute, SamlConnection, saml_server,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -150,9 +150,10 @@ impl Tx<InOrganization> {
         Ok(said.rows_affected() > 0)
     }
 
-    /// Says in the log for which others this app can be taken: those that have or had its id, or one of its
-    /// addresses with another id. Of those in `over` it was said until now that they are other accounts. Of what
-    /// the app itself was, only the id `had` that it gives up with this, if it was told of people under it.
+    /// Says in the log for which others this app can be taken: those that have or had its id, or that
+    /// are or were at a server where it is, with another id. Of those in `over` it was said until now that they
+    /// are other accounts. Of what the app itself was, only the id `had` that it gives up with this, if it was
+    /// told of people under it.
     pub(super) async fn tell_shared_id(
         &mut self,
         by: &Acting,
@@ -162,6 +163,7 @@ impl Tx<InOrganization> {
         over: &[AppId],
     ) -> Result<()> {
         let addresses = each(&is.addresses, |one| one.address.clone());
+        let same = self.at_the_same_server(app.id, &addresses).await?;
         let rows = sqlx::query(
             "SELECT k.app_id AS id, coalesce(a.name::text, k.name, '') AS name,
                 coalesce(a.title::text, k.title, '') AS title, k.entity_id, k.addresses, k.attributes,
@@ -184,7 +186,7 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(app.id.as_uuid())
         .bind(&is.id)
-        .bind(&addresses)
+        .bind(same)
         .bind(had)
         .fetch_all(self.connection())
         .await?;
@@ -201,6 +203,27 @@ impl Tx<InOrganization> {
             others,
         };
         self.record(by.actor(), &event).await
+    }
+
+    /// The addresses that other apps have or had at a server where one of these is.
+    async fn at_the_same_server(
+        &mut self,
+        app: AppId,
+        addresses: &[String],
+    ) -> Result<Vec<String>> {
+        let servers: Vec<_> = addresses.iter().map(|one| saml_server(one)).collect();
+        let all: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT unnest(addresses) FROM saml_app_ids
+            WHERE organization_id = $1 AND app_id <> $2",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let all = all.into_iter();
+        Ok(all
+            .filter(|one| servers.contains(&saml_server(one)))
+            .collect())
     }
 }
 
@@ -402,7 +425,7 @@ mod tests {
                     }
                     ChangedToItLater => {
                         told.id = "https://other.example.com".to_owned();
-                        told.addresses = connection(ID, "https://notes.example.com/too").addresses;
+                        told.addresses = connection(ID, "https://other.example.com/too").addresses;
                         let second = add(store, &robot, &new("second", told)).await;
                         let second = Ref::Id(second.unwrap().app.id);
                         waits(change(&second, with_id(ID)).await)
@@ -422,7 +445,7 @@ mod tests {
                     },
                     account: SamlAccount::Same,
                 };
-                // With another id it is still at the address, which is a question of its own.
+                // With another id it is still at the server, which is a question of its own.
                 let same = others.into_iter().filter(|one| one.saml_id == ID);
                 assert_eq!(same.collect::<Vec<_>>(), [before]);
             }
@@ -565,6 +588,43 @@ mod tests {
         let set = store.set_saml_person_id(&by, &second, me, Some("boss"), &[]);
         set.await.unwrap();
         [first, second]
+    }
+
+    /// Refusal R44. Said alone, of two that stay where they are, it is said of just these two and from then on.
+    #[tokio::test]
+    async fn two_that_stay_where_they_are_are_apart_once_that_is_said() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let first = Ref::Id(notes(&fixture).await.app.id);
+        let second = new("second", connection(ID, "https://notes.example.com/second"));
+        let second = add(store, &by, &second).await.unwrap();
+        let was = second.connection;
+        let second = Ref::Id(second.app.id);
+        let (sam, me) = (a.member.membership, a.admin.membership);
+        let set = async |app, who| {
+            let set = store.set_saml_person_id(&by, app, who, Some("boss"), &[]);
+            set.await
+        };
+        assert_eq!(whose(set(&second, me).await), [sam]);
+        let apart = SamlChange {
+            another_account: true,
+            ..SamlChange::default()
+        };
+        let said = store.change_saml_app(&by, &second, None, &apart).await;
+        assert_eq!(said.unwrap().connection, was);
+        set(&second, me).await.unwrap();
+        let to = Holder::Person(me);
+        let given = store.grant(&by, &second, &to, None, None, now()).await;
+        given.unwrap();
+        // Each is still who they were at their own.
+        for (app, who) in [(&first, &a.member), (&second, &a.admin)] {
+            let opens = opened_by(&fixture, app, who).await;
+            let SamlOpened::Opened(sign_in) = opens else {
+                panic!("{opens:?}");
+            };
+            assert_eq!(sign_in.name, "boss");
+        }
     }
 
     /// Refusals R26 and R44. That two are two accounts was said of the addresses that they had. Whichever of the
@@ -775,7 +835,8 @@ mod tests {
                                 let by = &by;
                                 async move {
                                     let mention = tx.saml_app(&Ref::Id(a.app)).await?.app;
-                                    let ended = tx.remove_apps(&taking, by, &[mention]).await?;
+                                    let ended =
+                                        tx.remove_apps(&taking, by, &[mention], None).await?;
                                     Ok((tx, (), ended))
                                 }
                             });
@@ -1008,7 +1069,7 @@ mod tests {
         }
     }
 
-    /// Refusals R26 and R44. An app with an id of its own at the address of another one. A service that does not
+    /// Refusals R26 and R44. An app with an id of its own at the server of another one. A service that does not
     /// look at whom an answer is for takes it for that one.
     #[tokio::test]
     async fn an_app_at_the_address_of_another_waits_with_whatever_id() {
@@ -1024,7 +1085,22 @@ mod tests {
         aside.unwrap();
         let other = |address: &str| new("other", connection("https://other.example.com", address));
         // Also where it took answers before.
-        for address in [ANSWERS, "https://notes.example.com/new"] {
+        let also = [
+            "https://notes.example.com/new",
+            "https://NOTES.example.com/saml",
+            "https://notes.example.com:443/saml",
+            "https://notes.example.com/x/../saml",
+            "https://notes.example.com/s%61ml",
+            "https://notes.example.com./saml",
+            "https://notes.example.com/saml?x=1",
+            // Each of these is /saml to one server or another.
+            "https://notes.example.com/saml;%2F..",
+            "https://notes.example.com/saml;x%2Fy",
+            "https://notes.example.com/x%5Cx%2F../saml",
+            "http://notes.example.com/saml",
+            "https://notes.example.com/elsewhere",
+        ];
+        for address in also.into_iter().chain([ANSWERS]) {
             let (_, others) = before_it(&waits(add(store, &robot, &other(address)).await));
             let [one] = others.as_slice() else {
                 panic!("{others:?}");
@@ -1034,8 +1110,20 @@ mod tests {
         }
         let own = add(store, &robot, &other("https://other.example.com/saml")).await;
         let own = Ref::Id(own.unwrap().app.id);
+        // Alone at its server, it may move there.
+        let moved = answers_at("https://other.example.com/new");
+        let moved = store.change_saml_app(&robot, &own, None, &moved).await;
+        moved.unwrap();
         let change = answers_at(ANSWERS);
         waits(store.change_saml_app(&robot, &own, None, &change).await);
+        // Beside another one it may not.
+        let beside = new(
+            "beside",
+            connection("https://b.example.com", "https://other.example.com/b"),
+        );
+        add(store, &by, &beside).await.unwrap();
+        let moved = answers_at("https://other.example.com/saml");
+        waits(store.change_saml_app(&robot, &own, None, &moved).await);
     }
 
     /// What the first app is told of people is still known when it is gone.

@@ -105,6 +105,10 @@ shown_id!(
     RequestId
 );
 shown_id!(
+    /// A login at another server, as an organization set it up.
+    OutsideLoginId
+);
+shown_id!(
     /// A key's own id. It is not the secret that an agent sends.
     KeyId
 );

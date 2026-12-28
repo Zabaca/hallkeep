@@ -1,4 +1,4 @@
-//! Apps with their OpenID Connect connection. Whoever adds one is told everything that the app's own
+//! Apps and how each is connected. Whoever adds one with OpenID Connect is told everything that the app's own
 //! settings page asks for.
 
 use std::collections::{BTreeMap, HashMap};
@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use axum::http::Method;
 use hallkeep_config::templates::Own;
 use hallkeep_core::{
-    App, AppChange, AppId, AppSignIns, AppStanding, Made, NewApp, NotKnown, OidcAddresses,
-    Permission, Pointed, Ref, Thing, Works,
+    App, AppChange, AppConnection, AppId, AppSignIns, AppStanding, Made, NewApp, NotKnown,
+    OidcAddresses, OidcConnection, Permission, Pointed, Ref, Thing, Works,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -19,9 +19,11 @@ use crate::access::{LackingNames, lacking_names};
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::flag;
+use crate::log::{GoneForGood, known_kinds};
 use crate::plans::words::named;
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Route, SEARCH, page, search};
+use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, page, search};
+use crate::saml::{STAY_IN, SamlShown};
 use crate::shown::{List, Note};
 use crate::templates::{InTheApp, from_template};
 use crate::{Storage, rules};
@@ -83,7 +85,13 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppShown>(),
             remove,
         )
-        .more("Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .more("Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Whoever is in one with SAML stays in until it ends that itself. What goes, and nobody can make again, is in \"for_good\" of the app: read it first, and send the kinds of it that you read. With any of that the request of an agent that has to ask waits for a person. One that need not ask removes it at once. A person needs a sign-in from the last 15 minutes. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .filtered(&[Parameter {
+            name: "for_good",
+            what: "The kinds of what goes for good that you know of, by the names of the fields that are not 0 or false in the app's `for_good`, with commas between them. When something of another kind goes too, nothing is removed, and the answer is `goes_for_good`. Empty when you know of none. Without it the app goes with whatever there is. An agent that has to ask waits for a person all the same.",
+            example: "ids,saml",
+            takes: Takes::Text,
+        }])
         .versioned(),
         Route::inside(
             Method::POST,
@@ -130,7 +138,12 @@ pub struct AppShown {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
-    oidc: Oidc,
+    /// Null for an app that uses SAML.
+    #[schema(required = true)]
+    oidc: Option<Oidc>,
+    /// Null for an app that uses OpenID Connect, or that has a front check.
+    #[schema(required = true)]
+    saml: Option<SamlShown>,
 }
 
 /// How an app is connected with OpenID Connect.
@@ -175,7 +188,10 @@ pub struct Oidc {
 
 impl From<App> for AppShown {
     fn from(app: App) -> Self {
-        let oidc = app.oidc;
+        let (oidc, saml) = match app.connection {
+            AppConnection::Oidc(oidc) => (Some(oidc.into()), None),
+            AppConnection::Saml(saml) => (None, Some((*saml).into())),
+        };
         Self {
             id: app.id.as_uuid(),
             name: app.name,
@@ -186,19 +202,26 @@ impl From<App> for AppShown {
             launch_address: app.launch_address,
             needs_full_name: app.needs_full_name,
             created_at: app.created_at,
-            oidc: Oidc {
-                client_id: oidc.client_id,
-                public: oidc.public,
-                pkce_required: oidc.pkce_required,
-                redirect_addresses: oidc.redirect_addresses,
-                front_check_address: oidc.front_check_address,
-                logout_addresses: oidc.logout_addresses,
-                groups_in_id_token: oidc.groups_in_id_token,
-                profile_in_id_token: oidc.profile_in_id_token,
-                offline_access: oidc.offline_access,
-                outlasts_sign_out: oidc.outlasts_sign_out,
-                tell_sign_out_address: oidc.tell_sign_out_address,
-            },
+            oidc,
+            saml,
+        }
+    }
+}
+
+impl From<OidcConnection> for Oidc {
+    fn from(oidc: OidcConnection) -> Self {
+        Self {
+            client_id: oidc.client_id,
+            public: oidc.public,
+            pkce_required: oidc.pkce_required,
+            redirect_addresses: oidc.redirect_addresses,
+            front_check_address: oidc.front_check_address,
+            logout_addresses: oidc.logout_addresses,
+            groups_in_id_token: oidc.groups_in_id_token,
+            profile_in_id_token: oidc.profile_in_id_token,
+            offline_access: oidc.offline_access,
+            outlasts_sign_out: oidc.outlasts_sign_out,
+            tell_sign_out_address: oidc.tell_sign_out_address,
         }
     }
 }
@@ -208,7 +231,8 @@ impl From<App> for AppShown {
 pub struct AppListed {
     #[serde(flatten)]
     app: AppShown,
-    /// Null for a caller who may not read the audit log, and when it takes too long to find out.
+    /// Null for an app that uses SAML, which never says whether somebody got in, for a caller who may not read
+    /// the audit log, and when it takes too long to find out.
     #[schema(required = true)]
     sign_ins: Option<SignIns>,
 }
@@ -333,7 +357,9 @@ async fn sign_ins<S: Storage>(call: &Call<S>, apps: &[AppId]) -> HashMap<AppId, 
 pub struct AppInFull {
     #[serde(flatten)]
     app: AppShown,
-    settings: Settings,
+    /// Null for an app that uses SAML.
+    #[schema(required = true)]
+    settings: Option<Settings>,
     /// What is still to be done, or to be known.
     notes: Vec<Note>,
     /// What to put where in the app, when a template made it just now.
@@ -347,7 +373,8 @@ pub struct AppInFull {
 pub struct AppToShow {
     #[serde(flatten)]
     app: AppInFull,
-    /// Null for a caller who may not read the audit log, and when it takes too long to find out.
+    /// Null for an app that uses SAML, which never says whether somebody got in, for a caller who may not read
+    /// the audit log, and when it takes too long to find out.
     #[schema(required = true)]
     sign_ins: Option<SignIns>,
     /// Who here lacks a first or a last name that the app needs. Null when it needs none, when nobody
@@ -361,6 +388,8 @@ pub struct AppToShow {
     /// The configuration file that sets this. Null when none does.
     #[schema(required = true, example = "hallkeep.toml")]
     set_by_file: Option<String>,
+    /// What goes with it when it is removed, and nobody can make again.
+    for_good: GoneForGood,
 }
 
 /// What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
@@ -400,8 +429,8 @@ pub struct Settings {
 
 impl AppInFull {
     fn of<S>(app: App, call: &Call<S>, secret: Option<&RandomToken>) -> Self {
-        let addresses = OidcAddresses::of(&call.issuer);
         let organization = call.organization();
+        let oidc = app.oidc();
         let name = named(&app.name);
         let mut notes = Vec::new();
         if app.grants == 0 {
@@ -414,7 +443,9 @@ impl AppInFull {
                 ),
             ));
         }
-        if app.oidc.redirect_addresses.is_empty() && app.oidc.front_check_address.is_none() {
+        if oidc.is_some_and(|oidc| {
+            oidc.redirect_addresses.is_empty() && oidc.front_check_address.is_none()
+        }) {
             notes.push(Note::new(
                 "no_redirect_address",
                 "Nobody can sign in to this app yet: it has neither a front check nor an address to send people back to.",
@@ -425,9 +456,13 @@ impl AppInFull {
             ));
         }
         if !app.enabled {
+            let stay_in = match oidc {
+                Some(_) => String::new(),
+                None => format!(" {STAY_IN}"),
+            };
             notes.push(Note::new(
                 "app_is_off",
-                "The app is turned off, so nobody can open it, whatever access they have.",
+                format!("The app is turned off, so nobody can open it, whatever access they have.{stay_in}"),
                 "Change \"enabled\" to true when it should work again.",
             ));
         }
@@ -437,7 +472,7 @@ impl AppInFull {
                 "The client secret is in this answer and is never shown again. Nobody can sign in to the app until it has it.",
                 "Put it in the app's settings now, and nowhere that others can read.",
             ));
-        } else if !app.oidc.public {
+        } else if oidc.is_some_and(|oidc| !oidc.public) {
             notes.push(Note::new(
                 "secret_not_shown",
                 "The app has a client secret. Hallkeep keeps only its hash, so nobody can be shown it again.",
@@ -447,11 +482,24 @@ impl AppInFull {
                 ),
             ));
         }
-        let settings = Settings {
+        let settings = oidc.map(|oidc| Settings::of(oidc, call, secret));
+        Self {
+            app: app.into(),
+            settings,
+            notes,
+            in_the_app: None,
+        }
+    }
+}
+
+impl Settings {
+    fn of<S>(oidc: &OidcConnection, call: &Call<S>, secret: Option<&RandomToken>) -> Self {
+        let addresses = OidcAddresses::of(&call.issuer);
+        Self {
             issuer: call.issuer.to_string(),
-            client_id: app.oidc.client_id.clone(),
+            client_id: oidc.client_id.clone(),
             client_secret: secret.map(|secret| secret.expose().to_owned()),
-            client_authentication: if app.oidc.public {
+            client_authentication: if oidc.public {
                 vec!["none"]
             } else {
                 vec!["client_secret_basic", "client_secret_post"]
@@ -465,12 +513,6 @@ impl AppInFull {
             userinfo_address: addresses.userinfo,
             keys_address: addresses.keys,
             sign_out_address: addresses.sign_out,
-        };
-        Self {
-            app: app.into(),
-            settings,
-            notes,
-            in_the_app: None,
         }
     }
 }
@@ -567,7 +609,8 @@ pub struct AppToChange {
     name: Option<String>,
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
-    /// With false, nobody can sign in to it, and nothing else about it is lost.
+    /// With false, nobody can sign in to it, and nothing else about it is lost. Sign-ins to an app with
+    /// OpenID Connect end. Whoever is in one with SAML stays in until it ends that itself.
     #[schema(nullable = false)]
     enabled: Option<bool>,
     /// With null the page with a person's apps names the app and does not lead there.
@@ -618,7 +661,17 @@ async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>
     call.storage.set_by(&call.by, &what).await.map_err(failed)
 }
 
-async fn answer<S: Storage>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
+async fn lost_with<S: Storage>(app: &App, call: &Call<S>) -> Result<GoneForGood, Problem> {
+    let lost = call.storage.lost_with_app(&call.by, app.id).await;
+    Ok(lost.map_err(failed)?.into())
+}
+
+async fn answer<S: Storage>(
+    app: App,
+    call: &Call<S>,
+    set_by_file: Option<String>,
+    for_good: GoneForGood,
+) -> Answer {
     let (id, version) = (app.id, app.version);
     let (lacking_names, lacking_names_not_looked_up) = if app.needs_full_name {
         lacking_names(call, id).await
@@ -631,6 +684,7 @@ async fn answer<S: Storage>(app: App, call: &Call<S>, set_by_file: Option<String
         sign_ins: sign_ins(call, &[id]).await.remove(&id),
         app: AppInFull::of(app, call, None),
         set_by_file,
+        for_good,
     };
     Answer::of(&shown).at_version(version)
 }
@@ -655,7 +709,8 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
     let app = app.map_err(failed)?;
     let file = file_of(&app, &call).await?;
-    Ok(answer(app, &call, file).await)
+    let for_good = lost_with(&app, &call).await?;
+    Ok(answer(app, &call, file, for_good).await)
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -718,13 +773,13 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = made.into_inner();
     let version = app.version;
     // The secret made just now is nobody's when the app was there before.
-    let secret = Some(&secret).filter(|_| !before && !app.oidc.public);
+    let secret = Some(&secret).filter(|_| !before && app.oidc().is_some_and(|oidc| !oidc.public));
     let mut app = AppInFull::of(app, &call, secret);
-    app.in_the_app = filled.map(|filled| {
+    app.in_the_app = filled.zip(app.settings.as_ref()).map(|(filled, settings)| {
         let own = Own {
-            issuer: &app.settings.issuer,
-            client_id: &app.settings.client_id,
-            client_secret: app.settings.client_secret.as_deref(),
+            issuer: &settings.issuer,
+            client_id: &settings.client_id,
+            client_secret: settings.client_secret.as_deref(),
         };
         InTheApp::of(&filled, &own)
     });
@@ -736,9 +791,11 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
     // Asked before, so that a change that was done is not answered with an error.
     let file = file_of(&app, &call).await?;
+    let for_good = lost_with(&app, &call).await?;
     // This never changes, and decides which addresses the app may have.
-    let public = app.oidc.public;
-    let has_front_check = app.oidc.front_check_address.is_some();
+    let oidc = app.oidc();
+    let public = oidc.is_some_and(|oidc| oidc.public);
+    let has_front_check = oidc.is_some_and(|oidc| oidc.front_check_address.is_some());
     let mut body = std::mem::take(&mut call.body);
     let mut change = AppChange {
         name: body.may("name", rules::name),
@@ -771,12 +828,16 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_app(&call.by, &id, call.version, &change, call.now)
         .await;
-    Ok(answer(app.map_err(failed)?, &call, file).await)
+    Ok(answer(app.map_err(failed)?, &call, file, for_good).await)
 }
 
-async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+async fn remove<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
-    let app = call.storage.remove_app(&call.by, &wanted, call.version);
+    let known = call.query.may("for_good", known_kinds);
+    std::mem::take(&mut call.query).done(Some(()))?;
+    let app = call
+        .storage
+        .remove_app_knowing(&call.by, &wanted, call.version, known.as_ref());
     Ok(Answer::of(&AppShown::from(app.await.map_err(failed)?)))
 }
 

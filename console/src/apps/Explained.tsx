@@ -251,7 +251,7 @@ const Renew = ({ app, here }: { app: string; here: boolean }) => {
   const read = useRead("/apps/{app}", { app });
   const users = useUsers(app);
   const { value } = useMade(app, "secret");
-  if (read.load.state !== "ready" || read.load.value.oidc.public) return null;
+  if (read.load.state !== "ready" || read.load.value.oidc?.public !== false) return null;
   const known = { read, app: read.load.value, users };
   if (here) return <ClientSecret {...known} />;
   return value === undefined ? (
@@ -319,6 +319,7 @@ const Fix = ({
       </div>
     );
   }
+  if (oidc === null) return null;
   const has = oidc[safe.field];
   // The API offers it only so. Said here as well: another place is never added with one press.
   const front = oidc.front_check_address === null ? [] : [oidc.front_check_address];
@@ -332,7 +333,7 @@ const Fix = ({
       action={async () => {
         // It only ever adds, and to what is there now: nothing that works is taken away.
         const now = await there.fresh();
-        const all = now.value.oidc[safe.field];
+        const all = now.value.oidc?.[safe.field] ?? [];
         const oidc = { [safe.field]: [...all, ...added.filter((one) => !all.includes(one))] };
         await api.patch("/apps/{app}", { app: app.id }, { oidc }, { version: now.version });
         done(added.join(" "));

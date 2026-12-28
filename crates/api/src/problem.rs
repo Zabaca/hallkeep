@@ -115,6 +115,7 @@ codes! {
     OutlivesOwnKey "outlives_own_key" FORBIDDEN "The key would outlive the caller's own",
     TooManyKeys "too_many_keys" CONFLICT "There are too many keys that work",
     VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
+    GoesForGood "goes_for_good" CONFLICT "Something goes with it that nobody can make again",
     RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
     IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
     MadeAndRemoved "made_and_removed" CONFLICT "This was done before, and what it made was removed since",
@@ -209,6 +210,7 @@ codes! {
 
     // 32c
     AppNotSaml "app_not_saml" CONFLICT "The app does not use SAML",
+    AppNotOidc "app_not_oidc" CONFLICT "The app does not use OpenID Connect",
     SamlAddressTaken "saml_address_taken" CONFLICT "The address belongs to another app",
     SamlPersonIdTaken "saml_person_id_taken" CONFLICT "Somebody else has this id at the app",
     SamlPersonIdWasTaken "saml_person_id_was_taken" CONFLICT "This id at the app belonged to somebody",
@@ -682,6 +684,11 @@ impl From<Failure> for Problem {
                 "The app was added as one that cannot keep a secret, so it has none and uses PKCE.",
                 "Connect it without a secret. If it can keep one, remove it and add it again without \"public\".",
             ),
+            Failure::AppUsesSaml => Self::new(
+                Code::AppNotOidc,
+                "The app signs people in with SAML, and this belongs to OpenID Connect: it has no client id, no secret and no front check.",
+                "Read the app to see how it is connected. To connect it with OpenID Connect, add it again under another name.",
+            ),
             Failure::PublicNeedsPkce => Fault::new(
                 "oidc.pkce_required",
                 Code::ValueWrong,
@@ -732,6 +739,14 @@ impl From<Failure> for Problem {
                 format!("It is at version {now} now. Nothing was changed."),
                 format!(
                     "Read it again, see whether your change still fits, and send that with If-Match: \"{now}\"."
+                ),
+            ),
+            Failure::GoesForGood(goes) => Self::new(
+                Code::GoesForGood,
+                format!("Nothing was removed.{}", crate::approvals::words::lost(&goes)),
+                format!(
+                    "If that is what you want, send it again with \"for_good={}\".",
+                    crate::log::kinds_of(&goes)
                 ),
             ),
             Failure::Gone => Self::new(

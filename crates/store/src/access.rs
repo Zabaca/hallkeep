@@ -684,11 +684,11 @@ mod tests {
         database
             .run(format!(
                 "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
-                    issuer_id, auth_time, methods)
+                    issuer_id, auth_time, methods, outside_editions)
                 SELECT person_id, organization_id, app_id, membership_id, person_id, issuer_id,
-                    now(), {methods}
+                    now(), {methods}, '{{{}}}'
                 FROM app_sessions WHERE id = '{}'",
-                a.member.app_session
+                a.outside.edition, a.member.app_session
             ))
             .await;
         let every = Member {
@@ -697,7 +697,7 @@ mod tests {
         };
         let granted = again(&fixture, &every).await.unwrap();
         assert_eq!(granted.proofs().len(), 6);
-        let outside = Proven::SignIn(SignedInBy::OutsideLogin(a.organization));
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(a.outside));
         assert!(granted.proofs().iter().any(|proof| proof.proven == outside));
 
         database.run("UPDATE organizations SET rules = '{}'").await;
@@ -772,7 +772,7 @@ mod tests {
             ))
             .await;
         let granted = granted(&fixture, &a.shared, a.app).await;
-        let mine = Proven::SignIn(SignedInBy::OutsideLogin(a.organization));
+        let mine = Proven::SignIn(SignedInBy::OutsideLogin(a.outside));
         assert!(granted.proofs().iter().any(|proof| proof.proven == mine));
         let outside = Missing::Method(BTreeSet::from([Method::OutsideLogin]));
         assert_eq!(
@@ -829,7 +829,7 @@ mod tests {
             ))
             .await;
         let now = OffsetDateTime::now_utc();
-        let by = SignedInBy::OutsideLogin(a.organization);
+        let by = SignedInBy::OutsideLogin(a.outside);
         let mut answers = Vec::new();
         for (member, cookie) in [(&a.member, 1), (&a.shared, 2)] {
             let start = store.start_session(member.person, by, [cookie; 32], now);
