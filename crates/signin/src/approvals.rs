@@ -393,9 +393,10 @@ impl<S: Storage> App<S> {
                 Some(by) => &by.name,
                 None => "Someone",
             };
+            let more = if no.or_more { " or more" } else { "" };
             let often = match no.times {
                 1 => String::new(),
-                times => format!(" It was refused {times} times in all."),
+                times => format!(" It was refused {times} times{more} this week."),
             };
             let said = format!(
                 "{who} said no to the same request {}.{often}",

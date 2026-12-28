@@ -942,7 +942,7 @@ fn why_somebody_said_no_is_told_as_their_words() {
     assert!(waiting(&silent).get("why_not_in_their_words").is_none());
 
     // That the same was refused before is said with the change that waits, and in the list of those.
-    let no = json!({ "at": "2027-01-10T09:30:00Z", "by": null, "reason": "Not before May.", "times": 1 });
+    let no = json!({ "at": "2027-01-10T09:30:00Z", "by": null, "reason": "Not before May.", "times": 1, "or_more": false });
     let approval = json!({ "state": "waits", "said_no_before": no });
     let answered = waits(&json!({ "approval": approval }));
     for said in [&waiting(&approval), &answered] {
@@ -954,6 +954,9 @@ fn why_somebody_said_no_is_told_as_their_words() {
             })
         );
     }
+    let often = json!({ "at": "2027-01-10T09:30:00Z", "times": 200, "or_more": true });
+    let said = waiting(&json!({ "state": "waits", "said_no_before": often }));
+    assert_eq!(said["said_no_before"]["or_more"], true, "{said}");
     let next = answered["next"].as_str().unwrap();
     assert!(
         next.starts_with("A person said no to this before"),

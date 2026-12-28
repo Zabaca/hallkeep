@@ -306,9 +306,12 @@ pub struct SaidNoShown {
     /// of Hallkeep's.
     #[schema(required = true, example = "Not before everyone has a passkey.")]
     reason: Option<String>,
-    /// How often it was said, the last time among them.
+    /// How often it was said this week, the last time among them: a no is kept for about that long.
     #[schema(example = 1)]
     times: usize,
+    /// True when only the newest were looked at, so that it may have been said more often.
+    #[schema(example = false)]
+    or_more: bool,
 }
 
 impl ApprovalShown {
@@ -346,6 +349,7 @@ impl ApprovalShown {
                 by: no.by.map(of_person),
                 reason: no.reason,
                 times: no.times,
+                or_more: no.or_more,
             }),
         }
     }

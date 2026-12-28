@@ -545,6 +545,8 @@ pub struct Did {
     pub reach: BTreeMap<AppId, Reach>,
     /// Whether somebody was ever given an app that uses SAML. None when nobody looked.
     pub saml_given: Option<bool>,
+    /// What whoever it invites is to be called, where that was given. The log does not have it.
+    pub names_given: Vec<String>,
 }
 
 /// Who has an app, and where it sent them until now.
@@ -741,6 +743,9 @@ pub struct Asked {
     /// Whom all of it is about, also what is not among `events`.
     #[serde(default)]
     pub about: BTreeSet<MembershipId>,
+    /// [`Did::names_given`], by which one that invites is told from another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names_given: Vec<String>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
@@ -785,6 +790,7 @@ impl Asked {
             not_known: 0,
             alone_at: Vec::new(),
             about: BTreeSet::new(),
+            names_given: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -984,8 +990,10 @@ pub struct SaidNo {
     pub by: Option<Named<MembershipId>>,
     /// Why, when they said why, in their own words.
     pub reason: Option<String>,
-    /// How often it was said, the last time among them.
+    /// How often it was said this week, the last time among them: a no is kept for about that long.
     pub times: usize,
+    /// Only the newest were looked at, so it may have been said more often.
+    pub or_more: bool,
 }
 
 /// What whoever reads an approval can do about it, by the check that their yes goes through.

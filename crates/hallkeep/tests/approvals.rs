@@ -835,7 +835,10 @@ async fn whoever_asks_again_for_what_was_refused_is_told_of_the_no_and_so_is_who
         let no = format!("form={}&answer=no&reason={reason}", page.form_token());
         assert_eq!(browser.submit(path, no).await.status, 303);
     };
-    let before = |said: &Said| said.body["approval"]["said_no_before"].clone();
+    let before = |said: &Said| {
+        assert_eq!(said.status, 202, "{}", said.body);
+        said.body["approval"]["said_no_before"].clone()
+    };
     let plain = "Nothing was changed yet. A person has to allow this first: \
                  an admin or an owner of the organization.";
 
@@ -898,7 +901,7 @@ async fn whoever_asks_again_for_what_was_refused_is_told_of_the_no_and_so_is_who
     );
     let page = admin.get(&third.page()).await.body;
     assert!(
-        page.contains("It was refused 2 times in all.") && !page.contains("The reason then"),
+        page.contains("It was refused 2 times this week.") && !page.contains("The reason then"),
         "{page}"
     );
 
@@ -943,17 +946,33 @@ async fn whoever_asks_again_for_what_was_refused_is_told_of_the_no_and_so_is_who
         .await;
     assert_eq!(before(&someone_else), Value::Null, "{}", someone_else.body);
 
-    // To be handed the link is to ask for more, or for less, than to have it sent.
-    let handed = json!({ "address": "new@example.com", "role": "admin", "hand_me_the_link": true });
-    let asked = place.post("/invitations", handed.clone(), &agent).await;
-    assert_eq!(before(&asked), Value::Null, "{}", asked.body);
-    refuse(&mut admin, &asked.page(), "No").await;
-    let again = place.post("/invitations", handed, &other_key).await;
-    assert_eq!(before(&again)["times"], 1, "{}", again.body);
-    let asked = place
-        .post("/invitations", invite("new@example.com"), &agent)
-        .await;
-    assert_eq!(before(&asked)["times"], 1, "{}", asked.body);
+    // A link that is handed to the agent, one that goes by letter and one that a person passes on by hand ask
+    // for three things, and so does another name for whoever is invited.
+    let to_third = |with: Value| {
+        let mut body = invite("third@example.com");
+        body.as_object_mut()
+            .unwrap()
+            .extend(with.as_object().unwrap().clone());
+        body
+    };
+    let (held, handed) = (
+        json!({ "send": false }),
+        json!({ "hand_me_the_link": true }),
+    );
+    let (named, other) = (json!({ "name": "Alex" }), json!({ "name": "Sam" }));
+    for new in [&held, &json!({}), &handed, &named, &other] {
+        let asked = place
+            .post("/invitations", to_third(new.clone()), &agent)
+            .await;
+        assert_eq!(before(&asked), Value::Null, "{new}: {}", asked.body);
+        refuse(&mut admin, &asked.page(), "No").await;
+    }
+    for again in [held, handed, named] {
+        let asked = place
+            .post("/invitations", to_third(again.clone()), &other_key)
+            .await;
+        assert_eq!(before(&asked)["times"], 1, "{again}: {}", asked.body);
+    }
 
     // A file that was corrected asks for something else, also where its risky parts are the same.
     let admin_too = place.a.admin.membership;
@@ -981,6 +1000,36 @@ async fn whoever_asks_again_for_what_was_refused_is_told_of_the_no_and_so_is_who
     let asked = apply("Lamq", &other_key).await;
     assert_eq!(before(&asked)["reason"], "Misspelled", "{}", asked.body);
 
+    // Only so many noes are read, and then it may have been said more often.
+    let asked = place
+        .post("/invitations", invite("often@example.com"), &agent)
+        .await;
+    let refused = asked.body["approval"]["id"].as_str().unwrap().to_owned();
+    refuse(&mut admin, &asked.page(), "No").await;
+    let many = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, seen, created_at, expires_at,
+            answered_at, answered_by, approved, request_hash)
+        SELECT gen_random_uuid(), organization_id, agent_id, key_id, kind, change, seen, created_at, expires_at,
+            answered_at, answered_by, approved, request_hash
+        FROM approvals, generate_series(1, 210) WHERE id = '{refused}'"
+    );
+    place.server.database.run(many).await;
+    let asked = place
+        .post("/invitations", invite("often@example.com"), &agent)
+        .await;
+    let no = before(&asked);
+    assert_eq!(
+        (&no["times"], &no["or_more"]),
+        (&json!(200), &json!(true)),
+        "{no}"
+    );
+    let page = admin.get(&asked.page()).await.body;
+    assert!(
+        page.contains("It was refused 200 times or more this week."),
+        "{page}"
+    );
+
     // Nothing is refused by it: a yes is as good as ever, and what is answered says no more of it.
     assert_eq!(answers(&mut admin, &third.page(), "yes").await.status, 303);
     let one = format!(
@@ -992,6 +1041,70 @@ async fn whoever_asks_again_for_what_was_refused_is_told_of_the_no_and_so_is_who
         (&done["state"], &done["said_no_before"]),
         (&json!("approved"), &Value::Null)
     );
+}
+
+#[tokio::test]
+async fn a_file_that_only_takes_from_many_is_told_of_a_no_too() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let org = place.a.organization;
+    let addresses = json!({ "redirect_addresses": ["https://notes.example.com/back"] });
+    let new = json!({ "name": "notes", "title": "Notes", "oidc": addresses });
+    let made = place.post("/apps", new, &agent).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    // Two groups of twelve, who get into the app through theirs alone.
+    let crowds = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), '{org}', g, initcap(g) FROM unnest(ARRAY['red', 'blue']) g;
+        CREATE TEMP TABLE new AS SELECT gen_random_uuid() AS id, g, g || n AS name
+            FROM generate_series(1, 12) n, unnest(ARRAY['red', 'blue']) g;
+        INSERT INTO people (id, name) SELECT id, name FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT id, '{org}', id, name, name || '@example.com' FROM new;
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT '{org}', groups.id, new.id FROM new
+            JOIN groups ON groups.organization_id = '{org}' AND groups.name = new.g;
+        INSERT INTO access (id, organization_id, app_id, group_id)
+            SELECT gen_random_uuid(), '{org}', apps.id, groups.id FROM apps
+            JOIN groups ON groups.organization_id = '{org}' AND groups.name IN ('red', 'blue')
+            WHERE apps.organization_id = '{org}' AND apps.name = 'notes'"
+    );
+    place.server.database.run(crowds).await;
+    let apply = async |stays: &str| {
+        let text = format!("[apps.notes]\naccess = [\"{stays}\"]\n");
+        let file = json!({ "file": "hallkeep.toml", "text": text, "allow_remove": true });
+        let plan = place.post("/plans", file, &agent).await;
+        let id = plan.body["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{}", plan.body));
+        let asked = place
+            .post(&format!("/plans/{id}/apply"), json!({}), &agent)
+            .await;
+        assert_eq!(asked.status, 202, "{}", asked.body);
+        asked
+    };
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let asked = apply("blue").await;
+    assert_eq!(
+        asked.body["approval"]["risks"],
+        json!(["takes_from_many"]),
+        "{}",
+        asked.body
+    );
+    let page = admin.get(&asked.page()).await;
+    let no = format!("form={}&answer=no&reason=Red+needs+it", page.form_token());
+    assert_eq!(admin.submit(&asked.page(), no).await.status, 303);
+    let other = apply("red").await;
+    assert_eq!(
+        other.body["approval"]["said_no_before"],
+        Value::Null,
+        "{}",
+        other.body
+    );
+    let again = apply("blue").await;
+    let no = &again.body["approval"]["said_no_before"];
+    assert_eq!(no["reason"], "Red needs it", "{}", again.body);
 }
 
 #[tokio::test]

@@ -97,6 +97,13 @@ impl Watched {
         }
     }
 
+    /// The name that somebody is invited with.
+    pub(crate) fn saw_named(&mut self, name: &str) {
+        if self.who.is_some() {
+            self.did.names_given.push(name.to_owned());
+        }
+    }
+
     pub(crate) fn saw_elsewhere(&mut self, what: &[(OrganizationId, Event)], gain: bool) {
         if self.who.is_some() {
             let what = what.iter().cloned();
@@ -952,6 +959,7 @@ impl Tx<InOrganization> {
             not_known,
             alone_at,
             about: hallkeep_core::about(&did.events),
+            names_given: did.names_given.clone(),
             seen: row.try_get("seen")?,
         })
     }
@@ -1416,11 +1424,12 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
         }
     }
     let asked = &approval.asked;
-    if asked.events.is_empty() {
-        return Ok(None);
-    }
+    // Also one that waits only because many lose something by it, of which there is nothing else to compare.
     if asked.plan.is_some() {
         return Ok(Some(serde_json::json!(["plan", asked.seen])));
+    }
+    if asked.events.is_empty() {
+        return Ok(None);
     }
     let events = || asked.events.iter().chain(&asked.elsewhere);
     let mut made = HashMap::new();
@@ -1441,7 +1450,7 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
         as_asked(&mut details, &made);
         all.push(serde_json::json!([kind, details]));
     }
-    Ok(Some(serde_json::json!(["change", all])))
+    Ok(Some(serde_json::json!(["change", all, asked.names_given])))
 }
 
 /// All that a change does as text, which is the same when the same is done again. What it makes gets
@@ -1636,6 +1645,7 @@ impl Tx<InOrganization> {
         .bind(MOST_REFUSED_READ)
         .fetch_all(self.connection())
         .await?;
+        let or_more = i64::try_from(rows.len()).is_ok_and(|read| read == MOST_REFUSED_READ);
         let mut refused = Vec::with_capacity(rows.len());
         for row in &rows {
             let one = read_approval(row)?;
@@ -1659,6 +1669,7 @@ impl Tx<InOrganization> {
                     by: last.answered_by.clone(),
                     reason: last.no_reason.clone(),
                     times: 1 + same.count(),
+                    or_more,
                 }))
             });
         }

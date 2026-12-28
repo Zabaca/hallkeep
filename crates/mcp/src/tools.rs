@@ -626,6 +626,9 @@ fn say_no_before(shown_as: &mut Value, approval: &Value) {
         "at": own(text(no, "/at")),
         "times": no.get("times"),
     });
+    if no.get("or_more") == Some(&Value::Bool(true)) {
+        put(&mut before, "or_more", true.into());
+    }
     let by = text(no, "/by/name");
     if !by.is_empty() {
         put(&mut before, "by", theirs(by));
