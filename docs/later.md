@@ -205,3 +205,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `give-id` for somebody who is invited says "nobody with this email address": ids from before cannot be given until people have joined | 36d brings them with the move | PR 173 |
 | `hallkeep saml people` lists who has left without saying so | Words | PR 173 |
 | Metadata whose `validUntil` is past is shown without a word; a web page in its place is refused for its DOCTYPE, not as a web page | Nothing of it is saved | PR 173 |
+| Moving an address of an app with SAML where one id has two accounts: 422 `too_much_to_read` after 1 s with 10,000 people or more who are known to both, and "try again in a moment", which does not help | `another_account: true` skips the count; the answer could name it | PR 169 |
+| The note on other accounts under one id counts apps that are removed ("19 other apps are other accounts" where one was left) | A number too high in a note | PR 169 |
+| `saml_names_changed` counts people with an id of their own when only its kind changes, and says "called something else" | The id is the same, its kind is another | PR 169 |
