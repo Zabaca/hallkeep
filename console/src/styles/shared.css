@@ -95,6 +95,7 @@
   overflow-wrap: anywhere;
 }
 .help {
+  overflow-wrap: anywhere;
   color: var(--ink-soft);
   font-size: var(--text-small);
 }

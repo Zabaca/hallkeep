@@ -362,7 +362,7 @@ fn apps(seen: &Seen) -> String {
 
 /// The template of the product that the app is by its name, if it asks its login server by OpenID Connect.
 fn template_of<'a>(
-    templates: &'a [Template],
+    templates: &[&'a Template],
     id: &TheirApp,
     app: &App,
 ) -> Option<(&'a Template, &'a Oidc)> {
@@ -379,7 +379,7 @@ fn template_of<'a>(
 }
 
 fn in_the_app(template: &Template, oidc: &Oidc) -> Value {
-    let settings = oidc.stands().into_iter().map(|one| {
+    let settings = templates::stands(oidc).into_iter().map(|one| {
         let which = match one.which {
             Which::Issuer => "issuer",
             Which::ClientId => "client_id",
@@ -421,7 +421,7 @@ fn three_settings(moving: &Moving) -> Option<String> {
         } else {
             " This is from its documentation, and nobody tried it."
         };
-        let stands = oidc.stands();
+        let stands = templates::stands(oidc);
         let at = |which| settings(&stands, which);
         let secret = if connection.public {
             "none, it uses PKCE".to_owned()

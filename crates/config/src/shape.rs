@@ -49,6 +49,8 @@ pub enum Takes {
     Secret,
     /// The app's own roles, each with its title.
     AppRoles,
+    /// Texts, each by its name.
+    Blanks,
 }
 
 pub const WAYS: &[&str] = &["passkey", "password", "email_code", "outside_login"];
@@ -209,6 +211,16 @@ pub const SECTIONS: &[Section] = &[
                 "Where the page with a person's apps leads. Empty text for none.",
             ),
             setting(
+                "template",
+                Takes::Title,
+                "The name of a template, from \"hallkeep app templates\". What it says of the app stands for whatever is not said here.",
+            ),
+            setting(
+                "blanks",
+                Takes::Blanks,
+                "What the template asks for, each by its name.",
+            ),
+            setting(
                 "public",
                 Takes::Flag,
                 "Whether it cannot keep a secret, as in a browser or on a phone. It never changes.",
@@ -365,6 +377,8 @@ pub const COVERED: &[(&str, &str)] = &[
     ("remove_group", "groups.*"),
     ("add_group_member.person", "groups.*.members"),
     ("remove_group_member", "groups.*.members"),
+    ("add_app.template", "apps.*.template"),
+    ("add_app.blanks", "apps.*.blanks"),
     ("add_app.name", "apps.*"),
     ("add_app.title", "apps.*.title"),
     ("add_app.needs_full_name", "apps.*.needs_full_name"),

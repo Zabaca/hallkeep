@@ -20,6 +20,7 @@
 //! such as a connection that brings nobody in, is read and judged here.
 
 mod client;
+mod database;
 mod file;
 mod judge;
 mod left;
@@ -29,6 +30,7 @@ mod theirs;
 mod told;
 
 pub use client::Authentik;
+pub use database::{Database, Digits, DigitsKey, Form, Hash, NotOpened, Password, Proofs};
 pub use file::{File, Files, NoFile};
 pub use left::{About, Condition, Gate, Left, NotRead, Turns, Why, seen};
 pub use moving::{

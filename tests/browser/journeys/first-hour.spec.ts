@@ -14,7 +14,7 @@ for (const { width, scheme } of WAYS) {
   }) => {
     const robin = await Person.at(page, width, scheme);
     const link = (name: string) => page.getByRole("link", { name, exact: true });
-    const button = (name: string) => page.getByRole("button", { name });
+    const button = (name: string | RegExp) => page.getByRole("button", { name });
 
     await page.goto(await hallkeep.setupLink());
     await robin.see("setup");
@@ -51,6 +51,8 @@ for (const { width, scheme } of WAYS) {
     const app = await App.listen("/login/generic_oauth");
     await page.goto(`${hallkeep.address}/console`);
     await robin.press(link("Add an app"));
+    await robin.see("pick");
+    await robin.press(button(/Any app with OpenID Connect/));
     await robin.type(page.getByLabel("What is it called?"), "Metrics");
     await robin.type(page.getByLabel("Its address"), app.address);
     await robin.tick(page.getByLabel("Yes", { exact: true }));

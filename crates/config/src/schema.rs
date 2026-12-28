@@ -128,6 +128,10 @@ fn takes(takes: Takes, at: &str) -> Value {
                 one_place("file", "The path of a file there. It begins at this file's folder."),
             ],
         }),
+        Takes::Blanks => json!({
+            "type": "object",
+            "additionalProperties": { "type": "string", "maxLength": 2000 },
+        }),
         Takes::AppRoles => json!({
             "type": "object",
             "patternProperties": {

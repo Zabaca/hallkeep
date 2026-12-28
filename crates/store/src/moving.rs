@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hallkeep_core::{
     Acting, Actor, AppId, ApprovalFailure, ApprovalState, Beside, Brought, Comes, ComesPassword,
-    Event, Has, MOVE_LASTS, MembershipId, Mention, Move, MoveId, MoveRefused, Named, NewMove,
+    Event, MOVE_LASTS, MembershipId, Mention, Move, MoveId, MoveRefused, Named, NewMove,
     NotAllowed, OrganizationId, Permission, PersonId, Ref, Role, Thing, Through,
 };
 use sqlx::{AssertSqlSafe, Row};
@@ -376,21 +376,6 @@ impl Tx<InOrganization> {
         Ok(rows.into_iter().map(each).collect())
     }
 
-    /// Whether no owner could get in any more without the password of this one. While nobody can meet the rules,
-    /// nobody knows, and then it is so.
-    async fn leads_by_password(&mut self, owner: MembershipId, person: PersonId) -> Result<bool> {
-        if self.has_other_owner(owner).await? {
-            return Ok(false);
-        }
-        let rules = self.rules(None).await?.rules;
-        let has = self.has_as(person).await?;
-        let without = Has {
-            password_since: None,
-            ..has
-        };
-        Ok(rules.fault().is_some() || (has.can_meet(&rules) && !without.can_meet(&rules)))
-    }
-
     async fn is_name_there_taken(&mut self, name: &str) -> Result<bool> {
         let is_taken = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM known_elsewhere
@@ -735,16 +720,17 @@ impl Tx<AsPerson> {
         if is_over.flatten() != Some(true) {
             return Ok((self, false));
         }
+        // An owner's stays while no other owner counts, whatever this one has or has shown elsewhere: that it
+        // ended is in the log, which would tell it (refusal R43).
         for (organization, membership, _, is_owner, _) in &places {
             if *is_owner {
                 let mut there = self
                     .in_organization(OrganizationId::from_uuid(*organization))
                     .await?;
-                let leads = there
-                    .leads_by_password(MembershipId::from_uuid(*membership), person)
-                    .await?;
+                let owner = MembershipId::from_uuid(*membership);
+                let is_needed = !there.has_other_owner(owner).await?;
                 self = there.as_person(person).await?;
-                if leads {
+                if is_needed {
                     return Ok((self, false));
                 }
             }
@@ -1198,8 +1184,8 @@ mod tests {
         }
     }
 
-    /// A password that nobody used in its time ends, and the log says so. The one that alone lets an owner in stays
-    /// until somebody else can lead.
+    /// A password that nobody used in its time ends, and the log says so. An owner's stays while no other owner
+    /// counts, and an owner counts by a password only once they have said that their address is theirs.
     #[tokio::test]
     async fn a_password_that_nobody_used_ends_unless_it_is_the_last_owners() {
         use hallkeep_core::Organizations;
@@ -1236,14 +1222,24 @@ mod tests {
             (database.value(left).await, database.value(told).await)
         };
         let is = |left: &str, told: &str| (left.to_owned(), told.to_owned());
-        // Of the two owners one stays, however often it is looked at.
+        // Neither owner has said that their address is theirs, so neither counts for the other and both
+        // stay, however often it is looked at.
         for _ in 0..2 {
             store.remove_expired().await.unwrap();
-            assert_eq!(left().await, is("1", "2"));
+            assert_eq!(left().await, is("2", "1"));
         }
+        // One of them says so, and counts: the other's ends, and theirs is the one that stays.
+        let said = format!(
+            "SET session_replication_role = replica; UPDATE memberships SET address_said = true
+            WHERE id = '{}'",
+            brought[0].1
+        );
+        database.run(said).await;
+        store.remove_expired().await.unwrap();
+        assert_eq!(left().await, is("1", "2"));
         let stays = "SELECT person_id FROM passwords WHERE unused_until IS NOT NULL";
         let stays: Uuid = database.value(stays).await.parse().unwrap();
-        assert_ne!(stays, brought[2].0.as_uuid());
+        assert_eq!(stays, brought[0].0.as_uuid());
         // It goes on being good, or it would be no way in.
         let address =
             format!("SELECT address::text FROM person_emails WHERE person_id = '{stays}'");
