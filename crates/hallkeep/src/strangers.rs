@@ -480,6 +480,38 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
             },
         ]),
     ),
+    // Without a request of theirs they are told so before an app is looked for.
+    (
+        "signin \"/sign-up\"",
+        Ok(&[
+            |they| they.opens("/sign-up"),
+            |they| they.opens(&format!("/sign-up?request={}", Uuid::now_v7())),
+            |they| {
+                let sent = format!("{}&request={}", they.an_address(), Uuid::now_v7());
+                they.fills_in("/sign-up", &sent)
+            },
+        ]),
+    ),
+    (
+        "signin \"/sign-up/{code}\"",
+        Ok(&[
+            |they| they.opens(&format!("/sign-up/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/sign-up/{}", Uuid::now_v7());
+                they.fills_in(&path, "code=123456")
+            },
+        ]),
+    ),
+    (
+        "signin \"/sign-up/{code}/name\"",
+        Ok(&[
+            |they| they.opens(&format!("/sign-up/{}/name", Uuid::now_v7())),
+            |they| {
+                let path = format!("/sign-up/{}/name", Uuid::now_v7());
+                they.fills_in(&path, "name=Robin")
+            },
+        ]),
+    ),
     (
         "signin \"/sign-in/second-step\"",
         Ok(&[

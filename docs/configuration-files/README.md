@@ -45,7 +45,7 @@ proxy_key = { variable = "STATUS_PROXY_KEY" }
 ```
 
 - **An app that Hallkeep knows** takes a template and what it asks for, and the template says the rest: `template = "grafana"` and `blanks = { app_url = "https://grafana.example.com" }` under `[apps.grafana]`. `hallkeep app templates` lists them. What the file says beside it counts before the template, and a plan shows the app as it will be. **A template counts when the app is made and never after.** For an app that is there, `template` and `blanks` change nothing and the plan says so: the file manages what it says itself. So write into the file what is to be kept, or take `hallkeep export`, which writes the app out in full.
-- **An app that uses SAML** has a table for that, and nothing of OpenID Connect, no template and no front check beside it:
+- **An app that uses SAML** has a table for that, and nothing of OpenID Connect and no front check beside it:
 
   ```toml
   [apps.wiki]
@@ -58,6 +58,8 @@ proxy_key = { variable = "STATUS_PROXY_KEY" }
   ```
 
   A new one needs these two, which the app's settings page or its metadata has (`hallkeep saml read` shows them). In one that is there, what the table does not say stays. An app never goes from OpenID Connect to SAML or back: add it under another name. Certificates are whole, in PEM, and are no secret; a private key in the file is refused before anything is sent. What the app has to be told of Hallkeep is in `hallkeep app show wiki` once the plan was applied.
+
+  An app that Hallkeep has a template for needs no table: `template = "slack"` and `blanks = { workspace = "northwind-dental" }` say the same, and as above they count only when the app is made. What a table says beside them counts before the template, setting by setting, so that `[apps.slack.saml]` with `another_account = true` and nothing else is enough. `hallkeep app templates slack` says what has to be so in the app first and what to put where.
 
   When another app has the same id, the two count as one: whoever has a name at one of them is the same person at the other. If they are two accounts at the service, say `another_account = true`. It is a word about that moment, so it counts only in a plan that makes the app or changes its id or an address. Of two that the plan makes, either can say it. An export has it in a comment at the one that said it, and says at the other that it was said. The plan says for which apps this matters, and how many people would wait or be called something else.
 - **What the file does not say stays as it is.** A group without `members` keeps those it has. A list that is there is the whole list.
