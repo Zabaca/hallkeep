@@ -341,6 +341,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             allowed: wrong.allowed,
             asked_at: Some(AskedAt::SignIn),
             told_app: wrong.told,
+            saml: Some(wrong.saml),
         };
         let noted = &self.storage;
         let noted = noted.app_request_refused(Some(owner), by, &event, &reference, self.from);
