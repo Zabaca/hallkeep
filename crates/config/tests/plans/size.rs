@@ -23,7 +23,7 @@ fn effort(was: &Setup, text: &str) -> (Effort, Result<Tells, PlanFailure>) {
     let hash = |_: &SecretRef| Some([1; 32]);
     let wanted = Wanted {
         allow_remove: true,
-        ..file.with_hashes(hash, |_| [2; 32])
+        ..file.with_hashes(hash, |_| [2; 32], |_| None)
     };
     let planned = work_out(was, &wanted, NOW, &mut effort);
     (effort, planned.map(|planned| planned.tells))

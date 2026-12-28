@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use hallkeep_config::write;
-use hallkeep_core::{AppId, AppThere, Setup, There, Wanted};
+use hallkeep_core::{AppId, AppThere, SamlConnection, Setup, There, Wanted};
 use proptest::prelude::*;
 
 use crate::model::*;
@@ -33,6 +33,10 @@ impl Picks<'_> {
 
 const GROUPS: [&str; 4] = ["g1", "g2", "g3", "g4"];
 const APPS: [&str; 4] = ["a1", "a2", "a3", "a4"];
+/// Those that use SAML. An app never goes from the one to the other, so they have names of their own.
+const BY_SAML: [&str; 2] = ["s1", "s2"];
+/// Any three letters are a certificate to these tests.
+const CERTIFICATES: [&str; 2] = ["AQID", "BAUG"];
 const ROLES: [&str; 3] = ["r1", "r2", "r3"];
 const TITLES: [&str; 4] = [
     "One",
@@ -119,7 +123,69 @@ fn file(picks: &mut Picks<'_>) -> String {
         }
         app(picks, &mut file, name, &groups, &mut hosts);
     }
+    for name in picks.some(&BY_SAML) {
+        let _ = writeln!(file, "[apps.{name}]");
+        saml_app(picks, &mut file, name, &groups);
+    }
     owners_by_id(&file)
+}
+
+fn saml_app(picks: &mut Picks<'_>, file: &mut String, name: &str, groups: &[&str]) {
+    if picks.one_in(3) {
+        let _ = writeln!(file, "title = \"{}\"", picks.of(&TITLES));
+    }
+    for flag in ["enabled", "needs_full_name"] {
+        if picks.one_in(4) {
+            let _ = writeln!(file, "{flag} = {}", picks.one_in(2));
+        }
+    }
+    if picks.one_in(2) {
+        let to = groups.first().copied().unwrap_or("bo@example.com");
+        let _ = writeln!(file, "access = [\"{to}\"]");
+    }
+    let id = picks.of(&["https://a.example.com", "urn:b"]);
+    let _ = writeln!(file, "[apps.{name}.saml]\nid = \"{id}\"");
+    let count = 1 + picks.below(2);
+    let addresses = (0..count).map(|number| {
+        let at = 2 * picks.below(3) + number % 2;
+        let index = picks.of(&["", ", number = 3"]);
+        format!("{{ address = \"https://{at}.example.com/saml\"{index} }}")
+    });
+    let addresses: BTreeSet<_> = addresses.collect();
+    let _ = writeln!(file, "addresses = {}", list(addresses));
+    let checks = picks.one_in(3);
+    if checks || picks.one_in(3) {
+        let all = if checks {
+            &CERTIFICATES[..1 + picks.below(2)]
+        } else {
+            &CERTIFICATES[..picks.below(3)]
+        };
+        let pem = |one: &&str| {
+            format!("\"\"\"\n-----BEGIN CERTIFICATE-----\n{one}\n-----END CERTIFICATE-----\n\"\"\"")
+        };
+        let _ = writeln!(file, "certificates = {}", list(all.iter().map(pem)));
+        let _ = writeln!(file, "checks_requests = {checks}");
+    }
+    if picks.one_in(3) {
+        let _ = writeln!(
+            file,
+            "signed = \"{}\"",
+            picks.of(&["both", "answer", "assertion"])
+        );
+    }
+    if picks.one_in(3) {
+        let _ = writeln!(file, "answers_anyway = {}", picks.one_in(2));
+    }
+    if picks.one_in(3) {
+        let all = picks.some(&["name", "address", "groups"]);
+        let one = |from: &str| format!("{{ name = \"{}\", from = \"{from}\" }}", &from[..1]);
+        let _ = writeln!(file, "attributes = {}", list(all.into_iter().map(one)));
+    }
+    if picks.one_in(3) {
+        let from = picks.of(&["address", "permanent_id"]);
+        let within = picks.of(&["", "within = \"\", ", "within = \"urn:c\", "]);
+        let _ = writeln!(file, "naming = {{ {within}from = \"{from}\" }}");
+    }
 }
 
 fn app(
@@ -234,11 +300,7 @@ fn signs_in_by(there: &AppThere) -> String {
         let from = (&check.proxy_networks, check.refuse_sent_headers);
         (&check.host, from, there.proxy_key)
     });
-    format!(
-        "{:?} {:?} {front_check:?}",
-        own.app.oidc().unwrap(),
-        own.secret
-    )
+    format!("{:?} {:?} {front_check:?}", own.app.connection, own.secret)
 }
 
 /// Whether an app is on. Nobody loses one that is off, though the access to it goes.
@@ -260,7 +322,7 @@ fn made(files: &[Vec<u8>]) -> Setup {
 }
 
 fn some_files() -> impl Strategy<Value = Vec<Vec<u8>>> {
-    prop::collection::vec(prop::collection::vec(any::<u8>(), 150), 0..3)
+    prop::collection::vec(prop::collection::vec(any::<u8>(), 200), 0..3)
 }
 
 fn differences(was: &Setup, is: &Setup) -> BTreeMap<String, (usize, usize, usize)> {
@@ -315,7 +377,7 @@ proptest! {
     /// Every step of a plan can be done where it comes, all of them make what the file asks for, and
     /// what is said of who gains and loses is what comes of it.
     #[test]
-    fn a_plan_does_what_it_says(files in some_files(), last in prop::collection::vec(any::<u8>(), 150)) {
+    fn a_plan_does_what_it_says(files in some_files(), last in prop::collection::vec(any::<u8>(), 200)) {
         let was = made(&files);
         let text = file(&mut Picks(last.iter()));
         for wanted in [removing(&text), wanted(&text), letting_go(&text)] {
@@ -355,8 +417,8 @@ proptest! {
     /// and only then.
     #[test]
     fn what_it_means_for_others_is_said(
-        first in prop::collection::vec(any::<u8>(), 150),
-        last in prop::collection::vec(any::<u8>(), 150),
+        first in prop::collection::vec(any::<u8>(), 200),
+        last in prop::collection::vec(any::<u8>(), 200),
         open in prop::collection::vec(any::<bool>(), 8),
     ) {
         let mut was = made(&[first]);
@@ -404,7 +466,7 @@ proptest! {
 
     /// The same is worked out from the same, or a plan could never be applied.
     #[test]
-    fn a_plan_comes_out_the_same_twice(files in some_files(), last in prop::collection::vec(any::<u8>(), 150)) {
+    fn a_plan_comes_out_the_same_twice(files in some_files(), last in prop::collection::vec(any::<u8>(), 200)) {
         let was = made(&files);
         let wanted = removing(&file(&mut Picks(last.iter())));
         let twice = [try_plan(&was, &wanted), try_plan(&was.clone(), &wanted)];
@@ -426,9 +488,9 @@ fn most_files_fit() {
             (state >> 33) as u8
         });
         let picks: Vec<Vec<u8>> = picks
-            .take(300)
+            .take(400)
             .collect::<Vec<_>>()
-            .chunks(150)
+            .chunks(200)
             .map(<[u8]>::to_vec)
             .collect();
         let was = made(&picks[..1]);
@@ -447,6 +509,32 @@ fn stops_something(was: &hallkeep_core::Setup, is: &hallkeep_core::Setup) -> boo
         let checks = (&was.front_check, &is.front_check);
         let refuses = matches!(checks, (Some(was), Some(is))
             if is.check.refuse_sent_headers && !was.check.refuse_sent_headers);
+        if let (Some(was), Some(is)) = (was.app.saml(), is.app.saml()) {
+            let at = |saml: &SamlConnection| -> BTreeSet<String> {
+                saml.addresses
+                    .iter()
+                    .map(|one| one.address.clone())
+                    .collect()
+            };
+            let told = |saml: &SamlConnection| -> BTreeSet<String> {
+                saml.attributes
+                    .iter()
+                    .map(|one| format!("{one:?}"))
+                    .collect()
+            };
+            let known = |saml: &SamlConnection| -> BTreeSet<[u8; 32]> {
+                saml.certificates
+                    .iter()
+                    .map(|one| one.fingerprint)
+                    .collect()
+            };
+            return (&was.id, was.signed, &was.naming) != (&is.id, is.signed, &is.naming)
+                || !at(was).is_subset(&at(is))
+                || !told(was).is_subset(&told(is))
+                || !known(was).is_subset(&known(is))
+                || (is.checks_requests && !was.checks_requests)
+                || (was.answers_anyway && !is.answers_anyway);
+        }
         let (was, is) = (was.app.oidc().unwrap(), is.app.oidc().unwrap());
         let kept = |was: &[String], is: &[String]| was.iter().all(|one| is.contains(one));
         refuses

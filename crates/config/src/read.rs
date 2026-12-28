@@ -17,7 +17,7 @@ use crate::templates::{self, Filled, NotMade};
 use crate::values::{self, FEWER_ADDRESSES, FEWER_NETWORKS, MOST_ADDRESSES, MOST_NETWORKS, twice};
 use crate::{LONGEST, LONGEST_NAME};
 
-mod saml;
+pub(crate) mod saml;
 
 /// How many faults are told, with the first in the file before the others. The rest are counted.
 const TOLD: usize = 20;

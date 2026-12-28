@@ -13,7 +13,7 @@ const AS_THE_APP_SAYS: &str =
     "Take it from the app's own settings page or its metadata, as it stands there.";
 
 /// What an app has that uses OpenID Connect, or no sign-in of its own.
-const OF_OTHERS: [&str; 13] = [
+pub(crate) const OF_OTHERS: [&str; 13] = [
     "public",
     "redirect_addresses",
     "logout_addresses",
