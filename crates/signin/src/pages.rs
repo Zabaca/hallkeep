@@ -575,6 +575,8 @@ pub struct NoAccessPage {
     pub why: NoAccess,
     /// The app takes people whom nobody invited, and does not know them.
     pub takes_new: bool,
+    /// The organization that the app is from, where it takes others and them only by the word of an admin there.
+    pub by_owner: Option<String>,
     /// Whether they asked for it and were given access, so that it is something else that is missing.
     pub said_yes: bool,
     /// What the app will not be told, once it opens.

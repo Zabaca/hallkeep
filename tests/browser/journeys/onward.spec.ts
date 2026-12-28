@@ -3,7 +3,7 @@
 // names of these tests stand in crates/hallkeep/tests/forms.rs, beside each address that takes a form.
 
 import type { Page } from "@playwright/test";
-import { App, anotherOrganization } from "../app.ts";
+import { App, anotherOrganization, everybodyFromElsewhere } from "../app.ts";
 import { held } from "../console.ts";
 import { expect, type Hallkeep, setUp, test } from "../hallkeep.ts";
 import { digitsOf } from "../post.ts";
@@ -185,7 +185,7 @@ test("somebody signed in signs up as who they are, and it leads on to the app", 
     data: { owner: ROBIN },
   });
   expect(on.ok(), await on.text()).toBe(true);
-  hallkeep.run("access", "remove", ...ACCESS);
+  await everybodyFromElsewhere(hallkeep);
   await page.goto(app.address);
   await follow(page, "Sign up to Wiki");
   await expect(page.getByText("You are invited to Customers of Wiki, as its owner.")).toBeVisible();

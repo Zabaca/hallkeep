@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     Acting, AppId, CameTo, Event, InvitedThere, MaySignUp, Mention, NewCustomer, OrganizationId,
-    Permission, Ref, ShownCode, SignUpSet, SignUps, TakesPeople,
+    Permission, PersonId, Ref, ShownCode, SignUpSet, SignUps, TakesPeople,
 };
 use sqlx::Row;
 use time::{Duration, OffsetDateTime};
@@ -28,6 +28,20 @@ impl SignUps for Store {
         let app = app.as_uuid();
         self.together(|store| &store.pages.sign_ups, app, Self::who_takes_people)
             .await
+    }
+
+    async fn goes_by_owner(&self, person: PersonId, app: AppId) -> Result<bool> {
+        self.system(System::FindApp, |mut tx| async move {
+            let owner = "SELECT organization_id FROM apps WHERE id = $1";
+            let owner = sqlx::query_scalar(owner).bind(app.as_uuid());
+            let Some(owner) = owner.fetch_optional(tx.connection()).await? else {
+                return Ok((tx.anywhere(), false));
+            };
+            let mut tx = tx.in_organization(OrganizationId::from_uuid(owner)).await?;
+            let is = tx.place_of(person).await?.is_some();
+            Ok((tx.anywhere(), is))
+        })
+        .await
     }
 
     async fn code_to_sign_up_was_right(

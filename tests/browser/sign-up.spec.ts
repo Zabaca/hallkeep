@@ -3,7 +3,7 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { App } from "./app.ts";
+import { App, everybodyFromElsewhere } from "./app.ts";
 import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 import { byKeyboard } from "./keyboard.ts";
 
@@ -147,7 +147,13 @@ test("somebody signed in signs up as who they are, from the page that turned the
   hallkeep.manage();
   const app = await App.add(hallkeep, "wiki");
   await letPeopleSignUp(hallkeep, page);
+  // One who belongs to where the app is from has no such way.
   await hallkeep.database`DELETE FROM access`;
+  await page.goto(app.address);
+  await expect(page.getByText("Whoever belongs or belonged there gets it")).toBeVisible();
+  await looksRight(page, "by-its-owner");
+  await expect(page.getByRole("link", { name: "Sign up to Wiki" })).toHaveCount(0);
+  await everybodyFromElsewhere(hallkeep);
   await hallkeep.database`UPDATE person_emails SET verified_at = NULL`;
 
   await page.goto(app.address);

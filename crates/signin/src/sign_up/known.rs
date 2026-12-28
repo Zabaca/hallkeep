@@ -175,6 +175,10 @@ impl<S: Storage> App<S> {
         if is_open {
             return self.in_already(here, asked, takes, true).await.map(Err);
         }
+        let by_owner = self.storage.goes_by_owner(person, app).await;
+        if by_owner.map_err(Problem::stored::<S>)? {
+            return Ok(Err(no_access(here, asked)));
+        }
         let full = match who_is_fresh(self, here).await? {
             Ok((_, full)) => full,
             Err(missing) => {
@@ -231,6 +235,7 @@ impl<S: Storage> App<S> {
             Err(SignedUp::Not(Accepted::MemberAlready)) => {
                 self.in_already(here, asked, takes, false).await.map(Err)
             }
+            Err(SignedUp::GoesByOwner) => Ok(Err(no_access(here, asked))),
             Err(why_not) => Err(refused(why_not)),
         }
     }
@@ -282,7 +287,8 @@ impl<S: Storage> App<S> {
         let done = self.storage.sign_up(&signs_up, now()).await;
         match done.map_err(Problem::stored::<S>)? {
             SignedUp::Joined(_) => self.goes_to(here, asked).await.map(Some),
-            SignedUp::NotTheirAddress
+            SignedUp::GoesByOwner
+            | SignedUp::NotTheirAddress
             | SignedUp::Not(
                 Accepted::NeedsPasskey
                 | Accepted::SignedOut
@@ -303,12 +309,19 @@ struct SaysKnown<'a> {
     passkey: Option<&'a NewPasskey>,
 }
 
+/// Where it is said who opens the app to them.
+fn no_access(here: &Here, asked: &Asked) -> Response {
+    Redirect::to(&here.link(&asked.at("/no-access"))).into_response()
+}
+
 /// What no other page of these can put right.
 fn refused(why_not: SignedUp) -> Problem {
     Problem::from(match why_not {
         SignedUp::HasLeft | SignedUp::NotTheirAddress => &NOT_WITH_THIS,
         SignedUp::Not(_) => &IS_KNOWN,
-        SignedUp::NotOpen | SignedUp::NotShown | SignedUp::Joined(_) => &NOT_OPEN,
+        SignedUp::NotOpen | SignedUp::GoesByOwner | SignedUp::NotShown | SignedUp::Joined(_) => {
+            &NOT_OPEN
+        }
     })
 }
 

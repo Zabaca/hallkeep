@@ -242,7 +242,7 @@ impl<S: Storage> App<S> {
         Err(Problem::from(match done.map_err(Problem::stored::<S>)? {
             SignedUp::Joined(_) => return Ok(()),
             SignedUp::NotShown => &OVER,
-            SignedUp::HasLeft | SignedUp::NotTheirAddress => &NOT_WITH_THIS,
+            SignedUp::HasLeft | SignedUp::NotTheirAddress | SignedUp::GoesByOwner => &NOT_WITH_THIS,
             SignedUp::Not(_) => &IS_KNOWN,
             SignedUp::NotOpen => &NOT_OPEN,
         }))

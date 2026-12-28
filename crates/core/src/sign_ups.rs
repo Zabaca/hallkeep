@@ -92,6 +92,14 @@ pub trait SignUps: Storage {
         app: AppId,
     ) -> impl Future<Output = Result<Option<TakesPeople>, Self::Error>> + Send;
 
+    /// Whether somebody belongs to the organization that the app is from, or did. Then they do not sign up to it as
+    /// who they are ([`crate::SignedUp::GoesByOwner`]).
+    fn goes_by_owner(
+        &self,
+        person: PersonId,
+        app: AppId,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
     /// To be called once the digits were right, and only then. None when the code does not count any more.
     fn code_to_sign_up_was_right(
         &self,

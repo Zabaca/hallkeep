@@ -458,6 +458,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone whose digits were right"),
     ),
     ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
+    ("sign_ups::goes_by_owner", Not("someone who is signed in")),
     (
         "sign_ups::code_to_sign_up_was_right",
         After(&[Try::EmailCode], &[SHOWN]),

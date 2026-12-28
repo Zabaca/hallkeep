@@ -276,6 +276,10 @@ pub enum SignedUp {
     /// The app takes nobody in there: nobody turned that on, it is off or gone, or the organization was not made
     /// for it or has closed it.
     NotOpen,
+    /// They are signed in, and belong to the organization that the app is from, or did. That one alone opens it to
+    /// them. The app knows them by one id there and as a customer, so this would give them back the account that
+    /// they had, whatever an admin there has taken from them.
+    GoesByOwner,
     /// No digits showed the address: they were not right yet, were used, are over, or are another browser's or
     /// another app's.
     NotShown,

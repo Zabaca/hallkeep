@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST};
-use crate::{HERE, KIM, NOT_OPEN, OPS, Place, THERE};
+use crate::{KIM, NOT_OPEN, OPS, Place, THERE};
 
 const ROBIN: &str = "robin@example.com";
 const JOIN: &str = "/sign-up/as-i-am/join";
@@ -61,13 +61,33 @@ async fn press(browser: &mut Browser, page: &Page, ticks: impl Fn(&str) -> bool)
 }
 
 impl Place {
-    /// With the app open to whoever signs up, and the address of the owner shown to be theirs.
+    /// With the app open to whoever signs up, and Robin from elsewhere, where the app is open too and not to them.
+    /// The address counts as theirs.
     async fn with_robin() -> Self {
         let place = Self::open().await;
         place
-            .run("UPDATE person_emails SET verified_at = now()")
+            .run(
+                "SET session_replication_role = replica;
+                INSERT INTO organizations (id, name, title, rules)
+                    SELECT md5('bakery')::uuid, 'lakeside-bakery', 'Lakeside Bakery', rules
+                    FROM organizations WHERE name = 'northwind-dental';
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title,
+                        served_name, served_title)
+                    SELECT organization_id, id, md5('bakery')::uuid, 'Northwind Dental', 'lakeside-bakery',
+                        'Lakeside Bakery' FROM apps;
+                DELETE FROM membership_roles;
+                UPDATE memberships SET organization_id = md5('bakery')::uuid;
+                UPDATE person_emails SET verified_at = now()",
+            )
             .await;
         place
+    }
+
+    /// Whether anybody can sign up, as an admin says.
+    async fn takes_people(&self, on: bool) {
+        let since = if on { "now()" } else { "NULL" };
+        self.run(&format!("UPDATE sign_ups SET on_since = {since}"))
+            .await;
     }
 
     /// Robin opens the app, is turned away and takes the button there.
@@ -241,13 +261,12 @@ async fn nobody_known_gets_in_by_what_was_so_a_moment_ago() {
     let mut place = Place::with_robin().await;
     let to = place.robin_signs_up().await;
     let page = place.owner.get(&to).await;
-    let sign_up = format!("{HERE}/apps/notes/sign-up");
-    assert_eq!(place.owner.delete(&sign_up).await.status, 200);
+    place.takes_people(false).await;
     let refused = press(&mut place.owner, &page, |_| true).await;
     assert_eq!(refused.status, 404);
     assert!(refused.body.contains(NOT_OPEN), "{}", refused.body);
     assert_eq!(place.owner.get(&to).await.status, 404);
-    assert_eq!(place.owner.post(&sign_up, &json!({})).await.status, 200);
+    place.takes_people(true).await;
 
     // The address does not count as theirs any more.
     let counts = |at: &str| format!("UPDATE person_emails SET verified_at = {at}");
@@ -327,7 +346,7 @@ async fn whoever_has_several_addresses_says_which_and_whoever_has_none_shows_one
     assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
     assert_eq!(place.value(THERE).await, "vega@example.com true");
 
-    let mut place = Place::open().await;
+    let mut place = Place::with_robin().await;
     place
         .run("UPDATE person_emails SET verified_at = NULL")
         .await;
@@ -410,6 +429,42 @@ async fn whoever_belongs_there_or_was_ended_there_reads_so() {
     assert_eq!(place.value(THERE).await, "robin@example.com false");
 }
 
+/// Refusal: an admin of the organization that the app is from says whether it opens to whoever belongs there, or
+/// did. Signing up is no way around that, since the app would know them as who they were.
+#[tokio::test]
+async fn whoever_has_a_place_where_the_app_is_from_reads_who_opens_it() {
+    let mut place = Place::with_robin().await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    let joins = "SET session_replication_role = replica;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+        SELECT md5('there')::uuid, o.id, p.id, 'Robin Vega', 'robin@example.com' FROM organizations o, people p
+        WHERE o.name = 'northwind-dental'";
+    let ended = "SET session_replication_role = replica;
+        UPDATE memberships SET ended_at = now() WHERE id = md5('there')::uuid";
+    let no_access = to.replace("/sign-up?", "/no-access?");
+    for change in [joins, ended] {
+        place.run(change).await;
+        // The page that was open already, a new one, and the button of the app.
+        let pressed = press(&mut place.owner, &page, |_| true).await;
+        let again = place.owner.get(&to).await;
+        for page in [pressed, again] {
+            assert_eq!(page.onward(), no_access, "{change}");
+        }
+        let mut robin = place.owner.clone();
+        let own = place.asks_to_sign_up(&mut robin, "create").await.onward();
+        let own = robin.get(&own).await.onward();
+        assert!(own.starts_with("/no-access?"), "{own}");
+        let says = place.owner.get(&no_access).await;
+        let word = "Notes is from Northwind Dental. Whoever belongs or belonged there gets it from its admins alone.";
+        assert!(says.body.contains(word), "{}", says.body);
+        for other in ["Sign up to Notes", "You can sign up", "/sign-up?"] {
+            assert!(!says.body.contains(other), "{other}: {}", says.body);
+        }
+        assert_eq!(place.value(THERE).await, "");
+    }
+}
+
 /// An invitation that is open to their address says what they are there.
 #[tokio::test]
 async fn somebody_signed_in_is_what_their_invitation_says() {
@@ -444,7 +499,7 @@ async fn whoever_is_known_counts_for_their_network_too() {
 
 #[tokio::test]
 async fn an_apps_own_button_leads_straight_to_signing_up() {
-    let mut place = Place::with_robin().await;
+    let place = Place::with_robin().await;
     let mut there = place.server.browser();
     let to = place.asks_to_sign_up(&mut there, "create").await.onward();
     assert!(to.starts_with("/sign-up?request="), "{to}");
@@ -485,8 +540,7 @@ async fn an_apps_own_button_leads_straight_to_signing_up() {
         assert!(to.contains("error=invalid_request"), "{to}");
     }
     // An app that takes nobody has no such page.
-    let sign_up = format!("{HERE}/apps/notes/sign-up");
-    assert_eq!(place.owner.delete(&sign_up).await.status, 200);
+    place.takes_people(false).await;
     let to = place.asks_to_sign_up(&mut there, "create").await.onward();
     let page = there.get(&to).await;
     assert_eq!(page.status, 404);
@@ -563,7 +617,7 @@ async fn whoever_needs_a_passkey_there_makes_one_on_the_way() {
                 WHERE title = '{whose}'"
         )
     };
-    let both = rules("\"passkey\",\"email_code\"", "Northwind Dental");
+    let both = rules("\"passkey\",\"email_code\"", "Lakeside Bakery");
     place.run(&both).await;
     place.run(&rules("\"passkey\"", "Customers of Notes")).await;
     let mut robin = place.server.browser();
