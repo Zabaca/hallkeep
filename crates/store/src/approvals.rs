@@ -1366,7 +1366,8 @@ fn as_wanted(event: &Event) -> Result<(String, serde_json::Value)> {
 /// another id each time, so here those are counted.
 fn as_text(did: &Did) -> Result<String> {
     const LONG: usize = 36;
-    let text = serde_json::to_string(&(&did.events, &did.elsewhere, &did.lose));
+    let events: Vec<_> = did.events.iter().map(Event::without_counts).collect();
+    let text = serde_json::to_string(&(&events, &did.elsewhere, &did.lose));
     let text = text.map_err(|_| encoding())?;
     let made = did.events.iter().filter_map(Event::made);
     let made: HashMap<Uuid, usize> = made.zip(0..).collect();
