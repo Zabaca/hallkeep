@@ -797,16 +797,24 @@ mod tests {
             );
         }
         // An organization that this transaction changed was not made by it.
-        let touched = store.begin(own).await.unwrap();
-        let mut touched = touched;
+        let mut touched = store.begin(own).await.unwrap();
         let title = "UPDATE organizations SET title = title".to_owned();
         let done = touched.connection().execute(AssertSqlSafe(title)).await;
         assert_eq!(done.unwrap().rows_affected(), 1);
         let mut touched = touched.enter(making).await.unwrap();
-        let seen = touched
-            .connection()
-            .execute("SELECT FROM organizations")
-            .await;
+        let sees = "SELECT FROM organizations";
+        let seen = touched.connection().execute(sees).await;
+        assert_eq!(seen.unwrap().rows_affected(), 0);
+        // Nor one that another made at the very same moment.
+        touched.commit().await.unwrap();
+        let mut making = store.begin(making).await.unwrap();
+        let moment: String = sqlx::query_scalar("SELECT now()::text")
+            .fetch_one(making.connection())
+            .await
+            .unwrap();
+        let same = format!("UPDATE organizations SET created_at = '{moment}'");
+        fixture.database.run(same).await;
+        let seen = making.connection().execute(sees).await;
         assert_eq!(seen.unwrap().rows_affected(), 0);
     }
 
@@ -1082,6 +1090,12 @@ mod tests {
             let answer = at(store, 10, a.app, elsewhere).await;
             assert_eq!(answer, Err(NotForCustomer::NoCustomer), "{elsewhere}");
         }
+        // One that is good for everything is not the app's, whatever else is written down of it.
+        let everything = "SET session_replication_role = replica;
+            UPDATE keys SET only_named_apps = false WHERE hash = decode(repeat('0b', 32), 'hex')";
+        fixture.database.run(everything).await;
+        let answer = at(store, 11, a.app, id).await;
+        assert_eq!(answer, Err(NotForCustomer::NotOfApp));
         // It is not for this app alone, or for another. That is said wherever it is tried.
         for (hash, app, customer) in [
             (12, a.app, id),
