@@ -1,0 +1,198 @@
+//! Many who lose an app at once, where closing is deleting.
+
+use hallkeep_core::provisioning::{Closing as Closes, Kind, Part, Waiting, YesTo};
+
+use super::leaving::is_open;
+use super::yes::there;
+use super::*;
+
+impl World {
+    /// So many more have an account in the app, and their names begin with this.
+    async fn have(&self, peer: &StandIn, name: &str, many: usize) {
+        let (org, group) = (self.fixture.a.organization, self.fixture.a.group);
+        let app = self.fixture.a.app;
+        for n in 1..=many {
+            let member = uuid::Uuid::now_v7();
+            let address = format!("{name}-{n}@example.com");
+            let mut account = there(&address);
+            account["externalId"] = json!(member.to_string());
+            let id = peer.put_there(account).await;
+            self.run(&format!(
+                "WITH one AS (INSERT INTO people (id, name) VALUES (gen_random_uuid(), 'Many') RETURNING id)
+                INSERT INTO memberships (id, organization_id, person_id, name, address_said, address)
+                    SELECT '{member}', '{org}', id, '{name} {n}', true, '{address}' FROM one;
+                INSERT INTO group_members (organization_id, group_id, membership_id)
+                    VALUES ('{org}', '{group}', '{member}');
+                INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id, known_as,
+                    seen, seen_at) VALUES ('{org}', '{app}', '{member}', '{id}', ARRAY['{address}'],
+                    '{{ \"should\": \"have\", \"wanted\": 0 }}', now())"
+            ))
+            .await;
+        }
+    }
+
+    /// All whose names begin with this can open the app no more, as when a group is removed.
+    async fn lose(&self, name: &str) {
+        self.run(&format!(
+            "DELETE FROM group_members i USING memberships m
+            WHERE m.id = i.membership_id AND m.name LIKE '{name} %'"
+        ))
+        .await;
+        let find = "INSERT INTO jobs (id, organization_id, kind, app_id, key)
+            SELECT gen_random_uuid(), organization_id, 'find_accounts', app_id, gen_random_uuid()::text
+            FROM provisioning";
+        self.run(find).await;
+    }
+
+    /// All closing that there is to do. The others would wait for it, and are not what this is about.
+    async fn closes_all(&self, sends: &impl Sends) {
+        self.looks().await;
+        self.does_kind(sends, "find_accounts").await;
+        let left = "SELECT count(*) FROM jobs WHERE kind = 'close_account' AND done_at IS NULL";
+        for _ in 0..10 {
+            if self.value(left).await == "0" {
+                return;
+            }
+            self.later().await;
+            self.does_kind(sends, "close_account").await;
+        }
+        panic!("it comes to no end");
+    }
+
+    async fn a_day_later(&self) {
+        let older = "SET session_replication_role = replica;
+            UPDATE audit_log SET at = at - interval '25 hours'";
+        self.run(older).await;
+    }
+
+    /// Who is asked about, each with whether the account is there, and open.
+    async fn held(&self, peer: &StandIn) -> Vec<(String, bool)> {
+        let mut held = Vec::new();
+        for (name, waits) in self.waits().await {
+            let Some(Step::Close { account, how, .. }) = waits.step() else {
+                panic!("{name} {waits:?}")
+            };
+            assert_eq!(*how, Closing::Delete, "{name}");
+            held.push((name, is_open(peer, account.id.as_str()).await));
+        }
+        held
+    }
+}
+
+async fn deletes(quirks: Quirks) -> (StandIn, World) {
+    let peer = StandIn::new(quirks);
+    let world = World::new(peer_ways(&quirks)).await;
+    world.works(&peer).await;
+    world.closing(Closes::Delete).await;
+    (peer, world)
+}
+
+/// Refusal R40. A group is removed, and with it many lose the app. A few of them are deleted, as the app is set to. The
+/// others are turned off, and somebody is asked by name, however often it is looked again and also when a day is over. A
+/// yes to that deletes them, and whoever leaves on another day is deleted as before.
+#[tokio::test]
+async fn many_who_lose_an_app_at_once_are_not_all_deleted() {
+    let (peer, world) = deletes(STRICT).await;
+    world.have(&peer, "stays", 4).await;
+    world.have(&peer, "goes", 8).await;
+    let many = peer.all().await.len();
+    world.lose("goes").await;
+    world.closes_all(&peer).await;
+    // Of fifteen, a fifth.
+    assert_eq!(peer.all().await.len(), many - 3);
+    for _ in 0..2 {
+        let held = world.held(&peer).await;
+        assert_eq!(held.len(), 5, "{held:?}");
+        assert!(held.iter().all(|(_, is_open)| !is_open), "{held:?}");
+        world.a_day_later().await;
+        world.wants().await;
+        world.closes_all(&peer).await;
+        assert_eq!(peer.all().await.len(), many - 3);
+    }
+    let log = "SELECT count(*) FROM audit_log WHERE kind = 'account_deletion_sent'
+        AND details ->> 'agreed' = 'false'";
+    assert_eq!(world.value(log).await, "3");
+
+    let asked = world.asked().await;
+    assert!(asked.iter().all(|one| one.answer == Some(YesTo::Delete)));
+    let (first, rest) = asked.split_first().unwrap();
+    // Turned on by hand in the app, it is turned off again and not deleted.
+    let theirs = |waits: &Waiting| {
+        let waits: Waits = serde_json::from_str(waits.waits.as_ref().unwrap()).unwrap();
+        waits.account().unwrap().id.as_str().to_owned()
+    };
+    let id = theirs(first);
+    peer.alter(&id, json!({ "active": true })).await;
+    world.wants().await;
+    world.closes_all(&peer).await;
+    assert_eq!(peer.all().await.len(), many - 3);
+    assert!(!is_open(&peer, &id).await);
+
+    let rest: Vec<_> = rest.iter().collect();
+    world.yes_to(&rest).await.unwrap();
+    world.closes_all(&peer).await;
+    assert_eq!(peer.all().await.len(), many - 7);
+    assert_eq!(world.held(&peer).await.len(), 1);
+    // What somebody said yes to takes nobody's room.
+    world.loses(super::leaving::Loses::Organization).await;
+    world.closes_all(&peer).await;
+    assert_eq!(peer.all().await.len(), many - 8);
+    assert_eq!(world.held(&peer).await.len(), 1);
+}
+
+/// Refusal R40. An app that can delete and not turn off. The rest stays as it is, and is asked about all the same. It is no
+/// fault of the app, which goes on.
+#[tokio::test]
+async fn where_an_app_turns_nobody_off_the_rest_is_asked_about() {
+    let quirks = Quirks {
+        patches: None,
+        ..STRICT
+    };
+    let (peer, world) = deletes(quirks).await;
+    world.have(&peer, "goes", 5).await;
+    let many = peer.all().await.len();
+    world.lose("goes").await;
+    for _ in 0..2 {
+        world.closes_all(&peer).await;
+        assert_eq!(peer.all().await.len(), many - 3);
+        let held = world.held(&peer).await;
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|(_, is_open)| *is_open), "{held:?}");
+        assert_eq!(world.stopped().await, "on");
+        world.wants().await;
+    }
+}
+
+/// Refusal R40. What is turned off is in the preview as something to delete, and a yes to the usual part does not do it. The
+/// yes to deleting does. When the answer to a deletion is lost it is sent again, and takes no more room by that.
+#[tokio::test]
+async fn whoever_is_turned_off_is_deleted_by_a_yes_to_the_preview() {
+    let (peer, world) = deletes(STRICT).await;
+    world.have(&peer, "goes", 6).await;
+    let many = peer.all().await.len();
+    world.lose("goes").await;
+    let is_lost = AtomicBool::new(false);
+    let lost = Way::new(&peer, async |_, method| {
+        (method == Method::Delete && !is_lost.swap(true, Ordering::Relaxed)).then(|| Answer {
+            status: 503,
+            retry_after: None,
+            body: Vec::new(),
+        })
+    });
+    world.closes_all(&lost).await;
+    assert!(is_lost.load(Ordering::Relaxed));
+    assert_eq!(peer.all().await.len(), many - 3);
+    let admins = id_of(&peer, "admin-a@example.com").await;
+    peer.alter(&admins, json!({ "displayName": "Other" })).await;
+    for part in [Part::Usual, Part::Deletions] {
+        let preview = world.reads(&peer).await;
+        let says = world.says(preview).await;
+        let asked = says.iter().filter(|(_, kind)| *kind == Kind::Delete);
+        assert_eq!(asked.count(), 3, "{says:?}");
+        world.agrees(preview, part).await;
+        world.closes_all(&peer).await;
+        let left = if part == Part::Usual { 3 } else { 6 };
+        assert_eq!(peer.all().await.len(), many - left);
+    }
+    assert_eq!(world.held(&peer).await, []);
+}

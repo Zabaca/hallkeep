@@ -147,6 +147,8 @@ struct How {
     by_a_yes: bool,
     /// The app's list as it was a while ago.
     by_a_list: bool,
+    /// Turning off what was to be deleted, since many others were before.
+    turns_off: bool,
 }
 
 /// Why one round came to no end.
@@ -155,6 +157,8 @@ enum Stop {
     Again,
     /// It is not as it was when a person said yes to it, so they are asked again.
     NotAsAgreed,
+    /// As many were deleted in a day as go without a person's word.
+    TooMany,
     Fault(Fault),
     NotDone(NotDone),
 }
@@ -181,11 +185,15 @@ fn waits_of(kept: Option<&str>) -> Option<Waits> {
 
 /// `before` is what it waited for the last time, and `said` whoever leaves with the account that a yes gave them.
 fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> bool {
-    let is_deletion = matches!(step, Step::Close { how, .. } if *how == Closing::Delete);
     let waits = matches!(step, Step::Unclear(_))
         || step.waits_for_a_person()
-        || is_deletion && before.is_some_and(Waits::is_for_a_person);
+        || deletes(step) && before.is_some_and(Waits::is_for_a_person);
     waits && !leaving::is_said(step, said)
+}
+
+/// Whether this deletes an account.
+fn deletes(step: &Step) -> bool {
+    matches!(step, Step::Close { how, .. } if *how == Closing::Delete)
 }
 
 /// Whose an account is no more, when that is what somebody has said yes to, and the account.
@@ -291,6 +299,7 @@ fn person(known: &hallkeep_core::provisioning::KnownAccount, should: Should) -> 
         account: known.id.clone().and_then(|id| AccountId::try_from(id).ok()),
         known_as: known.known_as.clone(),
         other_id: known.other_id.clone(),
+        turned_off: None,
         should,
     }
 }
@@ -319,7 +328,7 @@ impl<S: Sends> Accounts<'_, S> {
                     let why = of_the_app(fault).unwrap_or(Stopped::NotScim);
                     self.stop(&with, why).await?;
                 }
-                Err(Stop::Again | Stop::NotAsAgreed) => {
+                Err(Stop::Again | Stop::NotAsAgreed | Stop::TooMany) => {
                     return Err(NotDone::doubt(Fault::Different));
                 }
                 Err(Stop::NotDone(why)) => return Err(why),
@@ -368,6 +377,7 @@ impl<S: Sends> Accounts<'_, S> {
         let mut how = How {
             by_a_yes: true,
             by_a_list: job.attempts <= 1,
+            turns_off: false,
         };
         for _ in 0..ROUNDS {
             let to = self.store.to_settle(self.owner, self.app, member).await;
@@ -387,6 +397,10 @@ impl<S: Sends> Accounts<'_, S> {
                 Err(Stop::Again) => false,
                 Err(Stop::NotAsAgreed) => {
                     how.by_a_yes = false;
+                    false
+                }
+                Err(Stop::TooMany) => {
+                    how.turns_off = true;
                     false
                 }
                 Err(Stop::NotDone(why)) => return Err(why),
@@ -550,6 +564,7 @@ impl<S: Sends> Accounts<'_, S> {
         }
         let before = waits_of(to.waits.as_deref());
         let before = before.as_ref();
+        person.turned_off = before.and_then(leaving::turned_off);
         let agreed = before.filter(|_| how.by_a_yes);
         let agreed = agreed.and_then(|waits| waits.agreed(to.read_at));
         let of = (self.owner, self.app);
@@ -635,7 +650,13 @@ impl<S: Sends> Accounts<'_, S> {
         // Somebody can have come, or taken an address, while the app was asked.
         let is_waiting = |step: &Step| is_asked || is_waiting(step, before, said.as_ref());
         let agreed = agreed.filter(|_| is_waiting(&found));
-        let step = if agreed.is_none() && is_waiting(&found) {
+        // It is turned off for now, and once more when somebody has turned it on again.
+        let turns_off = |step: &Step| {
+            let is_open = step.account().is_some_and(|account| account.is_open);
+            let is_held = how.turns_off || person.turned_off.is_some();
+            deletes(step) && is_held && is_open && !step.waits_for_a_person()
+        };
+        let step = if agreed.is_none() && is_waiting(&found) && !turns_off(&found) {
             found
         } else {
             let everybody = everybody(Instant::now()).await?;
@@ -651,7 +672,8 @@ impl<S: Sends> Accounts<'_, S> {
                 .unwrap_or_else(|| app.beside(&person, &found, &everybody))
         };
         let is_agreed = agreed == Some(&step);
-        if is_waiting(&step) && !is_agreed {
+        let turns_off = !is_agreed && turns_off(&step);
+        if is_waiting(&step) && !is_agreed && !turns_off {
             let is_known = to.known.id.as_deref() == person.account.as_ref().map(AccountId::as_str);
             let waits = if person.should == Should::HaveNone {
                 leaving::question(step.clone(), before, is_known)
@@ -670,28 +692,38 @@ impl<S: Sends> Accounts<'_, S> {
             accounts: self,
             to,
             tells,
+            deletes: step.account().map(|account| (&account.id, is_agreed)),
             stopped: OnceLock::new(),
         };
-        let taken = app.take(&sends, &person, &step, now()).await;
+        let mut question = None;
+        let taken = if turns_off {
+            let asks = self.turn_off(&app, &sends, &person, &step, &among).await;
+            asks.map(|asks| {
+                question = Some(asks).filter(|asks| *asks != Step::Nothing);
+                None
+            })
+        } else {
+            match app.take(&sends, &person, &step, now()).await {
+                Err(Fault::Different) if is_agreed => Err(Stop::NotAsAgreed),
+                taken => taken.map(|taken| taken.account).map_err(Stop::from),
+            }
+        };
         if let Some(stopped) = sends.stopped.into_inner() {
             return Err(stopped);
         }
-        let taken = match taken {
-            Err(Fault::Different) if is_agreed => return Err(Stop::NotAsAgreed),
-            taken => taken?,
-        };
+        let taken = taken?;
         let seen = step
             .account()
             .filter(|_| is_agreed || leaving::is_said(&step, said.as_ref()));
         let names = seen.map(|seen| person.after_a_yes_to(seen).known_as);
-        let found = match (&step, &taken.account) {
+        let found = match (&step, &taken) {
             (Step::Make(_), Some(account)) => Some(Found::Made(account.id.as_str())),
             (_, Some(account)) if let Some(names) = &names => {
                 Some(Found::Agreed(account.id.as_str(), names))
             }
             (_, Some(account)) => Some(Found::There(account.id.as_str())),
             // One that is only closed can be opened again.
-            (Step::Close { .. }, None) if is_deleted(to) => Some(Found::Gone),
+            (Step::Close { .. }, None) if is_deleted(to) && question.is_none() => Some(Found::Gone),
             (Step::Close { account, .. }, None) if let Some(names) = &names => {
                 Some(Found::Agreed(account.id.as_str(), names))
             }
@@ -709,7 +741,46 @@ impl<S: Sends> Accounts<'_, S> {
         if !is_asked && !others.is_empty() {
             return Err(Stop::Again);
         }
-        settled(taken.account.as_ref(), None)
+        settled(
+            taken.as_ref().or(question.as_ref().and_then(Step::account)),
+            question.clone().map(Waits::Step),
+        )
+    }
+
+    /// Turns an account off that was to be deleted, and gives what a person is asked after that: whether it is, or
+    /// nothing when it is gone. Where the app takes no turning off, it is asked of the open one.
+    async fn turn_off(
+        &self,
+        app: &App,
+        sends: &AsRead<'_, S>,
+        person: &Person,
+        step: &Step,
+        among: &Everybody,
+    ) -> Result<Step, Stop> {
+        let mut off = step.clone();
+        if let Step::Close { how, .. } = &mut off {
+            *how = Closing::Deactivate;
+        }
+        let taken = app.turning_off().take(sends, person, &off, now()).await;
+        if sends.stopped.get().is_some() {
+            return Err(Stop::Again);
+        }
+        match taken {
+            Ok(_) => {
+                let account = step.account().map(|account| account.id.clone());
+                let is_off = Person {
+                    account: account.clone(),
+                    turned_off: account,
+                    ..person.clone()
+                };
+                Ok(app.look_at(self.sends, &is_off, among, now()).await?)
+            }
+            Err(fault) if later(fault).is_some() || fault == Fault::Different => Err(fault.into()),
+            Err(fault) => match self.of_the_app(&sends.to.with, fault).await? {
+                Some(_) => Err(fault.into()),
+                None => Ok(step.clone()),
+            },
+        }
     }
 
     /// Has an account be theirs that has an id from somewhere else, or that was known as somebody else's until now, as
@@ -731,6 +802,7 @@ impl<S: Sends> Accounts<'_, S> {
             accounts: self,
             to,
             tells,
+            deletes: None,
             stopped: OnceLock::new(),
         };
         let taken = match from {
@@ -839,6 +911,8 @@ struct AsRead<'a, S> {
     to: &'a ToSettle,
     /// The address that it is told.
     tells: Option<&'a str>,
+    /// The account that it may be told to delete, and whether a person has said yes to that.
+    deletes: Option<(&'a AccountId, bool)>,
     /// Why nothing was sent.
     stopped: OnceLock<Stop>,
 }
@@ -858,6 +932,14 @@ impl<S: Sends> AsRead<'_, S> {
             let makes = method == Method::Post;
             let noted = store.note_address_told(owner, app, &self.to.with, member, address, makes);
             noted.await.map_err(NotDone::silence)?;
+        }
+        if method == Method::Delete {
+            // None goes out that is not written down.
+            let (account, is_agreed) = self.deletes.ok_or(Stop::TooMany)?;
+            let may = store.may_delete(owner, app, &self.to, account.as_str(), is_agreed);
+            if !may.await.map_err(NotDone::silence)? {
+                return Err(Stop::TooMany);
+            }
         }
         Ok(())
     }

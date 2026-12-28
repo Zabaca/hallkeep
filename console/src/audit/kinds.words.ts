@@ -201,4 +201,5 @@ export const kinds: Record<string, Kind> = {
   saml_id_shared: told("An app can be taken for another", "same id address account"),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
   account_answered: told("Someone's account in an app got a yes", "provisioning scim whose taken over closed deleted"),
+  account_deletion_sent: told("An app was told to delete an account", "provisioning scim left removed"),
 };

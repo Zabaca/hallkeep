@@ -1136,6 +1136,23 @@ pub fn did(event: &Event) -> String {
                 format!("had accounts in {} deleted: {}", app(one), accounts(counts))
             }
         },
+        Event::AccountDeletionSent {
+            app: one,
+            member,
+            agreed,
+            ..
+        } => {
+            let since = if *agreed {
+                ", as somebody had said yes to"
+            } else {
+                ", who can open it no more"
+            };
+            format!(
+                "told {} to delete the account of {}{since}",
+                app(one),
+                member.name
+            )
+        }
         Event::AccountAnswered {
             app: one,
             member,

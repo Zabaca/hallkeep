@@ -11,7 +11,7 @@ use super::*;
 const ROBIN: &str = "member-a@example.com";
 
 impl World {
-    async fn asked(&self) -> Vec<Waiting> {
+    pub async fn asked(&self) -> Vec<Waiting> {
         let app = self.app();
         let all = self.store().accounts_that_wait(&self.by, &app, None, 100);
         all.await.unwrap()
@@ -23,7 +23,7 @@ impl World {
         own.unwrap()
     }
 
-    async fn yes_to(&self, all: &[&Waiting]) -> hallkeep_store::Result<()> {
+    pub async fn yes_to(&self, all: &[&Waiting]) -> hallkeep_store::Result<()> {
         let all: Vec<_> = all.iter().map(|one| (one.member.id, one.read)).collect();
         let app = self.app();
         let agreed = self.store().agree_to_accounts(&self.by, &app, &all, now());

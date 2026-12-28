@@ -356,7 +356,9 @@ impl App {
             return Ok(None);
         };
         let before = there.account.clone();
-        if !before.is_open {
+        let is_to_go =
+            self.closing() == Closing::Delete && person.turned_off.as_ref() == Some(&seen.id);
+        if !before.is_open && !is_to_go {
             return Ok(Some(before));
         }
         // Whose it is has to be the same. What else changed about it is no reason to leave it open, but what

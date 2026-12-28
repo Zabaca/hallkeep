@@ -82,6 +82,11 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} mana
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
                 "member": { "id": "{id}", "name": "Robin Vega" }, "answer": "theirs" }"#,
         ),
+        (
+            "account_deletion_sent",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
+                "member": { "id": "{id}", "name": "Robin Vega" }, "account": "7", "agreed": false }"#,
+        ),
     ],
     ..Part::NONE
 };

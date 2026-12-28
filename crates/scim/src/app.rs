@@ -265,6 +265,15 @@ impl App {
         self.closing
     }
 
+    /// The same app, where an account is turned off for now, also when closing is deleting. It is for one that a person has
+    /// to say yes to first.
+    pub fn turning_off(&self) -> Self {
+        Self {
+            closing: Closing::Deactivate,
+            ..self.clone()
+        }
+    }
+
     /// Whether there is an app at the address that lets the token in. It asks for one account and keeps
     /// nothing.
     pub async fn check(&self, sends: &impl Sends, now: OffsetDateTime) -> Result<(), Fault> {

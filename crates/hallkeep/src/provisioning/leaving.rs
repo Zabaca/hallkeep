@@ -2,7 +2,7 @@
 //! got to it yet. By nothing else would it be known that it has to do with them.
 
 use hallkeep_core::provisioning::Everybody;
-use hallkeep_scim::{AccountId, By, Person, Should, Step, Unclear, Waits};
+use hallkeep_scim::{AccountId, By, Closing, Person, Should, Step, Unclear, Waits};
 use time::OffsetDateTime;
 
 /// Whether this account is known to be nobody's here.
@@ -29,6 +29,19 @@ pub fn after_their_yes(
         None => is_free(&account.id),
     };
     (person.should == Should::HaveNone && is_theirs).then(|| person.after_a_yes_to(account))
+}
+
+/// The account that was turned off since a person has to say yes before it is deleted. What they are asked about is it as
+/// it was after that.
+pub fn turned_off(before: &Waits) -> Option<AccountId> {
+    match before.step()? {
+        Step::Close {
+            account,
+            how: Closing::Delete,
+            ..
+        } if !account.is_open => Some(account.id.clone()),
+        _ => None,
+    }
 }
 
 /// Whether this closes the account that they were said to have, and nothing in it is another's by now. `person` is what

@@ -62,6 +62,7 @@ fn worked_out(
     let mut all: Vec<_> = people.iter().filter_map(told).collect();
     for person in &mut all {
         let before = before.get(&person.id);
+        person.turned_off = before.and_then(leaving::turned_off);
         if let Some(theirs) = leaving::after_their_yes(person, before, now(), is_free) {
             person.clone_from(&theirs);
             said.insert(person.id, theirs);
@@ -189,7 +190,9 @@ impl<S: Sends> Accounts<'_, S> {
                 ))
             }
             Err(Stop::NotDone(why)) => Err(why),
-            Err(Stop::Again | Stop::NotAsAgreed) => Err(NotDone::doubt(Fault::Different)),
+            Err(Stop::Again | Stop::NotAsAgreed | Stop::TooMany) => {
+                Err(NotDone::doubt(Fault::Different))
+            }
             Err(Stop::Fault(fault)) => {
                 if let Some(later) = later(fault) {
                     return Err(later);

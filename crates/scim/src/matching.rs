@@ -269,6 +269,7 @@ impl From<&Somebody> for Other {
                 account: account.and_then(|id| AccountId::try_from(id).ok()),
                 known_as: one.known_as.clone(),
                 other_id: one.other_id.clone(),
+                turned_off: None,
                 should: should.map_or(Should::HaveNone, Should::Have),
             },
         }
@@ -361,11 +362,13 @@ pub fn steps(
         all.into_iter().collect()
     };
     let steps = asked.into_iter().map(|(person, address, mut found)| {
-        // For somebody who should have none, one that is closed already asks for nothing, nor does one that somebody has
-        // said is another's.
+        // For somebody who should have none, one that is closed already asks for nothing unless it is still to be deleted,
+        // nor does one that somebody has said is another's.
         let is_anothers = |at: &usize| given.get(at).is_some_and(|who| *who != person.id.into());
         found.retain(|one| {
-            person.should != Should::HaveNone || one.account.is_open && !is_anothers(&one.at)
+            let is_left =
+                one.account.is_open || person.turned_off.as_ref() == Some(&one.account.id);
+            person.should != Should::HaveNone || is_left && !is_anothers(&one.at)
         });
         let same = address.and_then(|own| with_address.get(&own));
         let mut same = others(same, person);

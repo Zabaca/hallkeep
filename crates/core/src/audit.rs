@@ -634,6 +634,16 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         had_by: Option<Named<MembershipId>>,
     },
+    /// An app is told to delete the account of somebody who should have none. It is written down right before, since what
+    /// was asked for may be done though no answer came.
+    AccountDeletionSent {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        /// The app's own id for it.
+        account: String,
+        /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
+        agreed: bool,
+    },
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -901,7 +911,8 @@ impl Event {
             | Self::SamlIdShared { .. }
             // 33. They can open the app as before.
             | Self::AccountsAgreed { .. }
-            | Self::AccountAnswered { .. } => false,
+            | Self::AccountAnswered { .. }
+            | Self::AccountDeletionSent { .. } => false,
         }
     }
 
@@ -1007,6 +1018,7 @@ impl Event {
         "saml_id_shared",
         "accounts_agreed",
         "account_answered",
+        "account_deletion_sent",
         // 40
         "signed_up",
     ];
@@ -1871,6 +1883,18 @@ mod tests {
                 json!({
                     "kind": "account_answered", "app": wiki, "member": robin, "answer": "hand_over",
                     "had_by": robin,
+                }),
+            ),
+            (
+                Event::AccountDeletionSent {
+                    app: app.clone(),
+                    member: member.clone(),
+                    account: "7".to_owned(),
+                    agreed: false,
+                },
+                json!({
+                    "kind": "account_deletion_sent", "app": wiki, "member": robin, "account": "7",
+                    "agreed": false,
                 }),
             ),
             // 40
