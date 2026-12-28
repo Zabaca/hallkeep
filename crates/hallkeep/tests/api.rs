@@ -1903,10 +1903,13 @@ async fn what_to_put_into_an_app_with_saml_is_read_before_it_is_added() {
         first[0].as_str().unwrap().contains("Business+"),
         "{first:?}"
     );
-    // Slack tries a sign-in before it saves, so who may open it is said before the values too.
-    let access = "Give access to whoever tries it first";
-    assert!(first[1].as_str().unwrap().starts_with(access), "{first:?}");
-    assert_eq!(first.len(), 3);
+    assert_eq!(first.len(), 2);
+    // Before it is added there is nothing to give access to, and what is done last waits for that.
+    assert!(!told["first"].to_string().contains("Give access"), "{told}");
+    let last = told["once_added"].as_str().unwrap();
+    assert!(last.contains("Requiring it of everybody"), "{last}");
+    let before = told["where"]["text"].as_str().unwrap();
+    assert!(!before.contains("Turn it on"), "{before}");
 
     let keys = format!("{SAML}/keys");
     let login = api.post(&keys, json!({}), &admin).await.good();
@@ -1987,7 +1990,8 @@ async fn an_app_with_saml_is_made_of_a_template_as_it_would_be_typed() {
     let told = &app["in_the_app"];
     let pem = &app["saml_settings"]["certificates"][0]["pem"];
     assert_eq!(&entered(told, "x.509 Certificate"), pem);
-    assert_eq!(told["first"].as_array().unwrap().len(), 3);
+    assert_eq!(told["first"].as_array().unwrap().len(), 2);
+    assert!(told["once_added"].is_string(), "{told}");
 
     // What waits for a person when it is typed waits from a template too: every workspace of Slack has
     // the one id, so another one says who is who.

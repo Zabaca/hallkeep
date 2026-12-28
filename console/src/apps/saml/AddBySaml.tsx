@@ -54,6 +54,7 @@ const Steps = ({ template }: { template: Template }) => {
       )}
       {there !== null && (
         <Section title={words.there(template.title)}>
+          <p>{words.until(template.title)}</p>
           <EnterThere told={toldFrom(there, null)} notes={template.notes} />
         </Section>
       )}
@@ -105,7 +106,13 @@ const Here = ({ template }: { template: Template }) => {
         throw thrown;
       });
       const app = made.value;
-      if (app.in_the_app !== undefined) keepTold(app, toldFrom(app.in_the_app, null));
+      if (app.in_the_app !== undefined) {
+        const shared = app.notes.find((one) => one.code === "saml_id_shared");
+        keepTold(app, {
+          ...toldFrom(app.in_the_app, null),
+          ...(shared === undefined ? {} : { sharedId: { detail: shared.detail, said: false } }),
+        });
+      }
       if (mayGive) await letIn(api, app.id, values.who, caller.id, once);
       return made;
     },
@@ -173,7 +180,12 @@ const Here = ({ template }: { template: Template }) => {
           />
         ))}
         {hasTheirs(names) && <TheirSide app={template.title} blanks={names} fill={fill} />}
-        {mayGive && <WhoCan {...who} />}
+        {mayGive && (
+          <>
+            <p>{words.access(template.title)}</p>
+            <WhoCan {...who} />
+          </>
+        )}
       </SavingForm>
     </div>
   );

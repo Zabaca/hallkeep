@@ -39,8 +39,9 @@
           { "name": "email", "from": "address" }
         ]
       },
+      "once_added": "Confirm the change with ACCEPT: it changes how everybody signs in to IAM Identity Center.",
       "where": {
-        "text": "In the IAM Identity Center console: Settings, the Identity source tab, Actions, Change identity source, External identity provider. Download the metadata file there, upload Hallkeep's under Identity provider metadata, and confirm with ACCEPT last: it changes how everybody signs in to IAM Identity Center. Keep first a way into the AWS account that does not go through it, to change the source back.",
+        "text": "In the IAM Identity Center console: Settings, the Identity source tab, Actions, Change identity source, External identity provider. Download the metadata file there, and upload Hallkeep's under Identity provider metadata. Keep first a way into the AWS account that does not go through it, to change the source back.",
         "address": "https://console.aws.amazon.com/singlesignon/"
       },
       "settings": [

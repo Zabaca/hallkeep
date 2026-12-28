@@ -1,9 +1,11 @@
+import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../../api/client.ts";
 import { useApi, useOrganization } from "../../api/organization.ts";
 import { type Read, readAgain } from "../../api/read.ts";
 import { Section } from "../../app/Page.tsx";
 import { ActionButton } from "../../kit/Button.tsx";
 import { Values } from "../../kit/Values.tsx";
+import { moveFocus } from "../../lib/focus.ts";
 import { ready } from "../../lib/load.ts";
 import { words as appWords } from "../App.words.ts";
 import { Ends } from "../Ends.tsx";
@@ -11,7 +13,7 @@ import { heldTo } from "../held-to.ts";
 import { Lately } from "../Lately.tsx";
 import { GeneralSettings } from "../Settings.tsx";
 import { words as top } from "../Top.words.ts";
-import { toldOf } from "../told.ts";
+import { keepTold, type Told, toldOf } from "../told.ts";
 import { useUsers } from "../use-users.ts";
 import { Who } from "../Who.tsx";
 import { words } from "./BySaml.words.ts";
@@ -42,9 +44,18 @@ export const BySaml = ({
     <>
       {app.set_by_file !== null && <p>{appWords.file(app.set_by_file)}</p>}
       {!app.enabled && <Off read={read} app={app} may={may} />}
+      {told?.sharedId !== undefined && (
+        <SharedId read={read} app={app} told={told} shared={told.sharedId} may={may} />
+      )}
       {told !== undefined && (
         <Section title={words.connect(app.title)}>
+          <p>{words.added(app.title)}</p>
           <EnterThere told={told} />
+        </Section>
+      )}
+      {told !== undefined && told.onceAdded !== null && (
+        <Section title={words.last(app.title)}>
+          <p>{told.onceAdded}</p>
         </Section>
       )}
       <Who
@@ -70,6 +81,59 @@ export const BySaml = ({
         </Section>
       </GeneralSettings>
     </>
+  );
+};
+
+/** Other apps have the id of this one, and whether it is one with them is said before anybody opens it. */
+const SharedId = ({
+  read,
+  app,
+  told,
+  shared,
+  may,
+}: {
+  read: Read<AppInFull>;
+  app: AppInFull;
+  told: Told;
+  shared: NonNullable<Told["sharedId"]>;
+  may: boolean;
+}) => {
+  const api = useApi();
+  const [said, setSaid] = useState(shared.said);
+  const after = useRef<HTMLParagraphElement>(null);
+  const pressed = useRef(false);
+  // The button is gone once it has done its work, so the focus goes to what it says.
+  useEffect(() => {
+    if (said && pressed.current) moveFocus(after.current);
+  }, [said]);
+  const say = () =>
+    heldTo(read, async (version) => {
+      const body = { saml: { another_account: true } };
+      const made = await api.patch("/apps/{app}", { app: app.id }, body, { version });
+      pressed.current = true;
+      keepTold(made.value, { ...told, sharedId: { ...shared, said: true } });
+      read.put(made);
+      setSaid(true);
+      readAgain();
+    });
+  return (
+    <Section title={words.shared}>
+      {said ? (
+        <p ref={after} tabIndex={-1} role="status">
+          {words.said(app.title)}
+        </p>
+      ) : (
+        <div className="stack-tight">
+          <p>{shared.detail}</p>
+          {may && (
+            <>
+              <p>{words.own(app.title)}</p>
+              <ActionButton label={words.another} busyLabel={words.saying} action={say} />
+            </>
+          )}
+        </div>
+      )}
+    </Section>
   );
 };
 

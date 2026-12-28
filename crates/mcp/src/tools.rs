@@ -890,7 +890,13 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             let one = ask(asks, Ask::get(["templates", name])).await?;
             answer = json!({ "template": template_of(&one), "notes": notes(&one) });
             if one.get("cannot").is_none_or(Value::is_null) {
-                let next = "add_app takes it as template, with its blanks.";
+                // One with values to enter before it is added is one with SAML.
+                let next = match one.get("in_the_app").is_some_and(|told| !told.is_null()) {
+                    true => {
+                        "Until the app is added, every sign-in from it is refused, so tell whoever sets it up to test, confirm or require nothing there before. add_app takes it as template, with its blanks: add it first. If the app shows its own values only once it has these, have them saved there and add it at once."
+                    }
+                    false => "add_app takes it as template, with its blanks.",
+                };
                 put(&mut answer, "next", next.into());
             }
             if let Some(told) = one.get("in_the_app").filter(|told| !told.is_null()) {
@@ -1380,7 +1386,7 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
     if let Some(told) = made.get("in_the_app") {
         let by_saml = made.get("saml").is_some_and(|saml| !saml.is_null());
         let next = if by_saml {
-            "First let whoever tries it in with give_access: nobody can open it yet, and some apps try a sign-in before they save. Then enter these in the app's own settings, where \"where\" says."
+            "First let whoever tries it in with give_access: nobody can open it yet, and an app may try a sign-in to test what it was given. Then enter these in the app's own settings, where \"where\" says, and do last what once_it_is_added says."
         } else {
             "Enter these in the app's own settings, where \"where\" says. A secret is shown only now: put it there and nowhere else. Then let people in with give_access: nobody can open it yet."
         };
@@ -1471,6 +1477,9 @@ fn in_the_app(told: &Value) -> Value {
     });
     if let Some(address) = told.pointer("/where/address").and_then(Value::as_str) {
         put(&mut entered, "address", file(address));
+    }
+    if let Some(then) = told.get("once_added").and_then(Value::as_str) {
+        put(&mut entered, "once_it_is_added", then.into());
     }
     entered
 }

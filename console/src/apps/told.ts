@@ -25,6 +25,10 @@ export interface Told {
     note: string | null;
   }[];
   notes: string[];
+  /** What is done in the app once it is added, and no earlier. */
+  onceAdded: string | null;
+  /** That other apps have its id, as it was said when it was added. `said` once it was said to be another account. */
+  sharedId?: { detail: string; said: boolean };
   tried: boolean;
   version: string | null;
 }
@@ -44,6 +48,7 @@ export const toldFrom = (told: InTheApp, secret: string | null): Told => ({
     return { field, parts, secret: holds, optional, note };
   }),
   notes: told.notes,
+  onceAdded: told.once_added,
   tried: told.tried,
   version: told.version,
 });

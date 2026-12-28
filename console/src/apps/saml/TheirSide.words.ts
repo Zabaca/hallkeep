@@ -6,4 +6,6 @@ export const words = {
   reading: "Reading…",
   filled: "Filled in. Look at the addresses: people are sent there, with who they are.",
   nothing: "Paste the file's text or the link first.",
+  instead: (app: string) =>
+    `Have ${app} ask for emailAddress or persistent, in its own settings, and read its file again.`,
 } as const;

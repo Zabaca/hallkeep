@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useApi } from "../../api/organization.ts";
 import { ActionButton } from "../../kit/Button.tsx";
 import { Field } from "../../kit/Form.tsx";
-import { ProblemError } from "../../lib/problem.ts";
+import { atField, ProblemError, toProblem } from "../../lib/problem.ts";
 import { words } from "./TheirSide.words.ts";
 import { asAsked, filledFrom } from "./theirs.ts";
 
@@ -18,9 +18,10 @@ export const TheirSide = ({
 }) => {
   const api = useApi();
   const [pasted, setPasted] = useState("");
-  const [filled, setFilled] = useState(false);
+  // What the API says of the file it read, once it has filled in from it.
+  const [notes, setNotes] = useState<readonly string[] | undefined>(undefined);
   const read = async () => {
-    setFilled(false);
+    setNotes(undefined);
     if (pasted.trim() === "") {
       throw new ProblemError({
         code: "value_missing",
@@ -28,9 +29,14 @@ export const TheirSide = ({
         detail: "",
       });
     }
-    const said = await api.post("/saml/metadata", {}, asAsked(pasted));
+    const said = await api.post("/saml/metadata", {}, asAsked(pasted)).catch((thrown) => {
+      // What is wrong with what was pasted is said, and not only that something is.
+      const problem = toProblem(thrown);
+      throw new ProblemError(atField(problem, "text") ?? atField(problem, "address") ?? problem);
+    });
     fill(filledFrom(blanks, said.value));
-    setFilled(true);
+    // What to do about it is said in this page's words: the API's are for who writes the request.
+    setNotes(said.value.notes.map((one) => `${one.detail} ${words.instead(app)}`));
   };
   return (
     <details className="quiet-details">
@@ -46,7 +52,12 @@ export const TheirSide = ({
           mono
         />
         <ActionButton label={words.read} busyLabel={words.reading} action={read} />
-        <p role="status">{filled ? words.filled : ""}</p>
+        <div role="status">
+          {notes !== undefined && <p>{words.filled}</p>}
+          {notes?.map((one) => (
+            <p key={one}>{one}</p>
+          ))}
+        </div>
       </div>
     </details>
   );

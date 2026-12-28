@@ -169,6 +169,12 @@ test("what goes into an app that trusts a certificate stands first, and what was
   expect(await copy(page, "x.509 Certificate")).toBe(login.keys[0]!.certificate.pem);
   expect(await copy(page, "SAML 2.0 Endpoint URL")).toBe(login.sign_in_address);
 
+  // Nothing is tried there before it is here, and what is done last there is not said yet.
+  const there = add.getByRole("region", { name: "1. Put these into Slack" });
+  await expect(there).toContainText("Until Slack is added here, step 2, every sign-in from it is refused");
+  await expect(add).not.toContainText("comes last");
+  await expect(add).toContainText("Give access to whoever tries it first: until somebody may open Slack");
+
   // Gone to another page and loaded again, what was typed is there.
   await workspace(page).fill("northwind-dental");
   await page.goto(`${home}/people`);
@@ -184,6 +190,11 @@ test("what goes into an app that trusts a certificate stands first, and what was
   await expect(title(page)).toHaveText("Slack");
   await expect(settings(page, "Slack")).toBeVisible();
   expect(await copy(page, "x.509 Certificate")).toBe(login.keys[0]!.certificate.pem);
+  // Now it is here, so it is tried, and what waited for that is said.
+  await expect(beside(page)).toContainText("Slack is added here, so it can be tried now.");
+  await expect(beside(page).getByRole("heading", { name: "Last, in Slack" })).toBeVisible();
+  await expect(beside(page)).toContainText("Requiring it of everybody comes last");
+  await expect(beside(page)).not.toContainText("is added here, step 2");
   // How it is connected is for whoever asks.
   const connection = beside(page).getByLabel("How it is connected");
   await expect(connection).toBeHidden();
@@ -202,6 +213,10 @@ test("what an app says of itself in a file fills in what is asked of it", async 
   // Not a word of how it is done.
   await expect(beside(page)).not.toContainText("SAML");
   await page.getByText("Did Zoom give you a file or a link that describes it?").click();
+  const read = async (pasted: string) => {
+    await page.getByLabel("The file's text, or the link").fill(pasted);
+    await page.getByRole("button", { name: "Fill in from it" }).click();
+  };
   await page.getByRole("button", { name: "Fill in from it" }).click();
   await expect(page.getByText("Paste the file's text or the link first.")).toBeVisible();
   const file =
@@ -209,8 +224,17 @@ test("what an app says of itself in a file fills in what is asked of it", async 
     '<SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">' +
     '<AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" ' +
     'Location="https://app.example.com/saml/acs" index="0"/></SPSSODescriptor></EntityDescriptor>';
-  await page.getByLabel("The file's text, or the link").fill(file);
-  await page.getByRole("button", { name: "Fill in from it" }).click();
+  // What is refused is said, not only that something is.
+  await read(file.replace("https://app.example.com/saml/acs", "javascript:alert(1)"));
+  await expect(beside(page).getByRole("alert")).toContainText(/https/i);
+  await expect(beside(page)).not.toContainText("thing is wrong with it");
+  // And what is said of a file that is taken.
+  const transient = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
+  await read(file.replace("<AssertionConsumerService", `<NameIDFormat>${transient}</NameIDFormat><AssertionConsumerService`));
+  await expect(beside(page)).toContainText("If it asks for that, nobody gets in.");
+  await expect(beside(page)).toContainText("Have Zoom ask for emailAddress or persistent");
+  await read(file);
+  await expect(beside(page)).not.toContainText("nobody gets in");
   await expect(page.getByLabel("Entity ID in Zoom's metadata")).toHaveValue("northwind-dental.zoom.us");
   await expect(page.getByLabel("ACS address in Zoom's metadata")).toHaveValue("https://app.example.com/saml/acs");
   await page.getByLabel("Your vanity URL's first part").fill("northwind-dental");
@@ -219,6 +243,52 @@ test("what an app says of itself in a file fills in what is asked of it", async 
   // Added before anybody made a certificate: it was made with the app, and stands there to be copied.
   const certificate = setting(page, "Zoom", "Identity Provider Certificate");
   await expect(certificate.getByRole("button", { name: "Copy Identity Provider Certificate" })).toBeVisible();
+});
+
+test("what goes into an app says that nothing is tried there before the app is added here", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  for (const [name, called] of [
+    ["slack", "Slack"],
+    ["github", "GitHub"],
+    ["hubspot", "HubSpot"],
+    ["aws-iam-identity-center", "AWS IAM Identity Center"],
+    ["atlassian", "Atlassian (Jira, Confluence and others, hosted)"],
+  ]) {
+    await page.goto(`${home}/apps?open=new-app.${name}`);
+    await expect(title(page)).toHaveText(`Add ${called}`);
+    const there = beside(page).getByRole("region", { name: `Put these into ${called}` });
+    await expect(there).toContainText(`Until ${called} is added here, step 2, every sign-in from it is refused`);
+    // The app's own last act waits.
+    await expect(there).not.toContainText(/ACCEPT|comes last|Enforce/);
+  }
+});
+
+test("a second app with an id is said to share it, and can be said to be another account", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await ask(page, hallkeep, "POST", "/apps", { template: "slack", blanks: { workspace: "northwind-dental" } });
+  await page.goto(`${home}/apps?open=new-app.slack`);
+  await workspace(page).fill("northwind-labs");
+  await page.getByText("Advanced", { exact: true }).click();
+  await page.getByLabel("What it is called").fill("Labs Slack");
+  await page.getByRole("button", { name: "Add Slack" }).click();
+  await expect(title(page)).toHaveText("Labs Slack");
+  const app = beside(page);
+  await expect(app).toContainText("This id is also that of");
+  await expect(app).toContainText("It cannot be taken back.");
+  await app.getByRole("button", { name: "It is another account" }).click();
+  const said = app.getByText("Labs Slack counts as another account now");
+  await expect(said).toBeFocused();
+  await page.reload();
+  await expect(said).toBeVisible();
+  await expect(app.getByRole("button", { name: "It is another account" })).toHaveCount(0);
 });
 
 test("adding an app that trusts a certificate fits a phone and a desk, light and dark, by keyboard", async ({
