@@ -41,13 +41,14 @@ impl Asks for Store {
         app: AppId,
         title: &str,
         why: Option<&str>,
+        named: Option<OrganizationId>,
         now: OffsetDateTime,
     ) -> Result<()> {
         self.as_person(person, |mut tx| async move {
             // Of two presses at once, the second finds what the first has noted.
             hold(person).fetch_optional(tx.connection()).await?;
-            if may_ask(&tx.asked_for().await?, app, now) {
-                tx.note_asking(app, title, why, now).await?;
+            if may_ask(&tx.asked_for().await?, app, named, now) {
+                tx.note_asking(app, title, why, named, now).await?;
             }
             Ok((tx, ()))
         })
@@ -58,23 +59,31 @@ impl Asks for Store {
 impl Tx<AsPerson> {
     /// What is open to them by now is only here when they waited for it and have not been told for long: their
     /// list of apps has it. What was given and does not open any more is not here either. Nothing is open to
-    /// somebody who is disabled.
+    /// somebody who is disabled. Nor is what waits by name for an organization that they belong to and that does
+    /// not have it, having joined it or come back since: they can ask there now.
     async fn asked_for(&mut self) -> Result<Vec<AskedFor>> {
         let rows = sqlx::query(
-            "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason, q.yes_at
+            "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason, q.yes_at,
+                q.named, q.asked_of
             FROM asked_access q
             CROSS JOIN LATERAL (SELECT EXISTS (
                 SELECT FROM memberships m
                 JOIN people p ON p.id = m.person_id AND p.disabled_at IS NULL
                 JOIN access x ON x.organization_id = m.organization_id AND x.app_id = q.app_id
                 JOIN apps a ON a.id = q.app_id AND a.disabled_at IS NULL
-                WHERE m.person_id = $1 AND m.ended_at IS NULL AND (x.membership_id = m.id
+                WHERE m.person_id = $1 AND m.ended_at IS NULL
+                    AND (q.named IS NULL OR m.organization_id = q.named) AND (x.membership_id = m.id
                     OR x.group_id IN (SELECT i.group_id FROM group_members i
                         WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
                 AS it_is OFFSET 0) opens
             WHERE q.person_id = $1 AND q.expires_at - now() > '0' AND CASE WHEN opens.it_is
                 THEN coalesce(now() - q.yes_at < make_interval(secs => $2), false)
                 ELSE q.yes_at IS NULL END
+                AND NOT (num_nonnulls(q.answered_at, q.yes_at) = 0 AND q.asked_of IS NOT NULL
+                    AND EXISTS (SELECT FROM memberships m
+                        WHERE m.person_id = $1 AND m.organization_id = q.named AND m.ended_at IS NULL
+                            AND (q.named <> ALL (q.asked_of)
+                                OR coalesce(m.came_back_at > q.passed_on_at, false))))
             ORDER BY q.created_at DESC, q.id DESC",
         )
         .bind(self.person())
@@ -91,6 +100,10 @@ impl Tx<AsPerson> {
                 asked_at: row.try_get("created_at")?,
                 no: answered_at.map(|at| No { at, reason }),
                 yes: row.try_get("yes_at")?,
+                named: row
+                    .try_get::<Option<Uuid>, _>("named")?
+                    .map(OrganizationId::from_uuid),
+                asked_of: organizations(row.try_get("asked_of")?),
             })
         };
         rows.iter().map(read).collect()
@@ -103,18 +116,24 @@ impl Tx<AsPerson> {
         app: AppId,
         title: &str,
         why: Option<&str>,
+        named: Option<OrganizationId>,
         now: OffsetDateTime,
     ) -> Result<()> {
         let person = PersonId::from_uuid(self.person());
         let id = AskedId::new();
-        sqlx::query("DELETE FROM asked_access WHERE person_id = $1 AND app_id = $2")
-            .bind(person.as_uuid())
-            .bind(app.as_uuid())
-            .execute(self.connection())
-            .await?;
         sqlx::query(
-            "INSERT INTO asked_access (person_id, app_id, id, app_title, why, created_at, expires_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "DELETE FROM asked_access
+            WHERE person_id = $1 AND app_id = $2 AND named IS NOT DISTINCT FROM $3",
+        )
+        .bind(person.as_uuid())
+        .bind(app.as_uuid())
+        .bind(named.map(OrganizationId::as_uuid))
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "INSERT INTO asked_access
+                (person_id, app_id, id, app_title, why, created_at, expires_at, named)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(person.as_uuid())
         .bind(app.as_uuid())
@@ -123,6 +142,7 @@ impl Tx<AsPerson> {
         .bind(why)
         .bind(now)
         .bind(now + ASKING_LASTS + ASKED_AGAIN_FROM)
+        .bind(named.map(OrganizationId::as_uuid))
         .execute(self.connection())
         .await?;
         self.queue(&NewJob {
@@ -143,17 +163,17 @@ impl Tx<AsPerson> {
         asked: AskedId,
         now: OffsetDateTime,
     ) -> Result<Option<Asked>> {
-        let taken: Option<(Uuid, Option<String>, OffsetDateTime)> = sqlx::query_as(
+        let taken: Option<ToPassOn> = sqlx::query_as(
             "UPDATE asked_access SET passed_on_at = $3
             WHERE person_id = $1 AND id = $2 AND passed_on_at IS NULL AND answered_at IS NULL
-            RETURNING app_id, why, created_at",
+            RETURNING app_id, why, created_at, named",
         )
         .bind(self.person())
         .bind(asked.as_uuid())
         .bind(now)
         .fetch_optional(self.connection())
         .await?;
-        let Some((app, why, created_at)) = taken else {
+        let Some((app, why, created_at, named)) = taken else {
             return Ok(None);
         };
         let person = PersonId::from_uuid(self.person());
@@ -166,17 +186,36 @@ impl Tx<AsPerson> {
             app: AppId::from_uuid(app),
             why,
             created_at,
+            named: named.map(OrganizationId::from_uuid),
         };
         let goes_on =
             is_enabled == Some(true) && still_wanted && now < asked.created_at + ASKING_LASTS;
         Ok(goes_on.then_some(asked))
     }
 
-    /// An organization has said no. They see that once no other can say yes any more: until then they wait. Then
-    /// it is what is answered here, and None before that.
+    /// Whom an asking was passed on to.
+    async fn note_asked_of(
+        &mut self,
+        asked: AskedId,
+        asked_of: &[(OrganizationId, MembershipId, String)],
+    ) -> Result<()> {
+        let asked_of: Vec<_> = asked_of.iter().map(|(of, ..)| of.as_uuid()).collect();
+        sqlx::query("UPDATE asked_access SET asked_of = $3 WHERE person_id = $1 AND id = $2")
+            .bind(self.person())
+            .bind(asked.as_uuid())
+            .bind(asked_of)
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
+    /// An organization has said no. What was asked of it by name has its answer. What was asked without a name
+    /// has it once no other of those that were asked can say yes any more: until then they wait. It is what is
+    /// answered here, and None when nothing is, the named one if both are.
     async fn told_no(
         &mut self,
         app: AppId,
+        by: OrganizationId,
         reason: Option<&str>,
         now: OffsetDateTime,
     ) -> Result<Option<AskedId>> {
@@ -186,20 +225,27 @@ impl Tx<AsPerson> {
             .bind(app.as_uuid())
             .execute(self.connection())
             .await?;
-        let told = sqlx::query_scalar(
-            "UPDATE asked_access SET answered_at = $3, reason = $4
-            WHERE person_id = $1 AND app_id = $2 AND num_nonnulls(answered_at, yes_at) = 0 AND NOT EXISTS (
-                SELECT FROM access_requests r
-                WHERE r.person_id = $1 AND r.app_id = $2 AND r.expires_at - $3::timestamptz > '0')
-            RETURNING id",
+        let told: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "UPDATE asked_access q SET answered_at = $3, reason = $4
+            WHERE q.person_id = $1 AND q.app_id = $2 AND num_nonnulls(q.answered_at, q.yes_at) = 0
+                AND coalesce(q.named = $5, q.asked_of IS NULL OR $5 = ANY(q.asked_of))
+                AND NOT EXISTS (
+                    SELECT FROM access_requests r
+                    WHERE r.person_id = $1 AND r.app_id = $2 AND r.expires_at - $3::timestamptz > '0'
+                        AND coalesce(r.organization_id = q.named,
+                            q.asked_of IS NULL OR r.organization_id = ANY(q.asked_of)))
+            RETURNING q.id, q.named",
         )
         .bind(self.person())
         .bind(app.as_uuid())
         .bind(now)
         .bind(reason)
-        .fetch_optional(self.connection())
+        .bind(by.as_uuid())
+        .fetch_all(self.connection())
         .await?;
-        Ok(told.map(AskedId::from_uuid))
+        let named = told.iter().find(|(_, named)| named.is_some());
+        let told = named.or(told.first());
+        Ok(told.map(|(id, _)| AskedId::from_uuid(*id)))
     }
 
     /// The answer as their pages have it, and none of anybody who is disabled.
@@ -244,28 +290,41 @@ const IS_THEIRS: &str =
         WHERE e.person_id = $1 AND e.address_key = lower($2 COLLATE \"C\")
             AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL)";
 
+/// The app, why they ask, when they did and the organization that was named.
+type ToPassOn = (Uuid, Option<String>, OffsetDateTime, Option<Uuid>);
+
+fn organizations(ids: Option<Vec<Uuid>>) -> Option<Vec<OrganizationId>> {
+    ids.map(|ids| ids.into_iter().map(OrganizationId::from_uuid).collect())
+}
+
 /// What somebody asked for, on its way to their organizations.
 struct Asked {
     app: AppId,
     why: Option<String>,
     created_at: OffsetDateTime,
+    /// Then it goes to this one alone: an admin of another could not give what they ask for.
+    named: Option<OrganizationId>,
 }
 
 impl PassesOn for Store {
     async fn pass_on_asking(
         &self,
         person: PersonId,
-        asked: AskedId,
+        id: AskedId,
         now: OffsetDateTime,
     ) -> Result<()> {
         // All organizations in one step: what was answered in the first is not asked again because the
         // second could not be reached.
         self.as_person(person, |tx| async move {
             let mut tx = tx.hold_places().await?;
-            let Some(asked) = tx.take_to_pass_on(asked, now).await? else {
+            let Some(asked) = tx.take_to_pass_on(id, now).await? else {
                 return Ok((tx.anywhere(), ()));
             };
-            let places = tx.own_places().await?;
+            let mut places = tx.own_places().await?;
+            places.retain(|(organization, ..)| {
+                asked.named.is_none_or(|named| named == *organization)
+            });
+            tx.note_asked_of(id, &places).await?;
             let mut tx = tx.anywhere();
             for (organization, membership, _) in places {
                 let mut there = tx.in_organization(organization).await?;
@@ -644,7 +703,7 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await?;
         let here = OrganizationId::from_uuid(self.organization());
         let mut own = self.as_person(person).await?;
-        let told = own.told_no(request.app.id, reason, now).await?;
+        let told = own.told_no(request.app.id, here, reason, now).await?;
         let mut tx = own.in_organization(here).await?;
         if let Some(asked) = told {
             let member = request.person.id;
@@ -749,7 +808,7 @@ pub(crate) use tests::every_change;
 mod tests {
     use hallkeep_core::{
         ApprovalFailure, Approvals, AskedState, Decision, Departures, GrantFilter, GroupId,
-        Management, NotAllowed, Risk, Role, Yes, decide_access,
+        Management, NotAllowed, Risk, Role, Yes, decide_access, standing,
     };
     use sqlx::Executor;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -821,7 +880,7 @@ mod tests {
     async fn ask(fixture: &Fixture, who: &Member, app: AppId, now: OffsetDateTime) {
         let store = &fixture.store;
         let why = Some("For the month's end.");
-        let asked = store.ask_for_access(who.person, app, "Payroll", why, now);
+        let asked = store.ask_for_access(who.person, app, "Payroll", why, None, now);
         asked.await.unwrap();
     }
 
@@ -1000,10 +1059,10 @@ mod tests {
         for who in everyone {
             ask(&fixture, who, app, at).await;
         }
-        // But for whose it is, and the id of what they asked.
+        // But for whose it is, the id of what they asked and the organizations that are theirs.
         let kept =
-            "SELECT count(DISTINCT to_jsonb(q) - '{person_id,id,passed_on_at}'::text[]) || ' of '
-            || count(*) || ', ' || count(passed_on_at) FROM asked_access q";
+            "SELECT count(DISTINCT to_jsonb(q) - '{person_id,id,passed_on_at,asked_of}'::text[])
+            || ' of ' || count(*) || ', ' || count(passed_on_at) FROM asked_access q";
         let queued = "SELECT count(DISTINCT (to_jsonb(j) #- '{data,asked}') - '{id,person_id,key,line,created_at,
                 next_at}'::text[]) || ' of ' || count(*) || ' ' || min(kind) || ' '
                 || bool_and(key = data ->> 'asked' AND sealed IS NULL) FROM jobs j";
@@ -1013,6 +1072,8 @@ mod tests {
             let mut all = store.asked_for(who.person).await.unwrap();
             assert_eq!(all.len(), 1);
             all[0].id = AskedId::from_uuid(Uuid::nil());
+            // Read only where an app names one of them.
+            all[0].asked_of = None;
             all.remove(0)
         };
         let before = see(&a.member).await;
@@ -1025,6 +1086,14 @@ mod tests {
             pass_on(&fixture, at).await;
         }
         assert_eq!(database.value(kept).await, "1 of 4, 4");
+        // Passed on to their own organizations, with the app or without it, and to none for who is disabled.
+        let of = async |who: &Member| {
+            let mut all = store.asked_for(who.person).await.unwrap();
+            all.remove(0).asked_of
+        };
+        assert_eq!(of(&a.member).await, Some(vec![a.organization]));
+        assert_eq!(of(&b.member).await, Some(vec![b.organization]));
+        assert_eq!(of(&a.shared).await, None);
         assert_eq!(one(&fixture, a).await.person.id, a.member.membership);
         assert_eq!(waiting(&fixture, b).await, []);
         assert_eq!(
@@ -1106,8 +1175,8 @@ mod tests {
         let app = payroll(&fixture).await;
         let start = now();
         let (one_of, two_of) = (
-            store.ask_for_access(a.member.person, app, "Payroll", Some("one"), start),
-            store.ask_for_access(a.member.person, app, "Payroll", Some("two"), start),
+            store.ask_for_access(a.member.person, app, "Payroll", Some("one"), None, start),
+            store.ask_for_access(a.member.person, app, "Payroll", Some("two"), None, start),
         );
         let (first, second) = tokio::join!(one_of, two_of);
         assert_eq!((first, second), (Ok(()), Ok(())));
@@ -1695,6 +1764,58 @@ mod tests {
             );
             database.run("DELETE FROM jobs").await;
         }
+    }
+
+    /// What was asked of an organization by name has its own answer and its own wait, whatever is asked of
+    /// others before, meanwhile or after.
+    #[tokio::test]
+    async fn what_is_asked_by_name_stands_on_its_own() {
+        let fixture = Fixture::create().await;
+        let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+        let app = payroll(&fixture).await;
+        fixture.open_app(app, a.organization, b.organization).await;
+        let person = a.shared.person;
+        let asks = async |organization| {
+            let asked =
+                store.ask_for_access(person, app, "Payroll", None, Some(organization), now());
+            asked.await.unwrap();
+            pass_on(&fixture, now()).await;
+        };
+        let stands = async |organization| {
+            let all = store.asked_for(person).await.unwrap();
+            let one = standing(&all, app, Some(organization), now())?;
+            let reason = one.no.as_ref().and_then(|no| no.reason.clone());
+            Some((one.state(now()), reason))
+        };
+        asks(a.organization).await;
+        asks(b.organization).await;
+        let (here, there) = (one(&fixture, a).await, one(&fixture, b).await);
+        let by = Acting::operator(a.organization);
+        let declined = no("Not here.");
+        let done = store.answer_access_request(&by, here.id, &declined, now());
+        done.await.unwrap();
+
+        let refused = stands(a.organization).await.unwrap();
+        assert!(matches!(
+            refused.0,
+            AskedState::No {
+                again_from: Some(_)
+            }
+        ));
+        assert_eq!(refused.1.as_deref(), Some("Not here."));
+        assert_eq!(stands(b.organization).await, WAITS);
+        // One that is none is asked for, and then each again: the no and the wait stay as they were.
+        let none = OrganizationId::new();
+        asks(none).await;
+        assert_eq!(stands(none).await, WAITS);
+        asks(a.organization).await;
+        asks(b.organization).await;
+        assert_eq!(stands(a.organization).await, Some(refused));
+        assert_eq!(waiting(&fixture, a).await, []);
+        assert_eq!(one(&fixture, b).await, there);
+        // One letter, for the one that was asked.
+        let letters = "SELECT count(*) FROM jobs WHERE kind = 'tell_answer'";
+        assert_eq!(database.value(letters).await, "1");
     }
 
     /// One yes is enough. What another organization says after it changes nothing.
