@@ -396,7 +396,7 @@ fn every_refusal_says_what_to_do() {
     assert!(
         Refused::TooWide
             .to_string()
-            .contains(&format!("{MOST_SIDE} dots"))
+            .contains(&format!("{MOST_SIDE} pixels"))
     );
 }
 

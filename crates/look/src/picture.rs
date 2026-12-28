@@ -78,7 +78,9 @@ pub enum Refused {
     OtherKind,
     #[error("The picture moves. Send a still one.")]
     Animated,
-    #[error("The picture is more than 1024 dots wide or high. Make it smaller and send it again.")]
+    #[error(
+        "The picture is more than 1024 pixels wide or high. Make it smaller and send it again."
+    )]
     TooWide,
     #[error("The picture could not be read to its end. Save it again and send that.")]
     Broken,
@@ -111,7 +113,8 @@ struct Dots {
     bytes: Vec<u8>,
 }
 
-/// Reads what was sent and draws it anew.
+/// Reads what was sent and draws it anew. It can take a moment and waits for its turn, so an async caller
+/// puts it on a thread that may block.
 ///
 /// # Errors
 ///

@@ -28,7 +28,7 @@ The crate `crates/look`, two sums with no database and no requests.
 | Limit | How much |
 |---|---|
 | Bytes sent | 512 KB; WebP 128 KB |
-| Sides | 1024 dots each |
+| Sides | 1024 pixels each |
 | PNG that is kept | 1 MB |
 | Read at once | one picture |
 
