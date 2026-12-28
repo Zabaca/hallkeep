@@ -1,0 +1,598 @@
+//! Signing up to an app against the running program: who gets in, and that nobody learns who is known before the
+//! digits (refusal R57).
+
+#![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
+
+mod support;
+#[path = "../src/mail/test_server.rs"]
+mod test_server;
+
+use std::time::Duration;
+
+use serde_json::json;
+use support::{Browser, ISSUER, Page, SESSION, Server, field};
+use test_server::{Answers, Security, TestServer};
+use tokio::time::{Instant, sleep};
+
+const HERE: &str = "/api/v1/organizations/northwind-dental";
+const OPS: &str = "ops@example.com";
+const KIM: &str = "kim@example.com";
+const NOT_OPEN: &str = "You cannot sign up here by yourself";
+
+struct Place {
+    server: Server,
+    mail: TestServer,
+    /// The owner of the organization that the app belongs to.
+    owner: Browser,
+}
+
+impl Place {
+    /// With an app, to which nobody can sign up yet.
+    async fn new() -> Self {
+        let mail = TestServer::start(Security::None, Answers::default()).await;
+        let server = Server::start_with(Some(mail.port)).await;
+        let (owner, _) = server.set_up().await;
+        let place = Self {
+            server,
+            mail,
+            owner,
+        };
+        place
+            .run(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT md5('notes')::uuid, o.id, i.id, 'notes', 'Notes' FROM organizations o, issuers i;
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    SELECT organization_id, id, organization_id FROM apps;
+                INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                    SELECT organization_id, id, id, '{https://notes.example.com/callback}' FROM apps",
+            )
+            .await;
+        place
+    }
+
+    /// With the app open to whoever signs up.
+    async fn open() -> Self {
+        let mut place = Self::new().await;
+        let sent = json!({ "owner": OPS });
+        let sign_up = format!("{HERE}/apps/notes/sign-up");
+        let on = place.owner.post(&sign_up, &sent).await;
+        assert_eq!(on.status, 200, "{}", on.body);
+        place
+    }
+
+    async fn run(&self, sql: &str) {
+        self.server.database.run(sql).await;
+    }
+
+    async fn value(&self, sql: &str) -> String {
+        self.server.database.value(sql).await
+    }
+
+    /// Opens the app as anybody can, which leads to signing in. Gives the way there.
+    async fn opens_notes(&self, browser: &mut Browser) -> String {
+        let app = self.value("SELECT md5('notes')::uuid").await;
+        let asked = format!(
+            "/oauth/authorize?client_id={app}&redirect_uri=https%3A%2F%2Fnotes.example.com%2Fcallback\
+            &response_type=code&scope=openid+email&state=s&nonce=n&code_challenge_method=S256\
+            &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+        browser.get(&asked).await.onward()
+    }
+
+    /// The page to sign up, by the link on the page to sign in.
+    async fn signs_up(&self, browser: &mut Browser) -> String {
+        let sign_in = self.opens_notes(browser).await;
+        let page = browser.get(&sign_in).await;
+        let to = sign_in.replace("/sign-in?", "/sign-up?");
+        assert!(page.body.contains(&to), "{}", page.body);
+        to
+    }
+
+    /// Asks for digits, and gives the page to type them on.
+    async fn asks(&self, browser: &mut Browser, address: &str) -> String {
+        let to = self.signs_up(browser).await;
+        browser.fill_in(&to, &[("address", address)]).await.onward()
+    }
+
+    /// The letter that this address was sent after so many others.
+    async fn letter(&self, to: &str, before: usize) -> String {
+        for _ in 0..1000 {
+            let letters = self.mail.letters().into_iter();
+            if let Some(letter) = letters.filter(|letter| letter.to == to).nth(before) {
+                return letter.text;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        panic!("no letter came to {to}");
+    }
+
+    async fn digits(&self, to: &str, before: usize) -> String {
+        let letter = self.letter(to, before).await;
+        digits_in(&letter).unwrap_or_else(|| panic!("{letter}"))
+    }
+
+    /// As far as the page that asks what they are called.
+    async fn to_the_name(&self, browser: &mut Browser, address: &str, before: usize) -> String {
+        let to = self.asks(browser, address).await;
+        let digits = self.digits(address, before).await;
+        let next = browser.fill_in(&to, &[("code", &digits)]).await.onward();
+        assert!(next.contains("/name?request="), "{next}");
+        next
+    }
+
+    /// Whether the app opens to whoever goes there.
+    async fn is_opened(browser: &mut Browser, to: &str) -> bool {
+        let page = browser.get(to).await;
+        let to = page.header("location");
+        page.status == 303 && to.starts_with("https://notes.example.com/callback?code=")
+    }
+}
+
+fn digits_in(letter: &str) -> Option<String> {
+    let mut lines = letter.lines().map(str::trim);
+    let digits = lines.find(|line| line.len() == 6 && line.bytes().all(|b| b.is_ascii_digit()));
+    digits.map(ToOwned::to_owned)
+}
+
+/// The people of the organization that was made for whoever signs up: address, whether they are there, role.
+const THERE: &str =
+    "SELECT coalesce(string_agg(concat_ws(' ', m.address, (m.ended_at IS NULL)::text,
+        (SELECT string_agg(r.key, ',') FROM membership_roles h JOIN roles r ON r.id = h.role_id
+            WHERE h.membership_id = m.id)), '; ' ORDER BY m.id), '')
+    FROM memberships m JOIN organizations o ON o.id = m.organization_id
+    WHERE o.title = 'Customers of Notes'";
+
+#[tokio::test]
+async fn somebody_new_signs_up_and_is_in_the_app() {
+    let place = Place::open().await;
+    let mut there = place.server.browser();
+    let name = place
+        .to_the_name(&mut there, "robin.new@example.com", 0)
+        .await;
+    // Nothing of them is kept before the last button, and nobody is signed in.
+    assert_eq!(place.value(THERE).await, "");
+    assert!(!there.cookies.contains_key(SESSION));
+    let page = there.get(&name).await;
+    assert!(
+        page.body
+            .contains("Northwind Dental sees who here uses Notes.")
+    );
+    let nameless = there.fill_in(&name, &[("name", " ")]).await;
+    assert_eq!(nameless.status, 422);
+    assert!(nameless.body.contains("Fill this in."));
+    let sent = [("name", "Robin New"), ("given_name", "Robin")];
+    let done = there.fill_in(&name, &sent).await;
+    let on = done.onward();
+    assert!(there.cookies.contains_key(SESSION));
+    assert!(Place::is_opened(&mut there, &on).await, "{on}");
+    assert_eq!(place.value(THERE).await, "robin.new@example.com true");
+
+    // Twice with the same digits makes nobody, and the page says what to do.
+    let again = there.get(&name).await;
+    assert_eq!(again.status, 410);
+    assert!(again.body.contains("These digits are over"));
+    // They are nobody in the organization that the app belongs to.
+    let in_ours =
+        "SELECT count(*) FROM memberships m JOIN organizations o ON o.id = m.organization_id
+        WHERE o.name = 'northwind-dental'";
+    assert_eq!(place.value(in_ours).await, "1");
+    // The next time they sign in as everybody does.
+    let mut later = place.server.browser();
+    let to = place.asks(&mut later, "robin.new@example.com").await;
+    let letter = place.letter("robin.new@example.com", 1).await;
+    assert!(letter.contains("you sign in with it already"), "{letter}");
+    let digits = digits_in(&letter).unwrap();
+    let on = later.fill_in(&to, &[("code", &digits)]).await.onward();
+    assert!(Place::is_opened(&mut later, &on).await, "{on}");
+    assert_eq!(place.value(THERE).await, "robin.new@example.com true");
+}
+
+/// Otherwise the organization would have no owner, and their invitation would say that they belong there already.
+#[tokio::test]
+async fn the_first_owner_who_signs_up_before_opening_the_letter_is_the_owner() {
+    let place = Place::open().await;
+    let invitation = place.letter(OPS, 0).await;
+    assert!(invitation.contains("Customers of Notes"), "{invitation}");
+    let (_, link) = invitation
+        .split_once(&format!("{ISSUER}/invitation/"))
+        .unwrap();
+    let link = link.split_whitespace().next().unwrap();
+    let mut ops = place.server.browser();
+    let name = place.to_the_name(&mut ops, OPS, 1).await;
+    let page = ops.get(&name).await;
+    let says = "You are invited to Customers of Notes, as its owner.";
+    assert!(page.body.contains(says), "{}", page.body);
+    let on = ops.fill_in(&name, &[("name", "Sam Ito")]).await.onward();
+    assert!(Place::is_opened(&mut ops, &on).await, "{on}");
+    assert_eq!(place.value(THERE).await, "ops@example.com true owner");
+    let page = ops.get(&format!("/invitation/{link}")).await;
+    assert_eq!(page.status, 404, "{}", page.body);
+}
+
+#[tokio::test]
+async fn digits_are_good_only_in_the_browser_that_asked() {
+    let place = Place::open().await;
+    let mut there = place.server.browser();
+    let to = place.asks(&mut there, "robin.new@example.com").await;
+    let digits = place.digits("robin.new@example.com", 0).await;
+    let typed = [("code", digits.as_str())];
+    let mut other = place.server.browser();
+    assert_eq!(other.fill_in(&to, &typed).await.status, 403);
+    let name = there.fill_in(&to, &typed).await.onward();
+    // Nor does the page after it open anywhere else.
+    assert_eq!(other.get(&name).await.status, 410);
+    let form = other.get("/sign-in").await.form_token();
+    let sent = [("name", "Somebody Else")];
+    assert_eq!(other.send_in(&name, &form, &sent).await.status, 410);
+    // The digits of a sign-up are none to sign in with, and the other way round.
+    let as_sign_in = to.replace("/sign-up/", "/sign-in/code/");
+    assert_eq!(there.fill_in(&as_sign_in, &typed).await.status, 403);
+    assert_eq!(place.value(THERE).await, "");
+
+    // Nor does the page for a name open before the digits were right.
+    let to = place.asks(&mut there, "kim.new@example.com").await;
+    let name = to.replace('?', "/name?");
+    assert_eq!(there.get(&name).await.status, 410);
+    assert_eq!(there.send_in(&name, &form, &sent).await.status, 403);
+    for _ in 0..5 {
+        assert_eq!(there.fill_in(&to, &[("code", "12")]).await.status, 403);
+    }
+    let digits = place.digits("kim.new@example.com", 0).await;
+    let late = there.fill_in(&to, &[("code", &digits)]).await;
+    assert_ne!(late.status, 303, "{}", late.body);
+}
+
+/// Each of these happens after the digits were right and before the last button.
+#[tokio::test]
+async fn nobody_gets_in_by_what_was_so_a_moment_ago() {
+    let mut place = Place::open().await;
+    let sign_up = format!("{HERE}/apps/notes/sign-up");
+    let mut there = place.server.browser();
+    let name = place
+        .to_the_name(&mut there, "robin.new@example.com", 0)
+        .await;
+    let form = there.get(&name).await.form_token();
+    let sent = [("name", "Robin New")];
+    let off = place.owner.delete(&sign_up).await;
+    assert_eq!(off.status, 200, "{}", off.body);
+    let refused = there.send_in(&name, &form, &sent).await;
+    assert_eq!(refused.status, 404);
+    assert!(refused.body.contains(NOT_OPEN), "{}", refused.body);
+    // Nor is there a way in to begin with, by the link or without it.
+    let sign_in = place.opens_notes(&mut there).await;
+    let page = there.get(&sign_in).await;
+    assert!(!page.body.contains("/sign-up"));
+    let (to, its_form) = (sign_in.replace("/sign-in?", "/sign-up?"), page.form_token());
+    for page in [
+        there.get(&to).await,
+        there.send_in(&to, &its_form, &[("address", KIM)]).await,
+    ] {
+        assert_eq!(page.status, 404);
+        assert!(page.body.contains(NOT_OPEN));
+    }
+
+    assert_eq!(place.owner.post(&sign_up, &json!({})).await.status, 200);
+    place.run("UPDATE apps SET disabled_at = now()").await;
+    assert_eq!(there.send_in(&name, &form, &sent).await.status, 404);
+    place.run("UPDATE apps SET disabled_at = NULL").await;
+    // What they typed is still good.
+    assert_eq!(place.value(THERE).await, "");
+    let on = there.send_in(&name, &form, &sent).await.onward();
+    assert!(Place::is_opened(&mut there, &on).await, "{on}");
+
+    // An invitation that is ended meanwhile gives nobody a role any more.
+    let mut ops = place.server.browser();
+    let name = place.to_the_name(&mut ops, OPS, 1).await;
+    assert!(ops.get(&name).await.body.contains("as its owner"));
+    let form = ops.get(&name).await.form_token();
+    place
+        .run("UPDATE invitations SET revoked_at = now() WHERE used_at IS NULL")
+        .await;
+    ops.send_in(&name, &form, &[("name", "Sam Ito")])
+        .await
+        .onward();
+    let who = place.value(THERE).await;
+    assert_eq!(who, "robin.new@example.com true; ops@example.com true");
+}
+
+#[tokio::test]
+async fn whoever_was_ended_there_is_told_only_after_the_digits() {
+    let place = Place::open().await;
+    let address = "robin.new@example.com";
+    let mut there = place.server.browser();
+    let name = place.to_the_name(&mut there, address, 0).await;
+    there
+        .fill_in(&name, &[("name", "Robin New")])
+        .await
+        .onward();
+    place
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = now() WHERE address = 'robin.new@example.com'",
+        )
+        .await;
+    let mut again = place.server.browser();
+    let name = place.to_the_name(&mut again, address, 1).await;
+    let page = again.get(&name).await;
+    assert_eq!(page.status, 409);
+    assert!(page.body.contains("You cannot sign up with this address"));
+    // The form of the page before, which belongs to the same browser.
+    let form = again.get(&name.replace("/name?", "?")).await.form_token();
+    let sent = [("name", "Robin New")];
+    assert_eq!(again.send_in(&name, &form, &sent).await.status, 409);
+    assert_eq!(place.value(THERE).await, "robin.new@example.com false");
+}
+
+/// What a page says to whoever looks closely, but for what is another each time.
+fn seen(page: &Page, address: &str) -> (u16, Vec<String>, String) {
+    let mut body = page.body.replace(address, "ADDRESS");
+    if let Some((_, form)) = page.body.split_once("name=\"form\" value=\"") {
+        body = body.replace(form.split('"').next().unwrap(), "FORM");
+    }
+    let headers = page.headers.iter();
+    let headers = headers
+        .filter(|(name, _)| !["date", "location", "set-cookie"].contains(&name.as_str()))
+        .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()));
+    let set = page.headers.get_all("set-cookie").iter();
+    let set = set.map(|cookie| {
+        let (name, rest) = cookie.to_str().unwrap().split_once('=').unwrap();
+        format!("{name} {}", rest.split_once(';').unwrap().1)
+    });
+    (page.status, headers.chain(set).collect(), body)
+}
+
+/// Somebody new, known, invited there and ended there: 50 of each, in turn. Nothing before the digits differs but
+/// what the letter says, and one goes out to each.
+#[tokio::test]
+async fn nobody_learns_from_the_pages_who_is_known() {
+    const EACH: usize = 50;
+    const KINDS: [&str; 4] = ["fresh", "known", "asked", "ended"];
+    let place = Place::open().await;
+    place
+        .run(
+            "SET session_replication_role = replica;
+            CREATE TABLE public.some AS SELECT kind || n AS called, md5(kind || n)::uuid AS id, kind
+                FROM unnest(ARRAY['known', 'ended']) kind, generate_series(11, 60) n;
+            INSERT INTO people (id, name) SELECT id, called FROM public.some;
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), id, called || '@example.com', now() FROM public.some;
+            INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+                SELECT gen_random_uuid(), o.id, s.id, s.called, s.called || '@example.com',
+                    CASE s.kind WHEN 'ended' THEN now() END
+                FROM public.some s, organizations o WHERE o.title = 'Customers of Notes';
+            INSERT INTO invitations (id, organization_id, address, role_id, token_hash, created_at, expires_at)
+                SELECT gen_random_uuid(), o.id, 'asked' || n || '@example.com', r.id,
+                    sha256(('asked' || n)::bytea), now(), now() + interval '7 days'
+                FROM generate_series(11, 60) n, organizations o
+                JOIN roles r ON r.organization_id = o.id AND r.key = 'member' AND r.app_id IS NULL
+                WHERE o.title = 'Customers of Notes'",
+        )
+        .await;
+    let mut browsers = Vec::new();
+    for _ in KINDS {
+        let mut browser = place.server.browser();
+        let to = place.signs_up(&mut browser).await;
+        let form = browser.get(&to).await.form_token();
+        browsers.push((browser, to, form));
+    }
+    let mut times = [const { Vec::new() }; 4];
+    let mut first = None;
+    for n in 11..11 + EACH {
+        // Whoever comes first in a round is another each time, so that no kind has the best place.
+        for turn in 0..KINDS.len() {
+            let which = (turn + n) % KINDS.len();
+            let (browser, to, form) = &mut browsers[which];
+            let address = format!("{}{n}@example.com", KINDS[which]);
+            let began = Instant::now();
+            let sent = browser.send_in(to, form, &[("address", &address)]).await;
+            times[which].push(began.elapsed());
+            let digits = sent.onward();
+            let page = browser.get(&digits).await;
+            let wrong = browser.fill_in(&digits, &[("code", "")]).await;
+            assert_eq!((sent.status, page.status, wrong.status), (303, 200, 403));
+            // What is another each time: the code's id, the request's and the number to look it up by.
+            let id = digits.split(['/', '?']).nth(2).unwrap().to_owned();
+            let request = digits.split_once("request=").unwrap().1.to_owned();
+            let number = wrong.body.split_once("give them this number: ");
+            let number = number.unwrap().1.split('.').next().unwrap().to_owned();
+            let look = [&sent, &page, &wrong].map(|page| {
+                let (status, headers, body) = seen(page, &address);
+                let body = body
+                    .replace(&id, "ID")
+                    .replace(&request, "REQUEST")
+                    .replace(&number, "NUMBER");
+                (status, headers, body)
+            });
+            match &first {
+                None => first = Some(look),
+                Some(first) => assert_eq!(&look, first, "{address}"),
+            }
+        }
+    }
+    let middle = times.map(|mut all| {
+        all.sort_unstable();
+        all[all.len() / 2]
+    });
+    println!("the middle of {EACH}: {KINDS:?} {middle:?}");
+    let (least, most) = (middle.iter().min().unwrap(), middle.iter().max().unwrap());
+    assert!(*most < *least * 2, "{middle:?}");
+
+    // One letter to each, and it alone says who is known.
+    for (which, kind) in KINDS.into_iter().enumerate() {
+        let letter = place.letter(&format!("{kind}11@example.com"), 0).await;
+        assert_eq!(letter.contains("already"), which == 1, "{letter}");
+    }
+    let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
+    assert_eq!(place.value(letters).await, (4 * EACH).to_string());
+}
+
+/// It hits whoever has the address as well, so it says what is left to them, and codes to sign in are counted apart.
+#[tokio::test]
+async fn so_many_letters_go_to_one_address_and_then_it_says_when_the_next_can() {
+    let place = Place::open().await;
+    place
+        .run("UPDATE person_emails SET verified_at = now(); UPDATE organizations SET rules =
+            '{\"methods\":[\"passkey\",\"email_code\"],\"second_step\":false}' WHERE name = 'northwind-dental'")
+        .await;
+    let mut refused = Vec::new();
+    for n in 0..7 {
+        // Many addresses of one mailbox are one.
+        let address = format!("robin+{n}@example.com");
+        let mut browser = place.server.browser();
+        let to = place.signs_up(&mut browser).await;
+        let page = browser.fill_in(&to, &[("address", &address)]).await;
+        if page.status != 303 {
+            refused.push((n, page));
+        }
+    }
+    let (at, page) = refused.first().expect("one is refused");
+    assert_eq!((*at, page.status), (5, 429));
+    assert!(
+        page.body
+            .contains("Letters enough went to this address today")
+    );
+    assert!(page.body.contains("signs in as always"));
+    let wait: u32 = page.header("retry-after").parse().unwrap();
+    assert!((1..=4 * 3600).contains(&wait), "{wait}");
+    // Nobody else is held up by it, and whoever is known signs in.
+    let mut other = place.server.browser();
+    let to = place.asks(&mut other, KIM).await;
+    assert!(to.starts_with("/sign-up/"));
+    let mut robin = place.server.browser();
+    let sent = [("address", "robin@example.com")];
+    let to = robin.fill_in("/sign-in/code", &sent).await.onward();
+    let digits = place.digits("robin@example.com", 0).await;
+    let on = robin.fill_in(&to, &[("code", &digits)]).await.onward();
+    assert_eq!(on, "/");
+}
+
+#[tokio::test]
+async fn without_a_mail_server_nobody_can_sign_up() {
+    let mut place = Place::open().await;
+    place.server.restart_with(None);
+    let base = place.server.base.clone();
+    let mut there = place.server.browser();
+    let sign_in = place.opens_notes(&mut there).await;
+    assert!(!there.get(&sign_in).await.body.contains("/sign-up"));
+    let to = sign_in.replace("/sign-in?", "/sign-up?");
+    assert_eq!(there.get(&to).await.status, 404);
+    place.owner.base = base;
+    let sign_up = format!("{HERE}/apps/notes/sign-up");
+    place.owner.delete(&sign_up).await;
+    let on = place.owner.post(&sign_up, &json!({})).await;
+    assert_eq!(on.code(), "no_mail_server", "{}", on.body);
+    let shows = place.owner.get(&sign_up).await.json();
+    assert_eq!(shows["open"], false);
+}
+
+#[tokio::test]
+async fn it_is_turned_on_once_somebody_owns_where_they_go() {
+    let mut place = Place::new().await;
+    let sign_up = format!("{HERE}/apps/notes/sign-up");
+    let shows = place.owner.get(&sign_up).await.json();
+    assert_eq!(
+        (&shows["open"], &shows["organization"]),
+        (&json!(false), &json!(null))
+    );
+    let nobody = place.owner.post(&sign_up, &json!({})).await;
+    assert_eq!(nobody.status, 422, "{}", nobody.body);
+    assert_eq!(
+        nobody.json()["faults"][0]["field"],
+        "owner",
+        "{}",
+        nobody.body
+    );
+    assert_eq!(place.value("SELECT count(*) FROM organizations").await, "1");
+    let on = place
+        .owner
+        .post(&sign_up, &json!({ "owner": OPS }))
+        .await
+        .json();
+    assert_eq!(on["open"], true);
+    assert_eq!(on["organization"]["title"], "Customers of Notes");
+    assert_eq!(on["notes"][0]["code"], "owner_is_invited");
+    let off = place.owner.delete(&sign_up).await.json();
+    assert_eq!(
+        (&off["open"], &off["organization"]),
+        (&json!(false), &on["organization"])
+    );
+    let again = place.owner.post(&sign_up, &json!({})).await.json();
+    assert_eq!(
+        (&again["open"], &again["organization"]),
+        (&json!(true), &on["organization"])
+    );
+    assert_eq!(place.value("SELECT count(*) FROM organizations").await, "2");
+}
+
+/// Strangers come in from then on, so an organization that lets its agents do everything else without a word does
+/// not let them do this.
+#[tokio::test]
+async fn an_agent_lets_people_sign_up_only_with_a_persons_yes() {
+    let mut place = Place::new().await;
+    place
+        .run("UPDATE organizations SET agents_need_approval = false")
+        .await;
+    let new = json!({ "agent": "ops-agent", "role": "admin" });
+    let key = place.owner.post(&format!("{HERE}/keys"), &new).await.json();
+    let mut agent = place.server.browser();
+    let key = format!("Bearer {}", key["secret"].as_str().unwrap());
+    agent.headers.insert("authorization", key.parse().unwrap());
+    let sign_up = format!("{HERE}/apps/notes/sign-up");
+    let there = "SELECT concat((SELECT count(*) FROM organizations), ' ',
+        (SELECT count(*) FROM sign_ups WHERE on_since IS NOT NULL))";
+    let sent = json!({ "owner": OPS });
+    let asked = agent.post(&sign_up, &sent).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    assert_eq!(place.value(there).await, "1 0");
+    let asked = asked.json();
+    let page = asked["approval"]["page"].as_str().unwrap();
+    let page = page.strip_prefix(ISSUER).unwrap().to_owned();
+    let shown = place.owner.get(&page).await;
+    for said in [
+        "Let anybody who has an email address sign up to the app",
+        "Customers of Notes",
+    ] {
+        assert!(shown.body.contains(said), "{said}: {}", shown.body);
+    }
+    // What is made then has another id than what was shown, and is the same for all that.
+    let seen = field(&shown.body, "seen");
+    let yes = [("seen", seen.as_str()), ("answer", "yes")];
+    let done = place.owner.send_in(&page, &shown.form_token(), &yes).await;
+    assert_eq!(done.status, 303, "{}", done.body);
+    assert_eq!(place.value(there).await, "2 1");
+    assert!(place.letter(OPS, 0).await.contains("Customers of Notes"));
+
+    // To stop it needs no word. To begin again does.
+    assert_eq!(agent.delete(&sign_up).await.status, 200);
+    assert_eq!(place.value(there).await, "2 0");
+    assert_eq!(agent.post(&sign_up, &json!({})).await.status, 202);
+    assert_eq!(place.value(there).await, "2 0");
+}
+
+/// What is allowed is looked at once more behind the lock. Whoever lost their role in between and is signed in is
+/// told to sign in again, and not to ask for a key.
+#[tokio::test]
+async fn a_person_who_may_no_more_is_told_what_helps_a_person() {
+    let mut place = Place::open().await;
+    let sign_up = format!("{HERE}/apps/notes/sign-up");
+    let takes = "BEGIN;
+        SELECT FROM organizations WHERE name = 'northwind-dental' FOR UPDATE;
+        SET LOCAL session_replication_role = replica;
+        DELETE FROM membership_roles;
+        SELECT pg_sleep(2);
+        COMMIT";
+    let begun = "SELECT count(*) FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event = 'PgSleep'";
+    let asks = async {
+        while place.server.database.value(begun).await == "0" {
+            sleep(Duration::from_millis(10)).await;
+        }
+        place.owner.delete(&sign_up).await
+    };
+    let ((), refused) = tokio::join!(place.server.database.run(takes), asks);
+    assert_eq!(refused.code(), "not_permitted", "{}", refused.body);
+    let fix = refused.json()["fix"].as_str().unwrap().to_owned();
+    assert!(fix.starts_with("Sign in again"), "{fix}");
+    assert!(!fix.contains("key"), "{fix}");
+}
