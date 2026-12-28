@@ -95,3 +95,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The container job compiles the image a second time, most likely in the test's own `compose build` | Five minutes more for each pull request; not on the longest path | PR 64 |
 | One sign-in that somebody holds stops the rest of upkeep for that round, since its token fails first and then the sign-in itself | What is over stays an hour longer and is not good by it | PR 70 |
 | `connections_that_hang_are_let_go_of` failed once at a load of 50, cause unknown | A red run that says nothing | PR 67 |
+| Where a press replaces what was pressed (an invitation, a removal, a saved secret) the focus goes to what came of it, also while somebody types | Keys pressed at that moment are lost. Nothing is shown in a wrong field | PR 133 |
