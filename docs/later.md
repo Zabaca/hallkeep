@@ -355,3 +355,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Whoever shares a network with somebody who presses all the time reads only "Try again in a moment" at the last button of signing up, each time, and not that it is the network | Say it after some tries | PR 195 |
 | `walls::what_is_being_ended_is_given_nothing_meanwhile` gives an insert 300 ms to begin, so on a busy machine it can be red (42501); nobody gets anything | Wait until the insert has begun (`testing::patient`) | 33d-3 |
 | By SAML a quiet no, and "not as asked", are written in the log before the owner of the app is asked, so a second try after a failure there writes a second line | Ask first there too (`visit.rs`) | PR 202 |
+| The API says that an address in a list is none, and not which one; the console finds it by itself | Its place in the list, in the problem | 32g-1 |
