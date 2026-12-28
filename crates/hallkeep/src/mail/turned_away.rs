@@ -66,24 +66,10 @@ impl TurnedAway {
         let Some((took, is_sure)) = self.to_be_said(at) else {
             return;
         };
-        let why = if is_sure {
-            "because it had enough connections"
-        } else {
-            "with 421, which mostly means that it had enough connections"
-        };
-        if set <= FEWEST_LETTERS_AT_ONCE {
-            tracing::warn!(
-                set,
-                took,
-                "The mail server turned letters away {why}. Fewer cannot be set. Have it allow more from Hallkeep. Until then, how long letters take can tell a stranger whether an address is known here."
-            );
-            return;
-        }
-        let good = took.clamp(FEWEST_LETTERS_AT_ONCE, set - 1);
+        let advice = advice(set, took, is_sure);
         tracing::warn!(
             set,
-            took,
-            "The mail server turned letters away {why}. Set HALLKEEP_LETTERS_AT_ONCE to {good}, or to what your mail server allows, divided by the number of copies. Until then, how long letters take can tell a stranger whether an address is known here."
+            "{advice} Until then, how long letters take can tell a stranger whether an address is known here."
         );
     }
 
@@ -107,6 +93,30 @@ impl TurnedAway {
     fn now(&self) -> MutexGuard<'_, Now> {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// A number is named only when the server said that this is why. One that is about to stop answers 421 too, and
+/// then few were taken because few were sent.
+fn advice(set: usize, took: usize, is_sure: bool) -> String {
+    let cannot_be_fewer = set <= FEWEST_LETTERS_AT_ONCE;
+    if !is_sure {
+        let then = if cannot_be_fewer {
+            "If it had, have it allow more from Hallkeep: fewer cannot be set."
+        } else {
+            "Set HALLKEEP_LETTERS_AT_ONCE to what your mail server allows, divided by the number of copies."
+        };
+        return format!(
+            "The mail server turned letters away with 421. It may have had enough connections, or it was about to stop. {then}"
+        );
+    }
+    let why = "The mail server turned letters away because it had enough connections.";
+    if cannot_be_fewer {
+        return format!("{why} Have it allow more from Hallkeep: fewer cannot be set.");
+    }
+    let good = took.clamp(FEWEST_LETTERS_AT_ONCE, set - 1);
+    format!(
+        "{why} It took {took}. Set HALLKEEP_LETTERS_AT_ONCE to {good}, or to what your mail server allows, divided by the number of copies."
+    )
 }
 
 #[cfg(test)]
@@ -149,5 +159,24 @@ mod tests {
         drop(away.took_on());
         away.note(NotSent::TurnedAway(421), start);
         assert_eq!(away.to_be_said(later), Some((1, false)));
+    }
+
+    #[test]
+    fn a_number_is_named_only_when_the_server_said_why() {
+        assert!(advice(10, 3, true).contains("HALLKEEP_LETTERS_AT_ONCE to 3, or"));
+        assert!(advice(10, 0, true).contains("HALLKEEP_LETTERS_AT_ONCE to 2, or"));
+        let unsure = advice(10, 1, false);
+        assert!(unsure.contains("may have") && unsure.contains("to what your mail server allows"));
+        assert!(
+            !unsure
+                .replace("421", "")
+                .contains(|letter: char| letter.is_ascii_digit())
+        );
+        for is_sure in [true, false] {
+            assert!(
+                !advice(2, 1, is_sure).contains("Set "),
+                "nobody can set fewer"
+            );
+        }
     }
 }

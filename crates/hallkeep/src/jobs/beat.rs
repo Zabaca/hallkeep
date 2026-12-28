@@ -12,10 +12,10 @@
 //!   is thrown away then.
 //!
 //! What still tells: a mail server that takes longer than two seconds with so many letters at once that
-//! none are taken any more, and one that turns letters away, since those are tried again: they wait for each other, and one for nobody is
-//! not among them. A new letter never waits for them. A letter for
-//! nobody makes no connection to the mail server. Somebody could have it turn Hallkeep away by asking for
-//! thousands of addresses that are not there.
+//! none are taken any more, which one or two are enough for when 2 or 3 are set; and one that turns letters
+//! away, since those are tried again: they wait for each other, and one for nobody is not among them. A new
+//! letter never waits for them. A letter for nobody makes no connection to the mail server. Somebody could have
+//! it turn Hallkeep away by asking for thousands of addresses that are not there.
 
 use std::collections::HashMap;
 use std::sync::Arc;
