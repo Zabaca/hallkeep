@@ -149,44 +149,58 @@ pub fn has_their_address(person: &Person, account: &AppAccount, ways: &Ways) -> 
     holds && compared(&profile.address).is_some_and(|own| account.leads_from().contains(&own))
 }
 
-/// The accounts by their place in the list.
-struct Accounts<'a> {
-    all: &'a [AppAccount],
-    by_id: HashMap<&'a str, usize>,
+/// The place of each account in a list, by all that can lead to it.
+#[derive(Default)]
+pub struct Places {
+    by_id: HashMap<String, usize>,
     by_external_id: HashMap<String, Vec<usize>>,
     by_address: HashMap<String, Vec<usize>>,
 }
 
-impl<'a> Accounts<'a> {
-    fn of(all: &'a [AppAccount]) -> Self {
-        let mut accounts = Self {
-            all,
-            by_id: HashMap::new(),
-            by_external_id: HashMap::new(),
-            by_address: HashMap::new(),
-        };
+impl Places {
+    pub fn of(all: &[AppAccount]) -> Self {
+        let mut places = Self::default();
         for (at, account) in all.iter().enumerate() {
-            accounts.by_id.insert(account.id.as_str(), at);
+            places.by_id.insert(account.id.as_str().to_owned(), at);
             if let Some(id) = &account.external_id {
                 let id = id.to_ascii_lowercase();
-                accounts.by_external_id.entry(id).or_default().push(at);
+                places.by_external_id.entry(id).or_default().push(at);
             }
             for address in account.leads_from() {
-                accounts.by_address.entry(address).or_default().push(at);
+                places.by_address.entry(address).or_default().push(at);
             }
         }
-        accounts
+        places
     }
 
-    /// All that something leads to from this person, and whose each is.
-    fn of_person(&self, person: &Person, address: Option<&str>, ways: &Ways) -> Vec<Found<'a>> {
+    /// Each that something may lead to from this person, in the order of the list.
+    pub fn led_to(&self, person: &Person) -> BTreeSet<usize> {
         let kept = person.account.as_ref();
         let kept = kept.and_then(|id| self.by_id.get(id.as_str()));
         let ours = self.by_external_id.get(&person.id.as_uuid().to_string());
-        let address = address.and_then(|own| self.by_address.get(own));
+        let address = told(person).and_then(|own| self.by_address.get(&compared(own)?));
         let lists = [ours, address].into_iter().flatten().flatten();
-        let all: BTreeSet<usize> = kept.into_iter().chain(lists).copied().collect();
-        let found = all.into_iter().filter_map(|at| {
+        kept.into_iter().chain(lists).copied().collect()
+    }
+}
+
+/// The accounts by their place in the list.
+struct Accounts<'a> {
+    all: &'a [AppAccount],
+    places: Places,
+}
+
+impl<'a> Accounts<'a> {
+    fn of(all: &'a [AppAccount]) -> Self {
+        Self {
+            all,
+            places: Places::of(all),
+        }
+    }
+
+    /// All that something leads to from this person, and whose each is.
+    fn of_person(&self, person: &Person, ways: &Ways) -> Vec<Found<'a>> {
+        let found = self.places.led_to(person).into_iter().filter_map(|at| {
             let account = self.all.get(at)?;
             let whose = whose(person, account, ways);
             let is_owner = match whose {
@@ -220,6 +234,10 @@ pub struct Other {
 }
 
 impl Other {
+    pub fn who(&self) -> Who {
+        self.who
+    }
+
     /// Whether they work here or are invited, and have not left.
     pub fn is_here(&self) -> bool {
         self.person.should != Should::HaveNone
@@ -298,7 +316,7 @@ pub fn steps(
     let mut others_there: HashMap<usize, Vec<Who>> = HashMap::new();
     let mut look = |who: Who, person: &Person| {
         let address = address(person);
-        let found = accounts.of_person(person, address.as_deref(), ways);
+        let found = accounts.of_person(person, ways);
         for one in &found {
             let all = match one.whose {
                 _ if one.is_owner => &mut owners,
