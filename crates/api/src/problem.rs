@@ -504,7 +504,7 @@ impl Problem {
         if self.code == Code::TooMuchToRead {
             let less = match (takes("limit"), takes("from") && takes("until")) {
                 (true, true) => {
-                    "a smaller \"limit\", or a shorter time, with \"from\" and \"until\""
+                    "a shorter time, with \"from\" and \"until\", or a smaller \"limit\""
                 }
                 (true, false) => "a smaller \"limit\"",
                 (false, true) => "a shorter time, with \"from\" and \"until\"",

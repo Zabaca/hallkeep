@@ -2567,7 +2567,7 @@ async fn what_takes_too_long_is_told_with_what_this_question_can_leave_out() {
     for (said, less) in [
         (
             log,
-            "Ask for less at once: a smaller \"limit\", or a shorter time, with \"from\" and \"until\". If that does not help, tell whoever runs Hallkeep.",
+            "Ask for less at once: a shorter time, with \"from\" and \"until\", or a smaller \"limit\". If that does not help, tell whoever runs Hallkeep.",
         ),
         (
             groups,
