@@ -225,6 +225,31 @@ test("a password goes to no other server when theirs is taken", async ({
   expect(bodies).toEqual([]);
 });
 
+test("a password goes to no server that somebody else put in the place of the one shown", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withServer(page, hallkeep);
+  await mail.password(page).fill("a password for the one shown");
+  const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/mail`;
+  const headers = { origin: hallkeep.address };
+  const gone = await page.request.delete(at, { headers });
+  expect(gone.ok(), await gone.text()).toBe(true);
+  const theirs = {
+    host: "mail.example.com",
+    sender: "post@example.com",
+    login: "other",
+    password: PASSWORD,
+  };
+  await meanwhile(page, hallkeep, theirs);
+  await save(page);
+  await expect(beside(page)).toContainText(MOVED);
+  await expect(mail.password(page)).toHaveValue("");
+  await expect(mail.host(page)).toHaveValue("mail.example.com");
+  await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
+});
+
 test("a password typed after another one, for another host, does not take the first with it", async ({
   hallkeep,
   device: _,
