@@ -35,7 +35,9 @@ By reading alone: nothing here is built, tried or measured. "Known" is somebody 
 
 ### 1. The walk
 
-It begins at an app, never at an address that somebody has to know: "New here? Sign up" on the page of the sign-in, only while the app takes people. An app's own button leads straight to it with `prompt=create` (OpenID's "Initiating User Registration", which says nothing of somebody who is signed in; what we do then is the last column below). An app by SAML or behind a front check has the link alone. One column, the pages of the sign-in, no script.
+It begins at an app, never at an address that somebody has to know: "New here? Sign up" on the page of the sign-in, only while the app takes people. An app's own button leads straight to it with `prompt=create` (OpenID's "Initiating User Registration", which says nothing of somebody who is signed in; what we do then is under the table). An app by SAML or behind a front check has the link alone. One column, the pages of the sign-in, no script.
+
+They take the app's look as those do (43): on the side where somebody types, nothing of it but the colour. 43b's line says on each whose sign-in it is. The pages that turn somebody away take none.
 
 **Page 1, "Sign up to Notes".** *Your email address.* Button **Send me a code**. Below: "I have been here before: sign in". Small: "You get six digits, and type them on the next page. Nobody is signed up before that." A signed-in browser sees another page (below).
 
@@ -45,10 +47,12 @@ It begins at an app, never at an address that somebody has to know: "New here? S
 |---|---|---|---|---|
 | **Page 1 and 2** | the same | the same | the same | the same |
 | **Letter** | "Type these digits to sign up to Notes. If you did not ask for them, do nothing" | "You are here already. These digits sign you in." When no organization of theirs takes a code: no digits, "sign in with your passkey", and how to get back in without it | as new, or as known | as new, or as known |
-| **After the digits** | "What are you called?", one name, the first and last name if they like. Button **Sign up to Notes** | They are signed in, by the way that a code by mail goes today: a second step is asked for if they have one. Then the page of somebody signed in | "You are invited to Customers of Notes, as its owner." The name is filled in as whoever invited them wrote it. Button **Join** | "You cannot sign up with this address. Somebody belonged there with it before, or still does. If that is you, sign in, or ask an admin there to invite you. If not, they can invite you too, or use another address" |
-| **Then** | Notes opens | | Notes opens. They have the role and the groups of the invitation, and access to the app | Nothing was changed |
+| **After the digits** | "What are you called?", one name, the first and last name if they like. "Northwind Dental sees who here uses Notes." Button **Sign up to Notes** | They are signed in, by the way that a code by mail goes today: a second step is asked for if they have one. Then the page of somebody signed in | "You are invited to Customers of Notes, as its owner." The name is filled in as whoever invited them wrote it. "Northwind Dental sees who here uses Notes." Button **Join** | "You cannot sign up with this address. Somebody belonged there with it before, or still does. If that is you, sign in, or ask an admin there to invite you. If not, they can invite you too, or use another address" |
+| **Then** | Notes opens | | Notes opens. They have the role and the groups of the invitation, and the app: with the role in it that the invitation carries (42c), or else as anybody who signs up. Never both | Nothing was changed |
 
-**Signed in already:** "Sign up to Notes as **Robin Vega**?" with the address that Customers of Notes will show (a choice when several count as theirs; a code first when none does), and "What of this is yours?" as at an invitation, when there is something to ask. Below, "I am not Robin Vega". Somebody with access reads "You have Notes already" and a button that opens it. Somebody who belongs there and lost access is led to asking for it. Somebody ended there reads the page above. The page that says "You do not have access to Notes" gets the same button, which is how somebody known arrives who signed in first.
+**Signed in already:** "Sign up to Notes as **Robin Vega**?" with the address that Customers of Notes will show (a choice when several count as theirs; a code first when none does), and "What of this is yours?" as at an invitation, when there is something to ask, and the line on what Northwind Dental sees. Below, "I am not Robin Vega". Somebody with access reads "You have Notes already" and a button that opens it. Somebody who belongs there and lost access is led to asking for it. Somebody ended there reads the page above. The page that says "You do not have access to Notes" gets the same button, which is how somebody known arrives who signed in first.
+
+**`prompt=create` with `organization`** (42b). The id has to be that of the organization that the app takes people into. Any other gets one page, whether there is such an organization or not: "Notes takes nobody in there by signing up. Ask for an invitation, or sign in". Said on page 1, so that nobody signs up first and is refused by the app's own request afterwards; and nobody is put into another organization than the app asked for. Without `organization` the app opens through the one that they have just joined, and the claim says which. `create` beside another value of `prompt` is refused as `invalid_request`: the standard advises against the two together.
 
 **That a stranger cannot tell the first four apart:**
 
@@ -117,7 +121,7 @@ None goes through the people of the organization. `strangers.rs` names each, and
 | Each makes a customer of their own, as its owner. It moves up to the simple ones when it is there (part 4) | off |
 | Only addresses of these domains | all |
 | New people wait for a yes: they belong there, the app is not open, and an admin is asked with what 25b built | off |
-| Terms and privacy addresses | **43's**: an empty place under the last button until then. Part 7 keeps who agreed, to which address, and when |
+| Terms and privacy addresses | **43c's**, of the look: `terms_address` and `privacy_address`. Nothing of them is set or kept here |
 
 **The operator's,** for all apps: throwaway domains (41a, off), letters a day for each app, the large mail services.
 
@@ -128,7 +132,11 @@ None goes through the people of the organization. `strangers.rs` names each, and
 | File | under the app, once every setting is there. Turning it on makes an organization, so a file only turns it on where that is made already |
 | Agent | the same through the API and its tool |
 
-**What waits for a person when an agent does it:** turning it on, and whatever lets in more people than before (a domain more, no yes any more, each a customer of their own). It is the risk "opens to others", as an offer has. Turning it off, and whatever lets in fewer, goes at once. **As with an offer, it goes unasked in an organization that does not have its agents wait.** ADR 0002 and ticket 40 say "never without a yes" of making a customer, which is not so there; part 1 puts the condition in. The switch by which an app's own server makes customers is 42's, and this one does not turn it on.
+**What waits for a person when an agent does it:** turning it on, and whatever lets in more people than before (a domain more, no yes any more, each a customer of their own). It waits **also in an organization that lets its agents do without a yes,** as 42's switch does: turning it on makes a customer, and strangers come in from then on. Turning it off, and whatever lets in fewer, goes at once. The switch by which an app's own server makes customers is 42's (`apps.makes_customers`), and neither turns the other on. Whichever of the two is built first builds the "whatever the organization says".
+
+**What somebody agreed to** (part 7). The two links stand on the question side, where 43 puts them; at 360 px that is above the button. Beside the button are our own words and no link, so that nothing of a look is there: "By signing up you agree to the terms of Northwind Dental, linked on this page." Without a terms address nothing is said and nothing kept. Kept are the person, the app, both addresses as they stood on the page, and when. If they changed while the page was open, it is shown again. What stood at the address that day Hallkeep does not know.
+
+**The place for a proven domain** (42g). Whether somebody comes in at once or waits for a yes is decided in one place in the store, from the setting and the address that was shown. There 42g adds one more reason to come in at once. It goes around the yes and around nothing else: not around "ended there", not around the limits, and not around the domains that are let in.
 
 ### 5. The cut
 
@@ -136,17 +144,17 @@ Sizes are guesses from what invitations and codes took, tests included.
 
 | | What | Lines | Needs |
 |---|---|---|---|
-| **1** | **Somebody new signs up to a real app.** 0052 and R57: `sign_ups`, the purpose of the code, the switch by the API with its yes, which makes the organization; the link on the sign-in, both pages, the letters, the name; an invitation is taken, whoever was ended is told; limits by address, network and app; the lock measured; 200 timed tries. Somebody known is signed in, and reads that signing up with what they have is not there yet. **No passkey is made on the way:** the code that they typed signs them in, and their own page offers one | 1,450 | 40-2 |
-| **2** | Known and signed in, the button on "You do not have access", `prompt=create`, a passkey at the last step, the command | 1,100 | 1 |
+| **1** | **Somebody new signs up to a real app.** 0052 and R57: `sign_ups`, the purpose of the code, the switch by the API with its yes, which makes the organization; the link on the sign-in, both pages, the letters, the name; an invitation is taken, with the app that it carries if 42c is there first, and otherwise 42c adds that; whoever was ended is told; limits by address, network and app; the lock measured; 200 timed tries. Somebody known is signed in, and reads that signing up with what they have is not there yet. **No passkey is made on the way:** the code that they typed signs them in, and their own page offers one | 1,450 | 40-2 |
+| **2** | Known and signed in, the button on "You do not have access", `prompt=create`, a passkey at the last step, the command | 1,100 | 1; with `organization` once 42b is there |
 | **3** | Fakes: domains, the list of 41a with its three mends from `later.md`, the operator's settings, the script with 200 addresses, 500 timed tries | 900 | 1 |
-| **4** | Each a customer of their own: its title, ten for each person, **one limit for the letters of all customers of an app**, and an invitation to another customer of that app is offered first (a new wall: by a shown address, over the customers of one app) | 1,200 | 2, 42's pages for an owner |
+| **4** | Each a customer of their own: its title, ten for each person (those that an app's key made for them do not count, which has 5 a day for one owner's address in 42e), **one limit for the letters of all customers of an app**, and an invitation to another customer of that app is offered first (a new wall: by a shown address, over the customers of one app) | 1,200 | 2, 42a, 42c, 42f |
 | **5** | The console's form, and the file | 1,000 | 2 |
 | **6** | Only these domains, wait for a yes | 700 | 3 |
-| **7** | What was agreed to and when | 350 | 43 |
+| **7** | What was agreed to and when | 350 | 43c |
 
 If 1 grows past 1,500, the page for whoever is invited goes first, and not the taking of the invitation. Before a real maker uses it: 1 to 3. Two readers for 1 and 4, since they let people in.
 
-**R57, as I would write it:** Somebody who signs up where the app takes nobody, or into another organization than the one it names; without digits that came back in the same browser, or twice with the same; beside an open invitation; with a role that no invitation gave them; back into a place that they were ended in; and a stranger who learns before the digits whether an address is known, invited or ended. Turned on by an agent whose organization has it wait, without a yes.
+**R57, as I would write it:** Somebody who signs up where the app takes nobody, or into another organization than the one it names, whatever the request says; without digits that came back in the same browser, or twice with the same; beside an open invitation; with a role that no invitation gave them; back into a place that they were ended in; and a stranger who learns before the digits whether an address is known, invited or ended. Turned on by an agent without a yes, whatever its organization lets agents do.
 
 **Tests that decide:** the first owner signs up first and is the owner in the end; four addresses, one of each kind, whose pages, status, headers and letters' times do not differ; 50 with the same digits make one person; the digits in another browser; sign-up turned off, the app turned off or closed there, and the invitation ended, each between the digits and the button; `for_a_person` over the API (`later.md`).
 
@@ -161,7 +169,7 @@ If 1 grows past 1,500, the page for whoever is invited goes first, and not the t
 
 **Not known:** how many real people have an address at a throwaway domain; whether 1,000 letters are too few for a launch; how letters to strangers do at Google and Microsoft.
 
-**What I need from the lead:** whether the first part may put everybody into one organization (2 at the top); the app's limit with its weak place; and numbers for three later migrations (parts 4, 6 and 7).
+**What I need from the lead:** whether the first part may put everybody into one organization (2 at the top); the app's limit with its weak place; and numbers for three later migrations (parts 4, 6 and 7, of which none has a column for terms).
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
