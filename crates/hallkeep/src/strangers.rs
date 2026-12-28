@@ -635,6 +635,33 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         ]),
     ),
     (
+        "signin \"/outside/try/{organization}/{login}\"",
+        Ok(&[
+            |they| {
+                they.opens(&format!(
+                    "/outside/try/{}/{}",
+                    Uuid::now_v7(),
+                    Uuid::now_v7()
+                ))
+            },
+            |they| {
+                let path = format!("/outside/try/{}/{}", Uuid::now_v7(), Uuid::now_v7());
+                they.fills_in(&path, "")
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/back/{login}\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/back/{}", Uuid::now_v7())),
+            |they| {
+                let state = token(TokenKind::Code);
+                let login = Uuid::now_v7();
+                they.opens(&format!("/outside/back/{login}?code=a&state={state}"))
+            },
+        ]),
+    ),
+    (
         "signin \"/assets/{version}/{folder}/{file}\"",
         Ok(&[|they| they.opens("/assets/1/fonts/none.woff2")]),
     ),

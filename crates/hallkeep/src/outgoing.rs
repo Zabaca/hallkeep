@@ -758,6 +758,35 @@ mod tests {
         }
     }
 
+    /// Refusal R7, for the server of an outside login. It is asked by https alone, also where a network is allowed.
+    #[tokio::test]
+    async fn another_login_server_is_asked_only_where_it_may_be() {
+        use hallkeep_outside::{Fault, Kind, Login, Secret};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for (allowed, fault) in [
+            ("", Fault::AddressNotAllowed),
+            // Nobody there shows a certificate.
+            ("127.0.0.1", Fault::NoAnswer),
+        ] {
+            let kind = Kind::OpenId {
+                issuer: format!("https://127.0.0.1:{port}"),
+                only: None,
+            };
+            let returns_to = Url::parse("https://login.example.com/outside/back/a").unwrap();
+            let login = Login::new(kind, "hallkeep", Secret::new("secret"), returns_to).unwrap();
+            let sends = outgoing(allowed);
+            let looks = login.look_up(&sends, OffsetDateTime::now_utc());
+            let hangs_up = async {
+                if !allowed.is_empty() {
+                    drop(listener.accept().await.unwrap());
+                }
+            };
+            let (found, ()) = tokio::join!(looks, hangs_up);
+            assert_eq!(found.unwrap_err().fault, fault, "{allowed}");
+        }
+    }
+
     /// Refusal R7.
     #[test]
     fn only_public_addresses_are_reached() {
