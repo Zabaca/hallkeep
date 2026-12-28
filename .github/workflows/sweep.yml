@@ -1,0 +1,87 @@
+# All there is, on main: the newest of it, one after the other, begun by the push and by nobody. While one
+# runs, only the newest of those that came since waits (`concurrency`). A red one names what came in since
+# the last green one. A release needs a green one of exactly its commit: start it by hand on a tag or a
+# branch of that commit. Actions are pinned by commit, as in touched.yml.
+name: sweep
+
+on:
+  push:
+    branches: [main]
+    # Those two documents are read by tests.
+    paths: ['**', '!**.md', docs/roles.md, docs/signing-key.md]
+  # For what changes elsewhere while nothing is merged, such as a vulnerability that becomes known.
+  schedule:
+    - cron: '47 13 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: sweep-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  begin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      # Two merges often come within a minute, and what is not the newest is worth no machine. It ends as
+      # cancelled, since nothing was judged and it must not pass for a green one.
+      - name: Wait a minute, and give way to a newer one
+        if: github.event_name == 'push'
+        run: |
+          sleep 60
+          newer="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow sweep.yml --branch "$GITHUB_REF_NAME" --limit 20 \
+            --json databaseId,status,headSha --jq "[.[] | select(.databaseId > $GITHUB_RUN_ID and .status != \"completed\")][0].headSha // empty")"
+          [ -n "$newer" ] || exit 0
+          echo "$newer is newer and waits, so nothing is judged here." | tee -a "$GITHUB_STEP_SUMMARY"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          sleep 300
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  all:
+    needs: begin
+    uses: ./.github/workflows/touched.yml
+    with:
+      all: true
+
+  # GitHub's timer comes hours late or never, so what is due each night and each week begins here too.
+  due:
+    needs: begin
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          if scripts/due mutants.yml 24; then gh workflow run mutants.yml --ref main; fi
+          if scripts/due large.yml 168; then gh workflow run large.yml --ref main; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  end:
+    needs: all
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Named, so that it fails when scripts/swept does.
+      - shell: bash
+        run: scripts/swept | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}

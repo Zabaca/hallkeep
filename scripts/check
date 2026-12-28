@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# Says whether a change is good.
+# How each part of the checks is run, the same here and in CI. What a change needs of it: scripts/touched.
 #
-#   scripts/check                 everything
-#   scripts/check store           one crate and the crates that use it
-#   scripts/check --part store    one of the parts that together are everything: rust, store, browser
+#   scripts/check                                   all of the parts, on this machine: most of an hour
+#   scripts/check source                            format, lints, the tests that read the whole source, the API's types
+#   scripts/check tests <store|others> <i/n> <filterset>
+#                                                   tests of the store or of all other crates, those that nextest
+#                                                   finds by it, and of these the i-th of n shares
+#   scripts/check busy                              how long people wait while others are busy
+#   scripts/check console                           console/ by itself
+#   scripts/check browser <i/n> [<file>...]         the pages in a browser, or only those files of tests/browser
+#   scripts/check library                           packages/js
 #
-# CI runs each part on a machine of its own.
+# Not among them: what other programs say of ours (.github/workflows/judges.yml).
 #
-# Tests need Postgres: the server at HALLKEEP_TEST_DATABASE_URL when that is set, otherwise a
-# throwaway container (scripts/test-postgres).
+# Tests need nextest, and Postgres: the server at HALLKEEP_TEST_DATABASE_URL when that is set, otherwise
+# a throwaway container (scripts/test-postgres).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-parts=(rust store browser)
 
 fail() {
   echo "scripts/check: $*" >&2
@@ -29,73 +33,115 @@ postgres() {
   export HALLKEEP_TEST_DATABASE_URL
 }
 
-# What cargo is told of the crates: all that are looked at, and those whose tests are not the store's.
-packages=(--workspace)
-others=(--workspace --exclude hallkeep-store)
-
-part_rust() {
-  step cargo fmt --all --check
-  step cargo clippy --quiet --locked --all-targets "${packages[@]}" -- -D warnings
-  postgres
-  step cargo test --quiet --locked "${others[@]}"
+has_bun() {
+  command -v bun >/dev/null || fail "this needs bun: https://bun.sh"
 }
 
-# The store's tests take almost as long as those of all other crates together.
-part_store() {
+part_source() {
+  step cargo fmt --all --check
+  step cargo clippy --quiet --locked --all-targets --workspace -- -D warnings
+  step cargo test --quiet --locked --workspace --test forms --test dependencies
+  step cargo test --quiet --locked --workspace --bin hallkeep -- every_address_there_is_is_among_them
+  step cargo test --quiet --locked --workspace --doc
+  step scripts/test-touched
+  if command -v bun >/dev/null; then
+    step scripts/test-api-types
+    step bun --cwd=conformance test
+    step scripts/test-templates
+  else
+    printf '\n== bun is not installed, so CI makes types of the API and checks the app templates\n'
+  fi
+  if command -v cargo-deny >/dev/null; then
+    step cargo deny --locked check
+  else
+    printf '\n== cargo deny is not installed, so CI checks the dependencies when Cargo.lock changes\n'
+  fi
+}
+
+# Always these crates together, whatever the filterset: with others beside them cargo would build the
+# dependencies with other features, and all of them anew.
+part_tests() {
+  local crates config alone
+  case "$1" in
+    store) crates=(--package hallkeep-store) ;;
+    others) crates=(--workspace --exclude hallkeep-store) ;;
+    *) fail "the tests are those of 'store' or of the 'others'" ;;
+  esac
+  command -v cargo-nextest >/dev/null || fail "install nextest first: cargo install --locked cargo-nextest"
   postgres
-  step cargo test --quiet --locked --package hallkeep-store
-  # These measure how long people wait, so nothing else runs beside them, and the mutants leave them out.
+  # Some go by the clock, and have the machine to themselves. In one program they see to it with a lock,
+  # but nextest makes a program of each test. Found by what they call, so that a new one is among them.
+  alone="$(awk '
+    match($0, /fn [a-z0-9_]+/) { name = substr($0, RSTART + 3, RLENGTH - 3) }
+    /Place::alone\(\)/ { print "test(=" name ")" }' crates/hallkeep/tests/means.rs | sort -u | paste -sd '|' -)"
+  [ -n "$alone" ] || fail "no test was found that has the machine to itself. Has crates/hallkeep/tests/means.rs changed?"
+  mkdir -p target
+  config="target/nextest-$1.toml"
+  {
+    cat .config/nextest.toml
+    printf '\n[[profile.default.overrides]]\nfilter = "%s"\nthreads-required = "num-test-threads"\n' "$alone"
+  } >"$config"
+  step cargo nextest run --locked "${crates[@]}" --config-file "$config" --no-fail-fast \
+    --partition "slice:$2" --filterset "$3"
+}
+
+# These measure how long people wait, so nothing else runs beside them, and the mutants leave them out.
+part_busy() {
+  postgres
   step cargo test --quiet --locked --package hallkeep-store --test busy -- --ignored
 }
 
+part_console() {
+  has_bun
+  (
+    cd console
+    step bun install --frozen-lockfile --silent
+    step bunx playwright install chromium
+    step bun run check
+  )
+}
+
 part_browser() {
+  local share="$1"
+  shift
+  has_bun
   postgres
-  step scripts/test-api-types
-  step bun --cwd=conformance test
-  step scripts/test-templates
-  step scripts/test-browser
+  step scripts/test-browser --shard "$share" "$@"
+}
+
+part_library() {
+  has_bun
+  postgres
   step scripts/test-js
 }
 
-case "${1:-}" in
-  --part)
-    # A part that CI did not run would be missed by nobody.
-    for part in "${parts[@]}"; do
-      grep -qE "^ +part: \[(.*, )?$part(, .*)?\]$|scripts/check --part $part$" .github/workflows/{ci,browser}.yml ||
-        fail "CI does not run the part '$part': neither ci.yml nor browser.yml names it."
-    done
-    [[ $# -eq 2 && " ${parts[*]} " == *" $2 "* ]] || fail "the parts are: ${parts[*]}"
-    "part_$2"
-    ;;
+part="${1:-}"
+case "$part" in
   '')
-    part_rust
-    part_store
-    if command -v bun >/dev/null; then
-      part_browser
-    else
-      printf '\n== bun is not installed, so CI makes types of the API, checks the app templates and goes through the pages in a browser\n'
-    fi
-    if command -v cargo-deny >/dev/null; then
-      step cargo deny --locked check
-    else
-      printf '\n== cargo deny is not installed, so CI checks the dependencies\n'
-    fi
+    part_source
+    part_tests others 1/1 'all()'
+    part_tests store 1/1 'all()'
+    part_busy
+    part_console
+    part_browser 1/1
+    part_library
+    ;;
+  source | busy | console | library)
+    [ $# -eq 1 ] || fail "'$part' takes nothing more"
+    "part_$part"
+    ;;
+  tests)
+    [ $# -eq 4 ] || fail "say: scripts/check tests <store|others> <i/n> <filterset>"
+    part_tests "$2" "$3" "$4"
+    ;;
+  browser)
+    [ $# -ge 2 ] || fail "say: scripts/check browser <i/n> [<file>...]"
+    shift
+    part_browser "$@"
     ;;
   *)
-    crate="hallkeep-${1#hallkeep-}"
-    if [ "$1" = hallkeep ]; then crate=hallkeep; fi
-    [ -d "crates/${crate#hallkeep-}" ] || fail "there is no crate '$1'. There are: $(ls crates | xargs)"
-    packages=()
-    others=()
-    store=
-    # Only our own crates use our crates, so the inverted tree names nothing else.
-    users="$(cargo tree --locked --workspace --invert "$crate" --edges all --prefix none --format '{p}')"
-    for package in $(cut -d ' ' -f 1 <<<"$users" | sort -u); do
-      packages+=(--package "$package")
-      if [ "$package" = hallkeep-store ]; then store=yes; else others+=(--package "$package"); fi
-    done
-    part_rust
-    if [ -n "$store" ]; then part_store; fi
+    sed -n '2,/^set /s/^# \{0,1\}//p' "$0" >&2
+    exit 1
     ;;
 esac
 

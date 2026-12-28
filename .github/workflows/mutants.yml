@@ -1,13 +1,14 @@
 # Each night: do the tests notice when a line that came to main is broken? Eight machines judge until
 # the night is over, and the next night goes on where this one stopped. What there is to know is in the
 # run's summary, survivors by name. A run is red only when something could not be judged. How it is kept:
-# scripts/mutants-night. Actions are pinned by commit, as in ci.yml.
+# scripts/mutants-night. The sweep (sweep.yml) starts it too, when the timer has not come for a day. Actions
+# are pinned by commit, as in touched.yml.
 name: mutants
 
 on:
   schedule:
     - cron: '7 1 * * *'
-  # By hand it takes five and a half hours at most, on few machines, since pull requests need them by day.
+  # By hand, or by the sweep, it takes five and a half hours at most, on few machines, since pull requests need them by day.
   workflow_dispatch:
     inputs:
       machines:
@@ -31,6 +32,9 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
     outputs:
       machines: ${{ steps.plan.outputs.machines }}
       until: ${{ steps.plan.outputs.until }}
@@ -39,6 +43,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Give way when the sweep has begun one
+        if: github.event_name == 'schedule'
+        run: |
+          # Less than a day, since the timer does not come at the same minute.
+          scripts/due mutants.yml 20 || { gh run cancel "$GITHUB_RUN_ID"; sleep 300; }
       - run: rustup toolchain install
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:

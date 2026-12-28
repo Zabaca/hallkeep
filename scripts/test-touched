@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Does scripts/touched pick what a change needs? What it leaves out is seen only on main, so what decides
+# who gets in, and what has no place, are looked at here. Part of `scripts/check source`; runs no checks.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+bad=
+wrong() {
+  echo "scripts/test-touched: $*" >&2
+  bad=yes
+}
+
+# touched <file> <what it needs>...: a part of the output for each, and `no:` before what must not be there.
+touched() {
+  local file="$1" said one
+  shift
+  said="$(scripts/touched --of "$file")"
+  for one in "$@"; do
+    case "$one" in
+      no:*) [[ "$said" != *"${one#no:}"* ]] || wrong "$file should not need '${one#no:}':"$'\n'"$said" ;;
+      *) [[ "$said" == *"$one"* ]] || wrong "$file needs '$one', and gets:"$'\n'"$said" ;;
+    esac
+  done
+}
+
+everything=('tests store 1/1 all()' 'check busy' 'tests others 1/1 all()' 'check console' 'check browser 1/1' 'check library')
+
+# What has no place.
+touched what/nobody.knows "${everything[@]}"
+touched crates/no-such-crate/src/lib.rs "${everything[@]}"
+touched rust-toolchain.toml "${everything[@]}"
+touched scripts/touched "${everything[@]}"
+touched .github/workflows/touched.yml "${everything[@]}"
+touched Cargo.lock "${everything[@]}" dependencies
+
+# What others stand on reaches them, by however many steps: nothing but the program uses `oidc`.
+touched crates/core/src/access.rs 'tests store 1/1 all()' 'check busy' 'package(=hallkeep)|' 'package(=hallkeep-oidc)' \
+  'package(=hallkeep-scim)' 'package(=hallkeep-saml-sign-in)'
+touched crates/keys/src/ring.rs 'package(=hallkeep)|' 'package(=hallkeep-signin)' 'package(=hallkeep-saml-sign-in)' 'no:tests store'
+for one in src/walls.rs src/scope.rs src/rights.sql migrations/0001_first.sql src/testing/fixture.rs; do
+  touched "crates/store/$one" 'tests store 1/1 all()' 'check busy' 'package(=hallkeep)'
+done
+
+# The whole suite of the store for every file of it, and the program's tests that are about the same.
+touched crates/store/src/sessions.rs 'tests store 1/1 all()' 'check busy' 'sessions?'
+touched crates/store/src/means.rs 'tests store 1/1 all()' 'binary(=means)'
+touched crates/oidc/src/token.rs 'package(=hallkeep-oidc)' 'binary(=oidc)' 'no:tests store' 'no:browser'
+# No program is named after it or says its name.
+touched crates/config/src/lib.rs 'package(=hallkeep)|'
+# A test of `mcp` reads the source of `api`, which cargo knows nothing of.
+touched crates/api/src/route.rs 'package(=hallkeep-api)' 'package(=hallkeep-mcp)' 'binary(=api)'
+touched crates/signin/templates/sign_in.html 'binary(=means)' 'sign-in.spec' 'ways-in.spec' 'no:console-apps.spec'
+
+# Pages.
+touched console/src/people/Person.tsx 'check console' 'console-people.spec' 'no:console-apps.spec' 'no:tests others'
+touched console/src/kit/Button.tsx 'console-people.spec' 'console-apps.spec' 'no: sign-in.spec'
+touched console/src/styles/tokens.css 'console-people.spec' ' sign-in.spec' 'package(=hallkeep-signin)'
+touched tests/browser/ways-in.spec.ts 'browser 1/1 ways-in.spec'
+touched tests/browser/hallkeep.ts 'console.spec' 'ways-in.spec'
+
+# Documents, and those that a test reads.
+touched docs/later.md 'nothing to run' 'no:check source'
+touched docs/roles.md 'package(=hallkeep-core)' 'no:tests store'
+touched docs/api/openapi.json 'binary(=api)' 'check console'
+
+# What only another program can judge.
+touched Dockerfile containers
+touched tests/saml/xmlsec1/Dockerfile 'saml '
+touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik
+
+# One that is left out at both ends would be missed by nobody.
+known="$(sed -nE 's/^judges=\((.*)\)$/\1/p' scripts/touched | tr ' ' '\n' | sort)"
+there="$(sed -n '/^jobs:/,$p' .github/workflows/judges.yml | sed -nE 's/^  ([a-z-]+):$/\1/p' | sort)"
+[ "$known" = "$there" ] || wrong "scripts/touched has the judges $(xargs <<<"$known"), and judges.yml $(xargs <<<"$there")"
+for one in $known; do
+  grep -q "contains(fromJSON(inputs.which), '$one')" .github/workflows/judges.yml || wrong "judges.yml never asks for '$one'"
+done
+
+# The sweep leaves nothing out.
+plan="$(scripts/touched --plan --all)"
+[ "$(jq '.jobs | length' <<<"$plan")" -eq 7 ] || wrong "all of it is seven jobs, and here are: $(jq -c '[.jobs[].name]' <<<"$plan")"
+[ "$(jq '.judges | length' <<<"$plan")" -eq "$(wc -l <<<"$known")" ] || wrong "all of it has every judge"
+
+[ -z "$bad" ] || exit 1
+echo "Each has its place."

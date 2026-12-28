@@ -1,0 +1,110 @@
+# What a pull request touches, and no more, also while it is a draft: scripts/touched says what that is.
+# Everything else is judged on main, where sweep.yml calls this for all there is. Actions are pinned by
+# commit, because a tag can be moved to other code.
+name: touched
+
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      all:
+        description: Everything, each part on one machine
+        type: boolean
+        required: true
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('touched-{0}', github.ref) || format('touched-run-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      judges: ${{ steps.plan.outputs.judges }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # What GitHub checks out is the pull request joined with main, so its first parent is main.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        run: |
+          plan="$(scripts/touched --plan "$BASE" 2>"$RUNNER_TEMP/said")" || { cat "$RUNNER_TEMP/said"; exit 1; }
+          cat "$RUNNER_TEMP/said"
+          { echo '```text'; cat "$RUNNER_TEMP/said"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          echo "jobs=$(jq -c .jobs <<<"$plan")" >>"$GITHUB_OUTPUT"
+          echo "judges=$(jq -c .judges <<<"$plan")" >>"$GITHUB_OUTPUT"
+        env:
+          BASE: ${{ inputs.all && '--all' || 'HEAD^1' }}
+          # The one that is there. It only names our crates.
+          RUSTUP_TOOLCHAIN: stable
+
+  run:
+    needs: plan
+    if: needs.plan.outputs.jobs != '[]'
+    name: ${{ matrix.job.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: matrix.job.cache != ''
+        run: rustup toolchain install
+      # Only main writes them: those of each pull request were more than GitHub keeps for all.
+      - if: matrix.job.cache != ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.job.cache }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: startsWith(matrix.job.run, 'tests ')
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: nextest@0.9.154
+      - if: ${{ !contains(fromJSON('["store", "rust"]'), matrix.job.cache) }}
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: tests/browser/package.json
+      - name: scripts/check
+        run: |
+          # Takes the pictures of the pages, to compare a change against.
+          if [ "$ALL" = true ]; then export SHOTS=1; fi
+          read -ra words <<<"$RUN"
+          scripts/check "${words[@]}"
+        env:
+          RUN: ${{ matrix.job.run }}
+          ALL: ${{ inputs.all }}
+      - if: inputs.all && matrix.job.name == 'console'
+        run: bun run shots
+        working-directory: console
+      - if: inputs.all && contains(fromJSON('["console", "pages"]'), matrix.job.name)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.job.name }}-pictures
+          path: |
+            console/shots
+            tests/browser/shots
+          if-no-files-found: error
+      # Of a page that hung: what it showed, what the program logged, and what Postgres was doing.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failures-${{ strategy.job-index }}
+          path: tests/browser/test-results
+          if-no-files-found: ignore
+
+  judges:
+    needs: plan
+    if: needs.plan.outputs.judges != '[]'
+    uses: ./.github/workflows/judges.yml
+    with:
+      which: ${{ needs.plan.outputs.judges }}
