@@ -128,6 +128,15 @@ fn quiet_error(reason: &Reason) -> &'static str {
     }
 }
 
+impl Turn {
+    /// The one organization that the app is opened through, when somebody has said which: the app's own
+    /// word goes before what stands in the address of a page of ours, which the person can write.
+    fn through(&self) -> Option<OrganizationId> {
+        let named = self.asked.wanted.organization;
+        named.or(self.returned.and_then(|returned| returned.through))
+    }
+}
+
 pub fn another_address(app: &ConnectedApp, address: &str) -> Wrong {
     let detail = "This redirect_uri is not one of the app's.";
     Wrong::new(RequestFault::RedirectAddress, "invalid_request", detail)
@@ -232,7 +241,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     ) -> Result<Judged, PageProblem> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         let client_id = Some(asked.client_id.as_str());
-        let through = returned.through;
+        let through = asked.wanted.organization.or(returned.through);
         let app = self
             .whose(headers, client_id, &asked.address, through)
             .await?;
@@ -325,7 +334,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         }
         // Someone who has just signed in for this is not asked over and over.
         let just_now = asked_at.is_some_and(|asked_at| signed_in_at >= Some(asked_at));
-        let through = turn.returned.and_then(|returned| returned.through);
+        let through = turn.through();
         if !self.is_whom_the_app_means(&turn, &session).await? {
             if !just_now {
                 return self.sign_in(headers, &turn).await;
@@ -369,10 +378,14 @@ impl<S: Storage, P: Pages> App<S, P> {
                 "interaction_required",
                 "The person has to choose one of their organizations.",
             ),
-            Decision::Choose(choices) => {
+            Decision::Choose(mut choices) => {
                 let Some(returned) = turn.returned else {
                     return self.send_on(headers, &turn, CONTINUE).await;
                 };
+                // What they last came through is first. They are asked all the same.
+                let last = self.storage.last_chosen(person, app).await;
+                let last = last.map_err(Failed::stored::<S>)?;
+                choices.sort_by_key(|choice| Some(choice.place.organization) != last);
                 let (issuer, request) = (&turn.issuer, returned.request);
                 let title = turn.app.app.title.clone();
                 let go_on = format!("{issuer}{CONTINUE}?request={request}");
@@ -424,6 +437,16 @@ impl<S: Storage, P: Pages> App<S, P> {
         if !turn.asked.wanted.quietly {
             return self.send_on(headers, turn, "/no-access").await;
         }
+        // The app can name any organization. That somebody has left one is not to be told from their never
+        // having been in it, by the answer or by how long it takes. So the same is written, and not in its log.
+        let left_the_named =
+            turn.asked.wanted.organization.is_some() && refused.reason == Reason::Ended;
+        let never_there = left_the_named.then(|| Refused {
+            reason: Reason::NotAMember,
+            places: Vec::new(),
+            app_owner: Some(turn.app.owner),
+        });
+        let refused = never_there.as_ref().unwrap_or(refused);
         let reference = new_reference().map_err(Failed::new)?;
         let app = &turn.app.app;
         let noted = self
@@ -498,8 +521,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         turn: &Turn,
         path: &str,
     ) -> Result<Response, PageProblem> {
-        let through = turn.returned.and_then(|returned| returned.through);
-        self.send_through(headers, turn, path, through).await
+        self.send_through(headers, turn, path, turn.through()).await
     }
 
     /// The same, with the organization that they open the app through.
@@ -510,7 +532,9 @@ impl<S: Storage, P: Pages> App<S, P> {
         path: &str,
         through: Option<OrganizationId>,
     ) -> Result<Response, PageProblem> {
-        let through = through.map(|id| format!("&through={id}"));
+        // The page is told when the app named it, so that it offers no other way.
+        let only = turn.asked.wanted.organization.map_or("", |_| "&only=1");
+        let through = through.map(|id| format!("&through={id}{only}"));
         let through = through.unwrap_or_default();
         let to = |request| format!("{}{path}?request={request}{through}", turn.issuer);
         if let Some(returned) = turn.returned {

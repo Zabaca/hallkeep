@@ -12,7 +12,7 @@ use axum::extract::{Extension, Path, Query, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    AppId, AskedAt, CameAs, CameFrom, Decision, Event, Granted, Mention, Missing, NotKept,
+    AppId, AskedAt, CameAs, CameFrom, Decision, Event, Granted, Mention, Missing, NotKept, OfApp,
     OrganizationId, PendingRequest, Reason, Refused, SamlApp, SamlKeys, SamlOpened, SamlOpening,
     Session, decide_access, saml_signs_in_at,
 };
@@ -404,8 +404,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                 let (issuer, id) = (&turn.issuer, returned.request);
                 let title = turn.app.app.title.clone();
                 let go_on = format!("{issuer}{CONTINUE}?request={id}");
-                let of = self.storage.of_app(turn.app.app.id).await;
-                let of = of.map_err(Failed::stored::<S>)?;
+                let of = self.of_app(turn).await?;
                 let choosing = Choosing::of(issuer.to_string(), title, of, choices, &go_on);
                 Ok(self.pages.choose(choosing))
             }
@@ -470,6 +469,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         has_own_sign_in: bool,
     ) -> Result<Response, PageProblem> {
         let request = &turn.request;
+        let of = self.of_app(turn).await?;
         let signer = self.signer(turn)?;
         let connection = &turn.app.connection;
         let decided = Decided::of(&granted, connection);
@@ -548,7 +548,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let who = (sign_in.name.as_str(), &sign_in.profile);
         let posted = decided.answer(&sign_in.app, request, who, ids, &signer, turn.now);
         let posted = posted.map_err(Failed::new)?;
-        let mut response = self.post(turn, &posted).await?;
+        let mut response = self.post(turn, of, &posted);
         if let Some(returned) = turn.returned {
             let request = returned.request.as_uuid();
             let ours = Cookies::of(&turn.issuer);
@@ -577,6 +577,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
 
     /// Tells the app that nothing came of it, and no more than the standard has words for.
     async fn no_answer(&self, turn: &Turn, why: WhyNot) -> Result<Response, PageProblem> {
+        let of = self.of_app(turn).await?;
         let set_up = app(&turn.app.connection).map_err(Failed::new)?;
         let Ok(to) = turn.request.to(&set_up) else {
             return Err(PageProblem::RequestOver);
@@ -589,19 +590,26 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             why,
         };
         let posted = answer.sign(&self.signer(turn)?).map_err(Failed::new)?;
-        Ok(self.post(turn, &posted).await?)
+        Ok(self.post(turn, of, &posted))
     }
 
-    async fn post(&self, turn: &Turn, posted: &Posted) -> Result<Response, Failed> {
+    /// Whose the app is and how it looks, for a page of ours. It is asked before the sign-in is
+    /// saved, since the same request cannot be sent again after that. And it is asked before anything is signed: that
+    /// takes the thread, so while many sign at once nobody there would hear the answer of the database in time.
+    async fn of_app(&self, turn: &Turn) -> Result<Option<OfApp>, Failed> {
         let of = self.storage.of_app(turn.app.app.id).await;
-        Ok(self.pages.post(Posting {
+        of.map_err(Failed::stored::<S>)
+    }
+
+    fn post(&self, turn: &Turn, of: Option<OfApp>, posted: &Posted) -> Response {
+        self.pages.post(Posting {
             issuer: turn.issuer.to_string(),
             app: turn.app.app.title.clone(),
-            of: of.map_err(Failed::stored::<S>)?,
+            of,
             address: posted.address().to_owned(),
             answer: posted.field(),
             relay_state: turn.request.relay_state.clone(),
-        }))
+        })
     }
 
     /// Sends the person to a page of ours with the request that they came with, which is kept unless it is

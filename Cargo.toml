@@ -148,6 +148,13 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.aws-lc-sys]
 opt-level = 3
+# So does signing for apps with SAML: slow, it holds up all else that a test does on the same thread.
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.samael-crypto]
+opt-level = 3
 
 # Unwinding is what keeps one bad request from ending the program. `main.rs` refuses to compile
 # without it.
