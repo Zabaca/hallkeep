@@ -8,6 +8,7 @@ import { Confirm } from "../kit/Confirm.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useKept, useWasKept } from "../save/use-kept.ts";
@@ -91,7 +92,7 @@ const Naming = ({
   const box = useRef<HTMLDivElement>(null);
   // Who came here to write them is at the first of the two.
   useEffect(() => {
-    if (asked) box.current?.querySelector<HTMLInputElement>('[name="given_name"]')?.focus();
+    if (asked) moveFocus(box.current?.querySelector<HTMLInputElement>('[name="given_name"]'));
   }, [asked]);
   const [note, setNote] = useState<{ detail: string; fix: string }>();
   const mail = useRead("/mail", {});
