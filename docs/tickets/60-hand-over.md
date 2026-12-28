@@ -17,7 +17,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 
 | Decision | What it costs | Ticket |
 |---|---|---|
-| No sum that the browser works out before a sign-up: measured, ten thousand cost a script a few cents, and an old phone waits up to six seconds for each | Whoever is flooded with fake sign-ups plugs in a captcha of their choice, or lets each wait for a yes | 41a |
+| No sum that the browser works out before a sign-up: measured, ten thousand cost a script a few cents, and an old phone waits six seconds for each, 8.4 at the longest | Whoever is flooded with fake sign-ups plugs in a captcha of their choice, or lets each wait for a yes | 41a |
 | **His to choose, built as proposed until he says otherwise:** an app's customers sign in with a passkey or a code by mail, without a second step. Their own owner can ask for more | Lighter than for a company's own people | 40 |
 | **His to choose, likewise:** whoever signs up with Google or GitHub also types one code from a letter, once | One step that others do not ask for. Without it they have no way back when they lose their way into Google | 40, 44 |
 | **His to choose, likewise:** an app's own key may see who has access to the app at a customer, invite plain members, and give and take that access. No rules, no ways of signing in, no owners | A maker who wants more has to ask the customer | 40, 42 |
