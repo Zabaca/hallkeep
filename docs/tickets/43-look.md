@@ -23,7 +23,7 @@ Pictures of six looks, one of them ugly on purpose, over every page, with axe fi
 
 The crate `crates/look`, two sums with no database and no requests.
 
-**Pictures** (`picture::clean`). PNG, JPEG and WebP, told by how the file begins. Written anew as PNG with three pieces in it (header, dots, end). Palettes and deep dots become 8 bits; see-through stays.
+**Pictures** (`picture::clean`). PNG, JPEG and WebP, told by how the file begins. Written anew as PNG with three pieces in it (header, dots, end). Palettes and deep dots become 8 bits; see-through stays. A dot that lets all through is written without a colour: what somebody rubbed out in an editor is often still there under it.
 
 | Limit | How much |
 |---|---|
@@ -50,3 +50,8 @@ The crate `crates/look`, two sums with no database and no requests.
 - Call `clean` from a thread that may block: it can take a moment, and it takes turns.
 - A white or very light accent has no edge against a white page. Text on it reads; whether the button can be seen is for the screen.
 
+## From the reading of 43a (PR 150)
+
+- A picture can be made whose clean PNG holds `<script>` in its bytes. So it is served as `image/png` with `nosniff`, from its own address, and never by what it says it is.
+- Pictures wait for one another: a hundred of the worst from one admin hold up everybody else's for some 27 s. One organization waits for itself, not for the others.
+- `--on-accent-soft` on `--accent-hover` can fall to 3.77 to 1. Nothing puts the two together today, and nothing may.

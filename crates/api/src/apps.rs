@@ -345,9 +345,13 @@ pub struct AppToShow {
     #[schema(required = true)]
     sign_ins: Option<SignIns>,
     /// Who here lacks a first or a last name that the app needs. Null when it needs none, when nobody
-    /// here who may open it lacks one, and when it takes too long to find out.
+    /// here who may open it lacks one, and when `lacking_names_not_looked_up` is true.
     #[schema(required = true)]
     lacking_names: Option<LackingNames>,
+    /// The app needs the two, and who lacks one could not be looked up. So the answer says neither that
+    /// somebody does nor that nobody does.
+    #[schema(example = false)]
+    lacking_names_not_looked_up: bool,
     /// The configuration file that sets this. Null when none does.
     #[schema(required = true, example = "hallkeep.toml")]
     set_by_file: Option<String>,
@@ -595,8 +599,14 @@ async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>
 
 async fn answer<S: Storage>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
     let (id, version) = (app.id, app.version);
+    let (lacking_names, lacking_names_not_looked_up) = if app.needs_full_name {
+        lacking_names(call, id).await
+    } else {
+        (None, false)
+    };
     let shown = AppToShow {
-        lacking_names: lacking_names(call, id).await,
+        lacking_names,
+        lacking_names_not_looked_up,
         sign_ins: sign_ins(call, &[id]).await.remove(&id),
         app: AppInFull::of(app, call, None),
         set_by_file,
