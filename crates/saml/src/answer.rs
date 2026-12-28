@@ -65,7 +65,8 @@ pub const UNSPECIFIED: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecifie
 /// answers an app that asked for a second factor as if it had not.
 #[derive(Clone, Copy, Debug)]
 pub struct Way<'a> {
-    /// [`Wants::way`](crate::Wants::way), or None for a sign-in that began here.
+    /// [`Wants::way`](crate::Wants::way). None for a sign-in that began here, or where the answer is not to say
+    /// that it is what was asked for.
     pub asked: Option<&'a WantedWay>,
     /// The classes that what the person proved belongs to, each as an address.
     pub proven: &'a [&'a str],

@@ -1112,6 +1112,7 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
         DELETE FROM approvals; DELETE FROM plans; DELETE FROM audit_log; DELETE FROM jobs;
         DELETE FROM access_requests; DELETE FROM invitations; DELETE FROM managed;
         DELETE FROM known_files; DELETE FROM named_in_files; DELETE FROM named_in_plans;
+        DELETE FROM saml_person_ids; DELETE FROM saml_names;
         DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
@@ -1147,6 +1148,7 @@ async fn all_that_is_told(
     database.run(as_it_was.clone()).await;
     let app = format!("SELECT name FROM apps WHERE id = '{}'", a.app.as_uuid());
     let app = database.value(app).await;
+    let other = a.member.membership.to_string();
     let mut admin = place.admin().await;
     let mut told = by_tools(place, key, &app, &mut admin).await;
 
@@ -1194,7 +1196,7 @@ async fn all_that_is_told(
     }
 
     for (path, method, _) in routes.iter().filter(|(_, method, _)| *method != "get") {
-        for (first, body) in about_a_person(method, path, &app, &id.to_string()) {
+        for (first, body) in about_a_person(method, path, &app, &id.to_string(), &other) {
             for by_an_agent in [true, false] {
                 database.run(as_it_was.clone()).await;
                 admin = place.admin().await;
@@ -1283,6 +1285,7 @@ fn about_a_person(
     path: &str,
     app: &str,
     person: &str,
+    other: &str,
 ) -> Vec<(Option<(&'static str, Value)>, Value)> {
     const HERE: &str = "/api/v1/organizations/{organization}";
     let route = path.strip_prefix(HERE).unwrap_or(path);
@@ -1347,6 +1350,23 @@ fn about_a_person(
             None,
             json!({ "saml": { "addresses": [{ "address": "https://wiki.example.com/3" }] } }),
         )],
+        // An id that is the address of somebody else here is refused, and what they have shown elsewhere is
+        // not looked at.
+        ("post", "/apps/{app}/saml/people") => vec![
+            (None, json!({ "person": person, "id_there": "guess-7" })),
+            (
+                None,
+                json!({ "person": person, "id_there": "guess@example.com" }),
+            ),
+            (
+                None,
+                json!({ "person": other, "id_there": "guess@example.com" }),
+            ),
+        ],
+        ("delete", "/apps/{app}/saml/people/{person}") => after(
+            "/api/v1/organizations/{organization}/apps/{app}/saml/people",
+            &json!({ "person": person, "id_there": "guess-7" }),
+        ),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
@@ -1360,6 +1380,7 @@ fn about_a_person(
             | "/apps/{app}/secret"
             | "/keys/{key}/renew"
             | "/saml/keys"
+            | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",
         )
         | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")

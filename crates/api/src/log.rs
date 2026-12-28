@@ -356,6 +356,10 @@ pub struct Details {
     /// addresses. This app itself is among them when it got another id than the one that it had people under.
     #[schema(nullable = false)]
     others: Option<Vec<AppBefore>>,
+    // 40
+    /// The app that an organization was made for, as a customer of whoever has the app.
+    #[schema(nullable = false)]
+    for_app: Option<Short>,
     /// What went with an app that was removed and that nobody can make again. Absent when there was nothing.
     #[schema(nullable = false)]
     for_good: Option<GoneForGood>,
@@ -672,6 +676,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             let agent = agent.as_ref();
             agent.map(|agent| format!("give the agent {} a key", agent.name))
         }
+        ("changes_sign_in_rules", _, _, Some(app)) => Some(format!(
+            "let people in to {app} who do not sign in as it asks"
+        )),
         ("changes_sign_in_rules", ..) => Some("change how everyone signs in".to_owned()),
         ("opens_to_others", _, _, app) => {
             let app = app.unwrap_or_else(|| "an app".to_owned());
@@ -807,6 +814,8 @@ pub fn did(event: &Event) -> String {
                 .map(|one| match one {
                     NotKept::Limits => "limits on the answer",
                     NotKept::AttributeSet => "one set of attributes of several",
+                    NotKept::Way => "another way to sign in",
+                    NotKept::Name => "another kind of name",
                 })
                 .collect();
             let not_kept = if not_kept.is_empty() {
@@ -856,9 +865,20 @@ pub fn did(event: &Event) -> String {
             app(one),
             reason.code().replace('_', " ")
         ),
-        Event::OrganizationMade { organization } => {
-            format!("made the organization {}", organization.title)
-        }
+        Event::OrganizationMade {
+            organization,
+            for_app: None,
+        } => format!("made the organization {}", organization.title),
+        Event::OrganizationMade {
+            organization,
+            for_app: Some(one),
+        } => format!(
+            "made the organization {} as a customer of {}",
+            organization.title,
+            app(one)
+        ),
+        // Whoever did it is who joined.
+        Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
         Event::RecoveryLinkMade { owner } => {
             format!("made a link for {} to add a new passkey", owner.name)
         }

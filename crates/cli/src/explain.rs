@@ -9,7 +9,7 @@ use crate::place::Place;
 use crate::problem::{Problem, with_commands};
 use crate::run::{Done, Said, named, person_among};
 use crate::server::{Ask, Server};
-use crate::shown::{clean, flag, items, text, time};
+use crate::shown::{SHELLS, clean, flag, items, one_word, text, time};
 
 #[derive(Subcommand)]
 pub enum Explain {
@@ -299,8 +299,21 @@ fn explained(said: &Value) -> String {
         if !commands.is_empty() {
             lines.push(String::new());
         }
+        let mut not_in_it = Vec::new();
         for request in commands {
-            lines.push(format!("  {}", command(request)));
+            let command = command(request);
+            let has_quotes = command.starts_with("hallkeep") && command.contains('\'');
+            if command.starts_with("hallkeep") {
+                left_out(request.get("body").unwrap_or(&Value::Null), &mut not_in_it);
+            }
+            lines.push(format!("  {command}"));
+            if has_quotes {
+                lines.push(format!("    {SHELLS}"));
+            }
+            for value in not_in_it.drain(..) {
+                lines.push(format!("    {VALUE}: {value}"));
+                lines.push("      Not every shell reads this the same, so it is not in the command. Type it there by hand, quoted as yours wants it.".to_owned());
+            }
             for one in items(request, "/fill_in") {
                 lines.push(format!(
                     "    {}: {}",
@@ -417,6 +430,24 @@ fn command(request: &Value) -> String {
     words.join(" ")
 }
 
+/// What stands in a command for something that is no word of it.
+const VALUE: &str = "VALUE";
+
+/// What of a request's body its command has [`VALUE`] for, in the order in which it stands there.
+fn left_out(body: &Value, found: &mut Vec<String>) {
+    match body {
+        Value::Object(fields) => fields.values().for_each(|one| left_out(one, found)),
+        Value::Array(all) => all.iter().for_each(|one| left_out(one, found)),
+        Value::String(text) => {
+            let text = clean(text);
+            if quoted(&text) == VALUE {
+                found.push(text);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Each field of a body as the flag that sets it. None when there is one without a flag.
 fn flags(at: &str, body: &Value) -> Option<Vec<String>> {
     let mut words = Vec::new();
@@ -464,7 +495,7 @@ fn in_place_of(name: &str) -> String {
 
 /// One word for a shell, whatever is in it. An address can come from anyone who sent one, and this is
 /// there to be copied.
-pub(crate) fn quoted(word: &str) -> String {
+fn quoted(word: &str) -> String {
     if let Some(name) = word
         .strip_prefix('{')
         .and_then(|word| word.strip_suffix('}'))
@@ -473,12 +504,7 @@ pub(crate) fn quoted(word: &str) -> String {
     {
         return in_place_of(name);
     }
-    let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_./:@%+,=".contains(&byte);
-    if !word.is_empty() && word.bytes().all(is_plain) {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
-    }
+    one_word(word).unwrap_or_else(|| VALUE.to_owned())
 }
 
 #[cfg(test)]
@@ -599,22 +625,35 @@ mod tests {
                 "https://a.example.com/$(id)",
                 "'https://a.example.com/$(id)'",
             ),
-            (
-                "https://a.example.com/';id;'",
-                r"'https://a.example.com/'\'';id;'\'''",
-            ),
+            ("https://a.example.com/';id;'", VALUE),
+            ("https://a.example.com/\u{2019}", VALUE),
+            ("a\\b", VALUE),
             ("a b", "'a b'"),
             ("`id`", "'`id`'"),
             ("{a;id}", "'{a;id}'"),
             ("~", "'~'"),
             ("", "''"),
-            ("a\nid", "'a\nid'"),
+            ("a\nid", VALUE),
         ] {
             assert_eq!(quoted(word), expected);
         }
         let body = json!({ "oidc": { "redirect_addresses": ["https://a.example.com/\n;id"] } });
         let told = request("PATCH", "/apps/wiki", body);
-        assert_eq!(told.lines().count(), 1, "{told}");
+        assert_eq!(told, format!("hallkeep app change wiki --redirect {VALUE}"));
+        // It is said beside the command, and for which shells that is.
+        let addresses = ["https://a.example.com/'b", "https://a.example.com/?a=1&b=2"];
+        let fix = json!({ "requests": [{
+            "method": "PATCH",
+            "path": "/api/v1/organizations/northwind/apps/wiki",
+            "body": { "oidc": { "redirect_addresses": addresses } },
+        }] });
+        let told = explained(&json!({ "fix": fix }));
+        let [hard, easy] = addresses;
+        assert!(told.contains(&format!(
+            "--redirect {VALUE} --redirect '{easy}'\n    {SHELLS}"
+        )));
+        assert!(told.contains(&format!("\n    {VALUE}: {hard}\n")), "{told}");
+        assert!(!told.contains(&format!("{VALUE}: {easy}")), "{told}");
     }
 
     #[test]

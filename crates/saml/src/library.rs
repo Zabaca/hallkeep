@@ -582,11 +582,13 @@ pub fn read_metadata(sent: &str, longest: usize) -> Result<AppMetadata, Refusal>
             certificates.push(certificate);
         }
     }
+    let names = role.name_id_formats.iter();
     Ok(AppMetadata {
         id: metadata.entity_id.trim().to_owned(),
         addresses: addresses.collect(),
         certificates,
         signs: role.authn_requests_signed == Some(true),
+        names: names.map(|one| named(one.trim())).collect(),
     })
 }
 

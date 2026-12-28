@@ -15,6 +15,9 @@
 - An organization can ask that new people wait for a yes, or allow only certain domains.
 - Mail cannot be used to flood a stranger: limits by receiver.
 - Terms and privacy addresses of the app are shown, and what was agreed to and when is kept.
+- **An address with an open invitation there:** whoever signs up to a customer with it is led to that invitation and does not join beside it. Otherwise a customer can end up without an owner: the invited first owner signs up before opening the letter and is a plain member, the invitation then says that they belong there already, and an app's key invites no owner. Test: the first owner signs up first, and is the owner in the end.
+- **Letters of all customers together:** the limit counts for each organization, so whoever makes ten customers has ten times the letters. A limit for each person who makes them, or for each app, has to stand above it.
+- **An app's own server makes customers by itself** only after a person has said so once for that app: a switch on the app, off until then, that a person turns on, or an agent whose request a person says yes to. Whichever of 41 and 42 builds the route builds the switch. Until then no key makes a customer without a yes.
 
 ## Done when
 

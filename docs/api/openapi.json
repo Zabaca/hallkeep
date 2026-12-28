@@ -589,7 +589,7 @@
             "type": "string"
           },
           "launch_address": {
-            "description": "Where the page with a person's apps leads. Without one the app is named there and is no link.",
+            "description": "Where the page with a person's apps leads. Without one the app is named there and is no link, but for one\nwith SAML: people come from there to where it takes answers.",
             "example": "https://grafana.example.com/",
             "type": [
               "string",
@@ -1358,7 +1358,7 @@
             "type": "object"
           },
           "launch_address": {
-            "description": "Where the page with a person's apps leads. Without one the app is named there and is no link.",
+            "description": "Where the page with a person's apps leads. Without one the app is named there and is no link, but for one\nwith SAML: people come from there to where it takes answers.",
             "maxLength": 2000,
             "type": "string"
           },
@@ -1903,6 +1903,10 @@
             "example": "3F:0A:99",
             "type": "string"
           },
+          "for_app": {
+            "$ref": "#/components/schemas/Short",
+            "description": "The app that an organization was made for, as a customer of whoever has the app."
+          },
           "for_good": {
             "$ref": "#/components/schemas/GoneForGood",
             "description": "What went with an app that was removed and that nobody can make again. Absent when there was nothing."
@@ -2228,7 +2232,8 @@
               "app_person_id_kept",
               "saml_name_refused",
               "saml_answer_too_long",
-              "saml_id_shared"
+              "saml_id_shared",
+              "signed_up"
             ],
             "examples": [
               "app_added"
@@ -4239,6 +4244,25 @@
         ],
         "type": "object"
       },
+      "MetadataToRead": {
+        "description": "The metadata of an app, itself or where it is.",
+        "example": {
+          "text": "<EntityDescriptor ..."
+        },
+        "properties": {
+          "address": {
+            "description": "Where the app has it, in place of `text`.",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "text": {
+            "description": "The whole of it.",
+            "maxLength": 262144,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "MyOrganization": {
         "description": "An organization, and the caller in it.",
         "properties": {
@@ -5027,6 +5051,39 @@
           }
         ],
         "description": "A person as the organization shows them now."
+      },
+      "PersonIdToSet": {
+        "description": "An id to give to somebody at an app.",
+        "example": {
+          "id_there": "robin-7",
+          "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+        },
+        "properties": {
+          "id_there": {
+            "description": "The one by which the app knows them already.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "person": {
+            "description": "Their id here, from the list of people.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "was": {
+            "description": "Everybody who had the id before, by their ids here. An answer that refuses it for this names them.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "person",
+          "id_there"
+        ],
+        "type": "object"
       },
       "PersonLastChanged": {
         "description": "When what somebody is called or shown with was changed last, and by whom.",
@@ -5962,6 +6019,11 @@
             },
             "type": "array"
           },
+          "answers_anyway": {
+            "description": "Whether people get in also where the app asks for a way to sign in, or for a kind of name, that it does\nnot get. The answer says of both what is so.",
+            "example": false,
+            "type": "boolean"
+          },
           "attributes": {
             "description": "What the app is told of a person beside their name.",
             "items": {
@@ -6003,7 +6065,8 @@
           "checks_requests",
           "naming",
           "attributes",
-          "signed"
+          "signed",
+          "answers_anyway"
         ],
         "type": "object"
       },
@@ -6247,6 +6310,74 @@
         ],
         "type": "object"
       },
+      "SamlMetadata": {
+        "description": "What the metadata of an app says that matters here.",
+        "properties": {
+          "addresses": {
+            "description": "Where it takes answers, the usual one first.",
+            "items": {
+              "$ref": "#/components/schemas/SamlAddress"
+            },
+            "type": "array"
+          },
+          "certificates": {
+            "description": "Those that it signs with. They matter only for an app whose requests are checked.",
+            "items": {
+              "$ref": "#/components/schemas/SamlCertificate"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "What the app calls itself.",
+            "example": "https://notes.example.com",
+            "type": "string"
+          },
+          "name_formats": {
+            "description": "The kinds of name that it says it takes: `unspecified`, `email`, `persistent`, `transient` (a new one at\neach sign-in) or `other`. Some apps ask for the first.",
+            "example": [
+              "email"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "naming": {
+            "$ref": "#/components/schemas/SamlNamingToAdd",
+            "description": "What to add it with, so that it gets the first of those that there is here."
+          },
+          "notes": {
+            "description": "Whether what it asks for could keep everybody out. Often there is nothing.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
+          },
+          "same_id": {
+            "description": "The apps here that call themselves the same. Added beside them it counts as the same app, unless\n`another_account` says that it has people of its own.",
+            "items": {
+              "$ref": "#/components/schemas/Short"
+            },
+            "type": "array"
+          },
+          "signs_requests": {
+            "description": "Whether it says that it signs its requests.",
+            "example": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "addresses",
+          "certificates",
+          "signs_requests",
+          "name_formats",
+          "naming",
+          "same_id",
+          "notes"
+        ],
+        "type": "object"
+      },
       "SamlNaming": {
         "description": "What people are called at the app.",
         "properties": {
@@ -6285,6 +6416,26 @@
         ],
         "type": "object"
       },
+      "SamlNamingToAdd": {
+        "description": "What people are to be called at an app, as its metadata wants it.",
+        "properties": {
+          "format": {
+            "description": "`email` or `persistent`.",
+            "example": "email",
+            "type": "string"
+          },
+          "from": {
+            "description": "`address`, or `permanent_id`: the one that never changes.",
+            "example": "address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "from"
+        ],
+        "type": "object"
+      },
       "SamlNamingToSet": {
         "description": "What people are called at the app. Without any of it, their address.",
         "properties": {
@@ -6313,6 +6464,48 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "SamlPersonId": {
+        "description": "Somebody who was given an id of their own at an app.",
+        "properties": {
+          "id_there": {
+            "description": "What the app is told that they are called.",
+            "example": "robin-7",
+            "type": "string"
+          },
+          "person": {
+            "$ref": "#/components/schemas/Who"
+          }
+        },
+        "required": [
+          "person",
+          "id_there"
+        ],
+        "type": "object"
+      },
+      "SamlPersonIdList": {
+        "description": "Part of a list.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SamlPersonId"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
         "type": "object"
       },
       "SamlSettings": {
@@ -6363,6 +6556,10 @@
           },
           "another_account": {
             "description": "Another app has or had this id, and this one is another account at the service, with people of its own,\nsuch as a second workspace. Without this the two count as one: whoever has a name at the one is the same\nperson at the other. It cannot be taken back. It is over when one of the two gets another address.",
+            "type": "boolean"
+          },
+          "answers_anyway": {
+            "description": "For an app that cannot be told to ask for less: with true, people get in also where it asks for a second\nstep, for another way to sign in or for another kind of name than they have. Whom your own rules let in\nstays the same. Without this, false.",
             "type": "boolean"
           },
           "attributes": {
@@ -6425,6 +6622,10 @@
           },
           "another_account": {
             "description": "With true, it is another account at its service than every app that has or had its id, with people of\nits own. It cannot be taken back.",
+            "type": "boolean"
+          },
+          "answers_anyway": {
+            "description": "For an app that cannot be told to ask for less: with true, people get in also where it asks for a second\nstep, for another way to sign in or for another kind of name than they have. Whom your own rules let in\nstays the same. False counts from the next sign-in on.",
             "type": "boolean"
           },
           "attributes": {
@@ -8991,6 +9192,7 @@
                             "number": null
                           }
                         ],
+                        "answers_anyway": false,
                         "attributes": [
                           {
                             "from": "address",
@@ -9142,6 +9344,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -9286,6 +9489,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -9700,6 +9904,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -9902,6 +10107,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -10118,6 +10324,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -12288,6 +12495,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -12389,6 +12597,337 @@
         "summary": "Shows how an app with SAML would be connected after a change, and what else that would do. Nothing is changed."
       }
     },
+    "/api/v1/organizations/{organization}/apps/{app}/saml/people": {
+      "get": {
+        "description": "All others are called there by what the app's \"naming\" says. Needs the permission `read`.",
+        "operationId": "list_saml_person_ids",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many to give, from 1 to 200. Without it, 50.",
+            "example": 50,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "id_there": "robin-7",
+                      "person": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      }
+                    }
+                  ],
+                  "next": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SamlPersonIdList"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists the people who were given an id of their own at an app with SAML."
+      },
+      "post": {
+        "description": "Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in \"was\". Needs the permission `manage_apps`.",
+        "operationId": "set_saml_person_id",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "id_there": "robin-7",
+                "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PersonIdToSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "id_there": "robin-7",
+                  "person": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "Robin Vega"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SamlPersonId"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Gives somebody the id by which an app with SAML knows them already."
+      }
+    },
+    "/api/v1/organizations/{organization}/apps/{app}/saml/people/{person}": {
+      "delete": {
+        "description": "They are called there again by what the app's \"naming\" says, and the app can take them for somebody new. The answer is who they are. Needs the permission `manage_apps`.",
+        "operationId": "end_saml_person_id",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's id, from the list of people.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "name": "Robin Vega"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Who"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Takes somebody's own id at an app with SAML away."
+      }
+    },
     "/api/v1/organizations/{organization}/apps/{app}/secret": {
       "post": {
         "description": "The one before stops working at once, so nobody can sign in to the app until it has the new one. Needs the permission `manage_apps`.",
@@ -12484,6 +13023,7 @@
                         "number": null
                       }
                     ],
+                    "answers_anyway": false,
                     "attributes": [
                       {
                         "from": "address",
@@ -12739,7 +13279,8 @@
                 "app_person_id_kept",
                 "saml_name_refused",
                 "saml_answer_too_long",
-                "saml_id_shared"
+                "saml_id_shared",
+                "signed_up"
               ],
               "type": "string"
             }
@@ -12985,7 +13526,8 @@
                 "app_person_id_kept",
                 "saml_name_refused",
                 "saml_answer_too_long",
-                "saml_id_shared"
+                "saml_id_shared",
+                "signed_up"
               ],
               "type": "string"
             }
@@ -19300,6 +19842,159 @@
           }
         },
         "summary": "From then on this key signs every answer to apps with SAML. The one that did stays beside it."
+      }
+    },
+    "/api/v1/organizations/{organization}/saml/metadata": {
+      "post": {
+        "description": "Nothing shows that it is the app's own, so look at the addresses: people are sent there, with who they are. Then add the app with what it says. An address is asked by Hallkeep itself, over https and in public networks, unless whoever runs it allows others. Needs the permission `manage_apps`.",
+        "operationId": "read_saml_metadata",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "text": "<EntityDescriptor ..."
+              },
+              "schema": {
+                "$ref": "#/components/schemas/MetadataToRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "addresses": [
+                    {
+                      "address": "https://notes.example.com/saml",
+                      "number": null
+                    }
+                  ],
+                  "certificates": [
+                    {
+                      "ends_at": "2032-01-09T12:00:00Z",
+                      "fingerprint": "AB:CD:EF",
+                      "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                    }
+                  ],
+                  "id": "https://notes.example.com",
+                  "name_formats": [
+                    "email"
+                  ],
+                  "naming": {
+                    "format": "email",
+                    "from": "address"
+                  },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "same_id": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "signs_requests": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SamlMetadata"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows what the metadata of an app says, and saves nothing."
       }
     },
     "/api/v1/organizations/{organization}/templates": {

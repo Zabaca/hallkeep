@@ -1,17 +1,11 @@
 // An app that signs people in by SAML, and then leads them on to another host, as many do.
 
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
 import type { Hallkeep } from "./hallkeep.ts";
-
-const adds = fileURLToPath(
-  new URL("../../target/debug/examples/add_saml_app", import.meta.url),
-);
 
 export class SamlApp {
   /** How many answers came to it. */
@@ -40,11 +34,12 @@ export class SamlApp {
       ports.push((server.address() as AddressInfo).port);
     }
     const app = new SamlApp(`http://127.0.0.1:${ports[0]}`, [door, inside]);
-    const [{ id }] = await hallkeep.database`SELECT id FROM organizations`;
-    const path = hallkeep.helper(adds, { ORGANIZATION: id }, [
-      ...["wiki", "Wiki", `${app.address}/metadata`, `${app.address}/acs`],
-    ]);
-    app.signIn = `${hallkeep.address}${path.trim()}`;
+    hallkeep.manage();
+    const added = hallkeep.run(
+      ...["saml", "add", "wiki", "--title", "Wiki", "--json"],
+      ...["--id", `${app.address}/metadata`, "--address", `${app.address}/acs`],
+    );
+    app.signIn = `${hallkeep.address}${new URL(JSON.parse(added).saml_settings.sign_in_address).pathname}`;
     door.on("request", async (request, response) => {
       if (request.url !== "/acs") return app.begin(response);
       let sent = "";

@@ -116,6 +116,8 @@ pub enum System {
     Setup,
     /// What an operator does from the machine itself.
     Operator,
+    /// Making a customer of an app. It sees no organization but the one that it makes.
+    NewCustomer,
     /// An app by the id it sends.
     FindApp,
     /// A person by a verified address, a passkey or a recovery link.
@@ -145,6 +147,7 @@ impl System {
     pub(crate) const ALL: &[Self] = &[
         Self::Setup,
         Self::Operator,
+        Self::NewCustomer,
         Self::FindApp,
         Self::FindPerson,
         Self::FindSession,
@@ -163,6 +166,7 @@ impl System {
     fn is_for_strangers(self) -> bool {
         match self {
             Self::Setup
+            | Self::NewCustomer
             | Self::FindApp
             | Self::FindPerson
             | Self::FindSession
@@ -185,6 +189,7 @@ impl System {
             | Self::FindKey
             | Self::FindInvitation => true,
             Self::Operator
+            | Self::NewCustomer
             | Self::FindApp
             | Self::FindPerson
             | Self::SignIn
@@ -199,6 +204,7 @@ impl System {
         match self {
             Self::Setup => "setup",
             Self::Operator => "operator",
+            Self::NewCustomer => "new_customer",
             Self::FindApp => "find_app",
             Self::FindPerson => "find_person",
             Self::FindSession => "find_session",
@@ -323,6 +329,10 @@ pub struct Tx<S> {
     pub(crate) entries: Vec<(Actor, Event)>,
     /// What it did so far, to judge in the end whether it has to wait for a person's word.
     pub(crate) watched: Watched,
+    /// See [`Tx::give_up`].
+    is_given_up: bool,
+    /// The organization whose apps are told to look who can open them, once this is saved.
+    pub(crate) followed: Option<Uuid>,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -401,6 +411,8 @@ impl<S> Tx<S> {
             sends_mail: self.sends_mail,
             entries: self.entries,
             watched: self.watched,
+            is_given_up: self.is_given_up,
+            followed: self.followed,
         }
     }
 
@@ -428,6 +440,8 @@ impl<S> Tx<S> {
             sends_mail: self.sends_mail,
             entries: self.entries,
             watched: self.watched,
+            is_given_up: self.is_given_up,
+            followed: self.followed,
         })
     }
 
@@ -460,7 +474,16 @@ impl<S> Tx<S> {
         Ok(())
     }
 
+    /// Nothing of this is saved, though it is no error: whoever asked is told why.
+    pub(crate) fn give_up(mut self) -> Tx<Anywhere> {
+        self.is_given_up = true;
+        self.anywhere()
+    }
+
     pub(crate) async fn commit(mut self) -> Result<()> {
+        if self.is_given_up {
+            return Ok(self.inner.rollback().await?);
+        }
         self.confirm().await?;
         // Postgres answers COMMIT after a failed statement by rolling back, without an error. So a
         // failure that the work passed over is noticed here, and is not taken for a saved change.
@@ -1050,6 +1073,8 @@ impl Store {
             sends_mail: self.sends_mail,
             entries: Vec::new(),
             watched: Watched::default(),
+            is_given_up: false,
+            followed: None,
         })
     }
 }
@@ -1659,7 +1684,11 @@ mod tests {
             "SELECT current_setting('lock_timeout') || ' ' || current_setting('statement_timeout')";
         for system in System::ALL {
             let short = match system {
-                System::FindApp | System::FindPerson | System::SignIn | System::Tries => "1s 2s",
+                System::NewCustomer
+                | System::FindApp
+                | System::FindPerson
+                | System::SignIn
+                | System::Tries => "1s 2s",
                 _ => "4s 15s",
             };
             let without = match system {

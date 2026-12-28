@@ -1,35 +1,51 @@
-//! Apps that sign people in with SAML (ticket 32): what each is set up with, and what it is told.
+//! Apps that sign people in with SAML (ticket 32): what each is set up with, what its metadata says of it, and
+//! what people are called there.
 
 use axum::http::Method;
 use hallkeep_core::{
-    App, AppChange, AppId, MOST_SAML_ATTRIBUTES, NewSamlApp, Permission, Ref, SamlAddress,
-    SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection, SamlDoes,
-    SamlFailure, SamlKeyState, SamlMove, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSetup,
-    SamlSigned, SamlSource, Thing, saml_login_id, saml_signs_in_at, shown_fingerprint,
+    App, AppChange, AppId, MOST_SAML_ATTRIBUTES, MembershipId, NewSamlApp, Permission, Ref,
+    SamlAddress, SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection,
+    SamlDoes, SamlFailure, SamlKeyState, SamlMove, SamlNameAsked, SamlNameFormat, SamlNameFrom,
+    SamlNaming, SamlPersonId, SamlSetup, SamlSigned, SamlSource, Thing, saml_login_id,
+    saml_signs_in_at, shown_fingerprint,
 };
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
-use crate::Storage;
 use crate::approvals::words::whose_it_was;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, object, text, wrong};
 use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
-use crate::route::{Answer, Call, Route};
+use crate::route::{Answer, Call, Route, an_id, page};
 use crate::saml_keys::closed;
-use crate::shown::Note;
+use crate::shown::{List, Note, Short, Who};
+use crate::{Storage, rules};
 
 /// So many of each are read. `saml-sign-in` says how many an app can have.
 const MOST: usize = 100;
+const LONGEST_METADATA_BODY: usize = 512 * 1024;
 const AS_THE_APP_SAYS: &str =
     "Take it from the app's own settings page or its metadata, as it stands there.";
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
+        Route::inside(
+            Method::POST,
+            "/saml/metadata",
+            "read_saml_metadata",
+            "Shows what the metadata of an app says, and saves nothing.",
+            Permission::ManageApps,
+            Shape::of::<MetadataShown>(),
+            metadata,
+        )
+        .more("Nothing shows that it is the app's own, so look at the addresses: people are sent there, with who they are. Then add the app with what it says. An address is asked by Hallkeep itself, over https and in public networks, unless whoever runs it allows others.")
+        .takes::<MetadataToRead>()
+        .longest(LONGEST_METADATA_BODY),
         Route::inside(
             Method::POST,
             "/apps/{app}/saml/check",
@@ -40,6 +56,38 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             check,
         )
         .takes::<SamlToCheck>(),
+        Route::inside(
+            Method::GET,
+            "/apps/{app}/saml/people",
+            "list_saml_person_ids",
+            "Lists the people who were given an id of their own at an app with SAML.",
+            Permission::Read,
+            Shape::list_of::<PersonIdShown>(),
+            person_ids,
+        )
+        .more("All others are called there by what the app's \"naming\" says.")
+        .lists(&[]),
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/saml/people",
+            "set_saml_person_id",
+            "Gives somebody the id by which an app with SAML knows them already.",
+            Permission::ManageApps,
+            Shape::of::<PersonIdShown>(),
+            set_person_id,
+        )
+        .more("Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in \"was\".")
+        .takes::<PersonIdToSet>(),
+        Route::inside(
+            Method::DELETE,
+            "/apps/{app}/saml/people/{person}",
+            "end_saml_person_id",
+            "Takes somebody's own id at an app with SAML away.",
+            Permission::ManageApps,
+            Shape::of::<Who>(),
+            end_person_id,
+        )
+        .more("They are called there again by what the app's \"naming\" says, and the app can take them for somebody new. The answer is who they are."),
     ]
 }
 
@@ -67,6 +115,10 @@ pub struct SamlShown {
     /// Which parts of an answer are signed: `both`, `answer` or `assertion`.
     #[schema(example = "both")]
     signed: &'static str,
+    /// Whether people get in also where the app asks for a way to sign in, or for a kind of name, that it does
+    /// not get. The answer says of both what is so.
+    #[schema(example = false)]
+    answers_anyway: bool,
 }
 
 /// Where an app takes answers.
@@ -136,6 +188,7 @@ impl From<SamlConnection> for SamlShown {
             },
             attributes: attributes.collect(),
             signed: saml.signed.as_str(),
+            answers_anyway: saml.answers_anyway,
         }
     }
 }
@@ -244,6 +297,11 @@ pub struct SamlToAdd {
     /// Which parts of an answer are signed: `both`, `answer` or `assertion`. Without this, `both`.
     #[schema(nullable = false)]
     signed: Option<String>,
+    /// For an app that cannot be told to ask for less: with true, people get in also where it asks for a second
+    /// step, for another way to sign in or for another kind of name than they have. Whom your own rules let in
+    /// stays the same. Without this, false.
+    #[schema(nullable = false)]
+    answers_anyway: Option<bool>,
     /// Another app has or had this id, and this one is another account at the service, with people of its own,
     /// such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
     /// person at the other. It cannot be taken back. It is over when one of the two gets another address.
@@ -281,6 +339,11 @@ pub struct SamlToChange {
     /// `both`, `answer` or `assertion`.
     #[schema(nullable = false)]
     signed: Option<String>,
+    /// For an app that cannot be told to ask for less: with true, people get in also where it asks for a second
+    /// step, for another way to sign in or for another kind of name than they have. Whom your own rules let in
+    /// stays the same. False counts from the next sign-in on.
+    #[schema(nullable = false)]
+    answers_anyway: Option<bool>,
     /// With true, it is another account at its service than every app that has or had its id, with people of
     /// its own. It cannot be taken back.
     #[schema(nullable = false)]
@@ -447,6 +510,7 @@ impl Sent {
             signed: part.may("signed", |value| {
                 word(value, SamlSigned::ALL, SamlSigned::as_str)
             }),
+            answers_anyway: part.may("answers_anyway", flag),
             another_account: part.may("another_account", flag).unwrap_or(false),
         };
         sent
@@ -499,6 +563,7 @@ fn nothing_yet() -> SamlConnection {
         },
         attributes: Vec::new(),
         signed: SamlSigned::Both,
+        answers_anyway: false,
     }
 }
 
@@ -621,6 +686,18 @@ fn about(does: &SamlDoes, is_done: bool) -> Vec<Note> {
     notes.into_iter().flatten().collect()
 }
 
+/// What an app no longer gets that is answered whatever it asks for. It is said as long as that is so.
+pub fn answered_anyway(app: &str) -> Note {
+    Note::new(
+        "saml_answered_anyway",
+        format!(
+            "If {} asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless your own rules ask for it.",
+            quoted(app)
+        ),
+        "Once the app asks for nothing more than it gets, change \"saml.answers_anyway\" to false. That counts from the next sign-in on.",
+    )
+}
+
 /// An app that is told another name takes whoever comes for somebody else.
 fn about_names(renamed: u32, is_done: bool) -> Option<Note> {
     let who = match renamed {
@@ -709,12 +786,261 @@ async fn check<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let id = Ref::Id(was.app.id);
     let does = call.storage.saml_would(&call.by, &id, &change).await;
     let does = does.map_err(failed)?;
+    let mut notes = about(&does, false);
+    if becomes.answers_anyway && !was.connection.answers_anyway {
+        notes.push(answered_anyway(&was.app.title));
+    }
     Ok(Answer::of(&SamlChecked {
         saml: becomes.into(),
         accounts_over: does.moves.apps,
         people_who_would_wait: does.moves.people,
-        notes: about(&does, false),
+        notes,
     }))
+}
+
+/// The metadata of an app, itself or where it is.
+#[derive(ToSchema)]
+#[schema(example = json!({ "text": "<EntityDescriptor ..." }))]
+#[allow(dead_code, reason = "it describes what `metadata` reads")]
+pub struct MetadataToRead {
+    /// The whole of it.
+    #[schema(max_length = 262144, nullable = false)]
+    text: Option<String>,
+    /// Where the app has it, in place of `text`.
+    #[schema(max_length = 2000, nullable = false)]
+    address: Option<String>,
+}
+
+/// What the metadata of an app says that matters here.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SamlMetadata)]
+pub struct MetadataShown {
+    /// What the app calls itself.
+    #[schema(example = "https://notes.example.com")]
+    id: String,
+    /// Where it takes answers, the usual one first.
+    addresses: Vec<SamlAddressShown>,
+    /// Those that it signs with. They matter only for an app whose requests are checked.
+    certificates: Vec<CertificateShown>,
+    /// Whether it says that it signs its requests.
+    #[schema(example = false)]
+    signs_requests: bool,
+    /// The kinds of name that it says it takes: `unspecified`, `email`, `persistent`, `transient` (a new one at
+    /// each sign-in) or `other`. Some apps ask for the first.
+    #[schema(example = json!(["email"]))]
+    name_formats: Vec<&'static str>,
+    /// What to add it with, so that it gets the first of those that there is here.
+    naming: NamingToAdd,
+    /// The apps here that call themselves the same. Added beside them it counts as the same app, unless
+    /// `another_account` says that it has people of its own.
+    same_id: Vec<Short>,
+    /// Whether what it asks for could keep everybody out. Often there is nothing.
+    notes: Vec<Note>,
+}
+
+/// What people are to be called at an app, as its metadata wants it.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SamlNamingToAdd)]
+pub struct NamingToAdd {
+    /// `email` or `persistent`.
+    #[schema(example = "email")]
+    format: &'static str,
+    /// `address`, or `permanent_id`: the one that never changes.
+    #[schema(example = "address")]
+    from: &'static str,
+}
+
+/// How to add an app that takes these kinds of name, and what to know before.
+fn as_it_asks(names: &[SamlNameAsked]) -> (NamingToAdd, Option<Note>) {
+    let made = names.iter().find_map(|one| match one {
+        SamlNameAsked::Persistent => Some((SamlNameFormat::Persistent, SamlNameFrom::PermanentId)),
+        SamlNameAsked::Email | SamlNameAsked::Unspecified => {
+            Some((SamlNameFormat::Email, SamlNameFrom::Address))
+        }
+        SamlNameAsked::Transient | SamlNameAsked::Other => None,
+    });
+    let (format, from) = made.unwrap_or((SamlNameFormat::Email, SamlNameFrom::Address));
+    let naming = NamingToAdd {
+        format: format.as_str(),
+        from: from.as_str(),
+    };
+    const FIX: &str = "Have the app ask for emailAddress or persistent, in its own settings or as the NameIDFormat of its metadata. If it cannot be told to, add it with \"answers_anyway\": true, and look whether the app takes the name that it gets.";
+    let note = match names.first() {
+        None => Note::new(
+            "saml_name_format_not_said",
+            "The metadata does not say which kind of name the app asks for. Most take what they get. Some ask for a new name at each sign-in (transient) then, which is not made here, and nobody gets in to those.",
+            FIX,
+        ),
+        Some(SamlNameAsked::Transient) => Note::new(
+            "saml_name_format_not_made",
+            "The app says first that it takes a new name at each sign-in (transient), which is not made here. If it asks for that, nobody gets in.",
+            FIX,
+        ),
+        Some(SamlNameAsked::Other) => Note::new(
+            "saml_name_format_not_made",
+            "The app says first that it takes a kind of name that is not made here. If it asks for that, nobody gets in.",
+            FIX,
+        ),
+        Some(_) => return (naming, None),
+    };
+    (naming, Some(note))
+}
+
+async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let has_either = body.has("text") != body.has("address");
+    let sent = body.may("text", owned);
+    let address = body.may("address", rules::web_address);
+    if !has_either && !body.has_faults() {
+        body.fault(
+            "text",
+            "Either the metadata has to be here, or the address where it is, and not both.",
+            "Give \"text\", or \"address\" in its place.",
+        );
+    }
+    body.done(Some(()))?;
+    let is_wrong = |field: &str, why: String| {
+        let fix =
+            "Open it yourself to see what is there. The app's id and its address can be typed too.";
+        Problem::from(Fault::new(field, Code::ValueWrong, why, fix))
+    };
+    let (field, metadata) = match (sent, address) {
+        (Some(sent), _) => ("text", sent),
+        (None, Some(address)) => {
+            let read = call.saml.fetch(&address).await;
+            ("address", read.map_err(|why| is_wrong("address", why))?)
+        }
+        (None, None) => {
+            return Err(Problem::failed(
+                "neither the metadata nor its address was read",
+            ));
+        }
+    };
+    let said = call.saml.read(&metadata);
+    let said = said.map_err(|why| is_wrong(field, why))?;
+    let owner = call.by.organization();
+    let same = call.storage.saml_apps_called(owner, &said.id).await;
+    let same = same.map_err(failed)?.into_iter();
+    let addresses = said.addresses.into_iter().map(|one| SamlAddressShown {
+        address: one.address,
+        number: one.number,
+    });
+    let mut name_formats: Vec<_> = Vec::new();
+    for one in &said.names {
+        if !name_formats.contains(&one.as_str()) {
+            name_formats.push(one.as_str());
+        }
+    }
+    let (naming, note) = as_it_asks(&said.names);
+    Ok(Answer::of(&MetadataShown {
+        name_formats,
+        naming,
+        notes: note.into_iter().collect(),
+        addresses: addresses.collect(),
+        certificates: said.certificates.into_iter().map(Into::into).collect(),
+        signs_requests: said.signs,
+        same_id: same.map(|one| Short::of(one.app, AppId::as_uuid)).collect(),
+        id: said.id,
+    }))
+}
+
+/// Somebody who was given an id of their own at an app.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SamlPersonId)]
+pub struct PersonIdShown {
+    person: Who,
+    /// What the app is told that they are called.
+    #[schema(example = "robin-7")]
+    id_there: String,
+}
+
+impl From<SamlPersonId> for PersonIdShown {
+    fn from(one: SamlPersonId) -> Self {
+        Self {
+            person: Who::of(one.member, MembershipId::as_uuid),
+            id_there: one.id,
+        }
+    }
+}
+
+/// An id to give to somebody at an app.
+#[derive(ToSchema)]
+#[schema(example = json!({ "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "id_there": "robin-7" }))]
+#[allow(dead_code, reason = "it describes what `set_person_id` reads")]
+pub struct PersonIdToSet {
+    /// Their id here, from the list of people.
+    person: Uuid,
+    /// The one by which the app knows them already.
+    #[schema(max_length = 256)]
+    id_there: String,
+    /// Everybody who had the id before, by their ids here. An answer that refuses it for this names them.
+    #[schema(max_items = 100, nullable = false)]
+    was: Option<Vec<Uuid>>,
+}
+
+fn a_person(value: &Value) -> Read<MembershipId> {
+    an_id(value, MembershipId::from_uuid, "the list of people")
+}
+
+async fn person_ids<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let wanted = call.reference("app", AppId::from_uuid, Thing::App)?;
+    let page = page(&mut call.query, MembershipId::from_uuid);
+    std::mem::take(&mut call.query).done(Some(()))?;
+    let ids = call.storage.saml_person_ids(&call.by, &wanted, page).await;
+    let ids = List::of(
+        ids.map_err(failed)?,
+        |one| one.member.id.as_uuid(),
+        PersonIdShown::from,
+    );
+    Ok(Answer::of(&ids))
+}
+
+async fn set_person_id<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let wanted = call.reference("app", AppId::from_uuid, Thing::App)?;
+    let mut body = std::mem::take(&mut call.body);
+    let person = body.need(
+        "person",
+        "the id of somebody in the list of people",
+        a_person,
+    );
+    let id = body.need("id_there", "\"robin-7\"", owned);
+    let was = body.may("was", |value| {
+        each(value, MOST, "Give an id that fewer had.", a_person)
+    });
+    let (person, id) = body.done(person.zip(id))?;
+    if !call.saml.is_person_id(&id) {
+        return Err(SamlFailure::PersonIdUnfit.into());
+    }
+    let was = was.unwrap_or_default();
+    let shown = who(&call, person).await?;
+    let set = call
+        .storage
+        .set_saml_person_id(&call.by, &wanted, person, Some(&id), &was);
+    set.await.map_err(failed)?;
+    Ok(Answer::of(&PersonIdShown {
+        person: shown,
+        id_there: id,
+    }))
+}
+
+async fn end_person_id<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let wanted = call.reference("app", AppId::from_uuid, Thing::App)?;
+    let person = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let shown = who(&call, person).await?;
+    let ended = call
+        .storage
+        .set_saml_person_id(&call.by, &wanted, person, None, &[]);
+    ended.await.map_err(failed)?;
+    Ok(Answer::of(&shown))
+}
+
+async fn who<S: Storage>(call: &Call<S>, person: MembershipId) -> Result<Who, Problem> {
+    let person = call.storage.person(&call.by, person).await;
+    let person = person.map_err(failed)?;
+    Ok(Who {
+        id: person.id.as_uuid(),
+        name: person.name,
+    })
 }
 
 impl From<SamlFailure> for Problem {
@@ -733,7 +1059,7 @@ impl From<SamlFailure> for Problem {
             SamlFailure::PersonIdTaken => Self::new(
                 Code::SamlPersonIdTaken,
                 "Somebody else is called this at the app, or something that an app can take for the same. They would be one person there.",
-                "Find who has it in the list of this app's ids, and take it from them first if it is not theirs. If nobody has it there, it is somebody's address: they are called so where they have no id of their own.",
+                "\"hallkeep saml people\" lists who has an id of their own at this app. Take it from them first if it is not theirs. If nobody has it there, it is somebody's address: they are called so where they have no id of their own.",
             ),
             SamlFailure::PersonIdWas(one) => Self::new(
                 Code::SamlPersonIdWasTaken,

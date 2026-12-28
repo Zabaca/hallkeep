@@ -145,18 +145,6 @@ pub async fn open(url: &str) -> Store {
     panic!("the test server does not answer");
 }
 
-/// Opens some connections of each kind before a test begins that gives them little time. Through the port of
-/// a container on a Mac, one of a hundred new ones takes seconds.
-pub async fn connect(store: &Store) {
-    let lanes = [&store.judging, &store.reading, &store.changing].map(|lane| &lane.pool);
-    for pool in lanes.into_iter().chain([&store.pool]) {
-        let two = tokio::try_join!(pool.acquire(), pool.acquire());
-        drop(two.expect("the database answers"));
-        // They are given back a moment later. Until then the next one to ask would open another.
-        until("they are at hand", async || pool.num_idle() >= 2).await;
-    }
-}
-
 /// How many transactions this store and its clones began.
 pub fn begun(store: &Store) -> u32 {
     store.begun.load(Ordering::Relaxed)

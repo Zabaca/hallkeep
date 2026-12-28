@@ -31,7 +31,7 @@ const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`], but for the letters that anybody can ask for ([`WAITING_LETTER`]). What a later
 /// version queued is left to it.
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 11] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
@@ -40,6 +40,9 @@ const KINDS: [&str; 8] = [
     "pass_on_asking",
     "tell_who_waits",
     "tell_answer",
+    "find_accounts",
+    "settle_account",
+    "close_account",
 ];
 
 /// A letter that anybody can ask for, as the indexes have it that they are found by.
@@ -91,6 +94,23 @@ impl<S> Tx<S> {
 }
 
 impl Store {
+    /// Holds on to a job for as long as whatever is taken now, for work that can take longer. The answer is no when
+    /// it is another copy's by now.
+    pub async fn hold_job(&self, job: &Job, now: OffsetDateTime) -> Result<bool> {
+        self.system(System::Jobs, |mut tx| async move {
+            let held = sqlx::query(
+                "UPDATE jobs SET next_at = $3 WHERE id = $1 AND attempts = $2 AND done_at IS NULL",
+            )
+            .bind(job.id.as_uuid())
+            .bind(attempts(job))
+            .bind(now + TAKEN_FOR)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, held.rows_affected() == 1))
+        })
+        .await
+    }
+
     /// Writes down the end of every sign-in of an organization to an app that is over because access
     /// to it was lost, and queues telling the app. See `Work::EndSignInsToApp`.
     pub async fn end_sign_ins_to_app(
@@ -295,8 +315,12 @@ impl Jobs for Store {
                 lost.push(own);
             }
             let (since, failures) = match met {
-                Met::Silence => {
+                Met::Silence | Met::Busy(_) => {
                     let silence = tx.note_silence(&job.line, now).await?;
+                    if let Met::Busy(wait) = met {
+                        tx.wait_until(&job.line, now + wait).await?;
+                        again_at = again_at.map(|at| at.max(now + wait));
+                    }
                     let because = "UPDATE silent_lines SET why = $2 WHERE line = $1";
                     let because = sqlx::query(because).bind(&job.line.name).bind(why);
                     because.execute(tx.connection()).await?;
@@ -378,7 +402,7 @@ struct Silence {
 }
 
 /// By this it is seen whether another copy has taken it since.
-fn attempts(job: &Job) -> i32 {
+pub(crate) fn attempts(job: &Job) -> i32 {
     i32::try_from(job.attempts).unwrap_or(i32::MAX)
 }
 
@@ -724,6 +748,19 @@ impl Tx<System> {
             failures: Some(failures.unsigned_abs()),
             until,
         })
+    }
+
+    /// The whole line waits at least until then.
+    async fn wait_until(&mut self, line: &Line, until: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "UPDATE silent_lines SET next_at = greatest(next_at, $2), new_at = greatest(new_at, $2)
+            WHERE line = $1",
+        )
+        .bind(&line.name)
+        .bind(until)
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// Gives up what waits in a line where nobody answers, is too old and was tried before: each would
@@ -2209,6 +2246,15 @@ mod tests {
                 asked: AskedId::new(),
                 member: MembershipId::new(),
             },
+            Work::FindAccounts {
+                changed: Vec::new(),
+            },
+            Work::SettleAccount {
+                member: MembershipId::new(),
+            },
+            Work::CloseAccount {
+                member: MembershipId::new(),
+            },
         ] {
             // So that a new one is added here as well.
             match work {
@@ -2221,7 +2267,10 @@ mod tests {
                 | Work::SendOwnMail
                 | Work::PassOnAsking { .. }
                 | Work::TellWhoWaits { .. }
-                | Work::TellAnswer { .. } => {}
+                | Work::TellAnswer { .. }
+                | Work::FindAccounts { .. }
+                | Work::SettleAccount { .. }
+                | Work::CloseAccount { .. } => {}
             }
             let stored = serde_json::to_value(&work).unwrap();
             let kind = stored["kind"].as_str().unwrap();

@@ -488,7 +488,13 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It is done once, when each app has the certificate, which no file knows.",
     ),
     ("end_saml_key", "It ends for good, and is done once."),
+    ("read_saml_metadata", "It only looks."),
     ("check_saml_change", "It only looks."),
+    (
+        "set_saml_person_id",
+        "Whose something at an app is, is said by somebody who knows, for one person at a time.",
+    ),
+    ("end_saml_person_id", "As for giving one."),
     (
         "change_organization.name",
         "Files, commands and addresses find the organization by it, so it is changed by itself and by hand. In a file it says which organization the file is for.",

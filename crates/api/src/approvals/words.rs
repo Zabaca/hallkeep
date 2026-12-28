@@ -84,6 +84,14 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppOfferAnswered { app, .. } => {
             format!("Take in {} from another organization", short(&app.title))
         }
+        Event::OrganizationMade {
+            organization,
+            for_app: Some(app),
+        } => format!(
+            "Open {} to a new customer, {}",
+            short(&app.title),
+            short(&organization.title)
+        ),
         Event::AppChanged { app, .. }
         | Event::FrontCheckAdded { app, .. }
         | Event::FrontCheckChanged { app, .. }
@@ -458,6 +466,14 @@ fn elsewhere(event: &Event) -> Option<String> {
     let said = match event {
         // It is in the log of both, and is told once.
         Event::AppOfferAnswered { .. } => return None,
+        Event::InvitationMade {
+            address,
+            role: Role::Owner,
+            ..
+        } => format!(
+            "{} is invited to be the owner of the new organization. Whoever accepts that can change everything there, and nothing here.",
+            quoted(address)
+        ),
         Event::AppClosedTo { app, organization } => format!(
             "Everyone of the organization {} loses the app {}.",
             of(organization),
@@ -843,6 +859,14 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Offer the app {} to the organization {}. Once it accepts, that organization decides who of its people can open it.",
             of(app),
             other_one(to)
+        ),
+        Event::OrganizationMade {
+            organization,
+            for_app: Some(app),
+        } => format!(
+            "Make the organization {} and open the app {} to it, as a customer. Its own owner decides who of its people can open the app.",
+            quoted(&organization.title),
+            of(app)
         ),
         Event::AppOfferAnswered {
             app,
@@ -1633,6 +1657,18 @@ mod tests {
                 "Change the app \"Wiki\" (wiki). What it is told is signed: the answer. Before: the answer and what it says of the person. Nobody may be able to sign in to it until the same is changed at the app.",
             ),
             (
+                changed("saml.answers_anyway", "false", "true"),
+                Risk::ChangesSignInRules,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). If it asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless the organization's own rules ask for it.",
+            ),
+            (
+                changed("saml.answers_anyway", "true", "false"),
+                Risk::StopsSignIn,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). Nobody gets in without the way to sign in and the kind of name that it asks for. Nobody may be able to sign in to it until the same is changed at the app.",
+            ),
+            (
                 changed("saml.addresses", here, there),
                 Risk::StopsSignIn,
                 "Replace every address of \"Wiki\"",
@@ -1641,6 +1677,43 @@ mod tests {
         ] {
             assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
             assert_eq!(will(&event, &[]), words);
+        }
+    }
+
+    #[test]
+    fn a_customer_is_asked_about_with_whoever_gets_in_there() {
+        let made = Event::OrganizationMade {
+            organization: Mention {
+                id: OrganizationId::new(),
+                name: "customer-1a2b".to_owned(),
+                title: "Lakeside Bakery".to_owned(),
+            },
+            for_app: Some(app("Wiki")),
+        };
+        let mut asked = asked(vec![made]);
+        asked.risks = [Risk::OpensToOthers].into();
+        asked.elsewhere = vec![Event::InvitationMade {
+            invitation: hallkeep_core::InvitationId::new(),
+            address: "robin@example.com".to_owned(),
+            role: Role::Owner,
+            groups: Vec::new(),
+            by_hand: false,
+            handed: false,
+        }];
+        assert_eq!(
+            title(&asked),
+            "Open \"Wiki\" to a new customer, \"Lakeside Bakery\""
+        );
+        let agent = Named {
+            id: AgentId::new(),
+            name: "deploy".to_owned(),
+        };
+        let says = says(&asked, &agent).join("\n");
+        for part in [
+            "Make the organization \"Lakeside Bakery\" and open the app \"Wiki\" (wiki) to it",
+            "\"robin@example.com\" is invited to be the owner of the new organization.",
+        ] {
+            assert!(says.contains(part), "{says}");
         }
     }
 

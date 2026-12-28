@@ -56,7 +56,7 @@ enum Called {
 macro_rules! saml_columns {
     () => {
         " s.entity_id, s.certificates, s.checks_requests, s.name_format, s.name_from, s.name_within,
-            s.name_meant_for, s.attributes, s.sources, s.signed,
+            s.name_meant_for, s.attributes, s.sources, s.signed, s.answers_anyway,
             ARRAY(SELECT pg_catalog.sha256(one) FROM unnest(s.certificates)
                 WITH ORDINALITY AS o (one, place) ORDER BY place) AS fingerprints,
             ARRAY(SELECT d.address FROM saml_addresses d
@@ -125,6 +125,7 @@ pub(crate) fn connection(row: &PgRow) -> Result<SamlConnection> {
         },
         attributes: attributes.collect::<Result<_>>()?,
         signed: known(SamlSigned::from_word(row.try_get("signed")?))?,
+        answers_anyway: row.try_get("answers_anyway")?,
     })
 }
 
@@ -512,14 +513,14 @@ impl Tx<InOrganization> {
         sqlx::query(
             "INSERT INTO saml_connections (organization_id, app_id, entity_id, certificates,
                 checks_requests, name_format, name_from, name_within, name_meant_for, attributes,
-                sources, signed)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                sources, signed, answers_anyway)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             ON CONFLICT (organization_id, app_id) DO UPDATE SET entity_id = excluded.entity_id,
                 certificates = excluded.certificates, checks_requests = excluded.checks_requests,
                 name_format = excluded.name_format, name_from = excluded.name_from,
                 name_within = excluded.name_within, name_meant_for = excluded.name_meant_for,
                 attributes = excluded.attributes, sources = excluded.sources,
-                signed = excluded.signed",
+                signed = excluded.signed, answers_anyway = excluded.answers_anyway",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -533,6 +534,7 @@ impl Tx<InOrganization> {
         .bind(each(&is.attributes, |one| one.name.clone()))
         .bind(each(&is.attributes, |one| one.from.as_str()))
         .bind(is.signed.as_str())
+        .bind(is.answers_anyway)
         .execute(self.connection())
         .await?;
         sqlx::query(
@@ -897,6 +899,7 @@ mod tests {
             },
             attributes: vec![filled("name", SamlSource::Name)],
             signed: SamlSigned::Both,
+            answers_anyway: false,
         }
     }
 
@@ -1022,6 +1025,7 @@ mod tests {
             .map(|from| filled(&format!("urn:{}=1", from.as_str()), *from))
             .collect();
         wants.signed = SamlSigned::Assertion;
+        wants.answers_anyway = true;
 
         let app = add(store, &in_a, &new("notes", wants.clone()))
             .await

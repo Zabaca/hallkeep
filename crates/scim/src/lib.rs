@@ -65,6 +65,6 @@ pub use fault::{Again, Fault};
 pub use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress, Ways};
 /// Whom an account can belong to. Only the store can make one, so that nobody is left out by mistake.
 pub use hallkeep_core::provisioning::{Everybody, Who};
-pub use preview::{By, Difference, Field, Preview, Print, Step, StrangeAddress, Unclear};
+pub use preview::{By, Difference, Field, Preview, Print, Step, StrangeAddress, Unclear, Waits};
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Sends, Token};
 pub use taking::Taken;
