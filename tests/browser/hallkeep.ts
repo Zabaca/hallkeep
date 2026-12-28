@@ -111,6 +111,16 @@ export class Hallkeep {
     return execFileSync(program, command, { env: this.env, encoding: "utf8" });
   }
 
+  /** Stops the program where it is, as one that hangs: it takes connections and answers nothing. */
+  hang() {
+    this.process?.kill("SIGSTOP");
+  }
+
+  /** Lets it go on after `hang`, which has to come before `stop`. */
+  wake() {
+    this.process?.kill("SIGCONT");
+  }
+
   /** Runs a command that a person has to allow, and gives the page where they do. */
   asks(...command: string[]): string {
     try {

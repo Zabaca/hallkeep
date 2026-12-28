@@ -54,6 +54,7 @@ part_browser() {
   step bun --cwd=conformance test
   step scripts/test-templates
   step scripts/test-browser
+  step scripts/test-js
 }
 
 case "${1:-}" in
