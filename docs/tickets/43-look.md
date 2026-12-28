@@ -18,3 +18,9 @@
 ## Done when
 
 Pictures of six looks, one of them ugly on purpose, over every page, with axe finding nothing. Broken, huge and disguised pictures are refused.
+
+## From the reading of 43a (PR 150)
+
+- A picture can be made whose clean PNG holds `<script>` in its bytes. So it is served as `image/png` with `nosniff`, from its own address, and never by what it says it is.
+- Pictures wait for one another: a hundred of the worst from one admin hold up everybody else's for some 27 s. One organization waits for itself, not for the others.
+- `--on-accent-soft` on `--accent-hover` can fall to 3.77 to 1. Nothing puts the two together today, and nothing may.
