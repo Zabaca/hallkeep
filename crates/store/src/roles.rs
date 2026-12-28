@@ -225,9 +225,19 @@ impl Tx<InOrganization> {
         Ok(row.is_some_and(|row| would_let_in(&row, organization, &rules, now).is_ok()))
     }
 
-    /// Waits until no other change is being made in this organization, and lets none begin.
+    /// Waits until no other change is being made in this organization, and lets none begin. It can have ended
+    /// meanwhile, and whoever ended it was told that nothing more is done in it.
     pub(crate) async fn hold(&mut self) -> Result<()> {
         sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(self.organization())
+            .execute(self.connection())
+            .await?;
+        self.has_not_ended().await
+    }
+
+    /// The same question as when it was entered, asked again.
+    pub(crate) async fn has_not_ended(&mut self) -> Result<()> {
+        sqlx::query("SELECT refuse_ended_organization($1)")
             .bind(self.organization())
             .execute(self.connection())
             .await?;

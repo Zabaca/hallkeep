@@ -102,7 +102,7 @@ impl Store {
         let mut is_more = true;
         while is_more {
             is_more = self
-                .in_organization(organization, |mut tx| async move {
+                .in_one_that_may_have_ended(organization, |mut tx| async move {
                     let is_more = sqlx::query_scalar("SELECT end_sign_ins_to_app($1, $2, $3)")
                         .bind(app.as_uuid())
                         .bind(told.map(Json))
@@ -277,7 +277,7 @@ impl Jobs for Store {
         self.system(System::Jobs, |mut tx| async move {
             let mut again_at = job.again_at(met, now);
             if let (Met::Unsure, Some(_), Whose::Organization(id)) = (met, again_at, job.whose) {
-                let mut there = tx.in_organization(id).await?;
+                let mut there = tx.in_one_that_may_have_ended(id).await?;
                 if !there
                     .has_room_for_copy(job.id, self.letters_a_day, now)
                     .await?
@@ -329,7 +329,7 @@ impl Jobs for Store {
                         count,
                     };
                     let organization = OrganizationId::from_uuid(organization);
-                    let mut there = tx.in_organization(organization).await?;
+                    let mut there = tx.in_one_that_may_have_ended(organization).await?;
                     there.count_lost(&lost, now).await?;
                     tx = there.enter(System::Jobs).await?;
                 }
@@ -341,7 +341,7 @@ impl Jobs for Store {
                         since,
                         given_up: 0,
                     };
-                    let mut there = tx.in_organization(end.told.owner).await?;
+                    let mut there = tx.in_one_that_may_have_ended(end.told.owner).await?;
                     there.record_own(&job.id.to_string(), &event).await?;
                     tx = there.enter(System::Jobs).await?;
                 }
@@ -357,7 +357,7 @@ impl Jobs for Store {
         let begun_by = now - COUNTED_FOR;
         self.system(System::Jobs, |mut tx| async move {
             for (organization, app) in tx.counted(begun_by).await? {
-                let mut there = tx.in_organization(organization).await?;
+                let mut there = tx.in_one_that_may_have_ended(organization).await?;
                 there.note_lost(app, begun_by).await?;
                 tx = there.enter(System::Jobs).await?;
             }

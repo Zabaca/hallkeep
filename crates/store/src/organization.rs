@@ -5,13 +5,13 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, Listed, MOST_APP_ROLES, Made, Member,
-    MembershipId, MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING,
-    Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
-    OrganizationRow, Organizations, Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role,
-    RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing,
-    Through, Touches, judge_opening, would_let_in,
+    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, EndedOrganization, Event,
+    Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, Listed,
+    MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow, Mention, Method, Named, NewAppRole,
+    OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter,
+    OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page, Permission,
+    PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served,
+    Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -111,6 +111,15 @@ impl Organizations for Store {
             Ok((tx, rules, Ended::no_access()))
         })
         .await
+    }
+
+    async fn end_organization(
+        &self,
+        by: &Acting,
+        name: &str,
+        now: OffsetDateTime,
+    ) -> Result<EndedOrganization> {
+        self.end_by(by, name, now).await
     }
 
     async fn weigh_rules(
@@ -359,6 +368,10 @@ impl Organizations for Store {
                 if let Some(refused_at) = tx.refused_lately(to, now).await? {
                     let from = refused_at + REFUSED_FOR;
                     return Err(OrganizationFailure::OfferRefusedLately(from).into());
+                }
+                // As for an id that nobody has.
+                if !tx.ended_among(&[to.as_uuid()]).await?.is_empty() {
+                    return Err(OrganizationFailure::NobodyToOffer.into());
                 }
                 let waiting;
                 (tx, waiting) = tx.offers_waiting(to).await?;

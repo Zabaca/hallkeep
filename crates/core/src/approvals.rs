@@ -74,6 +74,8 @@ pub enum Risk {
     ChangesMail,
     /// Agents need no approval any more, or need it again. It is never an agent's to change.
     ChangesApproval,
+    /// Nobody gets into the organization any more, and what it had is removed later. It is never an agent's either.
+    EndsOrganization,
 }
 
 impl Risk {
@@ -97,6 +99,7 @@ impl Risk {
             Self::ChangesWayIn => "changes_way_in",
             Self::ChangesMail => "changes_mail",
             Self::ChangesApproval => "changes_approval",
+            Self::EndsOrganization => "ends_organization",
         }
     }
 }
@@ -160,6 +163,7 @@ impl Event {
                 changes.then_some(Risk::MakesKey)
             }
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
+            Self::OrganizationEnded { .. } => Some(Risk::EndsOrganization),
             Self::AppOffered { .. } => Some(Risk::OpensToOthers),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
@@ -215,6 +219,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -467,6 +472,7 @@ impl Event {
             Self::KeyMade { role, .. } => role.is_none_or(|role| role == Role::Owner),
             Self::MembershipEnded { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
+            Self::OrganizationEnded { .. } => true,
             _ => false,
         };
         if owner { Role::Owner } else { Role::Admin }

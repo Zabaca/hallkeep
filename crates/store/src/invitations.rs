@@ -1210,7 +1210,7 @@ impl Tx<InOrganization> {
         link: &[u8; 32],
         now: OffsetDateTime,
     ) -> Result<(Self, Option<Used>)> {
-        self.hold_still().await?;
+        self.hold().await?;
         let (tx, found) = self.invited(link).await?;
         let found = found.filter(|(_, expires_at)| now < *expires_at);
         Ok((tx, found.map(|(used, _)| used)))
