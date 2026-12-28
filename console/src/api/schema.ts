@@ -4469,9 +4469,9 @@ export interface components {
             notes: components["schemas"]["Note"][];
             /**
              * Format: int32
-             * @description So many people of the organization have a name that somebody else has at one of those, and could sign in
-             *     to neither until somebody says whose it is. Of other organizations' people that is not known, and a note
-             *     says so when some of them come to these apps.
+             * @description So many people have a name that somebody else has at one of those, and could sign in to neither until
+             *     somebody says whose it is. It goes by what people are called in this organization. What they are called in
+             *     another is not known here, and a note says so where one of these apps is or was open to one.
              * @example 0
              */
             people_who_would_wait: number;
