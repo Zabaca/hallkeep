@@ -142,7 +142,14 @@ const Here = ({ called }: { called: string }) => {
   const account = adding.field("account");
   const id = adding.values.id.trim();
   const of = {
-    id: adding.field("id"),
+    id: {
+      ...adding.field("id"),
+      onChange: (to: string) => {
+        adding.field("id").onChange(to);
+        // What was said of one id is not said of another.
+        if (account.value !== "") account.onChange("");
+      },
+    },
     addresses: adding.field("addresses"),
     numbers: adding.field("numbers"),
     naming: adding.field("naming"),

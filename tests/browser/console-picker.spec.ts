@@ -45,7 +45,7 @@ test("an app is found by typing, added with its address, and what to put where i
   await expect(rows(page).filter({ hasText: "Slack" }).getByRole("button")).toContainText("Needs a paid plan");
 
   await find(page).fill("immi");
-  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(3);
   await expect(page.getByRole("status").filter({ hasText: "that Hallkeep knows" })).toHaveText(
     "1 app that Hallkeep knows",
   );
@@ -127,7 +127,7 @@ test("Enter does nothing on an app that cannot be added, nor before the list has
   await expect(page).toHaveURL(`${home}/apps?open=new-app`);
   come();
   await find(page).fill("Microsoft 365");
-  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(3);
   await find(page).press("Enter");
   await expect(page).toHaveURL(`${home}/apps?open=new-app`);
   await expect(rows(page).filter({ hasText: "Microsoft 365" }).getByRole("button")).toHaveCount(0);
