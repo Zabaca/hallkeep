@@ -207,13 +207,13 @@ Read for it in the source of both releases, not run.
 | both | `authentik_stages_authenticator_totp_totpdevice` | `user_id`, `key`, `step`, `t0`, `digits`, `confirmed` |
 
 - The guide has the statements that make it: these rights and no other, read-only by default, one connection at a time, with an end tomorrow. And the one that removes it.
-- **A login that can do more is refused,** before anything is read, and the refusal names what it can: a superuser, one that may make roles or is in another role, one that may write anywhere, or read any other column of authentik's. So nobody gives authentik's own login because it is at hand.
+- **A login that can do more is refused,** before anything is read, and the refusal names what it can: a superuser, one that may make roles or is in another role, one that may write anywhere, or read any other column of authentik's. So nobody gives authentik's own login because it is at hand. Postgres is asked what it may do, and nothing is tried. A right that everybody has (`PUBLIC`) is told as that, since it cannot be taken from this login alone.
 - It goes over TLS, or to this machine, as the token does. The password of the login comes in a variable and never by a flag.
 - A table or a column that is not as written above is a refusal, and nothing is guessed.
 
 **What is done with a hash until somebody uses it.**
 
-1. *While it is read:* one transaction that reads alone, into memory that is wiped when it goes. The type has no `Display`, no `Clone` and nothing that writes it as JSON, and its `Debug` says the form alone. In 36c nothing takes it further.
+1. *While it is read:* one transaction that reads alone, into memory of ours that is wiped when it goes. What the driver holds is given back and not wiped: the rows as they arrived, and the text of an error, in which Postgres can quote a value. The type has no `Display`, no `Clone` and nothing that writes it as JSON, and its `Debug` says that there is one. In 36c nothing takes it further.
 2. *Between the look and an owner's yes* it is kept nowhere. The yes is for people, forms and the moments at which passwords were set, and its print is made of those, not of the hash. After the yes it is read anew, and a moment that is another by then needs another yes.
 3. *Once it is here* it lies in `passwords` as every other, and opens nothing until the address counts. The first right use puts one of our own making in its place. It goes with the person when they are ended. The key of the digits is sealed as soon as it is read, as those that are made here.
 4. *One that nobody used within 90 days* is removed, and that person comes by a letter. 36d builds this. Decided 2026-12-27: the days can be set, nobody is written to unasked, and the console names who has not come from day 60 on.
@@ -228,13 +228,13 @@ Read for it in the source of both releases, not run.
 
 - *A hash counts only with its moment.* A row says whose it is by a mere number, and every authentik has a person 5. With the address of another one, such as a trial, somebody would have got the password of whoever has their number there. authentik's API names the moment at which each password was set, in both releases, and the database has it beside the hash. Where the two differ, nothing of that person is taken, their digits neither, and `changed` names them. Where none agrees, it is another authentik's database, and that is said.
 - *Only those who come are asked for.* No hash of somebody disabled, of a program or of anybody else is ever read.
-- *What a login can do is asked of Postgres itself:* a superuser, one that may make logins, databases, schemas or tables, copy the server, pass over the rules for rows or has the rights of another login; every table, view and sequence that it may write to; every column that it may read beside those that are needed. The rights that everybody has count, since they are its own too. Two things are passed over: what an extension brought, and making tables where everybody may, as in the schema `public` of a database from before Postgres 15. Neither has anything of authentik's, and all is read in a transaction that cannot write.
+- *What a login can do is asked of Postgres itself:* a superuser, one that may make logins, databases, schemas or tables, copy the server, pass over the rules for rows or has the rights of another login; every table, view and sequence that it may write to; every column that it may read beside those that are needed; every function that runs with the rights of whoever made it. What everybody may (`PUBLIC`) counts, since it is its own too, and is told as that. What an extension brought is passed over. That everybody may make tables, as in the schema `public` of a database from before Postgres 15, is no refusal and is told in `everybody_may`: authentik's own login can live by that right, and whoever took it back to get past a refusal could stop authentik's next update.
 - *A table that hides rows is refused,* since those people would look as if they had no password. So is a view in its place, a column of another type, and a second organization in a schema of its own.
 - *TLS with a certificate that is checked, or this machine.* There is no yes to anything between: a database that is closed to the outside, as in most Compose files, comes to this machine with `ssh -L`. An authority of one's own goes into `PGSSLROOTCERT`.
-- *Whoever is locked there* is marked, and 36d decides what that means here. 2026.8 does not lock.
+- *Whoever is locked there comes locked, and never by a hash.* `locked` names them. Their hash is not even asked for, nor their digits. The lock is on the password alone there and a new password does not end it, only an admin does. 2026.8 does not lock.
 - *Digits come* only as Hallkeep asks for them: six, every half minute, by a key of 20 bytes. Others are named as `Differ`.
 
-**What is not wiped:** the buffers in which the driver received the rows. They are given back to the system and not overwritten. What Hallkeep holds itself is.
+**What is not wiped:** what the driver holds, which are the rows as they arrived and the texts of errors. It is given back to the system and not overwritten. What Hallkeep holds itself is.
 
 **What the tests found.** The question whether a login has the rights of another was written so that it never said yes on Postgres 16 and later (`oid` is a column of both tables). And Postgres quotes the value in its error when it cannot read one, so none of its texts goes any further, only the five letters of its code.
 

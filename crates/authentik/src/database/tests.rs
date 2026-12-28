@@ -192,10 +192,7 @@ async fn passwords_and_digits_are_read_of_whoever_comes() {
                 ]
             );
             let first = &read.passwords[&TheirPerson(1)];
-            assert_eq!(
-                (first.hash.show(), first.set_at, first.locked),
-                (HASH, moment(), false)
-            );
+            assert_eq!((first.hash.show(), first.set_at), (HASH, moment()));
             assert!(read.changed.is_empty());
 
             let digits = read.digits.iter().map(|(id, all)| {
@@ -219,14 +216,24 @@ fn all_of(read: &Proofs, person: TheirPerson) -> usize {
     read.digits[&person].len()
 }
 
+/// Not even their hash leaves the database, nor the key of their digits.
 #[tokio::test]
-async fn whoever_is_locked_there_is_said_to_be() {
+async fn whoever_is_locked_there_is_named_and_nothing_of_theirs_is_read() {
     There::with(0, |there| async move {
-        there.has_password(1, HASH, moment()).await;
+        for person in [1, 2] {
+            there.has_password(person, HASH, moment()).await;
+        }
         there
-            .run("UPDATE authentik_stages_password_passworddevice SET locked_at = now()")
+            .run(&format!(
+                "UPDATE authentik_stages_password_passworddevice SET locked_at = now() WHERE user_id = 1;
+                INSERT INTO authentik_stages_authenticator_totp_totpdevice (user_id, key)
+                VALUES (1, '{KEY}'), (2, '{KEY}')"
+            ))
             .await;
-        assert!(there.read().await.unwrap().passwords[&TheirPerson(1)].locked);
+        let read = there.read().await.unwrap();
+        assert_eq!(read.locked, BTreeSet::from([TheirPerson(1)]));
+        assert!(read.passwords.keys().eq([&TheirPerson(2)]));
+        assert!(read.digits.keys().eq([&TheirPerson(2)]));
     })
     .await;
 }
@@ -273,7 +280,6 @@ async fn a_login_that_can_do_more_is_refused() {
     There::with(0, |there| async move {
         there.run("CREATE SCHEMA more; CREATE TABLE more.of_it (id integer, name text); CREATE SEQUENCE more.count; CREATE VIEW more.seen AS SELECT 1 AS one").await;
         there.has_password(1, HASH, moment()).await;
-        let another = format!("{}_another", there.login);
         for (more, back, said) in [
             ("ALTER ROLE hallkeep_import SUPERUSER", "ALTER ROLE hallkeep_import NOSUPERUSER", "it is a superuser"),
             ("ALTER ROLE hallkeep_import CREATEROLE", "ALTER ROLE hallkeep_import NOCREATEROLE", "it may make logins"),
@@ -291,7 +297,13 @@ async fn a_login_that_can_do_more_is_refused() {
             ("GRANT USAGE ON SEQUENCE more.count TO hallkeep_import", "REVOKE USAGE ON SEQUENCE more.count FROM hallkeep_import", "it may write to more.count"),
             ("GRANT SELECT (name) ON more.of_it TO hallkeep_import", "REVOKE SELECT (name) ON more.of_it FROM hallkeep_import", "it may read more.of_it.name"),
             // By everybody's rights, which are this one's too.
-            ("GRANT SELECT ON more.seen TO PUBLIC", "REVOKE SELECT ON more.seen FROM PUBLIC", "it may read more.seen.one"),
+            ("GRANT SELECT ON more.seen TO PUBLIC", "REVOKE SELECT ON more.seen FROM PUBLIC", "everybody may read more.seen.one (PUBLIC)"),
+            ("GRANT DELETE ON more.of_it TO PUBLIC", "REVOKE DELETE ON more.of_it FROM PUBLIC", "everybody may write to more.of_it (PUBLIC)"),
+            ("GRANT UPDATE (name) ON more.of_it TO PUBLIC", "REVOKE UPDATE (name) ON more.of_it FROM PUBLIC", "everybody may write to more.of_it (PUBLIC)"),
+            ("GRANT UPDATE ON SEQUENCE more.count TO PUBLIC", "REVOKE UPDATE ON SEQUENCE more.count FROM PUBLIC", "everybody may write to more.count (PUBLIC)"),
+            // Everybody may run a function, unless somebody says otherwise.
+            ("CREATE FUNCTION more.all_of_it() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM more.of_it'", "DROP FUNCTION more.all_of_it()", "everybody may use the rights of another by more.all_of_it (PUBLIC)"),
+            ("CREATE FUNCTION more.all_of_it() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM more.of_it'; REVOKE EXECUTE ON FUNCTION more.all_of_it() FROM PUBLIC; GRANT EXECUTE ON FUNCTION more.all_of_it() TO hallkeep_import", "DROP FUNCTION more.all_of_it()", "it may use the rights of another by more.all_of_it"),
             ("GRANT SELECT (failed_attempts) ON authentik_stages_password_passworddevice TO hallkeep_import", "REVOKE SELECT (failed_attempts) ON authentik_stages_password_passworddevice FROM hallkeep_import", "it may read public.authentik_stages_password_passworddevice.failed_attempts"),
             ("GRANT SELECT (username) ON authentik_core_user TO hallkeep_import", "REVOKE SELECT (username) ON authentik_core_user FROM hallkeep_import", "it may read public.authentik_core_user.username"),
         ] {
@@ -308,7 +320,18 @@ async fn a_login_that_can_do_more_is_refused() {
         there.run(&format!("REVOKE CREATE ON {database} FROM hallkeep_import")).await;
         // What came with an extension is nothing of authentik's.
         there.run("CREATE EXTENSION pg_stat_statements").await;
-        assert_eq!(there.read().await.unwrap().passwords.len(), 1, "{another}");
+        // Nor is a function without rights of its own.
+        there
+            .run("CREATE FUNCTION more.plain() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+            .await;
+        let read = there.read().await.unwrap();
+        assert_eq!(read.passwords.len(), 1);
+        assert_eq!(read.everybody_may, [""; 0]);
+        // As every database was made before Postgres 15, and authentik may live by it.
+        there.run(&format!("GRANT CREATE ON SCHEMA public TO PUBLIC; GRANT CREATE ON {database} TO PUBLIC")).await;
+        let read = there.read().await.unwrap();
+        assert_eq!(read.passwords.len(), 1);
+        assert_eq!(read.everybody_may, ["make tables in the schema public", "make schemas"]);
     })
     .await;
 }

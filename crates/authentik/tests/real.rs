@@ -294,12 +294,15 @@ async fn what_only_its_database_has(
     let read = login.read(&moving).await.unwrap();
 
     assert!(read.changed.is_empty(), "{:?}", read.changed);
+    assert!(
+        read.locked.is_empty() && read.everybody_may.is_empty(),
+        "{read:?}"
+    );
     // Theirs, and that of the admin whom every authentik has from the beginning.
     let forms: Vec<_> = read.passwords.values().map(|one| one.form).collect();
     assert_eq!(forms, [Form::Pbkdf2Sha256 { rounds: 1_000_000 }; 3]);
     for person in ours {
         let theirs = &read.passwords[&person];
-        assert!(!theirs.locked);
         let check = |typed: &str| Password::typed(typed.to_owned()).check(Some(theirs.hash.show()));
         assert_eq!(check(password), Checked::RightAndOld);
         assert_eq!(check("a green bicycle by the river"), Checked::Wrong);
