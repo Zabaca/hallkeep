@@ -358,7 +358,8 @@ impl Tx<InOrganization> {
             "SELECT a.id, a.name::text, a.title::text, a.version, c.address, c.ways, c.closing,
                 c.puts_right, c.agreed_at, c.stopped,
                 (SELECT count(*) FROM app_accounts k WHERE k.organization_id = $1
-                    AND k.app_id = $2 AND k.account_id IS NOT NULL) AS known
+                    AND k.app_id = $2
+                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}')) AS known
             FROM provisioning c
             JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
             WHERE c.organization_id = $1 AND c.app_id = $2",
@@ -761,6 +762,26 @@ mod tests {
                 .unwrap();
         }
         assert!(store.remove_provisioning(&by, &app, None).await.is_ok());
+
+        // The app was told an address, and nobody knows yet whether it has an account with it.
+        let connected = store.change_provisioning(&by, &app, None, &first()).await;
+        connected.unwrap();
+        let at = found(store, a).await;
+        let robin = a.member.membership;
+        let told =
+            store.note_address_told(a.organization, a.app, &at, robin, "a@example.com", false);
+        told.await.unwrap();
+        let waits = store.remove_provisioning(&by, &app, None).await;
+        let waits = waits.map(|was| was.known);
+        assert!(
+            matches!(
+                waits,
+                Err(Error::Management(Failure::Approval(
+                    ApprovalFailure::Waits(_)
+                )))
+            ),
+            "{waits:?}"
+        );
     }
 
     #[tokio::test]
@@ -1022,7 +1043,7 @@ mod tests {
         let now = store.known_accounts(own, app, &[kim]).await.unwrap();
         assert_eq!(now, [kims]);
         let shown = store.provisioning(&by, &Ref::Id(app)).await.unwrap();
-        assert_eq!(shown.unwrap().known, 1);
+        assert_eq!(shown.unwrap().known, 2);
 
         // Many at once: one of them has it in the end, and nobody is refused.
         let barrier = Arc::new(Barrier::new(10));
@@ -1057,7 +1078,7 @@ mod tests {
                 .all(|one| one.id.is_none() && one.other_id.is_none())
         );
         let was = store.remove_provisioning(&by, &Ref::Id(app), None).await;
-        assert_eq!(was.unwrap().known, 0);
+        assert_eq!(was.unwrap().known, 2);
         assert_eq!(known().await, []);
     }
 

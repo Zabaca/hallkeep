@@ -295,6 +295,7 @@ Built 2026-12-27. The jobs run, and find no connection before 33e. No migration 
 - **Only the token stops the connection at once.** For a 403, a redirect or an answer that is no SCIM, the app is asked for something that is about nobody. When that is answered, it is said of the one person.
 - **Before a step is taken, everybody is read again,** after the app has answered. Those who ask at once share a reading, and the look before may use one of the last five seconds.
 - **After a day without an answer** all that is as old in that line is given up with it.
+- **An agent asks before it removes a connection as soon as the app was told anybody's address,** and not only once an account is known by its id. So `known` counts people of whom either is there.
 
 **Tried:** each job stopped at each request and ended by another copy, against three kinds of app (our program ends, the request does not get there, or the app does it and nobody hears of it; an app that says it failed is the same to a job, and the crate tries that); somebody who leaves at each request of the job that makes their account; a copy that comes back after another did its job; a change before and after the look that finds it; an id that is given out again; the token of another customer of the same app. Whatever changes who can open an app is looked for: the walk over every change in the store compares it with a look at everybody. Eight guards were taken out one at a time, and each made a test fail. 5,000 people in one group are found and queued in 2 seconds (a debug build).
 

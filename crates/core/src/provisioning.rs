@@ -320,8 +320,8 @@ pub fn disconnected(was: &Connection) -> Change {
     }
 }
 
-/// How it is written down that what was known of so many accounts is forgotten, and with it every yes that people
-/// gave to one of them. None when nothing was.
+/// How it is written down that what was known of so many people's accounts is forgotten, and with it every yes that
+/// was given to one of them. None when nothing was.
 pub fn forgotten(known: u32) -> Option<Change> {
     (known > 0).then(|| Change {
         field: field::KNOWN.to_owned(),
@@ -338,9 +338,10 @@ pub(crate) fn is_count(change: &Change) -> bool {
 /// Whether a change of a setting decides what becomes of people's accounts in the app, so that a person has
 /// to say it: they go to another address, which ends the yes, so that nobody's is closed until somebody has
 /// looked, are deleted and not closed, are put right with nobody looking, or are
-/// told apart by something else. So does whatever forgets accounts that are known: nothing here can close those of
-/// people who have left after that, and each yes would have to be given anew. For an app that is only being connected, neither its first host nor how it keeps
-/// ids is such a thing, since nothing is done there before a person has said yes to the preview.
+/// told apart by something else. So does whatever forgets what is known of accounts: nothing here can close those of
+/// people who have left after that, and each yes would have to be given anew. For an app that is only being
+/// connected, neither its first host nor how it keeps ids is such a thing, since nothing is done there before a
+/// person has said yes to the preview.
 pub(crate) fn decides_over_accounts(changes: &[Change]) -> bool {
     let is_first = |change: &Change| change.field == field::ADDRESS && change.from.is_empty();
     let is_first = changes.iter().any(is_first);
@@ -376,8 +377,8 @@ pub struct ProvisionedApp {
     pub version: i64,
     pub connection: Connection,
     pub state: State,
-    /// How many accounts in it are known to be somebody's. Each stays as it is when the connection is removed,
-    /// and nothing here can close it after that.
+    /// Of how many people an account in it is known, or an address by which there can be one. Each account stays as
+    /// it is when the connection is removed, and nothing here can close it after that.
     pub known: u32,
     /// How many were known at the host before, when it was changed to another one just now. They stay as they are
     /// there, and nothing is known of them any more.
