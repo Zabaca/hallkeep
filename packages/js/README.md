@@ -1,6 +1,6 @@
 # @hallkeep/js
 
-Sign people in to a TypeScript app with Hallkeep, on Node, Bun and Cloudflare Workers. It is for code that runs on a server. It is not on npm yet: build it with `bun install && bun run build`, and depend on it by path (`"@hallkeep/js": "file:../hallkeep/packages/js"`).
+Sign people in to a TypeScript app with Hallkeep, on Node 22 and later, Bun and Cloudflare Workers. It is for code that runs on a server. It is not on npm yet: build it with `bun install && bun run build`, and depend on it by path (`"@hallkeep/js": "file:../hallkeep/packages/js"`).
 
 ## 1. Tell Hallkeep of the app
 
