@@ -10,7 +10,8 @@ use crate::provisioning::{Kind, Part};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, PlanId, PreviewId, Proven, Reason, Role,
-    SamlAppBefore, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
+    SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal,
+    SignedInBy,
 };
 
 /// Who did something.
@@ -165,6 +166,10 @@ pub enum Event {
         asked_at: Option<AskedAt>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         told_app: Option<ToldApp>,
+        /// Which refusal it was, of a request by SAML. None in what was written down before this was, and in
+        /// the log of an organization that the app does not belong to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saml: Option<SamlFault>,
     },
 
     OrganizationMade {
@@ -544,6 +549,9 @@ pub enum Event {
         /// Until then it stood beside the one that signed, since this moment.
         #[serde(with = "time::serde::rfc3339")]
         since: OffsetDateTime,
+        /// The apps that let nobody in without its certificate. None in an entry from before it was looked up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        given: Option<SamlGiven>,
     },
     SamlKeyEnded {
         key: SamlKeyId,
@@ -1206,9 +1214,11 @@ mod tests {
                         error: "invalid_request".to_owned(),
                         detail: "Not one.".to_owned(),
                     }),
+                    saml: Some(SamlFault::Address),
                 },
                 json!({
                     "kind": "app_request_refused",
+                    "saml": "address",
                     "app": wiki,
                     "why": "redirect_address",
                     "sign_in": id,
@@ -1227,6 +1237,7 @@ mod tests {
                     allowed: Vec::new(),
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 json!({
                     "kind": "app_request_refused",
@@ -1710,11 +1721,15 @@ mod tests {
                     expires_at: datetime!(2032-01-09 12:00 UTC),
                     back: true,
                     since: datetime!(2027-01-10 12:00 UTC),
+                    given: Some(SamlGiven {
+                        apps: vec![app.clone()],
+                        more: 2,
+                    }),
                 },
                 json!({
                     "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
                     "expires_at": "2032-01-09T12:00:00Z", "back": true,
-                    "since": "2027-01-10T12:00:00Z",
+                    "since": "2027-01-10T12:00:00Z", "given": { "apps": [wiki], "more": 2 },
                 }),
             ),
             (

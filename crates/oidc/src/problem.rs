@@ -117,6 +117,7 @@ impl Wrong {
                 error: self.error.to_owned(),
                 detail: self.detail.clone(),
             }),
+            saml: None,
         }
     }
 }

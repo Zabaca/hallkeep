@@ -44,6 +44,8 @@ pub struct TrialPage {
     pub is_without_address: bool,
     /// Whether this was the app's own request.
     pub is_its_own: bool,
+    /// The request names an organization.
+    pub is_named: bool,
 }
 
 /// What is wrong with what the app asks for.
@@ -99,6 +101,9 @@ impl TrialPage {
         match reason {
             Reason::Disabled => "You are disabled in this whole Hallkeep.".to_owned(),
             Reason::AppOff => format!("{app} is turned off."),
+            Reason::NotAMember if self.is_named => {
+                format!("{app} names an organization that is not yours, or that it is not open to.")
+            }
             Reason::NotAMember => format!("{app} is not open to your organization."),
             Reason::Ended => "Your membership has ended.".to_owned(),
             Reason::NoAccess => {
@@ -156,6 +161,7 @@ mod tests {
             userinfo: vec![one("name", "<script>")],
             is_without_address: false,
             is_its_own: false,
+            is_named: false,
         };
         page.render().unwrap()
     }

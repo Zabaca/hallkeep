@@ -1546,7 +1546,8 @@ async fn the_description_is_true() {
         ("app_opened", json!({ "app": wiki })),
         (
             "app_request_refused",
-            json!({ "app": wiki, "why": "redirect_address", "sign_in": id, "sent": "a", "allowed": ["b"] }),
+            json!({ "app": wiki, "why": "redirect_address", "sign_in": id, "sent": "a", "allowed": ["b"],
+                "saml": "address" }),
         ),
         (
             "app_refused",

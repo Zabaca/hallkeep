@@ -75,6 +75,9 @@ pub struct Asked {
     /// The id of the organization that they chose to open the app through.
     #[serde(default)]
     pub through: Option<String>,
+    /// That the app named that organization, so that it opens through no other.
+    #[serde(default)]
+    pub only: Option<String>,
     /// The page of their own that they go to first.
     #[serde(default)]
     pub then: Option<String>,
@@ -92,6 +95,11 @@ impl Asked {
     /// One that is no id is of no organization, and so not a choice.
     pub fn through(&self) -> Option<OrganizationId> {
         self.through.as_deref().and_then(|id| id.parse().ok())
+    }
+
+    /// The organization that the app named, when it named one.
+    pub fn named(&self) -> Option<OrganizationId> {
+        self.only.as_ref().and_then(|_| self.through())
     }
 
     fn request(&self) -> Option<RequestId> {
@@ -125,8 +133,12 @@ impl Asked {
     pub fn fields(&self) -> Vec<(&'static str, String)> {
         let request = self.request().map(|id| ("request", id.to_string()));
         let through = self.through().map(|id| ("through", id.to_string()));
+        let only = self.named().map(|_| ("only", "1".to_owned()));
         let then = self.own().map(|own| ("then", own.name().to_owned()));
-        [request, through, then].into_iter().flatten().collect()
+        [request, through, only, then]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// A path of this server with all of this in it.
@@ -519,6 +531,7 @@ pub async fn finish<S: Storage>(
     let asked = Asked {
         request: request.map(|id| id.to_string()),
         through: through.map(|id| id.to_string()),
+        only: None,
         then,
         signed_out: None,
     };
@@ -566,10 +579,11 @@ mod tests {
         let asked = Asked {
             request: Some(request.to_string()),
             through: Some(through.to_string()),
+            only: Some("1".to_owned()),
             then: Some("password".to_owned()),
             signed_out: Some(String::new()),
         };
-        let all = format!("/a?request={request}&through={through}&then=password");
+        let all = format!("/a?request={request}&through={through}&only=1&then=password");
         assert_eq!(asked.at("/a"), all);
         for made_up in [
             "//evil.example",
@@ -582,6 +596,7 @@ mod tests {
             let asked = Asked {
                 request: made_up(),
                 through: made_up(),
+                only: made_up(),
                 then: made_up(),
                 signed_out: None,
             };

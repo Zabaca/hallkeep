@@ -2,14 +2,15 @@
 //! opens what is sealed and reaches others (ticket 32e-2). The API knows none of these. `saml-sign-in` does
 //! this, and `hallkeep` hands it on.
 
+use std::collections::BTreeSet;
 use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
-    NewSamlKey, OrganizationId, SamlAddress, SamlCertificate, SamlConnection, SamlKeyId, SamlKeys,
-    SamlNameAsked,
+    NewSamlKey, OrganizationId, SamlAddress, SamlApp, SamlCertificate, SamlConnection, SamlKeyId,
+    SamlKeys, SamlNameAsked,
 };
 
 pub trait SamlSetup: Send + Sync {
@@ -33,6 +34,16 @@ pub trait SamlSetup: Send + Sync {
 
     /// Whether an app can be told that somebody is called this.
     fn is_person_id(&self, id: &str) -> bool;
+
+    /// Whether an app would be told more than it takes, of somebody with these groups and roles in it. It is
+    /// measured as when they sign in, and nothing of it is left. What went wrong is for the log.
+    fn is_too_much(
+        &self,
+        keys: &SamlKeys,
+        app: &SamlApp,
+        groups: &BTreeSet<String>,
+        roles: &BTreeSet<String>,
+    ) -> Result<bool, String>;
 
     /// What the metadata of an app says, or why it says nothing that can be used.
     fn read(&self, metadata: &str) -> Result<SamlMetadata, String>;
