@@ -512,12 +512,31 @@ async fn an_app_that_stays_with_a_key_says_so_until_it_goes_over() {
     assert_eq!(codes(&login), ["saml_key_closed", "saml_apps_staying"]);
     let detail = login["notes"][0]["detail"].as_str().unwrap();
     assert!(detail.contains("Notes"), "{detail}");
-    // At once for all is the way out, as after a theft.
+    // The other one is lost too, as with the whole key ring. None can be made while there are two, and the old one
+    // does not end while an app stays with it: at once for all is the way out, as after a theft.
+    let lost =
+        "SET session_replication_role = replica; UPDATE saml_keys SET private_key = 'sealed'";
+    api.fixture.database.run(lost).await;
+    for (body, code) in [
+        (app("notes"), "saml_key_closed"),
+        (json!({ "apps_stay": true }), "saml_key_closed"),
+    ] {
+        let said = api.post(&sign(&two.0), body, &admin).await;
+        assert_eq!((said.status, said.problem().as_str()), (409, code));
+    }
+    let other = api.post(&sign(&one.0), json!({}), &admin).await;
+    assert_eq!(other.problem(), "saml_key_closed");
     api.post(&sign(&two.0), json!({}), &admin).await.good();
     api.delete(&format!("{keys}/{}", one.0), &admin)
         .await
         .good();
-    assert_eq!(to_take().await, (two.1, Vec::new()));
+    let third = api.post(&keys, json!({}), &admin).await.good();
+    let third = third["keys"].as_array().unwrap().iter();
+    let third = third.clone().find(|key| key["state"] == "next").unwrap();
+    let id = third["id"].as_str().unwrap();
+    api.post(&sign(id), json!({}), &admin).await.good();
+    let shown = third["certificate"]["fingerprint"].clone();
+    assert_eq!(to_take().await, (shown, Vec::new()));
 }
 
 /// Whatever is known of a change is said before it as it is said after, and one that is refused is refused

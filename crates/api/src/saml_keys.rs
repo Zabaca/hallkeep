@@ -380,7 +380,13 @@ async fn sign<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             .into_iter()
             .flatten()
             .any(|key| key.id == wanted);
-        if is_there && !call.saml.told(&keys).iter().any(|(id, _)| *id == wanted) {
+        let open = call.saml.told(&keys);
+        // When none opens nobody gets in anyway, and a key ends only once no app stays with it: without this
+        // there would be no way to another one.
+        let is_way_out = open.is_empty()
+            && keys.active().id == wanted
+            && matches!(signs_for, SamlSignsFor::Every);
+        if is_there && !is_way_out && !open.iter().any(|(id, _)| *id == wanted) {
             return Err(Problem::new(
                 Code::SamlKeyClosed,
                 "This key does not open, so it would sign nothing, and nobody could sign in to an app with SAML.",
