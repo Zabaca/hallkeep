@@ -62,10 +62,13 @@ export interface Extra {
   once?: string | undefined;
 }
 
-let sessionOver: (problem: Problem) => void = () => {};
+let sessionOver: (asked: number) => void = () => {};
 
-/** Who is told when the API says that nobody is signed in any more. */
-export const onSessionOver = (tell: (problem: Problem) => void): void => {
+/**
+ * Who is told when the API says that nobody is signed in any more, and when that was asked, by
+ * `performance.now`.
+ */
+export const onSessionOver = (tell: (asked: number) => void): void => {
   sessionOver = tell;
 };
 
@@ -132,6 +135,7 @@ export const request = async <T>(
   extra: Extra = {},
 ): Promise<Got<T>> => {
   for (let tried = 1; ; tried += 1) {
+    const asked = performance.now();
     const { answer, text } = await send(method.toUpperCase(), path, body, extra);
     const value = read(text);
     if (answer.ok && value !== undefined) {
@@ -150,7 +154,7 @@ export const request = async <T>(
     const ours = inOurWords(sent);
     const open = maybeDone.test(sent.code);
     const problem = open ? { ...ours, fix: lost(method.toUpperCase(), extra).fix } : ours;
-    if (answer.status === 401) sessionOver(problem);
+    if (answer.status === 401) sessionOver(asked);
     throw new ProblemError(problem);
   }
 };
