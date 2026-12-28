@@ -1935,7 +1935,7 @@ async fn what_somebody_did_meanwhile_is_done_and_waits_no_longer() {
         "take access from 12 people",
         // The app itself, which three others have too.
         "take access from 15 people",
-        "take access from 15 people",
+        "remove the app Wiki, with what nobody can make again",
         "end the membership of Person 1",
     ];
     let expected = expected.map(|one| format!("ops-admin asked to {one}."));
@@ -1953,6 +1953,61 @@ async fn what_somebody_did_meanwhile_is_done_and_waits_no_longer() {
         )
         .await;
     assert_eq!(about["items"].as_array().unwrap().len(), 5);
+}
+
+/// Whoever is asked reads what goes with an app and cannot be made again. When another person removed it
+/// meanwhile, it is done already, also when more went with it by then.
+#[tokio::test]
+async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let few = "SET session_replication_role = replica; DELETE FROM app_person_ids; DELETE FROM saml_person_ids;
+        DELETE FROM access; DELETE FROM app_organizations WHERE organization_id <> served_organization_id;";
+    let one = |person: PersonId| {
+        let person = person.as_uuid();
+        format!(
+            "SET session_replication_role = replica;
+            INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+            VALUES ('{}', '{}', '{person}', '{person}')",
+            place.a.organization, place.a.app
+        )
+    };
+    place.server.database.run(few.to_owned()).await;
+    place.server.database.run(one(place.a.member.person)).await;
+    let asked = place.ask(Method::DELETE, "/apps/wiki", None, &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let approval = &asked.body["approval"];
+    assert_eq!(approval["risks"], json!(["loses_for_good"]));
+    let says = "1 person is known there by an id of their own, which nobody can make again. What was set up in it for SAML goes for good:";
+    assert!(
+        approval["says"][0].as_str().unwrap().contains(says),
+        "{approval}"
+    );
+    let mut answering = place.signed_in(place.a.admin.person).await;
+    let page = answering.get(&asked.page()).await;
+    assert!(page.body.contains(says), "{}", page.body);
+
+    place.server.database.run(one(place.a.shared.person)).await;
+    place.make_admin(place.a.member.membership.as_uuid()).await;
+    let mut by_hand = place.signed_in(place.a.member.person).await;
+    let url = "/api/v1/organizations/org-a/apps/wiki";
+    assert_eq!(by_hand.delete(url).await.status, 200);
+    let said = answering.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(said.status, 303, "{}", said.body);
+    let id = approval["id"].as_str().unwrap();
+    let is = place.get(&format!("/approvals/{id}"), &agent).await;
+    assert_eq!(
+        (&is["done_already"], &is["done_by"]["name"]),
+        (&json!(true), &json!("member"))
+    );
+    let log = place.get("/audit-log?kind=app_removed", &agent).await;
+    let entry = &log["items"][0];
+    assert_eq!(
+        entry["details"]["for_good"],
+        json!({ "ids": 2, "saml": true, "accounts": 1 })
+    );
+    let says = "removed the app Wiki and all access to it, with the ids of their own by which it knew 2 people, what was set up for SAML and what was known of the accounts of 1 person in it.";
+    assert_eq!(entry["sentence"], format!("member {says}"));
 }
 
 /// Who did it is named only when the log says it of one alone. What is done is done all the same. And nothing is

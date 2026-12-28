@@ -1,14 +1,17 @@
 //! Apps with their connections. `Tx::app` and `Tx::apps` see those that belong to the organization, and
 //! not those of others that are open to it.
 
+use std::collections::HashMap;
+
 use hallkeep_core::{
-    App, AppId, AppRow, Failure, Listed, Mention, NewApp, OidcConnection, OrganizationFailure,
-    OrganizationId, Page, Ref, Thing, Words, back_address, is_back_address,
+    App, AppId, AppRow, Failure, ForGood, Listed, Mention, NewApp, OidcConnection,
+    OrganizationFailure, OrganizationId, Page, Ref, Thing, Words, back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::called::name_in;
 use crate::error::Result;
@@ -342,6 +345,43 @@ impl Tx<InOrganization> {
         .execute(self.connection())
         .await?;
         self.count_app_change(id).await
+    }
+
+    /// What goes with each of these apps and cannot be made again.
+    pub(crate) async fn lost_with(&mut self, ids: &[AppId]) -> Result<HashMap<AppId, ForGood>> {
+        // Whoever an app was ever told of by SAML has a name there, so without one nobody came to it. An id is
+        // kept for somebody whom the app knows already.
+        let rows: Vec<(Uuid, i64, bool, i64)> = sqlx::query_as(
+            "SELECT one.app, own.ids,
+                EXISTS (SELECT FROM saml_connections c
+                    WHERE c.organization_id = $1 AND c.app_id = one.app)
+                AND (own.ids > 0 OR EXISTS (SELECT FROM saml_names n
+                    WHERE n.organization_id = $1 AND n.app_id = one.app)),
+                (SELECT count(*) FROM app_accounts k WHERE k.organization_id = $1
+                    AND k.app_id = one.app
+                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}'))
+            FROM unnest($2::uuid[]) AS one (app)
+            CROSS JOIN LATERAL (SELECT count(*) AS ids FROM (
+                SELECT m.person_id FROM saml_person_ids i
+                JOIN memberships m ON m.organization_id = $1 AND m.id = i.membership_id
+                WHERE i.organization_id = $1 AND i.app_id = one.app
+                UNION SELECT i.person_id FROM app_person_ids i
+                WHERE i.organization_id = $1 AND i.app_id = one.app) AS who) AS own",
+        )
+        .bind(self.organization())
+        .bind(each(ids, |id| id.as_uuid()))
+        .fetch_all(self.connection())
+        .await?;
+        let many = |count| usize::try_from(count).unwrap_or(usize::MAX);
+        let lost = rows.into_iter().map(|(app, ids, saml, accounts)| {
+            let for_good = ForGood {
+                ids: many(ids),
+                saml,
+                accounts: many(accounts),
+            };
+            (AppId::from_uuid(app), for_good)
+        });
+        Ok(lost.collect())
     }
 
     /// Everything that hangs on them goes too, but for the audit log.

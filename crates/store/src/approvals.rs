@@ -1369,8 +1369,9 @@ fn as_wanted(event: &Event) -> Result<(String, serde_json::Value)> {
     let (kind, mut details) = stored(event)?;
     without_names(&mut details);
     if let Some(fields) = details.as_object_mut() {
-        // What is made has an id of its own each time, and how its link was given is not what it is.
-        for other in ["roles", "invitation", "handed", "by_hand"] {
+        // What is made has an id of its own each time, and how its link was given is not what it is. Of an app that
+        // is gone, more or less went with it than when it was asked for.
+        for other in ["roles", "invitation", "handed", "by_hand", "for_good"] {
             fields.remove(other);
         }
         let changes = fields.get_mut("changes").and_then(|all| all.as_array_mut());
