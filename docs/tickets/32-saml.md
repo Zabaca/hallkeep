@@ -455,6 +455,30 @@ Written 2026-12-28, before anything was built.
 
 **Decided with the lead,** 2026-12-28: 0035 stays empty. Somebody without an address leaves no entry. To stop checking requests is offered as the last way, for `not_signed` and `signed_inside` alone, and never for `wrong_signature`: there somebody may really be sending requests in the app's name, and that is said. What an entry quotes of a request stands as text, and in a command only where it is plain.
 
+## Result of 32f, part one
+
+Built 2026-12-28, on 32e-4. No migration: 0035 stays empty.
+
+- **Each of the 21 refusals of a request has a code** in the log (`saml` in `app_request_refused`), and `hallkeep explain` says for each what is wrong, who mends it and how, with a command where one does it. An entry from before says that the app is to be opened again, for a new one.
+- **To stop checking requests** is the last way, for `not_signed` and `signed_inside`, with what it means. For `wrong_signature` it says that somebody else may be sending requests in the app's name.
+- **An address that the app does not have** is told beside the nearest one. The command with it is there only for the same place, and names every address that the app has.
+- **Three new causes:** `name_of_someone_else`, with both ways out as commands; `address_needed`, which says the condition alone; `told_too_much`. The first two are also found when somebody asks by person and app, without anything being written.
+- **"Was last sent to Wiki with an answer"** stands where it said that somebody got in, since the app says nothing back.
+- **Going over to another key** names the first ten apps that need the certificate, and how many more there are: in the answer and in the question to whoever says yes.
+- **`is_too_much`** measures the longest id with the letter that takes the most room, so such an answer is refused before the app counts as opened, and has its entry.
+- **An admin of an organization that the app is only open to** reads that the app sent something that does not hold. Neither what it was, nor what the app was told, nor whose name it was in another organization.
+
+**Decided here**
+
+- **Whether the way is open now is left open** (`now` is null) where it cannot be known: what another organization's app would call somebody, and whether an answer is still too long.
+- **An agent that gives somebody a name that was somebody else's waits for a person,** as before. The explanation prints the command all the same.
+
+**Tried:** for each code the app sends that request to the running program, the explanation is asked for by the reference on the page, what it says is done, and the same person gets in (`saml::saml_explained`). Eleven lines that decide what is said to whom were broken one at a time, and each was caught.
+
+**Not checked:** a real app (32h). The console, which shows none of it yet (32g). The mutants.
+
+**Left:** asked by person and app about an app of another organization, it does not say what they would be called there. Explaining somebody who is in thousands of groups can take longer than a request may (`too_much_to_read`), as before.
+
 ## Result of 32e-2
 
 Built 2026-12-28. It came out as three parts: with metadata, people's ids and the whole command it would have been about 2,100 lines, and files come on top of that.

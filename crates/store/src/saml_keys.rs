@@ -656,12 +656,8 @@ mod tests {
         // Those of another organization are nobody's business here.
         let theirs = admin(&fixture, &fixture.b).await;
         let theirs = store.saml_given(&theirs).await.unwrap();
-        assert!(
-            theirs
-                .apps
-                .iter()
-                .all(|app| !titles.contains(&app.title.as_str()))
-        );
+        assert!(!theirs.apps.is_empty());
+        assert!(theirs.apps.iter().all(|app| !given.apps.contains(app)));
     }
 
     /// What a person said yes to was done meanwhile, or cannot be done any more. They are told which, and
