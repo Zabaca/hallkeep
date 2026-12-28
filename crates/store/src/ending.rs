@@ -217,6 +217,8 @@ impl Store {
             };
             tx.record(by.actor(), &event).await?;
             tx.turn_on_again(by, ended_at, now).await?;
+            // All that waited ended with it, also what looks each hour who should have an account in its apps.
+            tx.begin_finds(id.as_uuid(), None, None).await?;
             Ok((tx.anywhere(), Some(organization)))
         })
         .await
