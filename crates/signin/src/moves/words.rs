@@ -846,7 +846,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         };
         let loses_nobody = list.who_loses(app).next().is_none();
         // Of one that nobody can open yet it would sound as if they could.
-        if !ids.is_empty() && loses_nobody && app.nobody_knows.is_empty() && app.open_here > 0 {
+        if !ids.is_empty() && loses_nobody && !is_in_doubt(list, app) && app.open_here > 0 {
             good.push(Line {
                 name: title.clone(),
                 more: vec![opens.clone()],
@@ -964,6 +964,14 @@ fn in_their_apps(list: &MoveList) -> Chapter {
     }
 }
 
+/// Whether an app may find another person's things for somebody, by the id that it has of them or by what it is told
+/// that they sign in as.
+fn is_in_doubt(list: &MoveList, app: &AppComes) -> bool {
+    let ids = list.ids_of(app);
+    let mut wrote = list.changed.logins.iter();
+    !app.nobody_knows.is_empty() || app.tells_login && wrote.any(|id| ids.contains_key(&**id))
+}
+
 /// Those whom an app would not know again, when it knows others.
 fn without(list: &MoveList, app: &AppComes) -> Option<Item> {
     if knows_nobody(list, app) {
@@ -984,10 +992,10 @@ fn without(list: &MoveList, app: &AppComes) -> Option<Item> {
     )?;
     let item = item.then("The app would take them for somebody new, and they would not find there what they have in it today.");
     // Of whoever is named beside them nobody can say it yet.
-    let item = if app.nobody_knows.is_empty() {
-        item.then("Everybody else finds their own things again.")
-    } else {
+    let item = if is_in_doubt(list, app) {
         item
+    } else {
+        item.then("Everybody else finds their own things again.")
     };
     Some(item.open().mark(Mark::BeforeSwitch))
 }

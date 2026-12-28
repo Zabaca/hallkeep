@@ -488,6 +488,17 @@ fn everybody_else_finds_their_own_only_where_nobody_is_in_doubt() {
     assert!(says(&list).contains("Everybody else finds their own things again."));
     list.apps[0].nobody_knows = vec![id(1)];
     assert!(!says(&list).contains("Everybody else"));
+    // Nor where it is what the app is told that they sign in as.
+    list.apps[0].nobody_knows.clear();
+    list.changed.logins = [id(1)].into();
+    assert!(says(&list).contains("Everybody else"));
+    list.apps[0].tells_login = true;
+    assert!(!says(&list).contains("Everybody else"));
+    list.apps[0].without.clear();
+    assert_eq!(keys(&read_with_mail(&list), APPS), [("logins-0", 4)]);
+    // Whoever has no id there is told to it neither.
+    list.apps[0].without = [(id(1), WhyNoId::Written)].into();
+    assert!(says(&list).contains("Everybody else"));
 }
 
 /// Refusal: nobody is said to lose what they do not have.

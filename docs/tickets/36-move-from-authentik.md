@@ -509,11 +509,10 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - *Files that are there already* are left when something else is in them, and named. A missing one is written. So the same command goes on after it was broken off among the files too.
 - *Somebody who signed themselves up on a page without `upn`* keeps the id of an app that knows people by it: the log has what was on that page.
 - *"In 1 app everybody finds their own things again"* no longer stands over an app that nobody who comes can open here.
-
 - *What the second reader of 36d-1 found last* (PR 167), which had to be in before anybody can be brought:
   - Bringing somebody keeps what they sign in as there for good, and an app can be told it. So whoever may have written theirs is marked "Look at this before you say yes", and stands first in the list of the names. That is also whoever was made before the log begins, and it is said as well for an app of which it is not settled yet whether it is told the name.
   - At an app that knows people by their address, whoever wrote their address themselves is named beside it. The id is kept, because whose an address is is just what the owner says.
-  - "Everybody else finds their own things again" does not stand where somebody is in doubt.
+  - Neither "everybody finds their own things again" nor "everybody else finds" them stands at an app where somebody is in doubt, by the id or by what it is told that they sign in as.
   - All that is marked is in the print, so a yes is to the marks too.
 - *Whoever wrote something else and has by now what they had before* is as if they had written nothing, also when an admin put it back. A sign-in before their first save tells it. Where none does, they start from nothing as before: safe, and a loss. A sign-in that failed tells nothing, since its name is what somebody typed.
 - *A yes counts for the page of the same version alone.* The list has the number of its page (`MoveList::PAGE`), one more whenever the page names more before a yes. A page of 36d-1 has none: it is not shown any more, and brings nobody.
