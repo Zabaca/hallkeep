@@ -134,7 +134,8 @@ const UNDONE: &str = "undone";
 
 impl Store {
     /// Whether nothing of the file is left to do as things are now, whoever did it and whatever was undone since.
-    /// It is worked out again, as when it is applied. Not so either when the file fits no more, or is not kept.
+    /// It is worked out again, as when it is applied. Not so either when the file fits no more, is not kept,
+    /// or has become too much to work out.
     pub(crate) async fn leaves_nothing(
         &self,
         by: &Acting,
@@ -162,8 +163,10 @@ impl Store {
                 &mut effort,
             ) {
                 Ok(planned) => Ok(planned.tells.is_nothing()),
-                // Its time was over, so nobody knows, and it can be tried again.
-                Err(PlanFailure::TooMuch) => Err(PlanFailure::TooLong.into()),
+                // Nobody knows, and it can be tried again. What is too much at any time is not.
+                Err(PlanFailure::TooMuch) if effort.ran_out_of_time() => {
+                    Err(PlanFailure::TooLong.into())
+                }
                 Err(_) => Ok(false),
             }
         };
@@ -918,11 +921,12 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// What is new in what it tells is what was made. What was asked for is kept only while somebody is still
-    /// asked for a yes to it, who has to be told whether anything of it is left to do.
+    /// What is new in what it tells is what was made. What was asked for is kept while somebody may still be
+    /// asked for a yes to it, who has to be told whether anything of it is left to do. When a yes applies it,
+    /// that yes is marked afterwards and forgets it then, if nobody else waits: see [`Tx::forget_applied`].
     async fn plan_applied(&mut self, id: PlanId, tells: &Tells, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
-            "UPDATE plans SET used_at = $3, wanted = CASE WHEN waits_until > $3 AND NOT $5 THEN wanted END,
+            "UPDATE plans SET used_at = $3, wanted = CASE WHEN waits_until > $3 THEN wanted END,
                 changes = changes || jsonb_build_object('made', $4::jsonb)
             WHERE organization_id = $1 AND id = $2",
         )
@@ -930,7 +934,6 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .bind(now)
         .bind(Json(&tells.made))
-        .bind(self.is_allowed())
         .execute(self.connection())
         .await?;
         Ok(())
