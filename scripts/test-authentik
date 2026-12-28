@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Starts each release of authentik that Hallkeep reads, fills it over its own API with a company of 200
 # people and the awkward cases (crates/authentik/tests/filled), and holds what is read against what
-# authentik itself says about every person and app. Needs Docker, 2 GB of memory for it, and some minutes.
+# authentik itself says about every person and app. Then a new one of the same kind moves to a Hallkeep of its
+# own, by the program alone, and somebody signs in to an app there. Needs Docker, 2 GB of memory for it, and
+# half an hour for each release.
 # It has names, a network and a port of its own, and all of it is gone afterwards. A number such as 2026.8
 # tries that release alone.
 set -euo pipefail
@@ -42,9 +44,11 @@ trap finish EXIT
 
 # First, so that what does not build starts nothing.
 cargo test --quiet --locked --package hallkeep-authentik --test real --no-run
+cargo test --quiet --locked --package hallkeep --test moving_real --no-run
 
 [ "$#" -gt 0 ] || set -- 2026.11 2026.8
-for release in "$@"; do
+start() {
+  local release="$1" authentik tries part
   authentik="$(image "$release")"
   # In a file, so that no list of running programs shows the token.
   HALLKEEP_TEST_AUTHENTIK_TOKEN="$(openssl rand -hex 30)"
@@ -83,10 +87,19 @@ END
   export HALLKEEP_TEST_AUTHENTIK
   HALLKEEP_TEST_AUTHENTIK_DATABASE="postgres://authentik@$(docker port "$name-postgres" 5432/tcp | head -n 1)/authentik"
   export HALLKEEP_TEST_AUTHENTIK_DATABASE
+  # Hallkeep's own databases stand beside it.
+  export HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_AUTHENTIK_DATABASE%/authentik}/postgres"
   # Its sign-in page is asked from inside, since nobody here has a password.
   export HALLKEEP_TEST_AUTHENTIK_SERVER="$name-server"
+}
 
-  echo "authentik $release"
+for release in "$@"; do
+  echo "authentik $release: what is read"
+  start "$release"
   cargo test --quiet --locked --package hallkeep-authentik --test real -- --ignored --nocapture
+  remove
+  echo "authentik $release: the move"
+  start "$release"
+  cargo test --quiet --locked --package hallkeep --test moving_real -- --ignored --nocapture
   remove
 done

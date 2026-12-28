@@ -521,3 +521,23 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 **What the page says of undoing** is true for 2a alone. With 2c, "whoever is removed is not copied a second time" and "tell whoever runs the move" change.
 
 **Tried:** the real program, killed while the third of six was being written, and the database shut at the same place: two were here whole, nothing of the third, and the same command brought the rest. A database that is gone only for a moment is asked again by itself. Between the look and the doing one person each got another password, address or name, was disabled, locked, or allowed to write their address, and one was added. The files were planned and applied as they were written. Somebody signed in with the password and the digits from there. The authentik in these tests is one of ours, with a real Postgres and the login of docs/moving. A real authentik into Hallkeep is the "Done when" of 36, in 2b.
+
+### 36d-2b, built
+
+2026-12-28, on top of 2a. The same command keeps the ids: `crates/hallkeep/src/moving/ids.rs`. Whether an id is still the one that the owner read is judged by `crates/core/src/move_held.rs`.
+
+**Decided here, where it differs from the paper**
+
+- *All or nothing is for apps that know people by what they sign in as, or by code.* An app that knows them by another id and is only told the sign-in name goes person by person: whoever has another one there by now is left out and named.
+- *The sign-in name with which somebody came stays.* It is kept once, for all apps. If they have another there by the next page, an app that is told it gets no id for them: it would be told the old name with the new id. The owner and whoever runs the move both read it, so the page has the number 2, and a yes to a page of 2a brings nobody: it takes a new page.
+- *All ids of an app are looked at first,* against each other and against what is here. Whoever is refused is named, and the others are kept, 500 at a time. If somebody opens the app from here in the meantime, they are left out too.
+- *`check` names whom an app takes for somebody new,* among those who can open it here, and says nothing of ids where there is nobody. The API says it of each who can open an app (`known_before`). The console does not show it.
+- *Three people to compare are the first by name,* so a second run shows the same three.
+
+**Found on the way: no app was told a sign-in name.** It was decided that `preferred_username` goes out to an app that was told it there, and the store has kept who that is since 31. But nothing sent it, and the page of 36d-1 says "goes on being kim there". It goes out now with the scope `profile`, or when it is asked for by name, and only with a name that was brought for that app. Everybody else has none, as before (35b).
+
+**Measured** in the store, in a build for tests on a loaded machine, three times: the ids of 10,000 people at one app take 15 to 16 s. New sign-ins of these people wait for one portion of 500, 0.7 to 0.8 s in the middle and 1.5 s at most. Before, they waited for all of it.
+
+**"Done when" of 36:** `crates/hallkeep/tests/moving_real.rs`, run by `scripts/test-authentik` on an authentik of its own after the reading. It does what the guide says, by the program alone: 200 people, 7 groups in groups, 14 apps, two people with one address, which has to be put right first. RESULTS
+
+**What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.

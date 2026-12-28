@@ -551,6 +551,30 @@ fn a_sign_in_name_that_an_app_is_told_is_shown_person_by_person() {
     assert_eq!(of(&read, "logins-1").names.len(), 2);
 }
 
+/// Refusal: an app that is told a sign-in name is told the one with which somebody came. Whoever has another there
+/// by now is not said to find their own things in it, and both readers learn why.
+#[test]
+fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() {
+    let mut list = list(3);
+    let one = list.people.get_mut(&id(1)).unwrap();
+    one.here = HereAlready::Came;
+    one.login = "boss".to_owned();
+    one.login_here = Some("person1".to_owned());
+    list.apps[0].tells_login = true;
+    list.apps[0].without = BTreeMap::from([(id(1), WhyNoId::CameWithAnotherLogin)]);
+    let read = read_with_mail(&list);
+    let shown = format!("{read:?}");
+    assert!(shown.contains("copied before with another sign-in name, which stays"));
+    assert!(shown.contains("Wiki: somebody came before with another username"));
+    let logins = of(&read, "logins-0");
+    let named = logins
+        .names
+        .iter()
+        .any(|line| line.address == list.people[&id(1)].address);
+    assert!(!named, "{:?}", logins.names);
+    assert!(!shown.contains("goes on being boss there"), "{shown}");
+}
+
 /// Refusal: what stands there by now is not shown as if it were the address here.
 #[test]
 fn whoever_came_before_stands_with_the_address_here() {

@@ -295,7 +295,7 @@ pub struct ChangedOwn {
 pub struct AppComes {
     /// Its short name there.
     pub app: String,
-    /// Its short name here, when a file brings it.
+    /// Its short name here, once it is here. A file brings it, but none brings one with SAML or a mere link.
     pub name: Option<String>,
     pub title: String,
     /// Of those who come, today.

@@ -2,10 +2,7 @@
 
 Hallkeep stands beside your authentik under a host name of its own, and the apps move over one by one. Until the last one has moved, nothing in authentik is changed, so each step can be taken back.
 
-**Not all of it is there yet.** It looks, brings people with their passwords, writes groups and apps as files, and says where the two differ. Two things do not come yet:
-
-- **The ids by which an app knows people.** An app that you move now takes everybody for somebody new. Move one now only if it keeps nothing for each person, such as a page that is only to be closed.
-- **Apps with SAML.**
+**Not all of it is there yet.** It looks, brings people with their passwords, writes groups and apps as files, keeps the ids by which the apps know people, and says where the two differ. **Apps with SAML do not come yet:** no file is written for one, and what it calls people is not kept.
 
 It reads authentik 2026.11, and 2026.8 from 2026.8.7 on.
 
@@ -120,6 +117,27 @@ Read in each plan who gains the app. [Configuration files](../configuration-file
 
 Nobody notices anything yet. The app still asks authentik.
 
+## Keep the ids by which the apps know people
+
+An app has each person's things under an id that authentik gave it. **Until that id is kept here, the app takes them for somebody new,** and they find nothing of theirs. So once the apps are here, and before anybody opens one from here, give the command that brought the people once more, with the same `--move`:
+
+```sh
+hallkeep import authentik people https://authentik.example.com --authentik-database postgres://hallkeep_import@127.0.0.1:5432/authentik --move 019b5e0c-6b1f-7c52-8a43-0d6f1c2b7e90
+```
+
+It passes over whoever has come, and asks authentik again what it tells each app of each person. What is still as the owner read it is kept, **for good:** an id at an app cannot be changed or given to anybody else afterwards. If it is broken off, or if you bring more apps later the same day, give it again. After the day it takes a new page and a new yes, and what was kept stays.
+
+| It says | What it means |
+|---|---|
+| **It knows 48 of 50 again** | The app finds 48 as who they were. The two others are named, with the reason and what to do. They would start from nothing in it |
+| **No ids are kept** | The app takes everybody for somebody new. Do not move it before that is settled, unless it keeps nothing for each person |
+| **Not here yet** | Its file was not applied. Apply it, and give the command again |
+| **Look in the app itself whether it has these ids** | Three people, each with the id that was kept. **Do this for every app:** these ids are what authentik says that it tells. Only the app knows what it has, and nobody has asked it |
+
+Whoever opened the app from here before their id was kept is somebody new to it already, and that cannot be put right here. So let nobody try one before.
+
+An app that was told what people sign in as (`preferred_username`) goes on being told it, for those who came with it. It is the name with which they came: if they get another one in authentik later, the app is not told that one, and gets no id for them from a later run.
+
 ## 5. Before you move an app
 
 Make a new token as in step 1, put it into `AUTHENTIK_TOKEN` again, and hold the two against each other:
@@ -128,7 +146,7 @@ Make a new token as in step 1, put it into `AUTHENTIK_TOKEN` again, and hold the
 hallkeep import authentik check https://authentik.example.com wiki
 ```
 
-It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, and who is no member here yet, each with the command to run next. Without the name of an app it goes through all of them, and through the groups.
+It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, and **whom the app would take for somebody new,** each with what to do next. Without the name of an app it goes through all of them, and through the groups.
 
 People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Look at those by hand, or mend their addresses and check again.
 

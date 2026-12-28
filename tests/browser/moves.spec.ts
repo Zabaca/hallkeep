@@ -32,6 +32,7 @@ function person(number: number) {
     address: `${login}@example.com`,
     address_here: null as string | null,
     login,
+    login_here: null as string | null,
     ids: { hashed_user_id: `hash-${number}` },
     comes_in: (number % 3 === 0
       ? { password_and_digits: password }
@@ -61,7 +62,7 @@ function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
     // `MoveList::PAGE`: a list of another page is not shown.
-    page: 1,
+    page: 2,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
