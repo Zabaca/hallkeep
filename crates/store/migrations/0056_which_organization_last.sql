@@ -25,7 +25,7 @@ ALTER TABLE asked_access
     -- opens through another of theirs is no yes to it, or the page would lead them round in a circle. NULL when
     -- they asked without a name. No foreign key: an app can name what there is none of.
     ADD COLUMN named uuid,
-    -- Those that an asking without a name was passed on to. NULL until it is.
+    -- The organizations of theirs that it was passed on to. NULL until it is.
     ADD COLUMN asked_of uuid[],
     DROP CONSTRAINT asked_access_pkey,
     ADD CONSTRAINT asked_access_once UNIQUE NULLS NOT DISTINCT (person_id, app_id, named);

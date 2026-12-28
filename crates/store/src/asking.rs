@@ -59,7 +59,8 @@ impl Asks for Store {
 impl Tx<AsPerson> {
     /// What is open to them by now is only here when they waited for it and have not been told for long: their
     /// list of apps has it. What was given and does not open any more is not here either. Nothing is open to
-    /// somebody who is disabled.
+    /// somebody who is disabled. Nor is what waits by name for an organization that they belong to and that does
+    /// not have it, having joined it or come back since: they can ask there now.
     async fn asked_for(&mut self) -> Result<Vec<AskedFor>> {
         let rows = sqlx::query(
             "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason, q.yes_at,
@@ -78,6 +79,11 @@ impl Tx<AsPerson> {
             WHERE q.person_id = $1 AND q.expires_at - now() > '0' AND CASE WHEN opens.it_is
                 THEN coalesce(now() - q.yes_at < make_interval(secs => $2), false)
                 ELSE q.yes_at IS NULL END
+                AND NOT (num_nonnulls(q.answered_at, q.yes_at) = 0 AND q.asked_of IS NOT NULL
+                    AND EXISTS (SELECT FROM memberships m
+                        WHERE m.person_id = $1 AND m.organization_id = q.named AND m.ended_at IS NULL
+                            AND (q.named <> ALL (q.asked_of)
+                                OR coalesce(m.came_back_at > q.passed_on_at, false))))
             ORDER BY q.created_at DESC, q.id DESC",
         )
         .bind(self.person())
@@ -187,22 +193,19 @@ impl Tx<AsPerson> {
         Ok(goes_on.then_some(asked))
     }
 
-    /// Whom an asking without a name was passed on to.
+    /// Whom an asking was passed on to.
     async fn note_asked_of(
         &mut self,
         asked: AskedId,
         asked_of: &[(OrganizationId, MembershipId, String)],
     ) -> Result<()> {
         let asked_of: Vec<_> = asked_of.iter().map(|(of, ..)| of.as_uuid()).collect();
-        sqlx::query(
-            "UPDATE asked_access SET asked_of = $3
-            WHERE person_id = $1 AND id = $2 AND named IS NULL",
-        )
-        .bind(self.person())
-        .bind(asked.as_uuid())
-        .bind(asked_of)
-        .execute(self.connection())
-        .await?;
+        sqlx::query("UPDATE asked_access SET asked_of = $3 WHERE person_id = $1 AND id = $2")
+            .bind(self.person())
+            .bind(asked.as_uuid())
+            .bind(asked_of)
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 

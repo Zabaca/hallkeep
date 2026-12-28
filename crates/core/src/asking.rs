@@ -47,7 +47,7 @@ pub struct AskedFor {
     /// The organization that the app had named when they asked. Then only that it opens through that one is
     /// a yes. None when they asked without a name.
     pub named: Option<OrganizationId>,
-    /// Those that an asking without a name was passed on to. None while it is on its way.
+    /// The organizations of theirs that it was passed on to. None while it is on its way.
     pub asked_of: Option<Vec<OrganizationId>>,
 }
 
