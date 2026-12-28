@@ -33,6 +33,23 @@ Two rules came of it, and tests hold them:
 
 One night a week `scripts/large check` compares the rows with `scripts/large.rows`.
 
+## The wall on apps (40b, migration 0043)
+
+Whether a person reaches an app is looked up by the organizations they belong to, and no longer in all 17,379 openings of apps to organizations. Measured with one program on the same data, where only the walls were exchanged:
+
+| Call, counted | Before | After |
+|---|---|---|
+| open an app: decide and give a code | 81.7 / 174,757 | 19.7 / 3,966 |
+| open an app: code taken | 18.4 / 17,428 | 9.7 / 349 |
+| refresh | 55.7 / 121,745 | 12.2 / 155 |
+| front check: each request | 23.2 / 18,224 | 19.6 / 1,144 |
+| home | 17.3 / 17,798 | 6.0 / 719 |
+| home, 300 organizations | 31.2 / 32,089 | 23.3 / 16,288 |
+| own sessions | 335.8 / 730,443 | 20.0 / 13,125 |
+| own sessions of somebody with many | 177.9 / 384,730 | 41.4 / 52,909 |
+
+It is the same with counts that are missing or old. In a small database a person who belongs to all six organizations has more rows read for their own sessions than before (11,899 against 5,149), in no more time. The first page of access requests reads 2,610 rows and not 504 while nothing has been counted yet: Postgres then takes another way through it.
+
 ## All calls
 
 | Call | Small | Counted | Not yet | Old |
@@ -48,15 +65,15 @@ One night a week `scripts/large check` compares the rows with `scripts/large.row
 | decide_access, 300 organizations | 3.9 / 3,003 | 17.7 / 13,870 | 31.6 / 14,170 | 13.2 / 15,387 |
 | decide_access, app of 2,000 organizations | 4.3 / 1,019 | 2.9 / 105 | 24.8 / 72 | 2.4 / 86 |
 | open an app: app by its client id | 3.0 / 136 | 1.5 / 95 | 10.0 / 3 | 1.5 / 95 |
-| open an app: decide and give a code | 15.5 / 2,061 | 86.4 / 174,757 | 103.3 / 174,367 | 80.6 / 174,855 |
-| open an app: code taken | 12.0 / 246 | 19.9 / 17,429 | 27.5 / 17,429 | 17.3 / 17,429 |
-| refresh | 13.8 / 1,305 | 63.9 / 121,746 | 65.8 / 121,737 | 57.8 / 122,338 |
-| front check: each request | 14.4 / 1,207 | 18.8 / 18,225 | 28.7 / 17,745 | 17.5 / 18,665 |
+| open an app: decide and give a code | 10.2 / 2,060 | 19.7 / 3,966 | 14.7 / 3,576 | 17.4 / 4,064 |
+| open an app: code taken | 5.9 / 245 | 9.7 / 349 | 7.2 / 349 | 12.2 / 349 |
+| refresh | 8.7 / 1,295 | 12.2 / 155 | 9.2 / 146 | 12.4 / 747 |
+| front check: each request | 9.0 / 1,205 | 19.6 / 1,144 | 9.6 / 664 | 9.3 / 1,584 |
 | a request with an agent's key | 10.2 / 971 | 7.7 / 1,315 | 10.5 / 1,315 | 8.9 / 1,215 |
-| home | 8.0 / 1,213 | 12.3 / 17,798 | 16.8 / 17,802 | 12.8 / 17,798 |
-| home, 300 organizations | 5.6 / 5,461 | 26.7 / 32,089 | 36.3 / 33,289 | 32.9 / 41,190 |
-| own sessions | 31.0 / 6,438 | 272.5 / 730,443 | 337.8 / 730,442 | 300.9 / 730,442 |
-| own sessions of somebody with many | 29.0 / 5,149 | 147.4 / 384,730 | 194.9 / 384,729 | 158.6 / 389,430 |
+| home | 4.8 / 1,213 | 6.0 / 719 | 5.4 / 723 | 4.7 / 719 |
+| home, 300 organizations | 5.1 / 5,731 | 23.3 / 16,288 | 22.8 / 17,488 | 27.0 / 25,389 |
+| own sessions | 25.4 / 6,438 | 20.0 / 13,125 | 28.1 / 13,124 | 23.8 / 13,125 |
+| own sessions of somebody with many | 16.7 / 11,899 | 41.4 / 52,909 | 50.0 / 52,908 | 48.8 / 57,609 |
 | people: first page | 6.3 / 3,952 | 60.5 / 61,061 | 121.5 / 81,010 | 95.3 / 302,189 |
 | people: page in the middle | 5.5 / 2,975 | 65.7 / 61,060 | 113.7 / 61,009 | 95.0 / 302,188 |
 | people: a name | 4.4 / 490 | 68.8 / 113,981 | 128.0 / 173,290 | 109.1 / 355,109 |
@@ -81,16 +98,16 @@ One night a week `scripts/large check` compares the rows with `scripts/large.row
 | what waits for a yes | 4.3 / 262 | 3.2 / 201 | 4.0 / 201 | 3.0 / 2,651 |
 | agents: first page | 13.6 / 22,967 | 24.8 / 15,551 | 13.8 / 15,551 | 10.5 / 7,307 |
 | keys: first page | 7.0 / 8,162 | 12.3 / 4,153 | 7.7 / 4,301 | 6.3 / 1,175 |
-| log: first page | 7.5 / 53 | 4.2 / 57 | 3.1 / 57 | 2.6 / 57 |
-| log: of a kind | 5.9 / 51 | 2.3 / 51 | 2.6 / 51 | 3.0 / 51 |
-| log: of a kind that there is none of | 2.1 / 0 | 1.3 / 0 | 5.1 / 0 | 2.1 / 0 |
-| log: about a person | 2.2 / 0 | 1.9 / 0 | 4.2 / 0 | 1.4 / 0 |
-| log: about an app | 2.3 / 106 | 2.0 / 104 | 4.5 / 104 | 2.0 / 104 |
-| log: about a group and a person | 3.6 / 3 | 2.3 / 3 | 4.6 / 3 | 2.4 / 3 |
-| log: about an app by a person | 3.9 / 344 | 10.9 / 6,784 | 16.6 / 6,784 | 10.4 / 6,784 |
-| log: about an app of a kind that there is none of | 3.2 / 344 | 11.1 / 6,784 | 16.5 / 6,784 | 10.2 / 6,784 |
-| log: by a reference | 2.7 / 1 | 2.2 / 1 | 7.9 / 1 | 1.9 / 1 |
-| log: 200 days ago | 8.0 / 51 | 2.5 / 53 | 2.5 / 53 | 2.8 / 53 |
+| log: first page | 11.3 / 104 | 14.0 / 108 | 44.9 / 108 | 12.5 / 108 |
+| log: of a kind | 8.0 / 102 | 3.5 / 102 | 8.7 / 102 | 4.9 / 102 |
+| log: of a kind that there is none of | 2.2 / 0 | 2.5 / 0 | 9.7 / 0 | 3.6 / 0 |
+| log: about a person | 10.1 / 0 | 3.9 / 0 | 14.7 / 0 | 4.5 / 0 |
+| log: about an app | 3.9 / 106 | 4.5 / 104 | 6.3 / 104 | 5.9 / 104 |
+| log: about a group and a person | 4.5 / 3 | 5.6 / 3 | 32.6 / 3 | 5.0 / 3 |
+| log: about an app by a person | 4.1 / 140 | 3.8 / 140 | 64.8 / 140 | 5.9 / 140 |
+| log: about an app of a kind that there is none of | 7.6 / 3 | 2.5 / 3 | 60.8 / 3 | 4.7 / 3 |
+| log: by a reference | 4.6 / 2 | 4.1 / 2 | 11.4 / 2 | 3.6 / 2 |
+| log: 200 days ago | 3.3 / 102 | 3.1 / 102 | 26.1 / 102 | 7.9 / 102 |
 | why somebody did not get in | 21.2 / 1,864 | 29.6 / 9,646 | 96.3 / 9,011 | 28.3 / 14,805 |
 | rules: whom a second step touches | 14.8 / 897 | 399.5 / 433,631 | 516.5 / 433,631 | 411.9 / 433,631 |
 | the whole organization, for a file | 45.3 / 11,470 | 227.9 / 361,603 | 541.4 / 369,749 | 408.6 / 375,289 |
@@ -102,7 +119,7 @@ One night a week `scripts/large check` compares the rows with `scripts/large.row
 | work that waits | 8.2 / 109 | 6.8 / 112 | 20.0 / 112 | 13.2 / 112 |
 | sweep: what is over, first | 91.8 / 382 | 16974.8 / 52,493 | 67810.7 / 907,659 | 18215.0 / 53,212 |
 | sweep: what is over, again | 69.8 / 382 | 150.2 / 50,565 | 541.6 / 904,628 | 204.6 / 51,055 |
-| sweep: the log, first | 54.1 / 2,260 | 15785.8 / 676,337 | 61657.9 / 448,871 | 32219.9 / 1,694,220 |
-| sweep: the log, again | 46.3 / 1,566 | 19702.4 / 478,867 | 60765.8 / 448,867 | too long |
+| sweep: the log, first | 10.9 / 1,470 | 286.8 / 448,500 | 1295.0 / 448,500 | 323.0 / 448,500 |
+| sweep: the log, again | 9.4 / 1,470 | 194.6 / 448,500 | 493.9 / 448,500 | 251.8 / 448,500 |
 | sweep: the log read further | 3.6 / 0 | 5.6 / 0 | 5.2 / 0 | 9.7 / 0 |
 | sweep: salts | 5.1 / 0 | 3.3 / 0 | 3.8 / 0 | 3.6 / 0 |

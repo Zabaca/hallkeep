@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { ActionButton, Button, type Tone } from "../kit/Button.tsx";
 import { Form } from "../kit/Form.tsx";
 import { SecretOnce } from "../kit/SecretOnce.tsx";
-import { hasBegun } from "../lib/begun.ts";
+import { moveFocus } from "../lib/focus.ts";
 import type { Fields, Value } from "./draft.ts";
 import { unknownIn } from "./draft.ts";
 import { words } from "./SavingForm.words.ts";
@@ -49,17 +49,14 @@ export function SavingForm<T extends Fields>({
   const { conflicts, unsaved } = saving;
   const box = useRef<HTMLDivElement>(null);
   const some = conflicts.length > 0;
-  /** When it was saved last. What somebody else changed can also be read while nothing is saved. */
-  const sent = useRef(0);
   useEffect(() => {
-    if (some && !hasBegun(sent.current)) box.current?.focus();
+    if (some) moveFocus(box.current);
   }, [some]);
   if (saving.secret !== undefined) return <Secret of={saving.secret} />;
   const save = async () => {
-    sent.current = performance.now();
     await saving.save();
     // Nothing was sent while there is still one to choose.
-    if (!hasBegun(sent.current)) box.current?.focus();
+    moveFocus(box.current);
   };
   return (
     <Form
@@ -117,7 +114,7 @@ export function SavingForm<T extends Fields>({
 const Secret = ({ of }: { of: MadeSecret }) => {
   const { label, value } = of;
   const box = useRef<HTMLElement>(null);
-  useEffect(() => box.current?.focus(), []);
+  useEffect(() => moveFocus(box.current), []);
   return (
     <section ref={box} tabIndex={-1} className="made" aria-label={words.made}>
       {value === null ? (

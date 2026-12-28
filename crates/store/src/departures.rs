@@ -28,9 +28,11 @@ use crate::roles::Whom;
 use crate::scope::{InOrganization, Tx};
 
 /// How long all parts of the report take together. Whoever ends a membership holds up every other change in the
-/// organization meanwhile.
+/// organization meanwhile. They ask the database some forty times, one after the other, and what is missing stays
+/// missing once they have left. So a database that is some way off has to have time for it: with 800 ms, one that
+/// took 20 ms for each question never got to the files.
 #[cfg(not(test))]
-const READS_FOR: Duration = Duration::from_millis(800);
+const READS_FOR: Duration = Duration::from_secs(3);
 /// So that a test of one part that hangs does not go by how much else the machine has to do.
 #[cfg(test)]
 const READS_FOR: Duration = Duration::from_secs(20);
@@ -775,6 +777,7 @@ impl Tx<InOrganization> {
     /// Removes some of the reports that are older than the audit log is kept, and of what was read from it.
     /// None when there are no others.
     pub(crate) async fn forget_departures(&mut self) -> Result<u64> {
+        self.only_by_index().await?;
         // Once, and not for each row.
         let since: OffsetDateTime = sqlx::query_scalar("SELECT audit_kept_since($1)")
             .bind(self.organization())

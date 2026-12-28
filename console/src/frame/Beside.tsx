@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { Icon } from "../kit/Icon.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { words } from "./Beside.words.ts";
 import "./Beside.css";
 
@@ -59,14 +60,14 @@ export const Beside = ({
     if (open !== undefined) {
       // Wide, it scrolls by itself: each thing is read from its top.
       thing.current?.scrollTo(0, 0);
-      thing.current?.focus({ preventScroll: true });
+      moveFocus(thing.current, { preventScroll: true });
       // Narrow, the thing is over the list, so it starts at its own top.
       if (leaf.current?.offsetParent === null) window.scrollTo(0, 0);
     } else if (was !== undefined) {
       window.scrollTo(0, scrolled.current);
       const row = leaves.current?.querySelector<HTMLElement>(`[data-thing="${CSS.escape(was)}"]`);
       // A row that is gone, as after removing its thing, leaves the page to hold the focus.
-      (row ?? leaf.current?.closest<HTMLElement>("main"))?.focus({ preventScroll: true });
+      moveFocus(row ?? leaf.current?.closest<HTMLElement>("main"), { preventScroll: true });
     }
   }, [open]);
 

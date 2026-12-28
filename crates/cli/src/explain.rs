@@ -455,7 +455,7 @@ fn in_place_of(name: &str) -> String {
 
 /// One word for a shell, whatever is in it. An address can come from anyone who sent one, and this is
 /// there to be copied.
-fn quoted(word: &str) -> String {
+pub(crate) fn quoted(word: &str) -> String {
     if let Some(name) = word
         .strip_prefix('{')
         .and_then(|word| word.strip_suffix('}'))
