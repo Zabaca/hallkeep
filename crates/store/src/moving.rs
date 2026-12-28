@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought,
+    Acting, Actor, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought,
     CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, LoginHere,
     MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named,
     NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing,
@@ -772,32 +772,38 @@ impl Tx<InOrganization> {
         &mut self,
         asked: &[(&str, &str, bool)],
     ) -> Result<BTreeMap<String, NameByNow>> {
-        type Row = (
-            String,
-            Uuid,
-            Called,
-            String,
-            bool,
-            Option<String>,
-            Vec<String>,
-        );
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            id: String,
+            membership: Uuid,
+            called: Called,
+            kept: String,
+            twice: bool,
+            holder: Option<String>,
+            /// Of each app that was told the name that is kept. One that is removed has no short name.
+            apps: Vec<String>,
+            titles: Vec<String>,
+        }
         let ids: Vec<&str> = asked.iter().map(|(id, ..)| *id).collect();
         let logins: Vec<&str> = asked.iter().map(|(_, login, _)| *login).collect();
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT asked.id, m.id, m.name::text, k.name_there, asked.twice,
+            "SELECT asked.id, m.id AS membership, m.name::text AS called, k.name_there AS kept, asked.twice,
                 (SELECT o.id_there FROM known_elsewhere o WHERE o.organization_id = $1
-                    AND o.folded = saml_fold(asked.login) AND o.id_there <> asked.id),
-                ARRAY(SELECT coalesce(a.title::text, 'an app that was removed')
-                    FROM app_person_ids i LEFT JOIN apps a ON a.organization_id = $1 AND a.id = i.app_id
-                    WHERE i.organization_id = $1 AND i.person_id = k.person_id AND i.told_at IS NOT NULL
-                        AND tells_the_name(i, k.folded)
-                    ORDER BY 1)
+                    AND o.folded = saml_fold(asked.login) AND o.id_there <> asked.id) AS holder,
+                told.apps, told.titles
             FROM (SELECT id, login, count(*) OVER (PARTITION BY saml_fold(login)) > 1 AS twice
                 FROM unnest($2::text[], $3::text[]) AS one (id, login)) asked
             CROSS JOIN LATERAL (SELECT * FROM known_elsewhere k
                 WHERE k.organization_id = $1 AND k.place = 'authentik' AND k.id_there = asked.id OFFSET 0) k
             CROSS JOIN LATERAL (SELECT * FROM memberships m
                 WHERE m.organization_id = $1 AND m.id = k.membership_id OFFSET 0) m
+            CROSS JOIN LATERAL (
+                SELECT coalesce(array_agg(coalesce(a.name::text, '') ORDER BY a.name, i.app_id), '{}') AS apps,
+                    coalesce(array_agg(coalesce(a.title::text, 'an app that was removed')
+                        ORDER BY a.name, i.app_id), '{}') AS titles
+                FROM app_person_ids i LEFT JOIN apps a ON a.organization_id = $1 AND a.id = i.app_id
+                WHERE i.organization_id = $1 AND i.person_id = k.person_id AND i.told_at IS NOT NULL
+                    AND tells_the_name(i, k.folded)) told
             WHERE k.name_there <> asked.login AND m.ended_at IS NULL",
         )
         .bind(self.organization())
@@ -811,24 +817,30 @@ impl Tx<InOrganization> {
             .collect();
         let mut names = BTreeMap::new();
         let mut holders = BTreeMap::new();
-        for (id, membership, Called(name), kept, twice, holder, told) in rows {
+        for row in rows {
+            let told = row.apps.into_iter().zip(row.titles);
+            let told = told.map(|(name, title)| AppHere {
+                name: (!name.is_empty()).then_some(name),
+                title,
+            });
+            let told: Vec<_> = told.collect();
             let stays = if !told.is_empty() {
                 Some(WhyLoginStays::Told(told))
-            } else if writes.contains(id.as_str()) {
+            } else if writes.contains(row.id.as_str()) {
                 Some(WhyLoginStays::TheyWriteIt)
-            } else if twice {
+            } else if row.twice {
                 Some(WhyLoginStays::Taken)
             } else {
-                holders.insert(id.clone(), holder);
+                holders.insert(row.id.clone(), row.holder);
                 None
             };
             let name = NameByNow {
-                membership: MembershipId::from_uuid(membership),
-                name,
-                kept,
+                membership: MembershipId::from_uuid(row.membership),
+                name: row.called.0,
+                kept: row.kept,
                 stays,
             };
-            names.insert(id, name);
+            names.insert(row.id, name);
         }
         let wants = holders
             .iter()
@@ -2758,7 +2770,10 @@ mod tests {
             assert_eq!(moving.was_told(id).await, "true", "{telling}");
             let mut by_now = comes(id, "any@example.com");
             by_now.name_there = "robin by now".to_owned();
-            let stays = Some(WhyLoginStays::Told(vec!["Wiki".to_owned()]));
+            let stays = Some(WhyLoginStays::Told(vec![AppHere {
+                name: Some("wiki".to_owned()),
+                title: "Wiki".to_owned(),
+            }]));
             let login = LoginHere {
                 login: format!("{id} there"),
                 stays,

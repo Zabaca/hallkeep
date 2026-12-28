@@ -18,8 +18,8 @@ use hallkeep_core::{IdsOf, MoveList, WhyNoIds};
 use hallkeep_keys::Totp;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
-use support::Server;
 use support::authentik::an_app_is_told_of;
+use support::{Browser, Server};
 use time::OffsetDateTime;
 
 const PASSWORD: &str = "a blue bicycle by the river";
@@ -72,6 +72,43 @@ impl Both {
             &self.database,
         ];
         self.tries(None, &[&known, more].concat())
+    }
+
+    /// A page that an owner has said yes to: its id, and the list that they read.
+    async fn agreed(&self, owner: &mut Browser) -> (String, MoveList) {
+        let asked = self.people(&[]);
+        let link = asked["link"].as_str().unwrap();
+        let path = &link[link.find("/moves/").unwrap()..];
+        let page = owner.get(path).await;
+        let seen = support::field(&page.body, "seen");
+        let yes = format!("form={}&seen={seen}", page.form_token());
+        owner.submit(path, yes).await;
+        let id = asked["move"].as_str().unwrap().to_owned();
+        let read =
+            format!("SELECT shown::text FROM moves WHERE agreed_at IS NOT NULL AND id = '{id}'");
+        let read = self.server.database.value(read).await;
+        (id, serde_json::from_str(&read).unwrap())
+    }
+
+    /// Every id that is kept is what authentik tells the app today. The people are given by their addresses.
+    async fn every_id_is_as_told(&self, by_address: &BTreeMap<String, i64>) {
+        let rows = "SELECT string_agg(a.name || ' ' || lower(m.address) || ' ' || i.called, E'\\n')
+            FROM app_person_ids i JOIN apps a ON a.id = i.app_id
+            JOIN memberships m ON m.organization_id = i.organization_id AND m.person_id = i.person_id";
+        let rows = self.server.database.value(rows).await;
+        let rows = rows.lines().filter_map(|line| {
+            let mut parts = line.splitn(3, ' ');
+            let (app, address, called) = (parts.next()?, parts.next()?, parts.next()?);
+            // The admin whom every authentik has is none of the company.
+            let number = by_address.get(address)?;
+            Some((app.to_owned(), *number, called.to_owned()))
+        });
+        let rows: Vec<_> = rows.collect();
+        assert!(rows.len() > 900, "{}", rows.len());
+        println!("{} ids are kept", rows.len());
+        for (app, kept, told) in self.tells(rows).await {
+            assert_eq!(told, *kept, "{app}");
+        }
     }
 
     /// As whom authentik tells each of its apps to know each of these people, by their numbers there.
@@ -154,16 +191,7 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
     }
     // An owner reads the page and says yes.
     let begun = std::time::Instant::now();
-    let asked = both.people(&[]);
-    let link = asked["link"].as_str().unwrap();
-    let path = &link[link.find("/moves/").unwrap()..];
-    let page = owner.get(path).await;
-    let seen = support::field(&page.body, "seen");
-    let yes = format!("form={}&seen={seen}", page.form_token());
-    owner.submit(path, yes).await;
-    let read = "SELECT shown::text FROM moves WHERE agreed_at IS NOT NULL";
-    let read = both.server.database.value(read).await;
-    let read: MoveList = serde_json::from_str(&read).unwrap();
+    let (id, read) = both.agreed(&mut owner).await;
     println!("the look and the yes: {:?}", begun.elapsed());
 
     // The people, the files, and then the ids.
@@ -171,7 +199,7 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
     let folder = tempfile::tempdir().unwrap();
     let folder = folder.path().join("from-authentik");
     let into = folder.display().to_string();
-    let moves = ["--move", asked["move"].as_str().unwrap(), "--into", &into];
+    let moves = ["--move", &id, "--into", &into];
     let brought = both.people(&moves);
     assert_eq!(brought["brought"], read.people.len(), "{brought:#}");
     assert_eq!(brought["not_brought"].as_array().unwrap().len(), 0);
@@ -224,23 +252,7 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
         .zip(&numbers)
         .map(|(person, number)| (person.address.to_lowercase(), *number))
         .collect();
-    let rows = "SELECT string_agg(a.name || ' ' || lower(m.address) || ' ' || i.called, E'\\n')
-        FROM app_person_ids i JOIN apps a ON a.id = i.app_id
-        JOIN memberships m ON m.organization_id = i.organization_id AND m.person_id = i.person_id";
-    let rows = both.server.database.value(rows).await;
-    let rows = rows.lines().filter_map(|line| {
-        let mut parts = line.splitn(3, ' ');
-        let (app, address, called) = (parts.next()?, parts.next()?, parts.next()?);
-        // The admin whom every authentik has is none of the company.
-        let number = by_address.get(address)?;
-        Some((app.to_owned(), *number, called.to_owned()))
-    });
-    let rows: Vec<_> = rows.collect();
-    assert!(rows.len() > 900, "{}", rows.len());
-    println!("{} ids are kept", rows.len());
-    for (app, kept, told) in both.tells(rows).await {
-        assert_eq!(told, *kept, "{app}");
-    }
+    both.every_id_is_as_told(&by_address).await;
 
     // Who can open what, asked of both for every pair. Each difference is one that the owner read.
     let check = both.types(
@@ -302,6 +314,28 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
     println!(
         "{pairs} pairs of a person and an app: {differ} differ as announced, not here: {not_here:?}"
     );
+
+    // Two have each other's sign-in names by now. The next yes puts both right, and the ids that are made of them.
+    let two = [20, 21].map(|at| (numbers[at], company[at].login.clone()));
+    let [(one, one_login), (other, other_login)] = &two;
+    for (who, login) in [
+        (one, "for-a-moment"),
+        (other, one_login),
+        (one, other_login),
+    ] {
+        let login = serde_json::json!({ "username": login });
+        let path = format!("core/users/{who}/");
+        both.authentik.change(&path, login).await;
+    }
+    let (id, _) = both.agreed(&mut owner).await;
+    let done = both.people(&["--move", &id]);
+    assert_eq!(done["sign_in_names_put_right"], 2, "{done:#}");
+    assert_eq!(done["other_sign_in_name"], serde_json::json!([]));
+    for app in done["apps"].as_array().unwrap() {
+        let not = app["not_kept"].as_array().is_none_or(Vec::is_empty);
+        assert!(not, "{app:#}");
+    }
+    both.every_id_is_as_told(&by_address).await;
 
     // Somebody signs in here with what they had there, and each app takes them for who they were.
     let mut browser = both.server.browser();

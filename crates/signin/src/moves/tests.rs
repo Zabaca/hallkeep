@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
-    AppComes, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, LetPast,
-    LoginHere, LoginThere, Method, OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter,
-    WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
+    AppComes, AppHere, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf,
+    LetPast, LoginHere, LoginThere, Method, OwnerWaits, PasswordThere, PersonComes, Rules, Stays,
+    WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -597,7 +597,10 @@ fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() 
     one.here = HereAlready::Came;
     one.login = "boss".to_owned();
     let login = "person1".to_owned();
-    let stays = Some(WhyLoginStays::Told(vec!["Wiki".to_owned()]));
+    let stays = Some(WhyLoginStays::Told(vec![AppHere {
+        name: Some("books".to_owned()),
+        title: "Books".to_owned(),
+    }]));
     one.login_here = Some(LoginHere { login, stays });
     list.apps[0].tells_login = true;
     list.apps[0].without = BTreeMap::from([(id(1), WhyNoId::CameWithAnotherLogin)]);
@@ -617,9 +620,21 @@ fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() 
     let more = [
         "signs in at the old login as boss",
         "is person1 here, and boss at the old login by now",
-        "Wiki was told the one here already",
+        "Books was told the one here already",
     ];
     assert!(more[1..].iter().all(|one| shown.contains(one)), "{shown}");
+    // The one that was told knows them, by the one here, and is not among those that know everybody again.
+    assert!(shown.contains("would start from nothing"), "{shown}");
+    list.apps[0].name = Some("books".to_owned());
+    let shown = format!("{:?}", read_with_mail(&list));
+    for never in [
+        "would start from nothing",
+        "everybody will find their own things again",
+        "nobody who comes can open it",
+        "Wiki: somebody came before with another username",
+    ] {
+        assert!(!shown.contains(never), "{never}: {shown}");
+    }
 }
 
 /// Refusal: nobody gets another sign-in name here that the owner did not read, and it is said before the yes which

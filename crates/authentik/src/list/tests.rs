@@ -607,7 +607,7 @@ fn whoever_came_with_another_login_keeps_no_id_where_the_app_is_told_it() {
         let login = "boss".to_owned();
         Some(LoginHere { login, stays })
     };
-    let told = WhyLoginStays::Told(vec!["Wiki".to_owned()]);
+    let told = WhyLoginStays::Told(Vec::new());
     let without = Some(WhyNoId::CameWithAnotherLogin);
     for (tells, here, expected) in [
         (true, here(Some(told)), without),

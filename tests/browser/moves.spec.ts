@@ -102,7 +102,7 @@ function odd() {
   of(9).here = "waits";
   of(9).address_here = "ngozi@example.com";
   of(11).here = "came";
-  of(11).login_here = { login: "boss", stays: { told: ["Nextcloud"] } };
+  of(11).login_here = { login: "boss", stays: { told: [{ name: "nextcloud", title: "Nextcloud" }] } };
   of(5).here = "waits";
   of(5).login_here = { login: "old.name", stays: null };
   of(7).login = "snyberg";

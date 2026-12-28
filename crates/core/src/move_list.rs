@@ -62,12 +62,20 @@ pub struct LoginHere {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WhyLoginStays {
-    /// These apps were told it here, by their titles, and keep under it what the person has in them.
-    Told(Vec<String>),
+    /// These apps were told it here, and keep under it what the person has in them.
+    Told(Vec<AppHere>),
     /// Somebody else has the one there, or one that reads the same, and keeps it.
     Taken,
     /// They can change the one there themselves.
     TheyWriteIt,
+}
+
+/// An app by the names that it has here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppHere {
+    /// None when it was removed.
+    pub name: Option<String>,
+    pub title: String,
 }
 
 /// Their password does not end by itself while no other owner counts as able to get in.
@@ -481,6 +489,21 @@ impl IdsOf {
     }
 }
 
+impl PersonComes {
+    fn is_known_here_to(&self, app: &AppComes) -> bool {
+        let stays = self
+            .login_here
+            .as_ref()
+            .and_then(|here| here.stays.as_ref());
+        match stays {
+            Some(WhyLoginStays::Told(apps)) => {
+                app.name.is_some() && apps.iter().any(|one| one.name == app.name)
+            }
+            _ => false,
+        }
+    }
+}
+
 impl MoveList {
     /// An app is told of everybody who came, also of whoever stays behind this time or is there no more.
     pub fn set_came_before(&mut self, came: Vec<CameFromThere>) {
@@ -515,6 +538,15 @@ impl MoveList {
             .filter(move |app| app.tells_login || unsettled.contains(&app.ids))
     }
 
+    /// Who opened this app from here already, or has an account in it from here, by a sign-in name that is another
+    /// at the old login by now. It goes on knowing them by the one here.
+    pub fn knows_by_the_one_here<'a>(
+        &'a self,
+        app: &'a AppComes,
+    ) -> impl Iterator<Item = &'a PersonComes> {
+        self.people.values().filter(|one| one.is_known_here_to(app))
+    }
+
     /// Who would find nothing any more in an app that they can open today.
     pub fn who_loses<'a>(
         &'a self,
@@ -522,7 +554,8 @@ impl MoveList {
     ) -> impl Iterator<Item = (&'a PersonComes, WhyNoId)> {
         let loses = app.without.iter();
         let loses = loses.filter(|(person, _)| !app.lose_nothing.contains(*person));
-        loses.filter_map(|(person, why)| Some((self.people.get(person)?, *why)))
+        let loses = loses.filter_map(|(person, why)| Some((self.people.get(person)?, *why)));
+        loses.filter(|(person, _)| !person.is_known_here_to(app))
     }
 
     /// As whom an app knows each of those who come, by their ids there.

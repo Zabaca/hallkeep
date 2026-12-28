@@ -852,7 +852,11 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         // Where code makes the ids, only those are kept that it made, and it was asked for whoever can open it.
         let is_opened_by_none = match &app.ids {
             IdsOf::Nobody(why) => *why == WhyNoIds::NobodyOpensIt,
-            _ => ids.is_empty() && list.who_loses(app).next().is_none(),
+            _ => {
+                ids.is_empty()
+                    && list.who_loses(app).next().is_none()
+                    && list.knows_by_the_one_here(app).next().is_none()
+            }
         };
         let left_out = if is_opened_by_none {
             Some("nobody who comes can open it today")
@@ -883,7 +887,8 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 titles(but)
             ),
         };
-        let loses_nobody = list.who_loses(app).next().is_none();
+        let loses_nobody = list.who_loses(app).next().is_none()
+            && list.knows_by_the_one_here(app).next().is_none();
         // Of one that nobody can open yet it would sound as if they could.
         if !ids.is_empty() && loses_nobody && !is_in_doubt(list, app) && app.open_here > 0 {
             good.push(Line {
@@ -1063,7 +1068,7 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
         let here = one.login_here.as_ref()?;
         let why = match here.stays.as_ref()? {
             WhyLoginStays::Told(apps) => {
-                let apps: Vec<_> = apps.iter().map(String::as_str).collect();
+                let apps: Vec<_> = apps.iter().map(|app| app.title.as_str()).collect();
                 let was = if apps.len() == 1 { "was" } else { "were" };
                 format!("{} {was} told the one here already", titles(&apps))
             }
@@ -1303,7 +1308,8 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
                 vec!["Two people have the same id for it, or ids that differ only in capitals, or an id has a letter that no app can be told. Change that in authentik.".to_owned()],
             );
         }
-        if has(WhyNoId::CameWithAnotherLogin) {
+        let mut lose = list.who_loses(app);
+        if lose.any(|(_, why)| why == WhyNoId::CameWithAnotherLogin) {
             add(
                 format!("{title}: somebody came before with another username"),
                 vec!["The app is told the username, and Hallkeep goes on telling the one with which somebody came, since an app was told it already, somebody else has the new one, or they can change theirs themselves. If it is their own, give it to them again in authentik and have the list read again, or they start from nothing in it. If it is not, do not switch the app. What the page says beside their names can be settled in authentik, and the next yes puts it right, but not where an app was told it.".to_owned()],

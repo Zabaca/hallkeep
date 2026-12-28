@@ -511,7 +511,6 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
     let page = there.owner.0.get(&path).await.body;
     for says in [
         "Wiki was told the one here already",
-        "copied before with another sign-in name, which stays",
         "1 person gets another sign-in name here",
     ] {
         assert!(page.contains(says), "{says}: {page}");
