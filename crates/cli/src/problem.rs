@@ -159,6 +159,17 @@ impl Problem {
         })
     }
 
+    /// For a command that gives the whole list: it takes no `--limit`, which the server advises for a list that
+    /// takes too long.
+    pub(crate) fn without_a_limit(mut self) -> Self {
+        if self.code == "too_much_to_read"
+            && let Some(fix) = self.said.get_mut("fix")
+        {
+            *fix = json!("Try again in a moment. If it goes on, tell whoever runs Hallkeep.");
+        }
+        self
+    }
+
     /// The server keeps the change until a person allows it. It is no error, and whoever asked still has to
     /// learn that it was not done.
     pub(crate) fn waits(mut said: Value) -> Self {

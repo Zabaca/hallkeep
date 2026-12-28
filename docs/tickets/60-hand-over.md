@@ -52,6 +52,8 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | An organization is not told whether the address that it shows for somebody is known to be theirs; only the person is, and whoever answers an agent's request about them | An admin who wonders why an app lets somebody in without an address has to ask them | 13, 17, 23 |
 | An app that asks by SAML for "a password over a protected connection" is satisfied by a passkey and by a code sent by email too | Many ordinary apps ask for just that and would let nobody else in. An app that asks for more, such as a second factor, gets it or is told no | 32d |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
+| Whoever can write their own address in authentik is not brought over until that is turned off there, and a yes to a move counts for each person by themselves: whoever changed since then stays behind and is named | One switch in authentik before the move, and a second look for the few who changed | 36d |
+| An agent that sets up an app by SAML at a server where another app already gets its answers waits for a person, whatever the path | One question more for whoever has several apps on one server. Before, 950 of 287,024 ways to write an address got past it | 32e |
 
 ## Done when
 

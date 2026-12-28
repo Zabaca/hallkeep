@@ -189,7 +189,15 @@ impl Tx<InOrganization> {
     /// would sort all of it or go through it for each entry.
     async fn follow_the_log(&mut self) -> Result<()> {
         self.follow_indexes().await?;
-        self.only_by_index().await
+        self.only_by_index().await?;
+        // Two indexes in the same order are read side by side, see [`go_through`].
+        sqlx::query(
+            "SELECT set_config('enable_hashjoin', 'off', true),
+                set_config('enable_nestloop', 'off', true)",
+        )
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// The newest first. Whose page something happened in is not told.
@@ -198,8 +206,17 @@ impl Tx<InOrganization> {
         filter: &EntryFilter,
         page: Page<EntryId>,
     ) -> Result<Listed<Shown>> {
+        self.entries_within(STEPS, filter, page).await
+    }
+
+    async fn entries_within(
+        &mut self,
+        steps: i32,
+        filter: &EntryFilter,
+        page: Page<EntryId>,
+    ) -> Result<Listed<Shown>> {
         self.follow_the_log().await?;
-        let mut query = select_entries("", self.organization(), filter, page);
+        let mut query = select_entries("", self.organization(), filter, page, steps);
         let rows = query.build().fetch_all(self.connection()).await?;
         listed(rows, page.limit, shown)
     }
@@ -448,6 +465,9 @@ const SELECT_ENTRY: &str =
                 AND a.kind = 'approval_answered' LIMIT 1) AS allowed_by
     FROM ";
 
+/// How often [`go_around`] goes from one entry to the next before it is left to [`go_through`].
+const STEPS: i32 = 10_000;
+
 /// One of the things that a question asks of an entry. For each there is an index with the entries in the
 /// order of the log.
 enum Asked {
@@ -495,9 +515,16 @@ impl Asked {
         }
     }
 
+    fn push_value(&self, query: &mut QueryBuilder<Postgres>) {
+        match self {
+            Self::Names(id) | Self::By(id) => query.push_bind(*id),
+            Self::Kind(text) | Self::Reference(text) => query.push_bind(text.clone()),
+        };
+    }
+
     fn order(&self) -> String {
         let (_, id, column) = self.place();
-        format!(" ORDER BY {column}, at DESC, {id} DESC LIMIT ")
+        format!(" ORDER BY {column}, at DESC, {id} DESC")
     }
 }
 
@@ -509,17 +536,18 @@ fn select_entries(
     organization: Uuid,
     filter: &EntryFilter,
     page: Page<EntryId>,
+    steps: i32,
 ) -> QueryBuilder<Postgres> {
     let asked = Asked::all(filter);
     let first = asked.first();
     let all = asked.len().max(1);
     let (table, id, _) = first.map_or(("audit_log", "id", ""), Asked::place);
-    let order = first.map_or(" ORDER BY at DESC, id DESC LIMIT ".to_owned(), Asked::order);
+    let order = first.map_or(" ORDER BY at DESC, id DESC".to_owned(), Asked::order);
     let mut query = QueryBuilder::new(before);
-    // `next` is what is looked for from here, and `fits` how many of them in a row came to this entry.
+    // `steps` says by turns what is looked for from here, and `fits` how many in a row came to this entry.
     query.push(format!(
         "WITH RECURSIVE found AS (
-            (SELECT organization_id, at, {id} AS entry_id, 1 AS next, 1 AS fits, 0::bigint AS so_far
+            (SELECT organization_id, at, {id} AS entry_id, 1 AS steps, 1 AS fits, 0::bigint AS so_far
             FROM {table} WHERE organization_id = "
     ));
     query.push_bind(organization);
@@ -527,20 +555,26 @@ fn select_entries(
         first.push(&mut query);
     }
     push_when(&mut query, ("at", id), organization, filter, &page);
-    query.push(order);
+    query.push(order).push(" LIMIT ");
     if all > 1 {
         query.push("1)");
-        go_around(&mut query, &asked, filter, &page);
+        go_around(&mut query, &asked, filter, &page, steps);
     } else {
         query.push_bind(rows_of(&page)).push(")");
     }
     query.push(") ").push(SELECT_ENTRY);
     query.push(format!(
-        "found o CROSS JOIN LATERAL (
+        "(SELECT organization_id, at, entry_id FROM found WHERE fits = {all}"
+    ));
+    if all > 1 {
+        go_through(&mut query, &asked, organization, filter, &page, steps);
+    }
+    query.push(
+        ") o CROSS JOIN LATERAL (
             SELECT * FROM audit_log WHERE organization_id = o.organization_id AND id = o.entry_id
             OFFSET 0) l
-        WHERE o.fits = {all} ORDER BY o.at DESC, o.entry_id DESC LIMIT "
-    ));
+        ORDER BY o.at DESC, o.entry_id DESC LIMIT ",
+    );
     query.push_bind(rows_of(&page));
     query
 }
@@ -582,11 +616,12 @@ fn go_around(
     asked: &[Asked],
     filter: &EntryFilter,
     page: &Page<EntryId>,
+    steps: i32,
 ) {
     let all = asked.len();
     query.push(format!(
         " UNION ALL
-            SELECT f.organization_id, o.at, o.entry_id, (f.next + 1) % {all}, s.fits,
+            SELECT f.organization_id, o.at, o.entry_id, f.steps + 1, s.fits,
                 f.so_far + (s.fits = {all})::int
             FROM found f CROSS JOIN LATERAL ("
     ));
@@ -595,7 +630,7 @@ fn go_around(
         let or = if turn > 0 { " UNION ALL " } else { "" };
         query.push(format!(
             "{or}(SELECT at, {id} AS entry_id FROM {table}
-                WHERE f.next = {turn} AND organization_id = f.organization_id
+                WHERE f.steps % {all} = {turn} AND organization_id = f.organization_id
                     AND (at, {id}) <= (f.at, f.entry_id)
                     AND NOT (f.fits = {all} AND {id} = f.entry_id)"
         ));
@@ -603,12 +638,79 @@ fn go_around(
         if let Some(from) = filter.from {
             query.push(" AND at >= ").push_bind(from);
         }
-        query.push(one.order()).push("1)");
+        query.push(one.order()).push(" LIMIT 1)");
     }
     query.push(format!(
         ") o CROSS JOIN LATERAL (SELECT CASE WHEN f.fits < {all} AND o.entry_id = f.entry_id
                 THEN f.fits + 1 ELSE 1 END AS fits) s
-            WHERE f.so_far < "
+            WHERE f.steps < {steps} AND f.so_far < "
+    ));
+    query.push_bind(rows_of(page));
+}
+
+/// What [`go_around`] left when it ended after [`STEPS`]: nothing that is asked is rare then, and a step costs
+/// far more than an entry that is passed by. So from where it stopped, all entries of one thing are read, and
+/// looked at for what else they carry themselves. What an entry names is not in it, so for each of those the
+/// entries are read beside these, all in the order of the log.
+///
+/// Each is read in the order by its thing and then by time, as [`Asked::push`] says. It is one thing only, which
+/// the conditions outside say, so Postgres knows that this is the order of time. It would forget that if nothing
+/// asked for the thing where they are joined: that is what `num_nulls` is there for.
+fn go_through(
+    query: &mut QueryBuilder<Postgres>,
+    asked: &[Asked],
+    organization: Uuid,
+    filter: &EntryFilter,
+    page: &Page<EntryId>,
+    steps: i32,
+) {
+    let all = asked.len();
+    let (named, carried): (Vec<_>, Vec<_>) =
+        asked.iter().partition(|one| matches!(one, Asked::Names(_)));
+    let mut read: Vec<(&Asked, &[&Asked])> = named.into_iter().map(|one| (one, &[][..])).collect();
+    if let Some((first, others)) = carried.split_first() {
+        read.push((first, others));
+    }
+    query.push(
+        " UNION ALL
+            SELECT f.organization_id, o.at, o.entry_id FROM found f CROSS JOIN LATERAL (
+                SELECT a0.at, a0.entry_id FROM ",
+    );
+    for (at, (one, others)) in read.iter().enumerate() {
+        let (table, id, column) = one.place();
+        let join = if at > 0 { " JOIN " } else { "" };
+        query.push(format!(
+            "{join}(SELECT {column} AS asked, at, {id} AS entry_id FROM {table}
+                WHERE (at, {id}) <= (f.at, f.entry_id) AND organization_id = "
+        ));
+        query.push_bind(organization);
+        one.push(query);
+        for other in *others {
+            let (_, _, column) = other.place();
+            query.push(format!(" AND {column} = "));
+            other.push_value(query);
+        }
+        if let Some(from) = filter.from {
+            query.push(" AND at >= ").push_bind(from);
+        }
+        query.push(one.order()).push(format!(" OFFSET 0) a{at}"));
+        if at > 0 {
+            query.push(format!(
+                " ON a{at}.at = a0.at AND a{at}.entry_id = a0.entry_id
+                    AND num_nulls(a0.asked, a{at}.asked) = 0"
+            ));
+        }
+    }
+    query.push(format!(
+        " WHERE NOT (f.fits = {all} AND a0.entry_id = f.entry_id)"
+    ));
+    for (at, (one, _)) in read.iter().enumerate() {
+        query.push(format!(" AND a{at}.asked = "));
+        one.push_value(query);
+    }
+    query.push(" ORDER BY a0.asked, a0.at DESC, a0.entry_id DESC LIMIT ");
+    query.push_bind(rows_of(page)).push(format!(
+        " - f.so_far) o WHERE f.steps = {steps} AND f.so_far < "
     ));
     query.push_bind(rows_of(page));
 }
@@ -825,7 +927,6 @@ mod tests {
     async fn what_is_asked_together_is_what_fits_all_of_it() {
         let fixture = Fixture::create().await;
         let a = &fixture.a;
-        let by = Acting::operator(a.organization);
         let mut superuser = fixture.database.superuser().await;
         let [app, group, one, other] = [(); 4].map(|()| Uuid::now_v7());
         let seed = fixture.database.value("SELECT random()").await;
@@ -875,17 +976,22 @@ mod tests {
             .fetch_all(&mut superuser)
             .await
             .unwrap();
-            let (mut said, mut after) = (Vec::new(), None);
-            while said.len() <= truth.len() {
-                let page = Page { after, limit: 7 };
-                let found = fixture.store.entries(&by, &filter, page).await.unwrap();
-                said.extend(found.items.iter().map(|entry| entry.id.as_uuid()));
-                after = found.items.last().map(|entry| entry.id);
-                if !found.more {
-                    break;
+            // One after the other alone, side by side alone, and the second going on for the first.
+            for steps in [STEPS, 1, 9] {
+                let (mut said, mut after) = (Vec::new(), None);
+                while said.len() <= truth.len() {
+                    let page = Page { after, limit: 7 };
+                    let organization = InOrganization::from(a.organization);
+                    let mut tx = fixture.store.begin(organization).await.unwrap();
+                    let found = tx.entries_within(steps, &filter, page).await.unwrap();
+                    said.extend(found.items.iter().map(|entry| entry.id.as_uuid()));
+                    after = found.items.last().map(|entry| entry.id);
+                    if !found.more {
+                        break;
+                    }
                 }
+                assert_eq!(said, truth, "seed {seed}, {steps} steps, {filter:?}");
             }
-            assert_eq!(said, truth, "seed {seed}, {filter:?}");
             answered += usize::from(!truth.is_empty());
         }
         assert!(answered > 40, "seed {seed}: {answered}");
@@ -937,6 +1043,87 @@ mod tests {
                 let case = format!("{filter:?}, {rows} rows on {pages} pages: {read}");
                 assert_eq!(found.items.len(), count, "{case}");
                 assert!(read < 100, "{case}");
+            }
+        }
+    }
+
+    /// Two things that are both often and never meet are read side by side, each once and nothing beside them.
+    #[tokio::test]
+    async fn what_is_often_and_never_meets_is_read_once() {
+        const EACH: usize = 5000;
+        let [app, robot, other] = [(); 3].map(|()| Uuid::now_v7());
+        for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+            let mut fixture = Fixture::create().await;
+            let whose = fixture.a.organization;
+            // As much again that is neither.
+            let fill = format!(
+                "INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, details)
+                SELECT gen_random_uuid(), '{whose}', 'epoch'::timestamptz + n * interval '1 minute',
+                    (ARRAY['app_opened', 'member_changed', 'key_made', 'key_made'])[n % 4 + 1], 'agent',
+                    (ARRAY['{other}', '{robot}', '{other}', '{other}'])[n % 4 + 1]::uuid,
+                    CASE n % 4 WHEN 0 THEN jsonb_build_object('app', '{app}') ELSE '{{}}' END
+                FROM generate_series(1, 4 * {EACH}) n"
+            );
+            fixture.database.run(fill).await;
+            fixture.count_as(rows, pages, of_indexes).await;
+            let changed = || Some("member_changed".to_owned());
+            let all = EntryFilter::default;
+            for (filter, lists) in [
+                (
+                    EntryFilter {
+                        about: Some(app),
+                        actor: Some(robot),
+                        ..all()
+                    },
+                    2,
+                ),
+                (
+                    EntryFilter {
+                        about: Some(app),
+                        actor: Some(robot),
+                        kind: changed(),
+                        ..all()
+                    },
+                    2,
+                ),
+                (
+                    EntryFilter {
+                        about: Some(app),
+                        also_about: Some(robot),
+                        ..all()
+                    },
+                    1,
+                ),
+                (
+                    EntryFilter {
+                        actor: Some(robot),
+                        kind: Some("app_opened".to_owned()),
+                        ..all()
+                    },
+                    1,
+                ),
+            ] {
+                let page = Page {
+                    after: None,
+                    limit: 50,
+                };
+                let before = fixture.all_read_of("audit_log%").await;
+                let mut tx = fixture
+                    .store
+                    .begin(InOrganization::from(whose))
+                    .await
+                    .unwrap();
+                let found = tx.entries_within(100, &filter, page).await.unwrap();
+                let case = format!("{filter:?}, {rows} rows on {pages} pages");
+                assert_eq!(found.items.len(), 0, "{case}");
+                let mut explained = select_entries("EXPLAIN ", whose.as_uuid(), &filter, page, 100);
+                let plan = explained.build_query_scalar::<String>();
+                let plan = plan.fetch_all(tx.connection()).await.unwrap().join("\n");
+                // What was found for the page is put in order in the end.
+                assert_eq!(plan.matches("Sort Key").count(), 1, "{case}: {plan}");
+                drop(tx);
+                let read = fixture.all_read_of("audit_log%").await - before;
+                assert!(read < lists * EACH + 500, "{case}: {read}");
             }
         }
     }
@@ -1069,8 +1256,13 @@ mod tests {
                 .await
                 .unwrap();
             tx.follow_the_log().await.unwrap();
-            let mut explained =
-                select_entries("EXPLAIN (ANALYZE) ", a.organization.as_uuid(), filter, page);
+            let mut explained = select_entries(
+                "EXPLAIN (ANALYZE) ",
+                a.organization.as_uuid(),
+                filter,
+                page,
+                STEPS,
+            );
             let plan = explained.build_query_scalar::<String>();
             let plan = plan.fetch_all(tx.connection()).await.unwrap().join("\n");
             // What was found for the page may be put in order in the end, and nothing else.
@@ -1303,7 +1495,8 @@ mod tests {
                 let mut tx = fixture.store.begin(scope).await.unwrap();
                 tx.follow_the_log().await.unwrap();
                 let whose = a.organization.as_uuid();
-                let mut explained = select_entries("EXPLAIN (ANALYZE) ", whose, filter, page);
+                let mut explained =
+                    select_entries("EXPLAIN (ANALYZE) ", whose, filter, page, STEPS);
                 let plan = explained.build_query_scalar::<String>();
                 let plan = plan.fetch_all(tx.connection()).await.unwrap().join("\n");
                 assert!(!plan.contains("Seq Scan"), "{plan}");
