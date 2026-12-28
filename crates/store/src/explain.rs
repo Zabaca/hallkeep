@@ -655,9 +655,12 @@ impl Tx<InOrganization> {
             return Ok((self, Some(Works::At(own.at))));
         }
         let mut everywhere = self.enter(System::FindToken).await?;
+        // Looked up by the app alone. With the app known to it beforehand, Postgres goes through the sign-ins
+        // to all apps since then for one that many use, and an app that was set wrongly has none of its own.
         let is_answered: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM app_sessions
-                WHERE app_id = $1 AND created_at > $2 AND ended_at IS NULL)",
+            "SELECT EXISTS (SELECT FROM (SELECT $1::uuid AS app, $2::timestamptz AS set_at OFFSET 0) a
+                CROSS JOIN LATERAL (SELECT FROM app_sessions
+                    WHERE app_id = a.app AND created_at > a.set_at AND ended_at IS NULL LIMIT 1) s)",
         )
         .bind(app.as_uuid())
         .bind(set_at)
