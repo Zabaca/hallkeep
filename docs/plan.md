@@ -67,7 +67,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 40c | The rest of what is slow in a large organization, or fails there | 40a | doing |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | merged 06019c3 |
 | 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), its shape is written | 34, 40a | todo |
-| 41a | A sum for the browser against sign-ups by machines, and throwaway domains, ahead of 40 | 11 | doing |
+| 41a | Throwaway domains, ahead of 40 (a sum for the browser was measured and left out) | 11 | doing |
 | 43a | Pictures made harmless, and the shades of a colour, ahead of 40 | 25 | doing |
 | 45a | The decision on reading a customer's signed XML, by trying, ahead of 40 | 32a | doing |
 | 46a | The TypeScript library over what 11 has, ahead of 40 | 11 | doing |
