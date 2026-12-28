@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { moveFocus } from "../lib/focus.ts";
 import { isLeaving } from "../lib/leaving.ts";
 import { atField, besides, type Problem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
@@ -32,8 +33,9 @@ export const useFieldProblem = (name: string): Problem | undefined => {
 
 /**
  * A form and its one way of failing: an error about a field is shown at that field, which
- * gets the focus, even when it sits inside something closed; any other is shown above the
- * button. The browser's own bubbles are off, so there is one way to read an error.
+ * gets the focus, even when it sits inside something closed, unless they are in a field again by
+ * then; any other is shown above the button. The browser's own bubbles are off, so there is one
+ * way to read an error.
  */
 export const Form = ({
   label,
@@ -83,7 +85,7 @@ export const Form = ({
     ) {
       box.open = true;
     }
-    element.focus();
+    moveFocus(element);
   }, [action.problem]);
 
   useEffect(() => {

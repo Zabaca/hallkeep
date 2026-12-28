@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::access::{LackingNames, lacking_names};
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::flag;
@@ -120,6 +121,10 @@ pub struct AppShown {
     /// Where the page with a person's apps leads. Without one the app is named there and is no link.
     #[schema(required = true, example = "https://grafana.example.com/")]
     launch_address: Option<String>,
+    /// Whether it needs a first and a last name of each person. Whoever lacks one is let in all the same,
+    /// and is named where the app is shown and where access is given.
+    #[schema(example = false)]
+    needs_full_name: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
@@ -177,6 +182,7 @@ impl From<App> for AppShown {
             version: app.version,
             grants: app.grants,
             launch_address: app.launch_address,
+            needs_full_name: app.needs_full_name,
             created_at: app.created_at,
             oidc: Oidc {
                 client_id: oidc.client_id,
@@ -338,6 +344,10 @@ pub struct AppToShow {
     /// Null for a caller who may not read the audit log, and when it takes too long to find out.
     #[schema(required = true)]
     sign_ins: Option<SignIns>,
+    /// Who here lacks a first or a last name that the app needs. Null when it needs none, when nobody
+    /// here who may open it lacks one, and when it takes too long to find out.
+    #[schema(required = true)]
+    lacking_names: Option<LackingNames>,
     /// The configuration file that sets this. Null when none does.
     #[schema(required = true, example = "hallkeep.toml")]
     set_by_file: Option<String>,
@@ -472,6 +482,10 @@ pub struct AppToAdd {
     /// Where the page with a person's apps leads. Without one the app is named there and is no link.
     #[schema(max_length = 2000, nullable = false)]
     launch_address: Option<String>,
+    /// Whether it needs a first and a last name of each person, so that whoever lacks one is named.
+    /// Without this, false.
+    #[schema(nullable = false)]
+    needs_full_name: Option<bool>,
     oidc: OidcToAdd,
 }
 
@@ -534,6 +548,9 @@ pub struct AppToChange {
     /// With null the page with a person's apps names the app and does not lead there.
     #[schema(max_length = 2000)]
     launch_address: Option<String>,
+    /// Whether it needs a first and a last name of each person, so that whoever lacks one is named.
+    #[schema(nullable = false)]
+    needs_full_name: Option<bool>,
     #[schema(nullable = false)]
     oidc: Option<OidcToChange>,
 }
@@ -579,6 +596,7 @@ async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>
 async fn answer<S: Storage>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
     let (id, version) = (app.id, app.version);
     let shown = AppToShow {
+        lacking_names: lacking_names(call, id).await,
         sign_ins: sign_ins(call, &[id]).await.remove(&id),
         app: AppInFull::of(app, call, None),
         set_by_file,
@@ -619,6 +637,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let name = body.need("name", "\"grafana-prod\"", rules::name);
     let title = body.may("title", rules::title);
     let launch_address = body.may("launch_address", rules::web_address);
+    let needs_full_name = body.may("needs_full_name", flag).unwrap_or(false);
     let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
     let such_as = "{\"redirect_addresses\": [\"https://grafana.example.com/login/generic_oauth\"]}";
     let oidc = body.need_part("oidc", such_as, |oidc| {
@@ -649,12 +668,14 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             offline_access,
             outlasts_sign_out,
             tell_sign_out_address,
+            needs_full_name: false,
         })
     });
     let new = name.zip(oidc).map(|(name, oidc)| NewApp {
         title: title.unwrap_or_else(|| name.clone()),
         name,
         launch_address,
+        needs_full_name,
         ..oidc
     });
     let new = body.done(new)?;
@@ -684,6 +705,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         title: body.may("title", rules::title),
         enabled: body.may("enabled", flag),
         launch_address: body.may_end("launch_address", rules::web_address),
+        needs_full_name: body.may("needs_full_name", flag),
         ..AppChange::default()
     };
     body.part("oidc", |oidc| {

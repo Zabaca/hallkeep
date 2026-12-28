@@ -83,6 +83,39 @@ impl Place {
         browser
     }
 
+    /// The address of a route, about the person whom somebody else wrote an address for.
+    async fn filled_in(&self, path: &str) -> String {
+        let a = &self.a;
+        let mut at = path.to_owned();
+        for (part, table) in [
+            ("{access}", "access"),
+            ("{agent}", "agents"),
+            ("{approval}", "approvals"),
+            ("{entry}", "audit_log"),
+            ("{invitation}", "invitations"),
+            ("{plan}", "plans"),
+            ("{request}", "access_requests"),
+        ] {
+            if at.contains(part) {
+                let last = format!(
+                    "SELECT id::text FROM {table} WHERE organization_id = '{}' ORDER BY id DESC LIMIT 1",
+                    a.organization
+                );
+                let last = format!("SELECT coalesce(({last}), 'no {table}')");
+                at = at.replace(part, &self.server.database.value(last).await);
+            }
+        }
+        at = at
+            .replace("{organization}", "org-a")
+            .replace("{person}", &a.shared.membership.to_string())
+            .replace("{app}", &a.app.as_uuid().to_string())
+            .replace("{app_role}", &a.app_role.as_uuid().to_string())
+            .replace("{group}", &a.group.as_uuid().to_string())
+            .replace("{inside_role}", "admin");
+        assert!(!at.contains('{'), "{at}: say here what that is");
+        at
+    }
+
     fn mcp(&self, key: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
         command
@@ -893,5 +926,390 @@ async fn programs_of_either_age_are_understood_and_the_end_is_quiet() {
         while one.from.read_line(&mut rest).unwrap() > 0 {}
         assert_eq!(rest, "");
         assert_eq!(one.child.wait().unwrap().code(), Some(0));
+    }
+}
+
+/// What is another one each time that something is made anew: ids, times, secrets, references.
+fn without_what_is_new(text: &str) -> String {
+    let in_a_word = |c: char| c.is_ascii_alphanumeric() || "-_:".contains(c);
+    // A reference such as `YYXF-C7M2`, in the letters that `hallkeep_keys` makes it of. It can have no digit.
+    let is_reference = |word: &str| {
+        let is_one =
+            |c: char| c.is_ascii_digit() || (c.is_ascii_uppercase() && !"ILOU".contains(c));
+        let halves = word.split_once('-');
+        halves.is_some_and(|(a, b)| {
+            [a, b]
+                .iter()
+                .all(|half| half.len() == 4 && half.chars().all(is_one))
+        })
+    };
+    let is_new = |word: &str| {
+        let digits = word.bytes().filter(u8::is_ascii_digit).count();
+        digits > 2 || word.len() > 40 || is_reference(word.trim_end_matches(|c| !in_a_word(c)))
+    };
+    let words = text.split_inclusive(|c| !in_a_word(c));
+    words
+        .map(|word| if is_new(word) { "#" } else { word })
+        .collect()
+}
+
+/// Everything about one person as it was, with the address that somebody else wrote for them: whether they
+/// have shown it anywhere, and whether they have said here that it is theirs.
+fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
+    let (id, who) = (a.shared.membership, a.shared.person.as_uuid());
+    let show = format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{who}', 'guess@example.com', now());"
+    );
+    format!(
+        "SET session_replication_role = replica;
+        DELETE FROM approvals; DELETE FROM plans; DELETE FROM audit_log; DELETE FROM jobs;
+        DELETE FROM access_requests; DELETE FROM invitations; DELETE FROM managed;
+        DELETE FROM known_files; DELETE FROM named_in_files; DELETE FROM named_in_plans;
+        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
+        DELETE FROM membership_roles WHERE membership_id = '{id}';
+        DELETE FROM access WHERE membership_id = '{id}';
+        DELETE FROM group_members WHERE membership_id = '{id}';
+        DELETE FROM person_emails WHERE person_id = '{who}' AND address = 'guess@example.com';
+        UPDATE memberships SET address = 'guess@example.com', address_said = {said_here}, version = 5,
+            name = 'shared', created_at = now() - interval '30 days', ended_at = NULL, last_ended_at = NULL, back_since = NULL,
+            came_back_at = NULL, changed_at = NULL, changed_by_membership = NULL, changed_by_agent = NULL WHERE id = '{id}';
+        {}
+        INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
+            VALUES (gen_random_uuid(), '{}', '{}', '{id}', '{who}', now(), now() + interval '30 days')",
+        if shown { &show } else { "" },
+        a.organization,
+        a.app.as_uuid()
+    )
+}
+
+/// All that this organization can be told of one person by an agent's tools, by the page of an approval and
+/// by the API, whether it reads or writes. A tool, a route or a filter that is new is asked too, or fails
+/// here until somebody says with what.
+///
+/// Left out: what a letter says, how long an answer takes, and what a route answers to one that is not
+/// allowed or not well written. Each filter is asked alone, and each write once by an agent and once by an admin.
+async fn all_that_is_told(
+    place: &Place,
+    key: &str,
+    shown: bool,
+    said_here: bool,
+) -> Vec<(String, String)> {
+    let (id, a) = (place.a.shared.membership, &place.a);
+    let database = &place.server.database;
+    let as_it_was = as_it_was(a, shown, said_here);
+    database.run(as_it_was.clone()).await;
+    let app = format!("SELECT name FROM apps WHERE id = '{}'", a.app.as_uuid());
+    let app = database.value(app).await;
+    let mut admin = place.admin().await;
+    let mut told = by_tools(place, key, &app, &mut admin).await;
+
+    // Whoever was given access asks no longer.
+    database.run(as_it_was.clone()).await;
+    let description = include_str!("../../../docs/api/openapi.json");
+    let description: Value = serde_json::from_str(description).unwrap();
+    let routes = description["paths"].as_object().unwrap().iter();
+    let routes: Vec<_> = routes
+        .flat_map(|(path, does)| {
+            let does = does.as_object().unwrap().iter();
+            does.map(move |(method, about)| (path.as_str(), method.as_str(), about))
+        })
+        .collect();
+    // Something of each kind has to be there to be read.
+    for (path, body) in [
+        ("/invitations", json!({ "address": "new@example.com" })),
+        (
+            "/plans",
+            json!({ "file": "main", "text": format!("[roles]\nadmin = [\"{id}\"]\n") }),
+        ),
+    ] {
+        let at = format!("/api/v1/organizations/org-a{path}");
+        let made = admin.post(&at, &body).await;
+        assert!(made.status < 300, "{path}: {}", made.body);
+        told.push((format!("made by {path}"), made.body));
+    }
+    let role = json!({ "role": "admin" });
+    let asked = format!("/api/v1/organizations/org-a/people/{id}/roles");
+    let asked = by_agent(place, key, "post", &asked, &role).await;
+    assert_eq!(asked.0, 202, "{}", asked.1);
+    for (path, _, about) in routes.iter().filter(|(_, method, _)| *method == "get") {
+        let at = place.filled_in(path).await;
+        for (n, filter) in (0..).zip(filters(path, about, &app, &id.to_string())) {
+            // One session may ask only so much at once.
+            if n % 50 == 0 {
+                admin = place.admin().await;
+            }
+            let answer = admin.get(&format!("{at}{filter}")).await;
+            // There is a report only on who has left, and it is read below.
+            let is_told = answer.status == 200 || answer.body.contains("departure_not_found");
+            assert!(is_told, "{path}{filter}: {}", answer.body);
+            told.push((format!("{path}{filter}"), answer.body));
+        }
+    }
+
+    for (path, method, _) in routes.iter().filter(|(_, method, _)| *method != "get") {
+        for (first, body) in about_a_person(method, path, &app, &id.to_string()) {
+            for by_an_agent in [true, false] {
+                database.run(as_it_was.clone()).await;
+                admin = place.admin().await;
+                if let Some((path, body)) = &first {
+                    let path = place.filled_in(path).await;
+                    let made = admin.post(&path, body).await;
+                    assert!(made.status < 300, "{path}: {}", made.body);
+                }
+                let at = place.filled_in(path).await;
+                let (status, said) = if by_an_agent {
+                    by_agent(place, key, method, &at, &body).await
+                } else {
+                    let said = match *method {
+                        "patch" => admin.patch(&at, &body).await,
+                        "delete" => admin.delete(&at).await,
+                        _ => admin.post(&at, &body).await,
+                    };
+                    (said.status, said.body)
+                };
+                let what = format!("{method} {path} {body}, by an agent: {by_an_agent}");
+                assert!(status < 300 || status == 409, "{what}: {status} {said}");
+                let page: Option<Value> = serde_json::from_str(&said).ok();
+                let page =
+                    page.and_then(|said| said["approval"]["page"].as_str().map(str::to_owned));
+                told.push((what.clone(), format!("{status} {said}")));
+                // And what is read of it afterwards.
+                let mut after: Vec<_> = ["audit-log", "invitations", "approvals"]
+                    .map(|part| format!("/api/v1/organizations/org-a/{part}"))
+                    .to_vec();
+                after.push(format!("/api/v1/organizations/org-a/people/{id}"));
+                after.push(format!("/api/v1/organizations/org-a/people/{id}/departure"));
+                after.extend(page.map(|page| page.strip_prefix(ISSUER).unwrap().to_owned()));
+                for part in after {
+                    let read = admin.get(&part).await;
+                    told.push((format!("{part} after {what}"), read.body));
+                }
+            }
+        }
+    }
+    told.into_iter()
+        .map(|(what, said)| (without_what_is_new(&what), without_what_is_new(&said)))
+        .collect()
+}
+
+/// How a route that reads is asked: as it is, and by each of its filters with all that it takes. What takes
+/// any text is asked for what is written here.
+fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
+    let last = path.rsplit('/').next().unwrap();
+    if last == "explanation" {
+        // By a reference it is about a sign-in that went wrong, and there is none.
+        return vec![format!("?person={person}&app={app}")];
+    }
+    let mut all = vec![String::new()];
+    for one in about["parameters"].as_array().into_iter().flatten() {
+        let name = one["name"].as_str().unwrap();
+        // How much at once, and from where on.
+        if one["in"] != "query" || ["limit", "after"].contains(&name) {
+            continue;
+        }
+        let takes = &one["schema"];
+        let takes = takes.get("items").unwrap_or(takes);
+        let ask: Vec<&str> = match (takes["type"].as_str(), takes["format"].as_str(), name) {
+            _ if takes["enum"].is_array() => {
+                let each = takes["enum"].as_array().unwrap().iter();
+                each.map(|one| one.as_str().unwrap()).collect()
+            }
+            (Some("boolean"), ..) => vec!["true", "false"],
+            (_, Some("uuid"), _) | (.., "person") => vec![person],
+            (_, Some("date-time"), _) => vec!["2020-01-01T00:00:00Z", "2100-01-01T00:00:00Z"],
+            (.., "app") => vec![app],
+            (.., "group") => vec!["staff"],
+            (.., "search") => vec!["guess", "shared"],
+            (.., "called") => vec!["shared"],
+            (.., "address") => vec!["guess@example.com"],
+            (.., "reference") => vec!["YYXF-C7M2"],
+            _ => panic!("{path}: say here how `{name}` is asked about a person"),
+        };
+        all.extend(ask.iter().map(|value| format!("?{name}={value}")));
+    }
+    all
+}
+
+/// What is sent to a route that writes, when it is about a person, and what an admin does before that.
+fn about_a_person(
+    method: &str,
+    path: &str,
+    app: &str,
+    person: &str,
+) -> Vec<(Option<(&'static str, Value)>, Value)> {
+    const HERE: &str = "/api/v1/organizations/{organization}";
+    let route = path.strip_prefix(HERE).unwrap_or(path);
+    let access = json!({ "app": app, "person": person });
+    let invitation = json!({ "address": "new@example.com" });
+    let member = json!({ "person": person });
+    let role = json!({ "role": "admin" });
+    let plan = json!({ "file": "main", "text": format!("[roles]\nadmin = [\"{person}\"]\n") });
+    let nothing = json!({});
+    let after = |path, body: &Value| vec![(Some((path, body.clone())), json!({}))];
+    match (method, route) {
+        ("post", "/access") => vec![(None, access)],
+        ("delete", "/access/{access}") => {
+            after("/api/v1/organizations/{organization}/access", &access)
+        }
+        ("post", "/access-requests/{request}/accept" | "/access-requests/{request}/decline") => {
+            vec![(None, nothing)]
+        }
+        ("post", "/groups/{group}/members") => vec![(None, member)],
+        ("delete", "/groups/{group}/members/{person}") => after(
+            "/api/v1/organizations/{organization}/groups/{group}/members",
+            &member,
+        ),
+        // They are here with that address already, which is said.
+        ("post", "/invitations") => vec![
+            (None, json!({ "address": "guess@example.com" })),
+            (None, invitation),
+        ],
+        ("delete", "/invitations/{invitation}")
+        | ("post", "/invitations/{invitation}/send-again") => after(
+            "/api/v1/organizations/{organization}/invitations",
+            &invitation,
+        ),
+        ("patch", "/people/{person}") => ["GUESS@example.com", "new@example.com"]
+            .map(|address| (None, json!({ "address": address })))
+            .into_iter()
+            .chain([(None, json!({ "name": "Another" }))])
+            .collect(),
+        ("delete", "/people/{person}") => vec![(None, nothing)],
+        ("post", "/people/{person}/recovery") => vec![(None, nothing)],
+        ("delete", "/people/{person}/recovery") => after(
+            "/api/v1/organizations/{organization}/people/{person}/recovery",
+            &nothing,
+        ),
+        ("post", "/people/{person}/roles") => vec![(None, role)],
+        ("delete", "/people/{person}/roles/{inside_role}") => after(
+            "/api/v1/organizations/{organization}/people/{person}/roles",
+            &role,
+        ),
+        ("post", "/plans") => vec![(None, plan)],
+        ("post", "/plans/{plan}/apply") => {
+            after("/api/v1/organizations/{organization}/plans", &plan)
+        }
+        // It counts people by what they have set up.
+        ("post", "/rules/touches") => [["passkey"], ["password"]]
+            .map(|methods| (None, json!({ "methods": methods })))
+            .into(),
+        // These name no person, and count none.
+        ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
+        | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
+        | ("post", "/apps" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept")
+        | (
+            "post",
+            "/apps/{app}/front-check"
+            | "/apps/{app}/front-check/proxy-key"
+            | "/apps/{app}/offers"
+            | "/apps/{app}/roles"
+            | "/apps/{app}/secret"
+            | "/keys/{key}/renew",
+        )
+        | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")
+        | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
+        | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}") => Vec::new(),
+        _ => panic!("{method} {path} is new: say here how it is asked about a person"),
+    }
+}
+
+async fn by_agent(place: &Place, key: &str, method: &str, at: &str, body: &Value) -> (u16, String) {
+    let method = method.to_uppercase().parse().unwrap();
+    let url = format!("{}{at}", place.server.base);
+    let mut asked = reqwest::Client::new().request(method, url).bearer_auth(key);
+    if *body != json!({}) {
+        asked = asked.json(body);
+    }
+    let said = asked.send().await.unwrap();
+    (said.status().as_u16(), said.text().await.unwrap())
+}
+
+async fn by_tools(
+    place: &Place,
+    key: &str,
+    app: &str,
+    admin: &mut Browser,
+) -> Vec<(String, String)> {
+    let (id, a) = (place.a.shared.membership, &place.a);
+    let mut agent = place.agent(key);
+    let mut told = Vec::new();
+    let tools = agent.asks("tools/list", json!({}))["result"]["tools"].clone();
+    let tools = tools.as_array().unwrap();
+    let file = format!("[roles]\nadmin = [\"{id}\", \"{}\"]\n", a.admin.membership);
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let person = json!({ "app": app, "person": id.to_string() });
+        let calls = match name {
+            "what_is_here" => {
+                let parts = tool["inputSchema"]["properties"]["what"]["enum"].as_array();
+                let parts = parts.unwrap_or_else(|| panic!("{tool}")).iter();
+                let mut calls: Vec<_> = parts.map(|part| json!({ "what": part })).collect();
+                calls.push(json!({ "what": "people", "search": "guess" }));
+                calls
+            }
+            "who_can_use" => vec![json!({ "app": app }), person],
+            "explain_sign_in" | "end_access" | "give_access" => vec![person],
+            "person_leaves" => vec![json!({ "person": id.to_string() })],
+            "plan_changes" => vec![
+                json!({ "text": "[rules]\nmethods = [\"email_code\"]\n" }),
+                json!({ "text": file }),
+            ],
+            "invite_person" => vec![json!({ "address": "guess@example.com" })],
+            "give_role" => vec![json!({ "person": "guess@example.com", "role": "admin" })],
+            "search_log" => vec![json!({}), json!({ "about": id.to_string() })],
+            // It is about apps alone.
+            "add_app" => Vec::new(),
+            // With each plan below, once it is made.
+            "apply_plan" => Vec::new(),
+            _ => panic!("{name} is new: say here how it is asked about a person"),
+        };
+        let mut calls: Vec<_> = calls.into_iter().map(|sent| (name, sent)).collect();
+        while !calls.is_empty() {
+            let (name, sent) = calls.remove(0);
+            let (said, wrong) = agent.calls(name, sent.clone());
+            told.push((format!("{name} {sent}"), format!("{wrong} {said}")));
+            if name == "plan_changes" {
+                assert!(!wrong, "{said}");
+                calls.insert(0, ("apply_plan", json!({ "plan": said["plan"] })));
+            }
+            if let Some(page) = said["page"].as_str() {
+                let page = admin.get(page.strip_prefix(ISSUER).unwrap()).await;
+                assert_eq!(page.status, 200, "{}", page.body);
+                told.push((format!("the page of {name}"), page.body));
+            }
+        }
+    }
+    // What was done above has to be in it, or nothing was asked.
+    let (said, _) = agent.calls("what_is_here", json!({ "what": "waiting" }));
+    assert_ne!(said["changes"], json!([]));
+    told.push(("what waits after all this".to_owned(), said.to_string()));
+    told
+}
+
+/// Refusal: an organization writes an address for somebody, and hears nowhere whether they have shown it
+/// elsewhere. Once they have said here that it is theirs it may, and then these answers do differ.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_tool_and_no_route_tells_whether_an_address_that_was_written_is_theirs() {
+    let mut place = Place::new().await;
+    // A recovery is begun only where there is a mail server. None is needed here, because every letter waits:
+    // how far it has got would differ from one time to the next.
+    place.server.mail = Some(9);
+    place.server.start_again();
+    let later = "CREATE FUNCTION later() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN NEW.next_at := now() + interval '1 day'; RETURN NEW; END $$;
+        CREATE TRIGGER later BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION later()";
+    place.server.database.run(later).await;
+    let key = place.key("ops", Role::Admin).await;
+    for said_here in [false, true] {
+        let has = all_that_is_told(&place, &key, true, said_here).await;
+        let has_not = all_that_is_told(&place, &key, false, said_here).await;
+        assert_eq!(has.len(), has_not.len());
+        let others: Vec<_> = has.iter().zip(&has_not).filter(|(a, b)| a != b).collect();
+        if said_here {
+            assert!(!others.is_empty(), "nothing asked here would show it");
+        } else {
+            assert!(others.is_empty(), "{others:#?}");
+        }
     }
 }

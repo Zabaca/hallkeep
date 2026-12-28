@@ -6,6 +6,7 @@ import { Advanced } from "../kit/Advanced.tsx";
 import { Button } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { nested } from "../save/draft.ts";
 import { NotShown, SavingForm } from "../save/SavingForm.tsx";
@@ -29,6 +30,9 @@ const KNOWN = [
   "launch_address",
   "set_by_file",
   "sign_ins",
+  "needs_full_name",
+  // Shown with who can use it.
+  "lacking_names",
 ];
 
 const CHECK_KNOWN = [
@@ -36,7 +40,7 @@ const CHECK_KNOWN = [
   ...["own_path", "version", "created_at", "notes"],
 ];
 
-const fieldsOf = ({ title, name, launch_address, oidc }: AppInFull) => ({
+const fieldsOf = ({ title, name, launch_address, needs_full_name, oidc }: AppInFull) => ({
   title,
   name,
   launch_address: launch_address ?? "",
@@ -48,6 +52,7 @@ const fieldsOf = ({ title, name, launch_address, oidc }: AppInFull) => ({
   "oidc.profile_in_id_token": oidc.profile_in_id_token,
   "oidc.offline_access": oidc.offline_access,
   "oidc.outlasts_sign_out": oidc.outlasts_sign_out,
+  needs_full_name,
 });
 
 const checkFieldsOf = ({ host, proxy_networks, refuse_sent_headers }: Check) => ({
@@ -63,6 +68,7 @@ const unusualOf = (app: AppInFull, check: Check | undefined): number =>
     app.oidc.profile_in_id_token,
     app.oidc.offline_access,
     app.oidc.outlasts_sign_out,
+    app.needs_full_name,
     app.oidc.logout_addresses.length > 0,
     app.oidc.tell_sign_out_address !== null,
     app.oidc.public && app.oidc.front_check_address === null,
@@ -171,7 +177,8 @@ const AppSettings = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) =
       | "oidc.groups_in_id_token"
       | "oidc.profile_in_id_token"
       | "oidc.offline_access"
-      | "oidc.outlasts_sign_out",
+      | "oidc.outlasts_sign_out"
+      | "needs_full_name",
   ) => <Tick {...saving.field(name)} label={words.labels[name]} note={words.help[name]} />;
   return (
     <>
@@ -198,6 +205,7 @@ const AppSettings = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) =
         {tick("oidc.profile_in_id_token")}
         {tick("oidc.offline_access")}
         {tick("oidc.outlasts_sign_out")}
+        {tick("needs_full_name")}
         <AddressList
           {...saving.field("oidc.logout_addresses")}
           label={words.labels["oidc.logout_addresses"]}
@@ -291,7 +299,7 @@ const AddressList = ({
     if (!added.current) return;
     added.current = false;
     const all = box.current?.querySelectorAll("input");
-    all?.[value.length - 1]?.focus();
+    moveFocus(all?.[value.length - 1]);
   }, [value.length]);
   return (
     <fieldset className="field" ref={box}>

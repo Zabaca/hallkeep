@@ -190,10 +190,12 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             offline_access,
             outlasts_sign_out,
             tell_sign_out_address,
+            needs_full_name,
             once,
         } => {
             let mut body = json!({
                 "name": name,
+                "needs_full_name": needs_full_name,
                 "oidc": {
                     "logout_addresses": logouts,
                     "public": public,
@@ -282,6 +284,7 @@ fn changes(change: &AppToChange) -> Result<Value, Problem> {
         ("name", change.name.as_ref().map(|name| json!(name))),
         ("title", change.title.as_ref().map(|title| json!(title))),
         ("enabled", change.enabled.map(|enabled| json!(enabled))),
+        ("needs_full_name", change.needs_full_name.map(Value::Bool)),
         ("launch_address", or_none(&change.launch_address)),
     ] {
         body.extend(value.map(|value| (name.to_owned(), value)));
@@ -423,6 +426,7 @@ fn app_shown(app: &Value) -> String {
         ("Id", text(app, "/id")),
         ("Version", text(app, "/version")),
         ("Turned on", yes("/enabled")),
+        ("Needs first and last name", yes("/needs_full_name")),
         ("Access given", text(app, "/grants")),
         ("Signing in", signing_in(app)),
         (
@@ -453,7 +457,32 @@ fn app_shown(app: &Value) -> String {
         "{}\n{about}\n\nIts own settings page asks for some of these:",
         text(app, "/title")
     );
-    in_full(app, &begins)
+    format!("{}{}", in_full(app, &begins), lacking_names(app))
+}
+
+/// Who here lacks a first or a last name that the app needs, with how to write them.
+fn lacking_names(said: &Value) -> String {
+    let total = said.pointer("/lacking_names/total").and_then(Value::as_u64);
+    let Some(total) = total else {
+        return String::new();
+    };
+    let named = items(said, "/lacking_names/people");
+    let mut who: String = named
+        .iter()
+        .map(|one| format!("\n  {} ({})", text(one, "/name"), text(one, "/id")))
+        .collect();
+    let more = total.saturating_sub(u64::try_from(named.len()).unwrap_or(u64::MAX));
+    if more > 0 {
+        who.push_str(&format!("\n  and {more} more"));
+    }
+    let people = if total == 1 {
+        "1 person in this organization who can open it lacks".to_owned()
+    } else {
+        format!("{total} people in this organization who can open it lack")
+    };
+    format!(
+        "\n\n{people} a first or a last name, which it needs. They are let in all the same.{who}\nWrite them with \"hallkeep person change ID --given-name NAME --family-name NAME\"."
+    )
 }
 
 /// The names are those that settings pages use.
@@ -624,9 +653,10 @@ async fn access(server: &Server, command: &AccessCommand) -> Done {
                     format!(", with the role {role}")
                 };
                 format!(
-                    "{} can open {} now{with}.",
+                    "{} can open {} now{with}.{}",
                     whose(access, true),
-                    text(access, "/app/title")
+                    text(access, "/app/title"),
+                    lacking_names(access)
                 )
             }))
         }
@@ -966,7 +996,17 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
             let id = person_id(server, person).await?;
             let person = server.ask(Ask::get(&["people", &id])).await?;
             Ok(Said::new(person, |person| {
+                let or_none = |at| {
+                    let part = text(person, at);
+                    if part.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        part
+                    }
+                };
                 let mut about = vec![
+                    ("First name", or_none("/given_name")),
+                    ("Last name", or_none("/family_name")),
                     ("Address", text(person, "/address")),
                     ("Id", text(person, "/id")),
                     ("Roles", joined(person, "/roles", "member")),

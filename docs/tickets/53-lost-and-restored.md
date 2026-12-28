@@ -15,3 +15,12 @@
 ## Done when
 
 Each rehearsal is a script with its result, and a fresh agent did the restore from the docs alone.
+
+## For the notes on updating
+
+The lead adds a line here for each thing that somebody notices while an older copy still runs beside a new one.
+
+- Letters with a code that shows an address can come some 13 s late (131).
+- Looking at apps waits for about a tenth of a second while the wall on them is changed (0043, PR 135).
+- Sign-in can take about a second longer once, while the columns for a first and a last name come (0036, PR 123).
+- An older copy cannot send a sign-out letter to an app that kept its old id for somebody, and gives it up; move no app before all copies are new (0046, PR 148).

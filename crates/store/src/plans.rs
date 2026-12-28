@@ -134,8 +134,14 @@ const UNDONE: &str = "undone";
 
 impl Store {
     /// Whether nothing of the file is left to do as things are now, whoever did it and whatever was undone since.
-    /// It is worked out again, as when it is applied. Not so either when the file fits no more, or is not kept.
-    pub(crate) async fn leaves_nothing(&self, by: &Acting, plan: PlanId) -> Result<bool> {
+    /// It is worked out again, as when it is applied. Not so either when the file fits no more, is not kept,
+    /// or has become too much to work out.
+    pub(crate) async fn leaves_nothing(
+        &self,
+        by: &Acting,
+        plan: PlanId,
+        longest: Duration,
+    ) -> Result<bool> {
         let read = self.read_one_moment(by, |mut tx| async move {
             let wanted = tx.wanted(plan).await?;
             let rows = match wanted {
@@ -147,7 +153,7 @@ impl Store {
         let Some((wanted, rows)) = read.await? else {
             return Ok(false);
         };
-        let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
+        let (mut effort, _waits) = Effort::within(longest);
         let work = move || {
             let wanted = read_json(&wanted)?;
             match work_out(
@@ -157,9 +163,9 @@ impl Store {
                 &mut effort,
             ) {
                 Ok(planned) => Ok(planned.tells.is_nothing()),
-                // Then nobody knows, and it can be tried again.
-                Err(why @ (PlanFailure::TooLong | PlanFailure::TakesTooLong { .. })) => {
-                    Err(why.into())
+                // Nobody knows, and it can be tried again. What is too much at any time is not.
+                Err(PlanFailure::TooMuch) if effort.ran_out_of_time() => {
+                    Err(PlanFailure::TooLong.into())
                 }
                 Err(_) => Ok(false),
             }
@@ -269,7 +275,7 @@ type Seen = BTreeMap<String, String>;
 
 /// How long one file is worked on. While it is applied, everyone who changes something in the
 /// organization waits for that.
-const WORKS_LONGEST: Duration = Duration::from_secs(4);
+pub(crate) const WORKS_LONGEST: Duration = Duration::from_secs(4);
 
 /// How many ways in to apps one statement takes away. Each can end the sign-ins of someone to every app
 /// there is, so a thousand at once ran into the limit on a statement, however often they were tried. What
@@ -654,6 +660,10 @@ impl<'a> Work<'a> {
                     .await?;
             }
             Step::GiveRole(person, role) => tx.give_role(self.judged, by, person, role).await?,
+            Step::ChangePerson(person, change) => {
+                tx.change_name_parts(self.judged, by, person, &change)
+                    .await?;
+            }
             // What is new, which `adding` makes, and what takes something away, which `taking` does.
             Step::AddGroup(..)
             | Step::AddApp(..)
@@ -895,11 +905,14 @@ impl Tx<InOrganization> {
         Ok(wanted.fetch_optional(self.connection()).await?)
     }
 
-    /// Nobody asks any more whether something of it is left to do.
+    /// What it asked for, once nobody waits for a yes to it any more. Several agents can ask for the same one.
     pub(crate) async fn forget_applied(&mut self, plan: PlanId) -> Result<()> {
         sqlx::query(
             "UPDATE plans SET wanted = NULL
-            WHERE organization_id = $1 AND id = $2 AND used_at IS NOT NULL",
+            WHERE organization_id = $1 AND id = $2 AND used_at IS NOT NULL
+                AND NOT EXISTS (SELECT FROM approvals a WHERE a.organization_id = $1
+                    AND a.change ->> 'plan' = $2::text AND a.answered_at IS NULL AND a.outdated_at IS NULL
+                    AND a.expires_at > now())",
         )
         .bind(self.organization())
         .bind(plan.as_uuid())
@@ -908,11 +921,12 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// What is new in what it tells is what was made. What was asked for is kept only while somebody is still
-    /// asked for a yes to it, who has to be told whether anything of it is left to do.
+    /// What is new in what it tells is what was made. What was asked for is kept while somebody may still be
+    /// asked for a yes to it, who has to be told whether anything of it is left to do. When a yes applies it,
+    /// that yes is marked afterwards and forgets it then, if nobody else waits: see [`Tx::forget_applied`].
     async fn plan_applied(&mut self, id: PlanId, tells: &Tells, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
-            "UPDATE plans SET used_at = $3, wanted = CASE WHEN waits_until > $3 AND NOT $5 THEN wanted END,
+            "UPDATE plans SET used_at = $3, wanted = CASE WHEN waits_until > $3 THEN wanted END,
                 changes = changes || jsonb_build_object('made', $4::jsonb)
             WHERE organization_id = $1 AND id = $2",
         )
@@ -920,7 +934,6 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .bind(now)
         .bind(Json(&tells.made))
-        .bind(self.is_allowed())
         .execute(self.connection())
         .await?;
         Ok(())
@@ -1124,6 +1137,7 @@ impl Tx<InOrganization> {
                 .await?;
                 (&["app", "opened_app"], app, None)
             }
+            Pointed::Person(person) => (&["person"], Some(person.as_uuid()), None),
         };
         let kinds: Vec<&str> = kinds.to_vec();
         let found = sqlx::query_scalar(

@@ -7,6 +7,7 @@ import { Button } from "../kit/Button.tsx";
 import { Field, Form } from "../kit/Form.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
 import { type Answer, Request } from "../kit/Requests.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { AgentAsk, type Approval, answers } from "./AgentAsk.tsx";
 import { words } from "./Asked.words.ts";
 
@@ -27,7 +28,7 @@ const WhyNot = ({
 }) => {
   const [reason, setReason] = useState("");
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.querySelector("input")?.focus(), []);
+  useEffect(() => moveFocus(box.current?.querySelector("input")), []);
   return (
     <div ref={box}>
       <Form

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { ActionButton, Button, type Tone } from "../kit/Button.tsx";
 import { Form } from "../kit/Form.tsx";
 import { SecretOnce } from "../kit/SecretOnce.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import type { Fields, Value } from "./draft.ts";
 import { unknownIn } from "./draft.ts";
 import { words } from "./SavingForm.words.ts";
@@ -49,13 +50,13 @@ export function SavingForm<T extends Fields>({
   const box = useRef<HTMLDivElement>(null);
   const some = conflicts.length > 0;
   useEffect(() => {
-    if (some) box.current?.focus();
+    if (some) moveFocus(box.current);
   }, [some]);
   if (saving.secret !== undefined) return <Secret of={saving.secret} />;
   const save = async () => {
     await saving.save();
     // Nothing was sent while there is still one to choose.
-    box.current?.focus();
+    moveFocus(box.current);
   };
   return (
     <Form
@@ -113,7 +114,7 @@ export function SavingForm<T extends Fields>({
 const Secret = ({ of }: { of: MadeSecret }) => {
   const { label, value } = of;
   const box = useRef<HTMLElement>(null);
-  useEffect(() => box.current?.focus(), []);
+  useEffect(() => moveFocus(box.current), []);
   return (
     <section ref={box} tabIndex={-1} className="made" aria-label={words.made}>
       {value === null ? (

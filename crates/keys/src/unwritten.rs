@@ -1,8 +1,9 @@
 //! What waits, sealed, for a letter that is written only when it is sent: the address that somebody
 //! typed to get back in, and the six digits of a code.
 
-use hallkeep_core::{Job, JobId, NewJob, StartedBy, Whose, Work};
+use hallkeep_core::{Job, JobId, NewJob, OrganizationId, StartedBy, Whose, Work};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{KeyRing, LibraryFailed, OpenError, Place, Purpose, Sealed, Secret, SixDigits};
 
@@ -42,18 +43,51 @@ pub fn address_asked(ring: &KeyRing, job: &Job) -> Result<String, OpenError> {
     address.map(str::to_owned).map_err(|_| OpenError::Damaged)
 }
 
-/// The digits of the code with this id, as its row keeps them.
+/// What the row of a code keeps.
+pub struct OpenedCode {
+    /// The digits, and the ids after them.
+    kept: Secret,
+}
+
+impl OpenedCode {
+    const DIGITS: usize = 6;
+
+    pub fn digits(&self) -> &[u8] {
+        self.parts().0
+    }
+
+    /// The organizations that whoever asked for it says the address to, once the digits are right.
+    pub fn says_to(&self) -> Vec<OrganizationId> {
+        let ids = self.parts().1.chunks_exact(16);
+        let ids = ids.filter_map(|id| Uuid::from_slice(id).ok());
+        ids.map(OrganizationId::from_uuid).collect()
+    }
+
+    fn parts(&self) -> (&[u8], &[u8]) {
+        let kept = self.kept.expose();
+        kept.split_at(kept.len().min(Self::DIGITS))
+    }
+}
+
+/// The digits of the code with this id, as its row keeps them, and whom it says the address to: each id as
+/// its 16 bytes, after the digits.
 pub fn seal_digits(
     ring: &KeyRing,
     code: Uuid,
     digits: &SixDigits,
+    says_to: &[OrganizationId],
 ) -> Result<Vec<u8>, LibraryFailed> {
-    let sealed = ring.seal(&of_code(code), digits.expose().as_bytes())?;
+    let mut all = Zeroizing::new(digits.expose().as_bytes().to_vec());
+    for id in says_to {
+        all.extend_from_slice(id.as_uuid().as_bytes());
+    }
+    let sealed = ring.seal(&of_code(code), &all)?;
     Ok(sealed.as_bytes().to_vec())
 }
 
-pub fn open_digits(ring: &KeyRing, code: Uuid, sealed: Vec<u8>) -> Result<Secret, OpenError> {
-    ring.open(&of_code(code), &Sealed::from_bytes(sealed))
+pub fn open_digits(ring: &KeyRing, code: Uuid, sealed: Vec<u8>) -> Result<OpenedCode, OpenError> {
+    let kept = ring.open(&of_code(code), &Sealed::from_bytes(sealed))?;
+    Ok(OpenedCode { kept })
 }
 
 /// Asks for the code with this id to be sent.
@@ -87,7 +121,7 @@ fn of_code(code: Uuid) -> Place {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Line, MembershipId, OrganizationId};
+    use hallkeep_core::{Line, MembershipId};
     use time::OffsetDateTime;
 
     use super::*;
@@ -146,11 +180,23 @@ mod tests {
     fn digits_open_only_as_the_code_they_were_made_for() {
         let (ring, code) = (ring(), Uuid::now_v7());
         let digits = SixDigits::new().unwrap();
-        let sealed = seal_digits(&ring, code, &digits).unwrap();
+        let sealed = seal_digits(&ring, code, &digits, &[]).unwrap();
         let opened = open_digits(&ring, code, sealed.clone()).unwrap();
-        assert!(SixDigits::are(digits.expose(), opened.expose()));
+        assert!(SixDigits::are(digits.expose(), opened.digits()));
+        assert_eq!(opened.says_to(), []);
         let moved = open_digits(&ring, Uuid::now_v7(), sealed);
         assert_eq!(moved.err(), Some(OpenError::Damaged));
+    }
+
+    #[test]
+    fn a_code_keeps_whom_it_says_the_address_to() {
+        let (ring, code) = (ring(), Uuid::now_v7());
+        let digits = SixDigits::new().unwrap();
+        let all: Vec<_> = (0..300).map(|_| OrganizationId::new()).collect();
+        let sealed = seal_digits(&ring, code, &digits, &all).unwrap();
+        let opened = open_digits(&ring, code, sealed).unwrap();
+        assert!(SixDigits::are(digits.expose(), opened.digits()));
+        assert_eq!(opened.says_to(), all);
     }
 
     #[test]

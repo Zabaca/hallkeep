@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { moveFocus } from "../lib/focus.ts";
 import type { Load } from "../lib/load.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, buttonClass } from "./Button.tsx";
@@ -152,7 +153,7 @@ export const Request = ({
     const next = item.current?.querySelector<HTMLElement>(
       answered ? "[data-answered]" : ".ask-buttons button",
     );
-    next?.focus();
+    moveFocus(next);
     chosen.current = undefined;
   }, [answered]);
 

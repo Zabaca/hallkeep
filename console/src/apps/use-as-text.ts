@@ -17,6 +17,7 @@ export const useAsText = (app: AppInFull, front: Read<Check> | undefined) => {
     title: app.title,
     enabled: app.enabled,
     launch_address: app.launch_address,
+    needs_full_name: app.needs_full_name,
     front: front?.load.state === "ready" ? front.load.value : undefined,
     roles: roles.more === undefined ? roles.load.value : undefined,
     access:

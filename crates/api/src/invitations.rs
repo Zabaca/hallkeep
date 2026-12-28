@@ -351,7 +351,7 @@ pub struct LinkToMake {
 
 /// What to change of a person.
 #[derive(ToSchema)]
-#[schema(example = json!({ "name": "Robin Vega" }))]
+#[schema(example = json!({ "name": "Robin Vega", "given_name": "Robin", "family_name": "Vega" }))]
 #[allow(dead_code, reason = "it describes what `change_person` reads")]
 pub struct PersonToChange {
     /// It is what apps are told when somebody comes to them through this organization.
@@ -361,6 +361,13 @@ pub struct PersonToChange {
     /// A domain in another alphabet is kept and shown as `xn--`.
     #[schema(max_length = 254, nullable = false)]
     address: Option<String>,
+    /// Their first name, for apps that take the first and the last name apart. With null or empty text
+    /// they have none.
+    #[schema(max_length = 200)]
+    given_name: Option<String>,
+    /// Their last name, as the first.
+    #[schema(max_length = 200)]
+    family_name: Option<String>,
 }
 
 impl From<Invitation> for InvitationShown {
@@ -698,6 +705,12 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     let change = MemberChange {
         name: body.may("name", rules::title),
         address: body.may("address", rules::mail_address),
+        given_name: body
+            .may_end("given_name", rules::name_part)
+            .map(Option::flatten),
+        family_name: body
+            .may_end("family_name", rules::name_part)
+            .map(Option::flatten),
     };
     body.done(Some(()))?;
     let person = call
