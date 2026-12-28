@@ -3317,3 +3317,34 @@ async fn a_code_says_that_an_address_is_theirs_only_where_the_page_named_it() {
     );
     assert_eq!(server.database.value(said).await, "southwind");
 }
+
+/// Nobody was asked by what was asked of an organization that is not theirs, so it holds back nothing else.
+#[tokio::test]
+async fn what_nobody_was_asked_holds_nothing_back() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let mut browser = colleague(&server).await;
+    let ask = async |browser: &mut Browser, named: &[(&str, &str)]| {
+        let to = browser.get(&app.asking(named)).await.onward();
+        let page = browser.get(&to).await;
+        let (_, asked) = to.split_once('?').unwrap();
+        let form = format!("form={}&{asked}", page.form_token());
+        browser.submit("/no-access/ask", form).await;
+        page.body
+    };
+    let elsewhere = hallkeep_core::OrganizationId::new().to_string();
+    ask(&mut browser, &[("organization", &elsewhere)]).await;
+    let passed = "SELECT count(*) FROM asked_access WHERE passed_on_at IS NOT NULL";
+    until("it is passed on", async || {
+        server.database.value(passed).await == "1"
+    })
+    .await;
+    let page = ask(&mut browser, &[]).await;
+    assert!(!page.contains("they see that you ask"), "{page}");
+    let waits = "SELECT count(*) FROM access_requests";
+    until("their own organization is asked", async || {
+        server.database.value(waits).await == "1"
+    })
+    .await;
+}

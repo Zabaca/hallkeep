@@ -74,7 +74,11 @@ pub fn standing(
 ) -> Option<&AskedFor> {
     let of_it = || {
         all.iter().filter(move |one| {
-            one.app == app && named.is_none_or(|named| one.is_of(named) && one.yes.is_none())
+            // What was asked by name of one that is not theirs has reached nobody, so it is not what they
+            // wait for where nothing is named.
+            let reached =
+                one.named.is_none() || one.asked_of.as_ref().is_none_or(|all| !all.is_empty());
+            one.app == app && named.map_or(reached, |named| one.is_of(named) && one.yes.is_none())
         })
     };
     of_it()
