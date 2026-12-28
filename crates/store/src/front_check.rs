@@ -667,14 +667,15 @@ impl Tx<AsPerson> {
         .fetch_optional(self.connection())
         .await?;
         let through = through.map(OrganizationId::from_uuid);
+        let app = AppId::from_uuid(row.try_get("app_id")?);
         Ok(FrontSession {
             person,
-            app: AppId::from_uuid(row.try_get("app_id")?),
+            app,
             app_session,
             host: row.try_get("host")?,
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
-            profile: self.profile(owner, through).await?,
+            profile: self.profile(owner, Some(app), through).await?,
         })
     }
 }

@@ -392,9 +392,10 @@ impl<S: Storage, P: Pages> App<S, P> {
             return Ok(true);
         }
         let (person, owner) = (session.person, turn.app.owner);
-        let profile = self.storage.profile(person, session.id, owner, None).await;
+        let app = turn.app.app.id;
+        let profile = self.storage.profile(person, session.id, owner, app, None);
+        let profile = profile.await;
         let subject = profile.map_err(Failed::stored::<S>)?.subject;
-        let subject = subject.map(|subject| subject.to_string());
         Ok(meant.iter().all(|meant| Some(meant) == subject.as_ref()))
     }
 
