@@ -139,3 +139,4 @@ What each role inside Hallkeep may do is one table, [docs/roles.md](docs/roles.m
 ## License
 
 [Apache-2.0](LICENSE)
+<!-- Only a trial of the tiers (01b). -->
