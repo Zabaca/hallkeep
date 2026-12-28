@@ -397,4 +397,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Adding any app with SAML: of one attribute twice, or an answer address with a fragment or a name in it, the reason stands at no field and Advanced stays shut; what to do speaks of the app's metadata also for the attribute | At its field, opened | PR 208 |
 | Adding any app with SAML: `unspecified` is told as "It takes an email address" | "It takes any kind" | PR 208 |
 | Words of the page for any app with SAML: a sentence that begins small (`OurKey.words.ts`), and "Give access to whoever tries it first" also when "Me" is ticked | Words | PR 208 |
+| Outside logins: `only_with.is` takes a mark that turns the direction of writing, and it is shown in "Who could come"; a title refuses it | Refuse it there too | PR 205 |
+| Outside logins: `client_secret` is documented as at most 2,048 letters, 4,097 were taken; the log calls a field `only` that the API calls `only_domain` and `only_with`; the page of the result says only the title, not which server it was | Make each the same | PR 205 |
+| Outside logins, no test notices when these go: "verified" said of every address, the limit of 20 logins, the room for tries begun, counting at the return address, a server's document kept for over an hour | A test each | PR 205 |
 
