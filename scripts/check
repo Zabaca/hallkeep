@@ -117,6 +117,10 @@ part_library() {
   step scripts/test-js
 }
 
+# crates/console/build.rs makes this folder when there is none. Then it is newer than the build that made it, and
+# the next call of cargo builds the whole program once more, over a minute in CI.
+mkdir -p console/dist
+
 part="${1:-}"
 case "$part" in
   '')
