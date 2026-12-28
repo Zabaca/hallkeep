@@ -106,6 +106,11 @@ impl Listing {
         self.is_over && self.unread() == 0
     }
 
+    /// Whether the app has answered anything yet, which is lost when the list is begun anew.
+    pub fn has_begun(&self) -> bool {
+        self.pages > 0
+    }
+
     /// Whether as many were read as the app says there are, from one page at least.
     fn has_all(&self) -> bool {
         self.pages > 0 && self.unread() == 0

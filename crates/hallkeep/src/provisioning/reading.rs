@@ -154,8 +154,12 @@ impl<S: Sends> Accounts<'_, S> {
         let mut room = WAITS_FOR;
         loop {
             match self.read_through(&app, &mut listing).await {
-                // It goes on where it stopped.
-                Err(Stop::Fault(Fault::Busy { wait })) if wait.unwrap_or(A_WHILE) <= room => {
+                // It goes on where it stopped. An app that has said nothing yet, and not for how long either, is
+                // away, and is asked again when the job comes back.
+                Err(Stop::Fault(Fault::Busy { wait }))
+                    if (wait.is_some() || listing.has_begun())
+                        && wait.unwrap_or(A_WHILE) <= room =>
+                {
                     let wait = wait.unwrap_or(A_WHILE).max(Duration::from_secs(1));
                     room = room.saturating_sub(wait);
                     sleep(wait).await;

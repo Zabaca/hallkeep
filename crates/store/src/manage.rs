@@ -1041,7 +1041,7 @@ pub(crate) mod tests {
         limit: 50,
     };
 
-    fn app() -> NewApp {
+    pub(crate) fn app() -> NewApp {
         NewApp {
             name: "notes".to_owned(),
             title: "Notes".to_owned(),
@@ -1059,7 +1059,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn key(agent: &str, hash: [u8; 32]) -> NewKey {
+    pub(crate) fn key(agent: &str, hash: [u8; 32]) -> NewKey {
         NewKey {
             agent: agent.to_owned(),
             role: Some(Role::Admin),

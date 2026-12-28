@@ -137,7 +137,7 @@ impl Tx<InOrganization> {
         let mut last = Some(Uuid::nil());
         while let Some(after) = last {
             last = sqlx::query_scalar(
-                "WITH some AS MATERIALIZED (
+                "WITH these AS MATERIALIZED (
                     SELECT place, membership_id, step -> 'step' AS step,
                         step ->> 'kind' = ANY ($4) AS is_covered
                     FROM provisioning_steps
@@ -145,9 +145,9 @@ impl Tx<InOrganization> {
                         AND (step ->> 'kind' = ANY ($4) OR step ->> 'kind' = ANY ($5))
                     ORDER BY membership_id LIMIT $6),
                 agreed AS (
-                    UPDATE provisioning_steps s SET agreed_by = $7, agreed_at = $8 FROM some
-                    WHERE s.organization_id = $1 AND s.preview_id = $2 AND s.place = some.place
-                        AND some.is_covered),
+                    UPDATE provisioning_steps s SET agreed_by = $7, agreed_at = $8 FROM these
+                    WHERE s.organization_id = $1 AND s.preview_id = $2 AND s.place = these.place
+                        AND these.is_covered),
                 -- How `Waits` of the crate `scim` is written, which reads this.
                 beside AS (
                     INSERT INTO app_accounts AS k
@@ -155,10 +155,10 @@ impl Tx<InOrganization> {
                     SELECT $1, $9, membership_id, 1, CASE WHEN is_covered
                         THEN jsonb_build_object('agreed', jsonb_build_object('step', step, 'until', $10::bigint))
                         ELSE jsonb_build_object('step', step) END, $8
-                    FROM some ORDER BY membership_id
+                    FROM these ORDER BY membership_id
                     ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                         wanted = k.wanted + 1, waits = excluded.waits, waits_since = excluded.waits_since)
-                SELECT membership_id FROM some ORDER BY membership_id DESC LIMIT 1",
+                SELECT membership_id FROM these ORDER BY membership_id DESC LIMIT 1",
             )
             .bind(self.organization())
             .bind(id.as_uuid())

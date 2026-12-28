@@ -1,0 +1,548 @@
+//! What is read of an app before anything is done there, and what comes of a yes to it.
+
+use hallkeep_core::PreviewId;
+use hallkeep_core::provisioning::{Closing as Closes, ProvisioningFailure};
+use hallkeep_core::provisioning::{Kind, Look, Part, ShownLine};
+
+use super::app::LIKE_GITHUB;
+use super::*;
+
+/// An app that takes one address twice.
+const TWICE: Quirks = Quirks {
+    holds_addresses: false,
+    ..LIKE_SLACK
+};
+
+fn there(address: &str) -> Value {
+    json!({ "userName": address, "displayName": "Another", "active": true,
+        "emails": [{ "value": address }] })
+}
+
+impl World {
+    /// The same before anybody has said yes.
+    async fn before(quirks: &Quirks) -> Self {
+        let world = Self::new(peer_ways(quirks)).await;
+        world
+            .run("UPDATE provisioning SET agreed_at = NULL; DELETE FROM jobs")
+            .await;
+        world
+    }
+
+    fn app(&self) -> Ref<AppId> {
+        Ref::Id(self.fixture.a.app)
+    }
+
+    async fn look(&self) -> Look {
+        self.store().last_look(&self.by, &self.app()).await.unwrap()
+    }
+
+    /// Has the list read, and gives which preview came of it.
+    async fn reads(&self, sends: &impl Sends) -> PreviewId {
+        let asked = self.store().ask_for_preview(&self.by, &self.app()).await;
+        asked.unwrap();
+        self.does_kind(sends, "read_accounts").await;
+        self.look().await.last.unwrap().id
+    }
+
+    /// Only the work of one kind that can be done now.
+    async fn does_kind(&self, sends: &impl Sends, kind: &str) {
+        self.run(&format!(
+            "UPDATE jobs SET next_at = next_at + interval '10 years'
+            WHERE kind <> '{kind}' AND done_at IS NULL"
+        ))
+        .await;
+        for job in self.takes().await {
+            drop(self.does(sends, &job).await);
+        }
+        self.run(
+            "UPDATE jobs SET next_at = next_at - interval '10 years'
+            WHERE done_at IS NULL AND next_at > now() + interval '5 years'",
+        )
+        .await;
+    }
+
+    async fn says_yes(&self, id: PreviewId, part: Part) -> hallkeep_store::Result<()> {
+        let app = self.app();
+        let agreed = self
+            .store()
+            .agree_to_preview(&self.by, &app, id, part, now());
+        agreed.await
+    }
+
+    async fn agrees(&self, id: PreviewId, part: Part) {
+        self.says_yes(id, part).await.unwrap();
+    }
+
+    async fn lines(&self, id: PreviewId) -> Vec<ShownLine> {
+        let app = self.app();
+        let lines = self.store().preview_lines(&self.by, &app, id, 0, 1000);
+        lines.await.unwrap()
+    }
+
+    /// Whom each line is about, by name, and what it says.
+    async fn says(&self, id: PreviewId) -> Vec<(String, Kind)> {
+        let lines = self.lines(id).await;
+        let name = |line: &ShownLine| line.member.as_ref().map(|one| one.name.clone());
+        let mut lines: Vec<_> = lines
+            .iter()
+            .map(|line| (name(line).unwrap_or_default(), line.kind))
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    async fn waits_with(&self, name: &str) -> Option<Waits> {
+        let waits = self.waits().await;
+        let own = waits.into_iter().find(|(who, _)| who == name);
+        own.map(|(_, waits)| waits)
+    }
+}
+
+async fn one(peer: &StandIn, id: &str) -> Value {
+    let all = peer.all().await;
+    all.into_iter().find(|one| one["id"] == id).unwrap()
+}
+
+/// Refusal R40. Before a yes nothing is sent but questions. After it whoever was shown with an account that is theirs
+/// has it, the others get one, whoever has to be looked at waits, and what is nobody's here is as it was.
+#[tokio::test]
+async fn nothing_is_done_before_a_yes_and_then_what_was_shown() {
+    for quirks in [STRICT, LIKE_SLACK, KEEPS_NO_ID] {
+        let peer = StandIn::new(quirks);
+        let world = World::before(&quirks).await;
+        // Whoever works here and cannot open the app.
+        let shared = &world.fixture.a.shared;
+        world.leaves(shared).await;
+        let robins = peer.put_there(there("member-a@example.com")).await;
+        let mut two = there("admin-a@example.com");
+        two["emails"] =
+            json!([{ "value": "admin-a@example.com" }, { "value": "office@example.com" }]);
+        let admins = peer.put_there(two).await;
+        let shareds = peer.put_there(there("shared@example.com")).await;
+        let nobodys = peer.put_there(there("kim@example.org")).await;
+        let before = peer.all().await;
+
+        let id = world.reads(&peer).await;
+        world.looks().await;
+        world.works(&peer).await;
+        assert_eq!(peer.writes(), 0);
+        assert_eq!(peer.all().await, before);
+        let shown = [
+            ("", Kind::OfOthers),
+            ("", Kind::OfNobody),
+            ("admin", Kind::Asks),
+            ("member", Kind::Match),
+        ];
+        let shown = shown.map(|(name, kind)| (name.to_owned(), kind));
+        assert_eq!(world.says(id).await, shown);
+        // Whoever waits for somebody is on top, and those of nobody are last.
+        let lines = world.lines(id).await;
+        assert_eq!(lines[0].kind, Kind::Asks);
+        assert!(lines[3].step.as_ref().unwrap().contains("kim@example.org"));
+
+        // It opens the app to them again, so the yes is to another one.
+        world.comes(shared).await;
+        let agreed = world.says_yes(id, Part::Usual);
+        let old = ProvisioningFailure::PreviewOld;
+        assert_eq!(agreed.await, Err(old.into()));
+        let id = world.reads(&peer).await;
+        world.agrees(id, Part::Usual).await;
+        assert_eq!(peer.writes(), 0, "a yes does nothing in the app by itself");
+        world.works(&peer).await;
+        for (id, whose) in [(&nobodys, "kim"), (&admins, "admin")] {
+            let was = before.iter().find(|one| one["id"] == id.as_str()).unwrap();
+            assert_eq!(&one(&peer, id).await, was, "{whose}");
+        }
+        assert_eq!(peer.all().await.len(), 4);
+        for id in [&robins, &shareds] {
+            assert_ne!(one(&peer, id).await["displayName"], "Another");
+        }
+        let Some(Waits::Step(step)) = world.waits_with("admin").await else {
+            panic!("{:?}", world.waits().await)
+        };
+        assert_eq!(step.strange().len(), 1);
+        assert_eq!(world.waits().await.len(), 1);
+
+        // It is theirs from now on, also when they leave.
+        world.leaves(world.robin()).await;
+        world.works(&peer).await;
+        assert_eq!(one(&peer, &robins).await["active"], json!(false));
+        assert_eq!(world.waits().await.len(), 1);
+    }
+}
+
+/// Refusal R40. The account was given to somebody else, or got another address, or the address is somebody else's here,
+/// between the yes and the doing. Then it is not touched, and a person is asked again.
+#[tokio::test]
+async fn an_account_that_is_not_as_it_was_agreed_is_not_touched() {
+    let kims = |world: &World| {
+        format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET address = 'member-a@example.com' WHERE id = '{}'",
+            world.fixture.a.admin.membership
+        )
+    };
+    for quirks in [STRICT, LIKE_SLACK, KEEPS_NO_ID] {
+        for case in ["another name", "another address", "somebody else's", "late"] {
+            let peer = StandIn::new(quirks);
+            let world = World::before(&quirks).await;
+            let id = peer.put_there(there("member-a@example.com")).await;
+            let preview = world.reads(&peer).await;
+            world.agrees(preview, Part::Usual).await;
+            match case {
+                "another name" => peer.alter(&id, json!({ "userName": "kim" })).await,
+                "another address" => {
+                    let two = json!([{ "value": "member-a@example.com" }, { "value": "kim@example.org" }]);
+                    peer.alter(&id, json!({ "emails": two })).await;
+                }
+                "somebody else's" => world.run(&kims(&world)).await,
+                _ => {
+                    let day = "UPDATE app_accounts SET waits = jsonb_set(waits, '{agreed,until}',
+                        to_jsonb(floor(extract(epoch FROM now()))::bigint - 5)) WHERE waits ? 'agreed'";
+                    world.run(day).await;
+                }
+            }
+            let before = one(&peer, &id).await;
+            world.works(&peer).await;
+            assert_eq!(one(&peer, &id).await, before, "{case}");
+            let waits = world.waits_with("member").await;
+            assert!(matches!(waits, Some(Waits::Step(_))), "{case}: {waits:?}");
+        }
+    }
+}
+
+/// Refusal R40. The program or the app stops at any request after a yes. Another copy ends it by the same yes, with no
+/// second account and no second question.
+#[tokio::test]
+async fn a_yes_that_was_stopped_at_any_request_is_carried_out_by_another_copy() {
+    tokio::join!(
+        carried_out_after_any_stop(STRICT),
+        carried_out_after_any_stop(LIKE_SLACK),
+        carried_out_after_any_stop(KEEPS_NO_ID)
+    );
+}
+
+async fn carried_out_after_any_stop(quirks: Quirks) {
+    let world = World::before(&quirks).await;
+    world
+        .run(
+            "DELETE FROM access WHERE membership_id IS NOT NULL;
+            SET session_replication_role = replica;
+            UPDATE memberships SET address_said = false WHERE name <> 'member'",
+        )
+        .await;
+    let mut after = 0;
+    loop {
+        let mut is_over = false;
+        for how in [How::Dies, How::NotThere, How::Lost] {
+            let peer = StandIn::new(quirks);
+            let anew = "DELETE FROM jobs; DELETE FROM silent_lines; DELETE FROM app_accounts;
+                UPDATE provisioning SET agreed_at = NULL, stopped = NULL";
+            world.run(anew).await;
+            let id = peer.put_there(there("member-a@example.com")).await;
+            let preview = world.reads(&peer).await;
+            world.agrees(preview, Part::Usual).await;
+            let way = Breaks {
+                peer: &peer,
+                how,
+                after,
+                asked: AtomicUsize::new(0),
+                died: Notify::new(),
+            };
+            tokio::select! {
+                () = world.works(&way) => {}
+                () = way.died.notified() => {}
+            }
+            is_over = way.asked.load(Ordering::Relaxed) <= after;
+            world.later().await;
+            world.works(&peer).await;
+            assert_eq!(world.waits().await, [], "{after}");
+            assert_eq!(peer.all().await.len(), 1, "{after}");
+            assert_ne!(one(&peer, &id).await["displayName"], "Another", "{after}");
+            let has = "SELECT account_id || ' ' || cardinality(known_as) FROM app_accounts
+                WHERE account_id IS NOT NULL";
+            assert!(world.value(has).await.starts_with(&id), "{after}");
+        }
+        if is_over {
+            assert!(after > 2, "{after}");
+            return;
+        }
+        after += 1;
+    }
+}
+
+/// Refusal R40. Where closing is deleting, the first yes deletes nobody's account, and neither does the time that goes
+/// by nor an app that is silent. A yes to that by itself does.
+#[tokio::test]
+async fn an_account_is_deleted_by_a_yes_to_that_alone() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let delete = ConnectionChange {
+        closing: Some(Closes::Delete),
+        ..ConnectionChange::default()
+    };
+    world.connect(delete).await;
+    // It is set up again, and Robin leaves before anybody has looked.
+    world.run("UPDATE provisioning SET agreed_at = NULL").await;
+    world.leaves(world.robin()).await;
+    world.works(&peer).await;
+    let preview = world.reads(&peer).await;
+    let shown = world.says(preview).await;
+    assert!(
+        shown.contains(&("member".to_owned(), Kind::Delete)),
+        "{shown:?}"
+    );
+    world.agrees(preview, Part::Usual).await;
+    world.works(&peer).await;
+    let is_there = async || {
+        let all = peer.all().await;
+        let mut all = all.iter().map(address);
+        all.any(|one| one == "member-a@example.com")
+    };
+    assert!(is_there().await);
+
+    // The app is away for a day, and is back. Then it is looked at once more.
+    let looks = "UPDATE app_accounts SET wanted = wanted + 1";
+    world.run(looks).await;
+    world.begins().await;
+    let silent = Way::new(&peer, async |_, _| says(503));
+    world.does_kind(&silent, "find_accounts").await;
+    // Only the closing, for which the others wait a minute each.
+    world.does_kind(&silent, "close_account").await;
+    for _ in 0..3 {
+        let old = "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL";
+        world.run(old).await;
+        world.later().await;
+        world.does_kind(&silent, "close_account").await;
+    }
+    world.later().await;
+    world.run(looks).await;
+    world.begins().await;
+    world.works(&peer).await;
+    assert!(is_there().await);
+    let waits = world.waits_with("member").await;
+    let Some(Waits::Step(Step::Close { .. })) = waits else {
+        panic!("{waits:?}")
+    };
+
+    world.agrees(preview, Part::Deletions).await;
+    world.works(&peer).await;
+    assert!(!is_there().await);
+    assert_eq!(world.waits().await, []);
+    // Whoever leaves later is deleted as the connection says.
+    end_membership(world.store(), &world.by, world.fixture.a.shared.membership)
+        .await
+        .unwrap();
+    world.works(&peer).await;
+    assert_eq!(peer.all().await.len(), 1);
+}
+
+/// Whoever has not shown that their address is theirs is not told of, and neither is it said that they have no account.
+#[tokio::test]
+async fn whoever_may_not_be_told_of_is_shown_apart() {
+    let peer = StandIn::new(STRICT);
+    let world = World::before(&STRICT).await;
+    let unsaid = "SET session_replication_role = replica;
+        UPDATE memberships SET address_said = false WHERE name = 'member'";
+    world.run(unsaid).await;
+    peer.put_there(there("member-a@example.com")).await;
+    let id = world.reads(&peer).await;
+    let says = world.says(id).await;
+    assert_eq!(says[0], (String::new(), Kind::OfOthers));
+    assert!(
+        says.contains(&("member".to_owned(), Kind::NotTold)),
+        "{says:?}"
+    );
+    let lines = world.lines(id).await;
+    let own = lines.iter().find(|line| line.kind == Kind::NotTold);
+    assert_eq!(own.unwrap().step, None);
+    world.agrees(id, Part::Usual).await;
+    world.works(&peer).await;
+    assert_eq!(peer.all().await.len(), 3);
+    assert_eq!(world.waits().await, []);
+}
+
+/// A list that cannot be read says why. One that asks to wait goes on where it stopped, and an app that is looked after
+/// goes on when only its list is at fault.
+#[tokio::test]
+async fn a_list_that_cannot_be_read_says_why() {
+    let peer = StandIn::new(STRICT);
+    let endless = |at: usize| {
+        let page = json!({ "schemas": [], "totalResults": 90_000, "startIndex": 1,
+            "Resources": [{ "id": format!("one-{}", at % 2), "userName": "kim" }] });
+        Some(Answer {
+            status: 200,
+            retry_after: None,
+            body: page.to_string().into_bytes(),
+        })
+    };
+    let world = World::before(&STRICT).await;
+    for (status, why) in [
+        (401, "token_refused"),
+        (403, "not_allowed"),
+        (200, "too_slow"),
+    ] {
+        let asked = world.store().ask_for_preview(&world.by, &world.app()).await;
+        asked.unwrap();
+        let refuses = Way::new(&peer, async |at, _| match status {
+            200 => endless(at),
+            _ => says(status),
+        });
+        world.does_kind(&refuses, "read_accounts").await;
+        assert_eq!(world.stopped().await, why);
+        assert_eq!(world.look().await, Look::default());
+        world.run("UPDATE provisioning SET stopped = NULL").await;
+    }
+
+    let waits = Way::new(&peer, async |at, _| {
+        (at == 0).then(|| Answer {
+            status: 429,
+            retry_after: Some("1".to_owned()),
+            body: Vec::new(),
+        })
+    });
+    let id = world.reads(&waits).await;
+    world.agrees(id, Part::Usual).await;
+    world.works(&peer).await;
+
+    let asked = world.store().ask_for_preview(&world.by, &world.app()).await;
+    asked.unwrap();
+    let never_ends = Way::new(&peer, async |at, _| endless(at));
+    world.does_kind(&never_ends, "read_accounts").await;
+    assert_eq!(world.stopped().await, "on");
+    assert!(world.look().await.under_way.unwrap().trouble.is_some());
+}
+
+/// Where an app cannot be asked for one id or address, those who get their first account share one list. Nobody gets a
+/// second one by it. An account that somebody makes by hand meanwhile is named once all have theirs.
+#[tokio::test]
+async fn those_who_get_their_first_account_share_a_list() {
+    let peer = StandIn::new(TWICE);
+    let ways = Ways {
+        finds_by_address: FindsByAddress::Never,
+        ..peer_ways(&TWICE)
+    };
+    let world = World::new(ways).await;
+    world.finds(&peer).await;
+    peer.asked();
+    let readings = Readings::default();
+    let accounts = world.accounts(&peer, &readings);
+    let mut jobs = world.takes().await;
+    jobs.retain(|job| matches!(job.work, Work::SettleAccount { .. }));
+    assert_eq!(jobs.len(), 3);
+    for (at, job) in jobs.iter().enumerate() {
+        let Work::SettleAccount { member } = job.work else {
+            panic!("{:?}", job.work)
+        };
+        accounts.settle(job, member, false).await.unwrap();
+        if at == 0 {
+            // By hand, for somebody whose turn comes only now.
+            let theirs = format!(
+                "SELECT address FROM memberships WHERE id = '{}'",
+                match jobs[1].work {
+                    Work::SettleAccount { member } => member,
+                    _ => panic!("{:?}", jobs[1].work),
+                }
+            );
+            let address = world.value(&theirs).await;
+            peer.put_there(there(&address)).await;
+        }
+    }
+    let lists = |asked: Vec<String>| {
+        let lists = asked.iter().filter(|one| one.contains("startIndex=1&"));
+        lists.count()
+    };
+    // The one before, and one after each was made, which says what came of it.
+    assert_eq!(lists(peer.asked()), 1);
+    assert_eq!(peer.all().await.len(), 4);
+    assert_eq!(world.waits().await, []);
+
+    // It waits for whoever has not had their turn.
+    for job in &jobs {
+        world.store().job_done(job, now()).await.unwrap();
+    }
+    world
+        .run("UPDATE app_accounts SET wanted = wanted + 1")
+        .await;
+    world.begins().await;
+    world.does_kind(&peer, "find_accounts").await;
+    let due = "UPDATE jobs SET next_at = now() WHERE kind = 'read_accounts'";
+    world.run(due).await;
+    world.does_kind(&peer, "read_accounts").await;
+    assert_eq!(world.look().await, Look::default());
+    world.does_kind(&peer, "settle_account").await;
+    world.run(due).await;
+    world.does_kind(&peer, "read_accounts").await;
+    let last = world.look().await.last.unwrap();
+    assert_eq!(last.asked_by, None);
+    assert_eq!(last.counts[&Kind::Asks], 1);
+    assert_eq!(last.counts[&Kind::Fits], 2);
+}
+
+/// Whoever was tried before may have been made an account, which the list from before does not have.
+#[tokio::test]
+async fn whoever_was_tried_before_gets_a_list_of_their_own() {
+    let peer = StandIn::new(TWICE);
+    let ways = Ways {
+        finds_by_address: FindsByAddress::Never,
+        ..peer_ways(&TWICE)
+    };
+    let world = World::new(ways).await;
+    world.finds(&peer).await;
+    let readings = Readings::default();
+    // The account is made, and nobody hears of it.
+    let dies = Breaks {
+        peer: &peer,
+        how: How::Lost,
+        after: 2,
+        asked: AtomicUsize::new(0),
+        died: Notify::new(),
+    };
+    let jobs = world.takes().await;
+    let is_robins = |job: &&Job| {
+        let member = world.robin().membership;
+        job.work == Work::SettleAccount { member }
+    };
+    let job = jobs.iter().find(is_robins).unwrap();
+    let member = world.robin().membership;
+    let lost = world.accounts(&dies, &readings);
+    assert!(lost.settle(job, member, false).await.is_err());
+    let made = peer.all().await.len();
+    let mut again = job.clone();
+    for attempts in [1, 2] {
+        again.attempts = attempts;
+        let accounts = world.accounts(&peer, &readings);
+        accounts.settle(&again, member, false).await.unwrap();
+        assert_eq!(peer.all().await.len(), made.max(1), "{attempts}");
+    }
+}
+
+/// GitHub finds nobody by an address. Its list is read once for all who are there already as well.
+#[tokio::test]
+async fn everybody_who_is_there_already_is_matched_from_one_list() {
+    let peer = StandIn::new(LIKE_GITHUB);
+    let ways = Ways {
+        finds_by_address: FindsByAddress::Never,
+        ..peer_ways(&LIKE_GITHUB)
+    };
+    let world = World::new(ways).await;
+    world
+        .run("UPDATE provisioning SET agreed_at = NULL; DELETE FROM jobs")
+        .await;
+    let named = "UPDATE memberships SET given_name = 'Robin', family_name = 'Vega'";
+    world.run(named).await;
+    for who in ["member-a@example.com", "shared@example.com"] {
+        peer.put_there(
+            json!({ "userName": who, "displayName": "Another", "active": true,
+            "externalId": "", "name": { "givenName": "A", "familyName": "B" },
+            "emails": [{ "value": who, "type": "work", "primary": true }] }),
+        )
+        .await;
+    }
+    let id = world.reads(&peer).await;
+    world.agrees(id, Part::Usual).await;
+    world.works(&peer).await;
+    assert_eq!(world.waits().await, []);
+    assert_eq!(peer.all().await.len(), 3);
+}

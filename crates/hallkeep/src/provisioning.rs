@@ -318,7 +318,8 @@ impl<S: Sends> Accounts<'_, S> {
                 lets_go_first = false;
                 continue;
             }
-            let done = self.once(&to, how).await;
+            // All that it holds between two requests is a lot for the stack.
+            let done = Box::pin(self.once(&to, how)).await;
             how.by_a_list = false;
             let is_over = match done {
                 Ok(settled) => self.end(job, &to, settled.as_ref()).await?,

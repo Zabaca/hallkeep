@@ -16,6 +16,7 @@ use app::{Breaks, How, LIKE_SLACK, Peer, Quirks, STRICT, StandIn, TOKEN};
 
 #[path = "../../../scim/tests/common/mod.rs"]
 mod app;
+mod yes;
 
 /// An app that keeps no id of ours, as some do.
 const KEEPS_NO_ID: Quirks = Quirks {
@@ -118,6 +119,7 @@ impl World {
             Work::FindAccounts { changed } => accounts.find(job, changed).await,
             Work::SettleAccount { member } => accounts.settle(job, *member, true).await,
             Work::CloseAccount { member } => accounts.settle(job, *member, false).await,
+            Work::ReadAccounts { asked_by } => accounts.read(job, *asked_by).await,
             // What ends sign-ins, which is not what this is about.
             _ => Ok(()),
         };

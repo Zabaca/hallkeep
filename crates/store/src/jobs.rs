@@ -2271,7 +2271,8 @@ mod tests {
                 | Work::TellAnswer { .. }
                 | Work::FindAccounts { .. }
                 | Work::SettleAccount { .. }
-                | Work::CloseAccount { .. } => {}
+                | Work::CloseAccount { .. }
+                | Work::ReadAccounts { .. } => {}
             }
             let stored = serde_json::to_value(&work).unwrap();
             let kind = stored["kind"].as_str().unwrap();
