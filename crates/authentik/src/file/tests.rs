@@ -14,7 +14,11 @@ fn person(number: i64) -> Person {
         name: format!("Person {number}"),
         address: Some(format!("person{number}@example.com")),
         changes_address: false,
+        changes_login: false,
+        locked: false,
         password_set_at: None,
+        changes_name: false,
+        made_at: time::OffsetDateTime::UNIX_EPOCH,
         known_as: KnownAs {
             hashed: format!("hash-{number}"),
             number: TheirPerson(number),
@@ -64,6 +68,9 @@ fn moving(apps: Vec<(&str, App)>) -> Moving {
             .collect(),
         gates: Vec::new(),
         left: Vec::new(),
+        log_kept: "days=365".to_owned(),
+        writes_attributes: false,
+        writes_upn: false,
     }
 }
 

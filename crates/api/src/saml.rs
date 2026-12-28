@@ -94,9 +94,6 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 /// What turning it off, or removing it, does not do.
 pub const STAY_IN: &str = "Whoever is in it already stays in until it ends that itself: an app with SAML is told nothing.";
 
-/// What removing it takes for good.
-pub const GONE: &str = "Its addresses, its certificates and the ids that were given by hand are gone for good. Added again, it may take people who had such an id for somebody new.";
-
 /// How an app is connected with SAML.
 #[derive(Serialize, ToSchema)]
 #[schema(as = Saml)]
@@ -796,13 +793,13 @@ fn about_move(does: SamlMove, is_done: bool) -> Option<Note> {
         }
     };
     let people = match does.people {
-        0 if does.of_others => "Nobody of this organization has a name that somebody else has there.".to_owned(),
+        0 if does.of_others => "By what people are called in this organization, nobody has a name that somebody else has there.".to_owned(),
         0 => "Nobody has a name that somebody else has there.".to_owned(),
         1 => "1 person has a name that somebody else has there, and waits until somebody says whose it is.".to_owned(),
         people => format!("{people} people have a name that somebody else has there, and each waits until somebody says whose it is."),
     };
     let others = if does.of_others {
-        " People of other organizations come to these apps too. What they are called is not known here, so they are not counted, and it can be so of some of them."
+        " But people come to these apps from other organizations too, or can. What somebody is called there is not known here, so that is not counted, and there can be some whom it stops."
     } else {
         ""
     };
@@ -821,9 +818,9 @@ pub struct SamlChecked {
     /// Of so many other apps with its id it was said that they are other accounts, which would be over.
     #[schema(example = 0)]
     accounts_over: u32,
-    /// So many people of the organization have a name that somebody else has at one of those, and could sign in
-    /// to neither until somebody says whose it is. Of other organizations' people that is not known, and a note
-    /// says so when some of them come to these apps.
+    /// So many people have a name that somebody else has at one of those, and could sign in to neither until
+    /// somebody says whose it is. It goes by what people are called in this organization. What they are called in
+    /// another is not known here, and a note says so where one of these apps is or was open to one.
     #[schema(example = 0)]
     people_who_would_wait: u32,
     /// The same in words. Often there is nothing.
@@ -923,7 +920,7 @@ fn as_it_asks(names: &[SamlNameAsked]) -> (NamingToAdd, Option<Note>) {
         format: format.as_str(),
         from: from.as_str(),
     };
-    const FIX: &str = "Have the app ask for emailAddress or persistent, in its own settings or as the NameIDFormat of its metadata. If it cannot be told to, add it with \"answers_anyway\": true, and look whether the app takes the name that it gets.";
+    const FIX: &str = "Have the app ask for emailAddress or persistent, in its own settings or as the NameIDFormat of its metadata, and read that again before you add it: what is said here of adding it is for what it asks for now. If it cannot be told to, add it with \"answers_anyway\": true, and look whether the app takes the name that it gets.";
     let note = match names.first() {
         None => Note::new(
             "saml_name_format_not_said",

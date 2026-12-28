@@ -1,0 +1,1 @@
+<li>{% if !line.name.is_empty() %}<b>{{ line.name }}</b>{% endif %}{% if !line.address.is_empty() %} <span class="address">{{ line.address }}</span>{% endif %}{% for one in &line.more %}<span class="soft small">{{ one }}</span>{% endfor %}{% if let Some(day) = line.day() %}<span class="soft small">on {{ day|safe }}</span>{% endif %}</li>

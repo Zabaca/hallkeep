@@ -202,7 +202,9 @@ impl Tx<InOrganization> {
     /// What [`Tx::end_other_accounts`] would do with these addresses, in numbers. A name is kept as a hash that
     /// is another one for each app, so those that two of them can have in common are looked for by what people
     /// are called: by their address, by the id that never changes, and by one that they were given. What people of
-    /// other organizations are called stays there, so of them it is only said that they come to two of the apps.
+    /// other organizations are called stays there, so of them it is only said that they came to two of the apps, or can come to one now.
+    /// Whoever belongs here can come through another organization too, under the address that they have there.
+    /// That is not looked up: it would tell where else somebody belongs.
     pub(super) async fn saml_move(&mut self, app: AppId, addresses: &[String]) -> Result<SamlMove> {
         let (apps, people, of_others): (i64, i64, bool) = sqlx::query_as(
             "WITH word AS MATERIALIZED (
@@ -218,7 +220,7 @@ impl Tx<InOrganization> {
                 SELECT address_key::text AS name FROM memberships WHERE organization_id = $1
                 UNION SELECT subject::text FROM subjects WHERE organization_id = $1
                 UNION SELECT saml_fold(called) FROM saml_person_ids
-                    WHERE organization_id = $1 AND app_id IN (SELECT app_id FROM both_apps)
+                    WHERE organization_id = $1 AND app_id = ANY (ARRAY(SELECT app_id FROM both_apps))
             ), looked_for AS MATERIALIZED (
                 SELECT c.name, b.app_id, saml_name(b.app_id, b.entity_id, c.name) AS hash
                 FROM called c CROSS JOIN both_apps b
@@ -250,7 +252,10 @@ impl Tx<InOrganization> {
                     AND m.person_id = meet.person_id AND m.ended_at IS NOT NULL)),
                 EXISTS (SELECT FROM of_each this JOIN of_each other ON other.app_id <> this.app_id
                     WHERE this.app_id = $2 AND (this.has_others OR other.has_others)
-                        AND least(this.first, other.first) <> greatest(this.last, other.last))",
+                        AND least(this.first, other.first) <> greatest(this.last, other.last))
+                OR EXISTS (SELECT FROM both_apps b JOIN app_organizations o
+                    ON o.organization_id = $1 AND o.app_id = b.app_id
+                    WHERE o.served_organization_id <> $1)",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -925,69 +930,109 @@ mod tests {
         ));
     }
 
-    /// What people of another organization are called is not known here, so it is not said that nobody waits.
+    /// What somebody is called in another organization is not known here, so it is not said that nobody waits:
+    /// not of somebody who belongs only there, nor of one who belongs here as well or did.
     #[tokio::test]
-    async fn a_move_does_not_say_that_nobody_of_another_organization_waits() {
-        let fixture = shown().await;
-        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
-        let (first, second) = (
-            a.app,
-            new("second", connection(ID, "https://notes.example.com/second")),
-        );
-        let by = admin(&fixture, a).await;
-        let same = SamlChange {
-            another_account: false,
-            ..with_id(ID)
-        };
-        store
-            .change_saml_app(&by, &Ref::Id(first), None, &same)
-            .await
-            .unwrap();
-        let mut second = second;
-        second.another_account = true;
-        let second = add(store, &by, &second).await.unwrap().app.id;
-        open_to_b(&fixture).await;
-        let aside = answers_at("https://notes.example.com/aside");
-        let does = async || {
-            let does = store.saml_would(&by, &Ref::Id(second), &aside).await;
-            does.unwrap().moves
-        };
-        let none = SamlMove {
-            apps: 1,
-            ..SamlMove::default()
-        };
-        assert_eq!(does().await, none);
+    async fn a_move_does_not_say_that_nobody_who_comes_from_elsewhere_waits() {
+        for who in ["a stranger", "one of both", "one who left here"] {
+            let fixture = shown().await;
+            let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+            let by = admin(&fixture, a).await;
+            let (first, at_first) = (a.app, Ref::Id(a.app));
+            let same = with_id(ID);
+            let same = store.change_saml_app(&by, &at_first, None, &same).await;
+            same.unwrap();
+            let mut second = new("second", connection(ID, "https://notes.example.com/second"));
+            second.another_account = true;
+            let second = add(store, &by, &second).await.unwrap().app.id;
+            let at_second = Ref::Id(second);
+            let aside = answers_at("https://notes.example.com/aside");
+            let does = async || {
+                let does = store.saml_would(&by, &at_second, &aside).await;
+                does.unwrap().moves
+            };
+            let none = SamlMove {
+                apps: 1,
+                ..SamlMove::default()
+            };
+            let not_known = SamlMove {
+                of_others: true,
+                ..none
+            };
+            assert_eq!(does().await, none);
+            // As soon as they can come, and before anybody did.
+            open_to_b(&fixture).await;
+            assert_eq!(does().await, not_known);
 
-        // Their address was somebody else's there, who came to the second by it.
-        let called = opened(store, first, &b.member).await;
-        let SamlOpened::Opened(called) = called else {
-            panic!("{called:?}");
-        };
-        // One of them who comes to one of the two is nobody else at the other.
-        assert_eq!(does().await, none);
-        let was = format!(
-            "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
-            VALUES ('{}', '{second}', '{ID}', saml_name('{second}', '{ID}', '{}'), 1, '{}')",
-            a.organization,
-            called.name,
-            b.admin.person.as_uuid(),
+            let comes = if who == "a stranger" {
+                &b.member
+            } else {
+                // They have another address there than here.
+                let shared = &b.shared;
+                let there = format!(
+                    "SET session_replication_role = replica;
+                    UPDATE memberships SET address = 'there@example.com' WHERE id = '{0}';
+                    INSERT INTO person_emails (id, person_id, address, verified_at)
+                        VALUES (gen_random_uuid(), '{1}', 'there@example.com', now());
+                    INSERT INTO access (id, organization_id, app_id, membership_id)
+                        VALUES (gen_random_uuid(), '{2}', '{first}', '{0}');
+                    DELETE FROM access WHERE organization_id = '{3}' AND app_id = '{first}';
+                    UPDATE memberships SET ended_at = CASE WHEN {4} THEN now() END WHERE id = '{5}'",
+                    shared.membership,
+                    shared.person.as_uuid(),
+                    b.organization,
+                    a.organization,
+                    who == "one who left here",
+                    a.shared.membership,
+                );
+                fixture.database.run(there).await;
+                shared
+            };
+            let called = opened(store, first, comes).await;
+            let SamlOpened::Opened(called) = called else {
+                panic!("{who}: {called:?}");
+            };
+            // Their address was somebody else's, who came to the second by it.
+            let was = format!(
+                "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+                VALUES ('{}', '{second}', '{ID}', saml_name('{second}', '{ID}', '{}'), 1, '{}')",
+                a.organization,
+                called.name,
+                a.member.person.as_uuid(),
+            );
+            fixture.database.run(was).await;
+            let still = opened(store, first, comes).await;
+            assert!(matches!(still, SamlOpened::Opened(_)), "{who}: {still:?}");
+            assert_eq!(does().await, not_known, "{who}");
+            if who == "a stranger" {
+                // Closed since, what they are called there still counts at both.
+                let close = "DELETE FROM app_organizations WHERE organization_id = ";
+                let close = format!(
+                    "BEGIN; SET LOCAL session_replication_role = replica; {close}'{}'; ",
+                    a.organization
+                );
+                let open = "SELECT count(*) FROM app_organizations";
+                let was_open = fixture.database.value(open).await;
+                fixture.database.run(format!("{close}COMMIT")).await;
+                assert_ne!(fixture.database.value(open).await, was_open);
+                assert_eq!(does().await, not_known);
+                open_to_b_again(&fixture).await;
+            }
+            let moved = store.change_saml_app(&by, &at_second, None, &aside).await;
+            moved.unwrap();
+            let now = opened(store, first, comes).await;
+            assert_eq!(now, SamlOpened::AnothersName, "{who}");
+        }
+    }
+
+    /// As it was closed above, with the access that they still have.
+    async fn open_to_b_again(fixture: &Fixture) {
+        let opened = format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            VALUES ('{0}', '{1}', '{0}'), ('{0}', '{1}', '{2}')",
+            fixture.a.organization, fixture.a.app, fixture.b.organization
         );
-        fixture.database.run(was).await;
-        assert!(matches!(
-            opened(store, first, &b.member).await,
-            SamlOpened::Opened(_)
-        ));
-        let unknown = SamlMove {
-            of_others: true,
-            ..none
-        };
-        assert_eq!(does().await, unknown);
-        store
-            .change_saml_app(&by, &Ref::Id(second), None, &aside)
-            .await
-            .unwrap();
-        let now = opened(store, first, &b.member).await;
-        assert_eq!(now, SamlOpened::AnothersName);
+        fixture.database.run(opened).await;
     }
 
     async fn opened_by(fixture: &Fixture, app: &Ref<AppId>, who: &Member) -> SamlOpened {
@@ -1148,7 +1193,8 @@ mod tests {
                                 let by = &by;
                                 async move {
                                     let mention = tx.saml_app(&Ref::Id(a.app)).await?.app;
-                                    let ended = tx.remove_apps(&taking, by, &[mention]).await?;
+                                    let ended =
+                                        tx.remove_apps(&taking, by, &[mention], None).await?;
                                     Ok((tx, (), ended))
                                 }
                             });

@@ -15,6 +15,13 @@ pub fn text_hash(text: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest(&SHA256, text.as_bytes()))
 }
 
+/// The same as bytes, for what is kept so.
+pub fn text_print(text: &str) -> [u8; 32] {
+    let mut print = [0; 32];
+    print.copy_from_slice(digest(&SHA256, text.as_bytes()).as_ref());
+    print
+}
+
 /// What an ID token says of the access token that comes with it, so that neither can be exchanged
 /// (OpenID Connect Core 3.1.3.6). It is the half of a hash as long as the signature's, which for all
 /// of [`crate::Algorithm`] is SHA-256.

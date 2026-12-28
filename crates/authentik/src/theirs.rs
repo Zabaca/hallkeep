@@ -43,6 +43,7 @@ listed!(
     Flow by pk: Uuid,
     StageBinding by pk: Uuid,
     ValidateStage by pk: Uuid,
+    Prompt by pk: Uuid,
     Brand by brand_uuid: Uuid,
     Entitlement by pbm_uuid: Uuid,
     Mapping by pk: Uuid,
@@ -81,6 +82,12 @@ pub struct Settings {
     pub flags: Flags,
     /// Whether people can write another address there for themselves.
     pub default_user_change_email: bool,
+    /// And another name to sign in with.
+    pub default_user_change_username: bool,
+    /// And what they are called.
+    pub default_user_change_name: bool,
+    /// How long its log is kept, such as `days=365`.
+    pub event_retention: String,
 }
 
 /// What changes how the whole of it works.
@@ -117,6 +124,101 @@ pub struct Preview {
     pub preview: BTreeMap<String, serde_json::Value>,
 }
 
+/// An entry of its log. What was written is in it too, a password as stars, and is passed over here.
+#[derive(Debug, Deserialize)]
+pub struct Event {
+    pub pk: Uuid,
+    pub action: String,
+    pub user: EventUser,
+    pub context: EventContext,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created: OffsetDateTime,
+}
+
+/// The first of its log, whatever it tells of.
+#[derive(Debug, Deserialize)]
+pub struct Oldest {
+    #[serde(with = "time::serde::rfc3339")]
+    pub created: OffsetDateTime,
+}
+
+/// Whose details they were, but for an admin who acts as somebody. Then it is the admin, with the other beside
+/// them. A program has the person beside it to whom it belongs, and changes nothing of theirs.
+#[derive(Debug, Deserialize)]
+pub struct EventUser {
+    #[serde(default)]
+    pub pk: Option<i64>,
+    #[serde(default)]
+    pub is_agent: bool,
+    #[serde(default)]
+    pub on_behalf_of: Option<Behind>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Behind {
+    #[serde(default)]
+    pub pk: Option<i64>,
+}
+
+impl EventUser {
+    pub fn whose(&self) -> Option<i64> {
+        match &self.on_behalf_of {
+            Some(behind) if !self.is_agent => behind.pk,
+            _ => self.pk,
+        }
+    }
+}
+
+/// The fields of the page, each by its key as a [`Prompt`] has it, and what else authentik puts beside them.
+#[derive(Debug, Deserialize)]
+#[serde(transparent)]
+pub struct EventContext(BTreeMap<String, Part>);
+
+/// What was written is passed over, but for the names of what is in it.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Part {
+    Is(bool),
+    Of(BTreeMap<String, IgnoredAny>),
+    Else(IgnoredAny),
+}
+
+impl EventContext {
+    /// Whether they were made by it.
+    pub fn created(&self) -> bool {
+        matches!(self.0.get("created"), Some(Part::Is(true)))
+    }
+
+    pub fn has(&self, field: &str) -> bool {
+        self.0.contains_key(field)
+    }
+
+    /// The attributes that count. Code of somebody's can write several at once.
+    pub fn attributes(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().flat_map(|(field, part)| {
+            let of = match part {
+                Part::Of(all) if field == "attributes" => Some(all.keys().map(String::as_str)),
+                _ => None,
+            };
+            of.into_iter().flatten().chain(attribute(field))
+        })
+    }
+}
+
+/// Which attribute a field is written to, when somebody's code may make an id of it. authentik takes both ways of
+/// writing it. The language of its pages is a field of every authentik.
+fn attribute(field: &str) -> Option<&str> {
+    let field = field
+        .strip_prefix("attributes.")
+        .or_else(|| field.strip_prefix("attributes_"))?;
+    (field != "settings.locale").then_some(field)
+}
+
+/// authentik itself can make an id of this one.
+pub fn is_upn(attribute: &str) -> bool {
+    attribute == "upn" || attribute.starts_with("upn.")
+}
+
 /// Its answer on whether somebody can open an app.
 #[derive(Debug, Deserialize)]
 pub struct Passing {
@@ -132,8 +234,14 @@ pub struct User {
     pub name: String,
     pub email: String,
     pub is_active: bool,
+    /// When they were made.
+    #[serde(with = "time::serde::rfc3339")]
+    pub date_joined: OffsetDateTime,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub password_change_date: Option<OffsetDateTime>,
+    /// Since 2026.11.
+    #[serde(default)]
+    pub password_locked: bool,
     #[serde(rename = "type")]
     pub kind: String,
     /// The groups they are in themselves.
@@ -148,6 +256,10 @@ pub struct Attributes {
     /// Counts before the setting. A group's is for those in it, and somebody's own counts before that.
     #[serde(default, rename = "goauthentik.io/user/can-change-email")]
     pub can_change_email: Option<serde_json::Value>,
+    #[serde(default, rename = "goauthentik.io/user/can-change-username")]
+    pub can_change_username: Option<serde_json::Value>,
+    #[serde(default, rename = "goauthentik.io/user/can-change-name")]
+    pub can_change_name: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -308,6 +420,21 @@ pub struct ValidateStage {
     pub not_configured_action: String,
 }
 
+/// A field on a page of authentik's own.
+#[derive(Debug, Deserialize)]
+pub struct Prompt {
+    pub pk: Uuid,
+    /// What of somebody it is written to, such as `email` or `attributes.phone`.
+    pub field_key: String,
+}
+
+impl Prompt {
+    /// None when somebody's code can make no id of it.
+    pub fn attribute(&self) -> Option<&str> {
+        attribute(&self.field_key)
+    }
+}
+
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct Brand {
     pub brand_uuid: Uuid,
@@ -363,6 +490,7 @@ pub struct Theirs {
     pub flows: Vec<Flow>,
     pub stages: Vec<StageBinding>,
     pub validate: Vec<ValidateStage>,
+    pub prompts: Vec<Prompt>,
     pub brands: Vec<Brand>,
     pub entitlements: Vec<Entitlement>,
     pub mappings: Vec<Mapping>,

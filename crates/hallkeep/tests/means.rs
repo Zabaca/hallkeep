@@ -708,7 +708,12 @@ async fn an_organization_that_asks_for_two_steps_gets_two() {
     let token = RandomToken::new(TokenKind::Session).unwrap();
     let kim = place.value("SELECT md5('kim')::uuid").await;
     let kim = PersonId::from_uuid(kim.parse().unwrap());
-    let by = SignedInBy::OutsideLogin(other.parse().unwrap());
+    let login = place
+        .server
+        .database
+        .outside_login(other.parse().unwrap())
+        .await;
+    let by = SignedInBy::OutsideLogin(login);
     let (hash, now) = (*token.hash().as_bytes(), OffsetDateTime::now_utc());
     let started = place.server.store.start_session(kim, by, hash, now).await;
     assert!(started.unwrap().is_ok());
@@ -972,9 +977,12 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             "INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
                 SELECT md5('outside')::uuid, person_id, decode('{hash}', 'hex'), now() + interval '1 day'
                 FROM person_emails WHERE address = '{ROBIN}';
-            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
-                SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.id, now()
-                FROM sessions s, organizations o WHERE s.id = md5('outside')::uuid"
+            INSERT INTO outside_logins (id, organization_id) SELECT id, id FROM organizations;
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                    outside_login_id, outside_edition)
+                SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
+                    o.login_id, o.edition
+                FROM sessions s, outside_editions o WHERE s.id = md5('outside')::uuid"
         ))
         .await;
     let mut through_outside = place.server.browser();

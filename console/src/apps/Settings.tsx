@@ -18,17 +18,34 @@ import { words } from "./Settings.words.ts";
 type AppInFull = Answer<"get", "/apps/{app}">;
 type Check = Answer<"get", "/apps/{app}/front-check">;
 
-/** What this page has a place for. What the API says beside these is named. */
-const OF_ANY = [
-  ...["id", "name", "title", "enabled", "version", "grants", "created_at", "settings", "notes"],
-  "launch_address",
-  "set_by_file",
-  "sign_ins",
-  "needs_full_name",
+/**
+ * What this page has a place for, of any app. What the API says beside these is named. One that this version
+ * of the API tells already does not build until it is here.
+ */
+const OF_ANY = Object.keys({
+  id: true,
+  name: true,
+  title: true,
+  enabled: true,
+  version: true,
+  grants: true,
+  created_at: true,
+  settings: true,
+  // What goes into an app that uses SAML, which is read with the command: nothing here changes it.
+  saml_settings: true,
+  notes: true,
+  launch_address: true,
+  set_by_file: true,
+  sign_ins: true,
+  needs_full_name: true,
   // Shown with who can use it.
-  "lacking_names",
-  "lacking_names_not_looked_up",
-];
+  lacking_names: true,
+  lacking_names_not_looked_up: true,
+  // Told once, when a template made it.
+  in_the_app: true,
+  // Said before it is removed.
+  for_good: true,
+} satisfies Record<Exclude<keyof AppInFull, "oidc" | "saml">, true>);
 const KNOWN = [
   ...OF_ANY,
   "saml",

@@ -1071,14 +1071,32 @@ fn without_what_is_new(text: &str) -> String {
                 .all(|half| half.len() == 4 && half.chars().all(is_one))
         })
     };
+    // The end of a time, `38Z` of `09:37:12.38Z`: zeros at its end are not written, so it can be short.
+    let ends_a_time = |word: &str| {
+        let digits = word.strip_suffix('Z');
+        digits.is_some_and(|all| !all.is_empty() && all.bytes().all(|c| c.is_ascii_digit()))
+    };
     let is_new = |word: &str| {
         let digits = word.bytes().filter(u8::is_ascii_digit).count();
-        digits > 2 || word.len() > 40 || is_reference(word.trim_end_matches(|c| !in_a_word(c)))
+        let bare = word.trim_end_matches(|c| !in_a_word(c));
+        digits > 2 || word.len() > 40 || is_reference(bare) || ends_a_time(bare)
     };
     let words = text.split_inclusive(|c| !in_a_word(c));
     words
         .map(|word| if is_new(word) { "#" } else { word })
-        .collect()
+        .collect::<String>()
+        // A time that falls on a whole second is one word, and any other is two.
+        .replace("##", "#")
+}
+
+#[test]
+fn a_time_is_new_however_short_its_end_is() {
+    for end in ["", ".3", ".38", ".385", ".385214"] {
+        let text =
+            format!("\"joined\": \"2026-12-28T09:37:12{end}Z\", \"kept\": 12, \"by\": \"Zed\"");
+        let left = "\"joined\": \"#, \"kept\": 12, \"by\": \"Zed\"";
+        assert_eq!(without_what_is_new(&text), left);
+    }
 }
 
 /// Everything about one person as it was, with the address that somebody else wrote for them: whether they

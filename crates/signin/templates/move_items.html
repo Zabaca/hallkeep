@@ -1,0 +1,7 @@
+{#- What `items` say, each with the names of those of whom it is so. -#}
+{% for item in items %}{% if item.names.is_empty() %}<div class="one"><b>{{ item.says }}</b>{% if let Some(mark) = item.mark %}<p class="mark">{{ mark.says() }}</p>{% endif %}{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}</div>
+{% else if item.has_pages() %}<div class="one"><b>{{ item.says }}</b>{% if let Some(mark) = item.mark %}<p class="mark">{{ mark.says() }}</p>{% endif %}{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}<p><a href="{{ here }}/{{ item.key }}">Read all {{ item.names.len() }} names</a></p></div>
+{% else %}<details class="one"{% if item.opens() %} open{% endif %}><summary>{{ item.says }}{% if let Some(mark) = item.mark %}<span class="mark">{{ mark.says() }}</span>{% endif %}</summary>{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}
+<ul>
+{% for line in &item.names %}{% include "move_line.html" %}{% endfor %}</ul></details>
+{% endif %}{% endfor %}

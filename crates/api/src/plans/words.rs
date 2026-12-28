@@ -8,7 +8,7 @@ use hallkeep_core::{
 };
 
 use crate::problem::{Code, Fault};
-use crate::saml::{GONE, STAY_IN};
+use crate::saml::STAY_IN;
 use crate::shown::Note;
 
 /// How many are named in a sentence. The entry itself has all of them.
@@ -182,13 +182,19 @@ pub fn of_entry(entry: &PlanEntry, reader: Reader) -> String {
             said
         }
         (Kind::App, Does::Remove) => {
-            let gone = if entry.by_saml {
-                format!("{GONE} {STAY_IN}")
+            let lost = crate::approvals::words::lost(&entry.for_good);
+            let gone = if entry.by_saml && entry.for_good.saml {
+                format!("{lost} {STAY_IN}")
+            } else if entry.by_saml {
+                // Nobody has come to it yet, so whoever set it up can do so again.
+                format!(
+                    " Added again, its addresses and its certificates have to be set up anew.{lost} {STAY_IN}"
+                )
             } else {
-                "Adding it again gives it another client id and secret.".to_owned()
+                format!(" Adding it again gives it another client id and secret.{lost}")
             };
             format!(
-                "Remove the app {it}, with its connection, its roles and all access to it. {gone}"
+                "Remove the app {it}, with its connection, its roles and all access to it.{gone}"
             )
         }
         (Kind::AppSecret, _) => format!(

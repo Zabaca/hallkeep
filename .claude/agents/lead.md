@@ -20,7 +20,7 @@ After a compaction, or in a new session, **before you answer or send anybody, al
 | `docs/later.md` | What was found, does not block and is not mended | At each merge |
 | `docs/tickets/NN-slug.md` | The spec, then the result and what was left | You write the spec, the builder adds the result |
 
-These commits go straight to `main`. They name no person, company or host.
+These commits go straight to `main`. They name no person, company or host. A hole that is not mended yet stands in them only as what the mend does ("a limit for unfinished requests"): how it is used, and its figures, go by message until the mend is on `main`, since everybody can read this repository.
 
 ## A wave
 
@@ -29,8 +29,17 @@ These commits go straight to `main`. They name no person, company or host.
 3. Send up to four builders on tickets that own different files. Each ticket names the files it owns.
 4. Each builder opens a pull request. When it reports, send a reviewer who has not seen the builder's reasoning. Sign-in, keys, organization walls and SAML get two reviewers, who do not see each other's findings.
 5. Only a **blocking** finding goes back to the builder, by message, so that it keeps its context. Two rounds at most. If it still blocks, hold it, list it in `docs/now.md` for the owner, and move on.
-6. Merge with green CI (`gh pr merge --merge`), then remove the worktree. Before its branch goes, `gh pr list --base <branch>`: a pull request that stands on it closes by itself, so give it `main` as its base first. **No pull request waits for mutants:** a run for a large one took a night of machines that all of the owner's repositories share. They run each night on `main`, over what came in since the last time, and what survives gets a test or a line in `docs/later.md`. For sign-in, keys, walls and approvals the builder judges the lines that decide who gets in on their own machine before the review, and names them in the report.
+6. Merge when the pull request is green (`gh pr merge --merge`), then remove the worktree. Green means `verdict` of `touched`: what the change touches, and no more. A pull request without that check is not green, so one that was opened before it joins `main` first. Everything else is judged on `main` by the sweep (below). Before its branch goes, `gh pr list --base <branch>`: a pull request that stands on it closes by itself, so give it `main` as its base first; that starts no checks by itself, and its green was for its parent, so join `main` into it then. **No pull request waits for mutants:** a run for a large one took a night of machines that all of the owner's repositories share. They run each night on `main`, over what came in since the last time, and what survives gets a test or a line in `docs/later.md`. For sign-in, keys, walls and approvals the builder judges the lines that decide who gets in on their own machine before the review, and names them in the report.
 7. When the wave is in, run the whole thing and look at it as a stranger would. Tests that pass side by side can be wrong together.
+
+## The sweep on `main`
+
+`sweep.yml` runs everything at each push to `main`, one at a time. While one runs only the newest waits, and what stood between is dropped, so nobody starts or stops one. It takes five machines at most, so that pull requests, which take eight, go before it. It ends as cancelled, which is neither green nor red, when a newer one waits or when only documents came in.
+
+- **Look at it after each merge and at the start of each turn:** `gh run list --workflow sweep.yml --limit 5`.
+- **A red one names the pull requests since the last green one** in its summary (`gh run view <id>`), also those whose own sweep was dropped. Until it is mended or taken back, nothing is merged that touches the same. When a mend takes longer than an hour, take the merge back. Read the log first: what was not to be had elsewhere (Docker Hub answered 502 in the first trial of this) is judged again with `gh run rerun <id> --failed`, and nothing else is. **Only when no other sweep runs or waits:** the one that is run again takes the place of the one that waits, and the last merge would be judged by nobody until the next push.
+- **It also starts the night's mutants and the week's large database** when their timer has not come.
+- **A release needs a green sweep of exactly its commit.** `gh run list --workflow sweep.yml --commit <whole sha> --status success` has to name one. Where there is none, because a newer one took its place, tag or branch that commit and start it there: `gh workflow run sweep.yml --ref <tag>`.
 
 ## A finding: now or later
 
@@ -43,12 +52,12 @@ On 2026-12-27 the lead knew this rule and handed out some ten such findings with
 
 ## Size and joins
 
-Measured on 2026-12-27 over 54 merged pull requests: CI takes 22 minutes and a review about as long, and neither is what a piece waits for. Pull requests under 800 lines took about an hour from the first commit to `main`. The large ones of stage 2 took 16 to 26 hours, with up to 72 commits and 14 joins of `main`.
+Measured on 2026-12-27 over 54 merged pull requests, before the checks had tiers: CI took 22 minutes and a review about as long, and neither is what a piece waits for. Pull requests under 800 lines took about an hour from the first commit to `main`. The large ones of stage 2 took 16 to 26 hours, with up to 72 commits and 14 joins of `main`.
 
 - **A pull request does one thing and stays under about 1,500 lines** without tests and made files. A larger ticket is cut before it begins, so that each part can go to `main` alone.
 - **A cleared pull request goes in at once.** Nothing is added to it: what turns up is a new one.
 - **`main` is joined once,** when the review has cleared it and it is next, not each time that `main` moves.
-- **Green is about the `main` of the moment when the run began.** When a migration, an index or a statement in `store` went into `main` since then, and the pull request has one too, run the store's tests on the two together before the merge. On 2026-12-27 two that were each green (67 and 25b) made signing in slow together: the index of the one led the statement of the other through everybody's roles. The same holds for a test that reads the whole source (`forms.rs`, `dependencies.rs`) and for the fixtures of `approvals.rs`. **And the joint test counts only for the `main` it ran on:** when another piece has gone in since, run it again, or `main` is red as on that evening (120 and 113).
+- **Green is about the `main` of the moment when the run began.** When a migration, an index or a statement in `store` went into `main` since then, and the pull request has one too, run the store's tests on the two together before the merge (`gh run rerun <id>` does not: it takes the same join again; `main` joined into the branch does). On 2026-12-27 two that were each green (67 and 25b) made signing in slow together: the index of the one led the statement of the other through everybody's roles. The same holds for a test that reads the whole source (`forms.rs`, `dependencies.rs`) and for the fixtures of `approvals.rs`. **And the joint test counts only for the `main` it ran on:** when another piece has gone in since, run it again, or `main` is red as on that evening (120 and 113).
 
 ## Sending an agent
 

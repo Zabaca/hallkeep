@@ -29,6 +29,34 @@ pub fn clean(text: &str) -> String {
     shown
 }
 
+/// One word of a command that is printed to be copied, in single quotes. What stands there can come from anyone,
+/// so there is none unless a Unix shell and PowerShell both read it as it is: with what cannot be seen, with a
+/// letter beyond ASCII or with one of these they do not.
+pub fn in_quotes(word: &str) -> Option<String> {
+    let is_the_same = word.is_ascii() && !word.contains(['\'', '"', '\\', '!']);
+    (is_the_same && clean(word) == word).then(|| format!("'{word}'"))
+}
+
+/// The same without quotes where it needs none.
+pub fn one_word(word: &str) -> Option<String> {
+    if is_plain(word) {
+        Some(word.to_owned())
+    } else {
+        in_quotes(word)
+    }
+}
+
+/// Whether every shell reads it as it is, also cmd.
+pub fn is_plain(word: &str) -> bool {
+    word.starts_with(|first: char| first.is_ascii_alphanumeric() || "/._".contains(first))
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@+=".contains(&byte))
+}
+
+/// Stands beside a command with quotes in it.
+pub const SHELLS: &str = "The command is for a Unix shell or PowerShell. Do not use it in cmd, where single quotes are no quotes.";
+
 /// Whether it is one of the two joiners, in the middle of a word that is written with them. In a name the
 /// server leaves no others.
 fn is_written(before: &str, letter: char, after: &Peekable<Chars<'_>>) -> bool {

@@ -1,0 +1,96 @@
+# All there is, on main: the newest of it, one after the other, begun by the push and by nobody. While one
+# runs, only the newest of those that came since waits (`concurrency`). A red one names what came in since
+# the last green one. A release needs a green one of exactly its commit: start it by hand on a tag or a
+# branch of that commit. Actions are pinned by commit, as in touched.yml.
+name: sweep
+
+on:
+  push:
+    # Whether it is only documents is asked in `begin`, of all that came since the last one: what passes over
+    # them here also passes over one that a test reads.
+    branches: [main]
+  # For what changes elsewhere while nothing is merged, such as a vulnerability that becomes known.
+  schedule:
+    - cron: '47 13 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: sweep-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  begin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # Two merges often come within a minute, and what is not the newest is worth no machine.
+      - if: github.event_name == 'push'
+        run: sleep 60
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # It ends as cancelled, since nothing was judged and it must not pass for a green one.
+      - name: Give way to a newer one, or when there is nothing new
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          code=0
+          scripts/sweep begin | tee -a "$GITHUB_STEP_SUMMARY" || code=$?
+          if [ "$code" -eq 10 ]; then
+            gh run cancel "$GITHUB_RUN_ID"
+            sleep 300
+          fi
+          exit "$code"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUSTUP_TOOLCHAIN: stable
+
+  all:
+    needs: begin
+    uses: ./.github/workflows/touched.yml
+    with:
+      all: true
+
+  # GitHub's timer comes hours late or never, so what is due each night and each week begins here too.
+  due:
+    needs: begin
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          if scripts/due mutants.yml 24; then gh workflow run mutants.yml --ref main; fi
+          if scripts/due large.yml 168; then gh workflow run large.yml --ref main; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  end:
+    needs: all
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Named, so that it fails when scripts/sweep does.
+      - shell: bash
+        run: scripts/sweep end | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}

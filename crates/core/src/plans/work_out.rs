@@ -18,10 +18,11 @@ use super::{
 use crate::manage::Setter;
 use crate::{
     AccessId, App, AppChange, AppConnection, AppId, AppRole, AppRoleChange, AppRow, Change,
-    FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MOST_APP_ROLES,
-    MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck, NewGroup, NewSamlApp,
-    OidcConnection, OrganizationFailure, OrganizationId, Role, RoleId, RulesFault, SamlChange,
-    SamlConnection, SamlDoes, Settings, SettingsChange, back_address, highest, saml, within_makers,
+    ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered,
+    MOST_APP_ROLES, MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck,
+    NewGroup, NewSamlApp, OidcConnection, OrganizationFailure, OrganizationId, Role, RoleId,
+    RulesFault, SamlChange, SamlConnection, SamlDoes, Settings, SettingsChange, back_address,
+    highest, saml, within_makers,
 };
 
 /// How many names a fault gives to choose from.
@@ -194,6 +195,7 @@ fn entry(does: Does, kind: Kind, at: String, name: &str, title: &str) -> PlanEnt
         role: None,
         changes: Vec::new(),
         who: Vec::new(),
+        for_good: ForGood::default(),
         by_saml: false,
     }
 }
@@ -766,8 +768,15 @@ impl Work<'_> {
         };
         let (name, title) = (&there.row.name.name, &there.row.name.title);
         let at = place_of_app(name);
+        let for_good = self.was.for_good.get(&id).copied().unwrap_or_default();
+        // Whoever gets an id there changes nothing for a plan that keeps the app.
+        if self.wanted.allow_remove {
+            let goes = Some(format!("{:?}", for_good.kinds()));
+            self.looked_at(format!("what goes with {at}"), goes, None);
+        }
         let own = there.own.as_ref();
         let entry = PlanEntry {
+            for_good,
             by_saml: own.is_some_and(|own| own.app.oidc().is_none()),
             ..entry(Does::Remove, Kind::App, at, name, title)
         };
