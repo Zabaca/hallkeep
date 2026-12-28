@@ -26,7 +26,11 @@ export const Ends = ({
   const { title } = app;
   const who = whoLoses(users, title, (n, more) => words.who(n, more, title));
   const waits = users === "reading";
-  const front = app.oidc.front_check_address === null ? [] : [words.remove.front];
+  // Hallkeep tells an app that uses SAML nothing, so nobody is out of it by this, and it has no secret.
+  const bySaml = app.oidc === null;
+  const connection = app.for_good.saml ? [] : [words.remove.connection];
+  const gone = bySaml ? [...connection, words.remove.staysIn(title)] : [words.remove.secrets];
+  const front = app.oidc?.front_check_address ? [words.remove.front] : [];
   return (
     <div className="buttons">
       {app.enabled && (
@@ -34,7 +38,7 @@ export const Ends = ({
           trigger={words.off.trigger(title)}
           tone="plain"
           title={words.off.title(title)}
-          lost={[...who, words.off.ends(title), words.off.kept]}
+          lost={[...who, bySaml ? words.off.staysIn(title) : words.off.ends(title), words.off.kept]}
           waits={waits}
           yes={{
             label: words.off.yes(title),
@@ -58,13 +62,7 @@ export const Ends = ({
       <Confirm
         trigger={words.remove.trigger(title)}
         title={words.remove.title(title)}
-        lost={[
-          ...who,
-          ...forGood(app.for_good),
-          words.remove.access,
-          words.remove.secrets,
-          ...front,
-        ]}
+        lost={[...who, ...forGood(app.for_good), words.remove.access, ...gone, ...front]}
         waits={waits}
         yes={{
           label: words.remove.yes(title),

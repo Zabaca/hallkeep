@@ -16,6 +16,9 @@ export const words = {
     trigger: (app: string) => `Turn ${app} off`,
     title: (app: string) => `Turn ${app} off?`,
     ends: (app: string) => `Every sign-in to ${app} ends.`,
+    /** Of one that uses SAML. */
+    staysIn: (app: string) =>
+      `Nobody can sign in to ${app} any more. Whoever is in it now stays in until it ends that itself, or somebody ends it there: ${app} is told nothing.`,
     kept: "Nothing else is lost: you can turn it on again at any time.",
     yes: (app: string) => `Yes, turn ${app} off`,
     busy: "Turning off…",
@@ -27,10 +30,15 @@ export const words = {
     access: "All access to it that was given.",
     secrets: "Its client ID and secret. Added again, it gets new ones, which go into it anew.",
     ids: (n: number) =>
-      `${n === 1 ? "1 person is" : `${n} people are`} known there by an id of their own, which nobody can make again.`,
+      `${n === 1 ? "1 person is" : `${n} people are`} known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new.`,
     saml: "What was set up in it for SAML goes for good: its addresses and its certificates.",
     accounts: (n: number, known: boolean) =>
       `What is known of the accounts that ${n === 1 ? "1 person has" : `${n} people have`} or may have in it goes for good${known ? ", with any yes that was given to one of them" : ""}. Hallkeep closes none of them after that, also not for people who have left.`,
+    /** Of one that uses SAML and that nobody has come to so, since whoever set it up can do so again. */
+    connection: "Its addresses and its certificates for SAML.",
+    /** Of one that uses SAML. */
+    staysIn: (app: string) =>
+      `Whoever is in ${app} now stays in until it ends that itself, or somebody ends it there.`,
     front: "Its front check: the proxy is refused, and nobody reaches the app through it.",
     yes: (app: string) => `Yes, remove ${app}`,
     busy: "Removing…",

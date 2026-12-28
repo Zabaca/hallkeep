@@ -1699,7 +1699,7 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
     assert_eq!(asked.status, 202, "{}", asked.body);
     let approval = &asked.body["approval"];
     assert_eq!(approval["risks"], json!(["loses_for_good"]));
-    let says = "1 person is known there by an id of their own, which nobody can make again. What was set up in it for SAML goes for good:";
+    let says = "1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new. What was set up in it for SAML goes for good:";
     assert!(
         approval["says"][0].as_str().unwrap().contains(says),
         "{approval}"

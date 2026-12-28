@@ -338,7 +338,7 @@ async fn an_app_goes_for_good_only_when_whoever_types_says_so() {
     known("wiki").await;
     let said = owner.types("app remove wiki").bad(10, "goes_for_good");
     assert!(said.contains(
-        "Nothing was removed. 1 person is known there by an id of their own, which nobody can make again."
+        "Nothing was removed. 1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new."
     ));
     assert!(said.contains("say so with --for-good."), "{said}");
     let said = owner.types("app remove wiki --json");

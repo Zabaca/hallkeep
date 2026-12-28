@@ -485,6 +485,16 @@ fn app_shown(app: &Value) -> String {
         ("Turned on", yes("/enabled")),
         ("Needs first and last name", yes("/needs_full_name")),
         ("Access given", text(app, "/grants")),
+        ("Opens at", or_not("/launch_address")),
+    ];
+    if app.get("saml").is_some_and(|saml| !saml.is_null()) {
+        about.extend(by_saml(app));
+        about.extend(from_file(app));
+        let title = text(app, "/title");
+        let about = pairs(&about);
+        return format!("{title}\n{about}{}{}", notes(app), lacking_names(app));
+    }
+    about.extend([
         ("Signing in", signing_in(app)),
         (
             "After sign-in",
@@ -506,8 +516,7 @@ fn app_shown(app: &Value) -> String {
         ("Refresh tokens", yes("/oidc/offline_access")),
         ("They outlast sign-out", yes("/oidc/outlasts_sign_out")),
         ("Told of sign-out at", or_not("/oidc/tell_sign_out_address")),
-        ("Opens at", or_not("/launch_address")),
-    ];
+    ]);
     about.extend(from_file(app));
     let about = pairs(&about);
     let begins = format!(
@@ -515,6 +524,55 @@ fn app_shown(app: &Value) -> String {
         text(app, "/title")
     );
     format!("{}{}", in_full(app, &begins), lacking_names(app))
+}
+
+/// How an app that uses SAML is connected.
+fn by_saml(app: &Value) -> Vec<(&'static str, String)> {
+    let listed = |at, shown: fn(&Value) -> String, none: &str| {
+        let all: Vec<_> = items(app, at).iter().map(shown).collect();
+        if all.is_empty() {
+            none.to_owned()
+        } else {
+            all.join(", ")
+        }
+    };
+    let told = |one: &Value| format!("{} ({})", text(one, "/name"), text(one, "/from"));
+    let checks = match flag(app, "/saml/checks_requests") {
+        true => "yes",
+        false => "no",
+    };
+    let mut about = vec![
+        ("Signs in with", "SAML".to_owned()),
+        ("Calls itself", text(app, "/saml/id")),
+        (
+            "Takes answers at",
+            listed("/saml/addresses", |one| text(one, "/address"), "nowhere"),
+        ),
+        (
+            "Knows people by",
+            format!(
+                "{} ({})",
+                text(app, "/saml/naming/from"),
+                text(app, "/saml/naming/format")
+            ),
+        ),
+    ];
+    for (called, at) in [
+        ("Names are within", "/saml/naming/within"),
+        ("Names are meant for", "/saml/naming/meant_for"),
+    ] {
+        about.extend(Some((called, text(app, at))).filter(|(_, text)| !text.is_empty()));
+    }
+    about.extend([
+        ("Is told", listed("/saml/attributes", told, "nothing more")),
+        ("What is signed", text(app, "/saml/signed")),
+        ("Its requests are checked", checks.to_owned()),
+        (
+            "Its certificates",
+            joined(app, "/saml/certificates", "none"),
+        ),
+    ]);
+    about
 }
 
 /// Who here lacks a first or a last name that the app needs, with how to write them, or that this could not
@@ -1484,6 +1542,59 @@ async fn profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Everything that the API says of how it is connected, and nothing of OpenID Connect, with which nobody
+    /// could connect it.
+    #[test]
+    fn an_app_with_saml_is_shown_as_one() {
+        let app = json!({
+            "name": "notes", "title": "Notes", "id": "0193", "version": 2, "enabled": true, "grants": 1,
+            "launch_address": null, "needs_full_name": false, "oidc": null, "settings": null,
+            "sign_ins": null, "lacking_names": null, "set_by_file": null, "notes": [],
+            "saml": {
+                "id": "https://notes.example.com",
+                "addresses": [
+                    { "address": "https://notes.example.com/saml", "number": 0 },
+                    { "address": "https://notes.example.com/more", "number": null },
+                ],
+                "certificates": ["AB:CD"], "checks_requests": true,
+                "naming": { "format": "email", "from": "address", "within": "T1", "meant_for": null },
+                "attributes": [{ "name": "team", "from": "groups" }],
+                "signed": "both",
+            },
+        });
+        let said = app_shown(&app);
+        for (name, value) in [
+            ("Signs in with", "SAML"),
+            ("Calls itself", "https://notes.example.com"),
+            (
+                "Takes answers at",
+                "https://notes.example.com/saml, https://notes.example.com/more",
+            ),
+            ("Knows people by", "address (email)"),
+            ("Names are within", "T1"),
+            ("Is told", "team (groups)"),
+            ("What is signed", "both"),
+            ("Its requests are checked", "yes"),
+            ("Its certificates", "AB:CD"),
+        ] {
+            let mut lines = said.lines();
+            let line = lines.find(|line| line.trim_start().starts_with(name));
+            assert!(
+                line.is_some_and(|line| line.ends_with(value)),
+                "{name}: {said}"
+            );
+        }
+        for word in [
+            "PKCE",
+            "Client",
+            "Issuer",
+            "Names are meant for",
+            "Signing in",
+        ] {
+            assert!(!said.contains(word), "{word}: {said}");
+        }
+    }
 
     #[test]
     fn whoever_takes_a_role_is_told_which_keys_do_less() {

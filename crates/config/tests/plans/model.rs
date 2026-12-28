@@ -124,7 +124,8 @@ pub fn apply(setup: &Setup, wanted: &Wanted) -> Setup {
     }
     // On the way there an app can have neither: its front check comes after it.
     for own in is.apps.values().filter_map(|there| there.own.as_ref()) {
-        let has_one = !own.app.oidc.redirect_addresses.is_empty() || own.front_check.is_some();
+        let listed = own.app.oidc().map(|oidc| &oidc.redirect_addresses);
+        let has_one = listed != Some(&Vec::new()) || own.front_check.is_some();
         assert!(has_one, "nowhere to go back to: {}", own.app.name);
     }
     let ours = |file: &String| *file == wanted.file || Some(file) == wanted.takes_over.as_ref();
@@ -182,12 +183,13 @@ fn hold(is: &Setup, step: &Step) {
                 assert!(is.groups.contains_key(&id), "{step:?}");
             }
         }
-        if let Some(own) = &there.own {
-            let addresses = &own.app.oidc.redirect_addresses;
-            once(addresses.clone(), "an address");
+        if let Some(own) = &there.own
+            && let Some(oidc) = own.app.oidc()
+        {
+            once(oidc.redirect_addresses.clone(), "an address");
             let back = own.front_check.as_ref();
             let back = back.map(|there| back_address(&there.check.host));
-            assert_eq!(own.app.oidc.front_check_address, back, "{step:?}");
+            assert_eq!(oidc.front_check_address, back, "{step:?}");
         }
     }
     let owners = is
@@ -258,7 +260,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                 created_at: NOW,
                 launch_address: new.launch_address,
                 needs_full_name: new.needs_full_name,
-                oidc: OidcConnection {
+                connection: AppConnection::Oidc(OidcConnection {
                     client_id: id.to_string(),
                     public: new.secret.is_none(),
                     pkce_required: new.pkce_required,
@@ -270,7 +272,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     outlasts_sign_out: new.outlasts_sign_out,
                     tell_sign_out_address: new.tell_sign_out_address,
                     front_check_address: None,
-                },
+                }),
             };
             let here = is.settings.organization.id;
             let there = AppThere {
@@ -340,7 +342,7 @@ fn one_step(is: &mut Setup, step: &Step) {
             let app = is.apps[&id].row.name.clone();
             let own = own(is, id);
             assert!(own.front_check.is_none());
-            own.app.oidc.front_check_address = Some(back_address(&new.host));
+            own.app.oidc_mut().unwrap().front_check_address = Some(back_address(&new.host));
             let check = FrontCheck {
                 app,
                 host: new.host,
@@ -358,13 +360,13 @@ fn one_step(is: &mut Setup, step: &Step) {
             let own = own(is, id);
             let there = own.front_check.as_mut().unwrap();
             there.check = there.check.changed(&change).0;
-            own.app.oidc.front_check_address = Some(back_address(&there.check.host));
+            own.app.oidc_mut().unwrap().front_check_address = Some(back_address(&there.check.host));
         }
         Step::NewProxyKey(id, key) => own(is, id).front_check.as_mut().unwrap().proxy_key = key,
         Step::EndFrontCheck(id) => {
             let own = own(is, id);
             assert!(own.front_check.take().is_some());
-            own.app.oidc.front_check_address = None;
+            own.app.oidc_mut().unwrap().front_check_address = None;
         }
         Step::GiveRole(person, role) => {
             assert!(is.people.get_mut(&person).unwrap().roles.insert(role));

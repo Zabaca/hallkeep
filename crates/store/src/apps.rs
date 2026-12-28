@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    App, AppId, AppRow, Failure, ForGood, Listed, Mention, NewApp, OidcConnection,
+    App, AppConnection, AppId, AppRow, Failure, ForGood, Listed, Mention, NewApp, OidcConnection,
     OrganizationFailure, OrganizationId, Page, Ref, Thing, Words, back_address, is_back_address,
 };
 use sqlx::Row;
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::called::name_in;
 use crate::error::Result;
 use crate::manage::{each, id_and_name, listed, mention, missing, rows_of};
+use crate::saml::{self, saml_columns};
 use crate::scope::{InOrganization, Tx};
 use crate::tokens::Ended;
 
@@ -32,10 +33,12 @@ macro_rules! select_apps {
                 (SELECT f.host FROM front_checks f
                     WHERE f.organization_id = a.organization_id AND f.app_id = a.id) AS front_host,
                 (SELECT count(*) FROM access g
-                    WHERE g.organization_id = a.organization_id AND g.app_id = a.id) AS grants
-            FROM apps a
-            JOIN oidc_connections c ON c.organization_id = a.organization_id AND c.app_id = a.id
-            WHERE a.organization_id = $1 ",
+                    WHERE g.organization_id = a.organization_id AND g.app_id = a.id) AS grants,",
+            saml_columns!(),
+            "FROM apps a
+            LEFT JOIN oidc_connections c ON c.organization_id = a.organization_id AND c.app_id = a.id
+            LEFT JOIN saml_connections s ON s.organization_id = a.organization_id AND s.app_id = a.id
+            WHERE a.organization_id = $1 AND (c.app_id IS NOT NULL OR s.app_id IS NOT NULL) ",
             $rest
         )
     };
@@ -52,25 +55,33 @@ pub(crate) fn read_app(row: &PgRow) -> Result<App> {
         created_at: row.try_get("created_at")?,
         launch_address: row.try_get("launch_address")?,
         needs_full_name: row.try_get("needs_full_name")?,
-        oidc: OidcConnection {
-            client_id: row.try_get("client_id")?,
-            public: row.try_get("public")?,
-            pkce_required: row.try_get("pkce_required")?,
-            redirect_addresses: row
-                .try_get::<Vec<String>, _>("redirect_addresses")?
-                .into_iter()
-                .filter(|address| !is_back_address(address))
-                .collect(),
-            front_check_address: row
-                .try_get::<Option<&str>, _>("front_host")?
-                .map(back_address),
-            logout_addresses: row.try_get("logout_addresses")?,
-            groups_in_id_token: row.try_get("groups_in_id_token")?,
-            profile_in_id_token: row.try_get("profile_in_id_token")?,
-            offline_access: row.try_get("offline_access")?,
-            outlasts_sign_out: row.try_get("outlasts_sign_out")?,
-            tell_sign_out_address: row.try_get("tell_sign_out_address")?,
+        connection: if row.try_get::<Option<&str>, _>("client_id")?.is_some() {
+            AppConnection::Oidc(read_oidc(row)?)
+        } else {
+            AppConnection::Saml(Box::new(saml::connection(row)?))
         },
+    })
+}
+
+fn read_oidc(row: &PgRow) -> Result<OidcConnection> {
+    Ok(OidcConnection {
+        client_id: row.try_get("client_id")?,
+        public: row.try_get("public")?,
+        pkce_required: row.try_get("pkce_required")?,
+        redirect_addresses: row
+            .try_get::<Vec<String>, _>("redirect_addresses")?
+            .into_iter()
+            .filter(|address| !is_back_address(address))
+            .collect(),
+        front_check_address: row
+            .try_get::<Option<&str>, _>("front_host")?
+            .map(back_address),
+        logout_addresses: row.try_get("logout_addresses")?,
+        groups_in_id_token: row.try_get("groups_in_id_token")?,
+        profile_in_id_token: row.try_get("profile_in_id_token")?,
+        offline_access: row.try_get("offline_access")?,
+        outlasts_sign_out: row.try_get("outlasts_sign_out")?,
+        tell_sign_out_address: row.try_get("tell_sign_out_address")?,
     })
 }
 
@@ -294,6 +305,7 @@ impl Tx<InOrganization> {
                 .execute(self.connection())
                 .await?;
         }
+        let refreshes = |app: &App| app.oidc().is_some_and(|oidc| oidc.offline_access);
         sqlx::query(
             "UPDATE apps SET title = $3, version = version + 1, launch_address = $6,
                 disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END,
@@ -306,13 +318,13 @@ impl Tx<InOrganization> {
         .bind(app.enabled)
         .bind(now)
         .bind(&app.launch_address)
-        .bind(app.oidc.offline_access && !was.oidc.offline_access)
+        .bind(refreshes(app) && !refreshes(was))
         .bind(app.needs_full_name)
         .execute(self.connection())
         .await?;
-        if app.oidc == was.oidc {
+        let Some(oidc) = app.oidc().filter(|oidc| was.oidc() != Some(*oidc)) else {
             return Ok(());
-        }
+        };
         sqlx::query(
             "UPDATE oidc_connections SET pkce_required = $3, redirect_addresses = $4,
                 logout_addresses = $5, groups_in_id_token = $6, profile_in_id_token = $7,
@@ -321,14 +333,14 @@ impl Tx<InOrganization> {
         )
         .bind(self.organization())
         .bind(app.id.as_uuid())
-        .bind(app.oidc.pkce_required)
-        .bind(&app.oidc.redirect_addresses)
-        .bind(&app.oidc.logout_addresses)
-        .bind(app.oidc.groups_in_id_token)
-        .bind(app.oidc.profile_in_id_token)
-        .bind(app.oidc.offline_access)
-        .bind(app.oidc.outlasts_sign_out)
-        .bind(&app.oidc.tell_sign_out_address)
+        .bind(oidc.pkce_required)
+        .bind(&oidc.redirect_addresses)
+        .bind(&oidc.logout_addresses)
+        .bind(oidc.groups_in_id_token)
+        .bind(oidc.profile_in_id_token)
+        .bind(oidc.offline_access)
+        .bind(oidc.outlasts_sign_out)
+        .bind(&oidc.tell_sign_out_address)
         .execute(self.connection())
         .await?;
         Ok(())

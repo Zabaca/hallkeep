@@ -8,6 +8,7 @@ use hallkeep_core::{
 };
 
 use crate::problem::{Code, Fault};
+use crate::saml::STAY_IN;
 use crate::shown::Note;
 
 /// How many are named in a sentence. The entry itself has all of them.
@@ -168,17 +169,32 @@ pub fn of_entry(entry: &PlanEntry, reader: Reader) -> String {
         (Kind::App, Does::Add) => with_settings(format!("Add the app {it}"), entry),
         (Kind::App, Does::Change) => {
             let off = |change: &Change| change.field == "enabled" && change.to == "false";
-            let begins = if entry.changes.iter().any(off) {
+            let is_off = entry.changes.iter().any(off);
+            let begins = if is_off {
                 format!("Turn off the app {it}, so nobody can open it")
             } else {
                 format!("Change the app {it}")
             };
-            with_settings(begins, entry)
+            let mut said = with_settings(begins, entry);
+            if is_off && entry.by_saml {
+                said = format!("{said} {STAY_IN}");
+            }
+            said
         }
         (Kind::App, Does::Remove) => {
+            let lost = crate::approvals::words::lost(&entry.for_good);
+            let gone = if entry.by_saml && entry.for_good.saml {
+                format!("{lost} {STAY_IN}")
+            } else if entry.by_saml {
+                // Nobody has come to it yet, so whoever set it up can do so again.
+                format!(
+                    " Added again, its addresses and its certificates have to be set up anew.{lost} {STAY_IN}"
+                )
+            } else {
+                format!(" Adding it again gives it another client id and secret.{lost}")
+            };
             format!(
-                "Remove the app {it}, with its connection, its roles and all access to it. Adding it again gives it another client id and secret.{}",
-                crate::approvals::words::lost(&entry.for_good)
+                "Remove the app {it}, with its connection, its roles and all access to it.{gone}"
             )
         }
         (Kind::AppSecret, _) => format!(
@@ -495,6 +511,11 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             Code::SettingMissing,
             "The app would have no address to send people back to after they signed in.".to_owned(),
             "Add redirect_addresses = [\"https://...\"], which the app's documentation calls its redirect URI or callback URL. An app that knows nothing of sign-in gets a front check in its place.".to_owned(),
+        ),
+        Misfit::UsesSaml => (
+            Code::AppNotOidc,
+            "The app signs people in with SAML, and this belongs to OpenID Connect.".to_owned(),
+            "Leave it out. How an app uses SAML is not set in a file. To connect it with OpenID Connect, add it under another name.".to_owned(),
         ),
         Misfit::PublicNeverChanges => (
             Code::NeverChanges,

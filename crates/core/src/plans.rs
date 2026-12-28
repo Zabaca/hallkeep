@@ -596,6 +596,9 @@ pub struct PlanEntry {
     /// What goes with an app that is removed and cannot be made again.
     #[serde(default, skip_serializing_if = "ForGood::is_nothing")]
     pub for_good: ForGood,
+    /// Whether it is an app that uses SAML, for which turning it off and removing it mean something else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_saml: bool,
 }
 
 /// How many are named of those whom something happens to, where there is no room for all.
@@ -848,6 +851,8 @@ pub enum Misfit {
     HostTaken(String),
     /// A new app, or one that loses its front check, needs an address to send people back to.
     NoAddress,
+    /// It is something of OpenID Connect, and the app uses SAML.
+    UsesSaml,
     /// Whether an app is public is decided when it is added.
     PublicNeverChanges,
     PublicHasNoSecret,
@@ -967,6 +972,7 @@ mod tests {
                 changes: Vec::new(),
                 who: vec![one; who],
                 for_good: ForGood::default(),
+                by_saml: false,
             }
         };
         let lost_by = |count| {

@@ -210,6 +210,7 @@ codes! {
 
     // 32c
     AppNotSaml "app_not_saml" CONFLICT "The app does not use SAML",
+    AppNotOidc "app_not_oidc" CONFLICT "The app does not use OpenID Connect",
     SamlAddressTaken "saml_address_taken" CONFLICT "The address belongs to another app",
     SamlPersonIdTaken "saml_person_id_taken" CONFLICT "Somebody else has this id at the app",
     SamlPersonIdWasTaken "saml_person_id_was_taken" CONFLICT "This id at the app belonged to somebody",
@@ -680,6 +681,11 @@ impl From<Failure> for Problem {
                 Code::AppIsPublic,
                 "The app was added as one that cannot keep a secret, so it has none and uses PKCE.",
                 "Connect it without a secret. If it can keep one, remove it and add it again without \"public\".",
+            ),
+            Failure::AppUsesSaml => Self::new(
+                Code::AppNotOidc,
+                "The app signs people in with SAML, and this belongs to OpenID Connect: it has no client id, no secret and no front check.",
+                "Read the app to see how it is connected. To connect it with OpenID Connect, add it again under another name.",
             ),
             Failure::PublicNeedsPkce => Fault::new(
                 "oidc.pkce_required",
