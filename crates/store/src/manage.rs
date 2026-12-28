@@ -1220,7 +1220,7 @@ pub(crate) mod tests {
         let done = store.remove_group(by, &group).await;
         walk.did("remove_group", done).await;
         let done = store.remove_app(by, &app_ref, None).await;
-        walk.did("remove_app", done).await;
+        walk.did("remove_app_knowing", done).await;
     }
 
     /// Somebody else removed it meanwhile and added another one by the same name, with addresses of its
