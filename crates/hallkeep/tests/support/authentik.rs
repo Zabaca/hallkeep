@@ -2,9 +2,15 @@
 
 use std::sync::{Arc, Mutex};
 
+use aws_lc_rs::digest::{SHA256, digest};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_store::testing::{TestDatabase, TestLogin};
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+use super::{Browser, Server};
 
 /// As much of an authentik as is asked for, with these people, of whom those in the clinic can open the wiki.
 /// Whoever `has_digits` shows them beside the password. Every question has to come with its token.
@@ -79,7 +85,14 @@ pub async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
                 json!({ "passing": who["groups"] == json!([clinic]) })
             }
             "providers/oauth2/1/preview_user" => {
-                json!({ "preview": { "sub": format!("hash-{asked}") } })
+                let mut all = people.as_array().unwrap().iter();
+                let who = all.find(|one| one["pk"].as_u64() == asked.parse().ok());
+                let who = who.unwrap();
+                let mut told = json!({ "sub": who["uid"] });
+                if who["is_told_by_login"] == true {
+                    told["preferred_username"] = who["username"].clone();
+                }
+                json!({ "preview": told })
             }
             "authenticators/admin/all" => {
                 let mut all = people.as_array().unwrap().iter();
@@ -116,6 +129,72 @@ pub async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
     let at = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     at
+}
+
+/// Whoever is signed in with this browser opens an app that was brought, and the app asks who they are. It has been
+/// given a secret of its own, as an admin would.
+pub async fn an_app_is_told_of(server: &Server, browser: &mut Browser, app: &str) -> Value {
+    let secret = RandomToken::new(TokenKind::AppSecret).unwrap();
+    let hash = secret.hash();
+    let hash: String = hash.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let of = format!("app_id = (SELECT id FROM apps WHERE name = '{app}')");
+    let is_set = format!(
+        "UPDATE oidc_connections SET client_secret_hash = decode('{hash}', 'hex') WHERE {of}"
+    );
+    server.database.run(is_set).await;
+    let about = format!(
+        "SELECT client_id || ' ' || redirect_addresses[1] FROM oidc_connections WHERE {of}"
+    );
+    let about = server.database.value(&about).await;
+    let (client, back) = about.split_once(' ').unwrap();
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let challenge = super::text(digest(&SHA256, verifier.as_bytes()).as_ref());
+    let mut url = url::Url::parse(super::ISSUER).unwrap();
+    url.query_pairs_mut().extend_pairs([
+        ("client_id", client),
+        ("redirect_uri", back),
+        ("response_type", "code"),
+        ("scope", "openid profile email"),
+        ("state", "state"),
+        ("nonce", "nonce"),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+    ]);
+    let mut page = browser
+        .get(&format!("/oauth/authorize?{}", url.query().unwrap()))
+        .await;
+    // Whoever came is asked once whether the address is theirs. They go on without saying so.
+    if let Some((_, on)) = page.header("location").split_once("/address?") {
+        let on = on.to_owned();
+        let form = browser.get(&format!("/address?{on}")).await.form_token();
+        let not_now = format!("/address/not-now?{on}");
+        let not_now = browser.send_in(&not_now, &form, &[]).await;
+        page = browser.get(&not_now.onward()).await;
+    }
+    let to = url::Url::parse(page.header("location")).unwrap();
+    assert!(to.as_str().starts_with(back), "{to} {}", page.body);
+    let code = to.query_pairs().find(|(name, _)| name == "code");
+    let code = code.unwrap().1.into_owned();
+    let basic = STANDARD.encode(format!("{client}:{}", secret.expose()));
+    let mut caller = server
+        .browser()
+        .with("authorization", &format!("Basic {basic}"));
+    let sent = [
+        ("grant_type", "authorization_code"),
+        ("code", &code),
+        ("redirect_uri", back),
+        ("code_verifier", verifier),
+    ];
+    let tokens = caller.send_form("/oauth/token", &sent).await;
+    assert_eq!(tokens.status, 200, "{}", tokens.body);
+    let bearer = format!("Bearer {}", tokens.json()["access_token"].as_str().unwrap());
+    let told = server
+        .browser()
+        .with("authorization", &bearer)
+        .get("/oauth/userinfo")
+        .await;
+    assert_eq!(told.status, 200, "{}", told.body);
+    told.json()
 }
 
 /// Its database, with a login as docs/moving makes it.

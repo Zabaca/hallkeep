@@ -589,3 +589,44 @@ fn only_a_flow_that_somebody_said_yes_to_is_let_past() {
         ("flow-true", &["Wiki".to_owned()][..])
     );
 }
+
+/// Refusal R41: an app that is told what people sign in as goes on being told the one with which somebody came. So
+/// whoever has another by now keeps no id there, and is named with the reason.
+#[test]
+fn whoever_came_with_another_login_keeps_no_id_where_the_app_is_told_it() {
+    for (tells, here, expected) in [
+        (true, "boss", Some(WhyNoId::CameWithAnotherLogin)),
+        (true, "person1", None),
+        (false, "boss", None),
+    ] {
+        let mut reading = reading(2, KnownBy::Hashed);
+        reading.changed.since = Some(DAY - time::Duration::days(9));
+        let told = reading.told.values_mut().next().unwrap().as_mut().unwrap();
+        told.login = Some(tells);
+        let login = of(&mut reading, 1).known_as.login.clone();
+        let here = if here == "person1" {
+            login
+        } else {
+            here.to_owned()
+        };
+        let met = Meets::Here {
+            already: HereAlready::Came,
+            address: "person1@example.com".to_owned(),
+            login: Some(here.clone()),
+        };
+        let met = BTreeMap::from([(there(1), met)]);
+        let list = reading.list("https://authentik.example.com", &met, 90);
+        let app = &list.apps[0];
+        assert_eq!(
+            app.without.get(&there(1)).copied(),
+            expected,
+            "{tells} {here}"
+        );
+        assert_eq!(
+            list.ids_of(app).contains_key(&*there(1)),
+            expected.is_none()
+        );
+        let shown = list.people[&there(1)].login_here.as_deref();
+        assert_eq!(shown, (here == "boss").then_some("boss"));
+    }
+}

@@ -473,4 +473,182 @@ mod tests {
             );
         }
     }
+
+    type Change = fn(&mut MoveList);
+
+    const HASHED: &str = "hashed_user_id";
+
+    /// Three people, and an app that knows them by an id of this kind.
+    fn with_app(kind: &str) -> MoveList {
+        let mut list = list(person());
+        list.people = ["1", "2", "3"]
+            .map(|who| {
+                let mut one = person();
+                one.login = format!("login{who}");
+                let ids = [
+                    (HASHED, format!("hash-{who}")),
+                    (IdsOf::LOGIN, one.login.clone()),
+                ];
+                one.ids = ids.map(|(kind, id)| (kind.to_owned(), id)).into();
+                (who.to_owned(), one)
+            })
+            .into();
+        list.apps = vec![AppComes {
+            app: "wiki".to_owned(),
+            name: Some("wiki".to_owned()),
+            title: "Wiki".to_owned(),
+            open_there: 3,
+            open_here: 3,
+            only_there: Vec::new(),
+            closed_to: Vec::new(),
+            shut: Vec::new(),
+            ids: IdsOf::Kind(kind.to_owned()),
+            tells_login: false,
+            without: BTreeMap::new(),
+            lose_nothing: Default::default(),
+            nobody_knows: Vec::new(),
+        }];
+        list
+    }
+
+    fn renamed(list: &mut MoveList, who: &str, login: &str) {
+        let one = list.people.get_mut(who).unwrap();
+        one.login = login.to_owned();
+        one.ids.insert(IdsOf::LOGIN.to_owned(), login.to_owned());
+    }
+
+    /// Who keeps an id, and of whom another reason is given than that they do.
+    fn kept(read: &MoveList, now: &MoveList) -> (String, Vec<(String, &'static str)>) {
+        let held = read.held_ids(now, &read.apps[0]).unwrap();
+        let not = held.not.iter().map(|(who, why)| (who.clone(), why.code()));
+        let keep: Vec<_> = held.keep.keys().cloned().collect();
+        for (who, one) in &held.keep {
+            let person = &read.people[who];
+            assert_eq!(read.ids_of(&read.apps[0])[&**who], one.called);
+            let told = read.apps[0].tells_login.then(|| person.login.clone());
+            assert_eq!(one.login, told);
+        }
+        (keep.concat(), not.collect())
+    }
+
+    /// Refusal R41: no id is kept that is another than the owner read, or that is somebody else's by now.
+    #[test]
+    fn an_id_is_kept_of_whoever_has_the_same_one_as_the_owner_read() {
+        let read = |tells_login: bool| {
+            let mut read = with_app(HASHED);
+            read.apps[0].tells_login = tells_login;
+            read
+        };
+        assert_eq!(kept(&read(true), &read(true)), ("123".to_owned(), vec![]));
+        let changes: [(&str, bool, Change); 9] = [
+            ("gone_there", false, |now| {
+                now.people.remove("2");
+            }),
+            ("id_changed_there", false, |now| {
+                let ids = &mut now.people.get_mut("2").unwrap().ids;
+                ids.insert(HASHED.to_owned(), "hash-1b".to_owned());
+            }),
+            ("id_alike_there", false, |now| {
+                now.apps[0].without = [("2".to_owned(), WhyNoId::Alike)].into();
+            }),
+            ("id_in_doubt", false, |now| {
+                now.apps[0].without = [("2".to_owned(), WhyNoId::Written)].into();
+            }),
+            ("id_in_doubt", false, |now| {
+                now.apps[0].nobody_knows = vec!["2".to_owned()];
+            }),
+            ("id_not_told", false, |now| {
+                now.people.get_mut("2").unwrap().ids.remove(HASHED);
+            }),
+            ("login_changed_there", true, |now| renamed(now, "2", "boss")),
+            ("id_in_doubt", true, |now| {
+                now.changed.logins = ["2".to_owned()].into();
+            }),
+            ("stays_behind", true, |now| {
+                now.people.remove("2");
+                now.stay = vec![Stays {
+                    person: Some("2".to_owned()),
+                    name: String::new(),
+                    login: String::new(),
+                    address: None,
+                    why: WhyStays::Locked,
+                }];
+            }),
+        ];
+        for (code, tells_login, change) in changes {
+            let read = read(tells_login);
+            let mut now = read.clone();
+            change(&mut now);
+            let expected = ("13".to_owned(), vec![("2".to_owned(), code)]);
+            assert_eq!(kept(&read, &now), expected, "{code}");
+        }
+        // What the owner read already is no news. Nor is a login that the app is told nothing of, or a name.
+        let mut in_doubt = read(true);
+        in_doubt.apps[0].nobody_knows = vec!["2".to_owned()];
+        in_doubt.changed.logins = ["2".to_owned()].into();
+        assert_eq!(kept(&in_doubt, &in_doubt).0, "123");
+        let mut now = read(false);
+        renamed(&mut now, "2", "boss");
+        now.people.get_mut("3").unwrap().name = "Another Name".to_owned();
+        now.changed.logins = ["2".to_owned()].into();
+        assert_eq!(kept(&read(false), &now).0, "123");
+        // Whoever keeps none by the page keeps none.
+        let mut without = read(false);
+        without.apps[0].without = [("1".to_owned(), WhyNoId::Written)].into();
+        assert_eq!(kept(&without, &read(false)), ("23".to_owned(), vec![]));
+    }
+
+    /// Refusal R41: where an app knows people by what they are called, two can have been changed for each other.
+    #[test]
+    fn an_app_that_knows_people_by_names_keeps_all_or_none() {
+        let by_code = |mut list: MoveList| {
+            let ids = list.people.iter();
+            let ids = ids.map(|(who, one)| (who.clone(), format!("made of {}", one.login)));
+            list.apps[0].ids = IdsOf::Each(ids.collect());
+            list
+        };
+        let as_it_is = |list: MoveList| list;
+        for made in [as_it_is as fn(MoveList) -> MoveList, by_code] {
+            let read = with_app(IdsOf::LOGIN);
+            let mut now = read.clone();
+            assert_eq!(kept(&made(read.clone()), &made(now.clone())).0, "123");
+            // Whoever is gone was changed for nobody.
+            now.people.remove("3");
+            assert_eq!(kept(&made(read.clone()), &made(now.clone())).0, "12");
+            renamed(&mut now, "1", "login2");
+            renamed(&mut now, "2", "login1");
+            let (read, now) = (made(read), made(now));
+            let held = read.held_ids(&now, &read.apps[0]);
+            assert_eq!(held, Err(AppNotAsRead::SomeDiffer(2)));
+        }
+    }
+
+    /// Refusal R41: no id goes to an app that is another by now, or that is told something else.
+    #[test]
+    fn an_app_that_is_another_by_now_keeps_no_ids() {
+        let read = with_app(HASHED);
+        let changes: [(&str, Change); 7] = [
+            ("app_gone_there", |now| now.apps.clear()),
+            ("app_gone_there", |now| now.apps[0].app = "other".to_owned()),
+            ("app_named_otherwise", |now| {
+                now.apps[0].name = Some("wiki-2".to_owned());
+            }),
+            ("app_told_otherwise", |now| now.apps[0].tells_login = true),
+            ("app_told_otherwise", |now| {
+                now.apps[0].ids = IdsOf::Kind("user_id".to_owned());
+            }),
+            ("app_told_otherwise", |now| {
+                now.apps[0].ids = IdsOf::Each(BTreeMap::new());
+            }),
+            ("app_keeps_no_ids", |now| {
+                now.apps[0].ids = IdsOf::Nobody(WhyNoIds::LoginCanChange);
+            }),
+        ];
+        for (code, change) in changes {
+            let mut now = read.clone();
+            change(&mut now);
+            let why = read.held_ids(&now, &read.apps[0]).unwrap_err();
+            assert_eq!(why.code(), code);
+        }
+    }
 }
