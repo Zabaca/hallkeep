@@ -80,9 +80,7 @@ export const Picker = ({ onChoose }: { onChoose: (typed: string) => void }) => {
                   <span className="row-name gone">
                     <Name kind="app" name={one.title} />
                   </span>
-                  <span className="row-meta">
-                    {one.cannot === null ? words.byCommand(one.name) : words.notYet(one.cannot)}
-                  </span>
+                  <span className="row-meta">{words.notYet(one.cannot ?? "")}</span>
                 </div>
               </li>
             ))}

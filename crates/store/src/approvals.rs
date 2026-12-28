@@ -697,10 +697,6 @@ impl Tx<InOrganization> {
         let about = did.events.iter().filter(|event| event.risk().is_some());
         let about = about.filter_map(Event::app).collect();
         did.reach = self.reach(&about, &did).await?;
-        let goes_over = |event: &Event| matches!(event, Event::SamlKeyActivated { .. });
-        if did.events.iter().any(goes_over) {
-            did.saml_given = Some(self.saml_given().await?);
-        }
         let risks = did.risks();
         if let Who::Agent { apps, .. } = &who {
             if risks.contains(&Risk::ChangesApproval) {
@@ -1037,22 +1033,6 @@ impl Tx<InOrganization> {
             },
         );
         Ok(reach.collect())
-    }
-
-    /// Whether somebody has, or ever had, an app that uses SAML.
-    async fn saml_given(&mut self) -> Result<bool> {
-        let given = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM saml_connections c
-                JOIN apps p ON p.organization_id = $1 AND p.id = c.app_id
-                WHERE c.organization_id = $1 AND (p.given_at IS NOT NULL
-                    OR EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = p.id)
-                    OR EXISTS (SELECT FROM app_organizations o
-                        WHERE o.app_id = p.id AND o.served_organization_id <> $1)))",
-        )
-        .bind(self.organization())
-        .fetch_one(self.connection())
-        .await?;
-        Ok(given)
     }
 
     /// What stands behind the names in what a change does.
