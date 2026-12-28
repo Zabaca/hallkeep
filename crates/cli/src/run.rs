@@ -17,7 +17,7 @@ use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
 use crate::{
-    approvals, asking, config_files, explain, front_check, import, mcp, organization, people,
+    approvals, asking, config_files, explain, front_check, import, mcp, organization, people, saml,
 };
 
 pub(crate) const ALL: usize = usize::MAX;
@@ -98,6 +98,7 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::People(command) => people::run(server, command).await,
         Command::Organization(command) => organization::run(server, command).await,
         Command::FrontCheck(command) => front_check::run(server, command).await,
+        Command::Saml(command) => saml::run(server, command).await,
         Command::Approvals(command) => approvals::run(server, command).await,
         Command::Asking(command) => asking::run(server, command).await,
         Command::Explain(command) => explain::run(server, command).await,
@@ -309,10 +310,16 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             let removed = server.ask(ask.with("for_good", Some(known))).await;
             let removed = removed.map_err(|problem| problem.for_good(*for_good))?;
             Ok(Said::new(removed, |app| {
+                let by_saml = app.get("saml").is_some_and(|saml| !saml.is_null());
                 format!(
-                    "The app {} was removed. Nobody can sign in to it any more. All access to it is gone too: {} given.",
+                    "The app {} was removed. Nobody can sign in to it any more. All access to it is gone too: {} given.{}",
                     text(app, "/title"),
-                    text(app, "/grants")
+                    text(app, "/grants"),
+                    if by_saml {
+                        " It uses SAML, so it is told nothing: whoever is in it stays in until it ends that itself."
+                    } else {
+                        ""
+                    }
                 )
             }))
         }
@@ -492,7 +499,12 @@ fn app_shown(app: &Value) -> String {
         about.extend(from_file(app));
         let title = text(app, "/title");
         let about = pairs(&about);
-        return format!("{title}\n{about}{}{}", notes(app), lacking_names(app));
+        return format!(
+            "{title}\n{about}{}{}{}",
+            saml::of_app(app),
+            notes(app),
+            lacking_names(app)
+        );
     }
     about.extend([
         ("Signing in", signing_in(app)),
@@ -895,7 +907,7 @@ async fn access(server: &Server, command: &AccessCommand) -> Done {
             let access = server.ask(Ask::delete(&["access", named(&id)?])).await?;
             Ok(Said::new(access, |access| {
                 format!(
-                    "{} lost this access to {}. Whoever also has it in another way keeps that: see \"hallkeep access list --app {}\".",
+                    "{} lost this access to {}. Whoever also has it in another way keeps that: see \"hallkeep access list --app {}\". If the app uses SAML, whoever is in it stays in until it ends that itself.",
                     whose(access, true),
                     text(access, "/app/title"),
                     text(access, "/app/name")
@@ -1562,6 +1574,13 @@ mod tests {
                 "attributes": [{ "name": "team", "from": "groups" }],
                 "signed": "both",
             },
+            "saml_settings": {
+                "id": "https://login.example.com/saml/7",
+                "sign_in_address": "https://login.example.com/saml/7/sign-in",
+                "metadata_address": "https://login.example.com/saml/7",
+                "certificates": [{ "pem": "-----BEGIN-----\nMIIC\u{1b}[2J\n-----END-----\n",
+                    "fingerprint": "EF:01", "ends_at": "2032-01-09T12:00:00Z" }],
+            },
         });
         let said = app_shown(&app);
         for (name, value) in [
@@ -1577,6 +1596,12 @@ mod tests {
             ("What is signed", "both"),
             ("Its requests are checked", "yes"),
             ("Its certificates", "AB:CD"),
+            ("Issuer, or entity id", "https://login.example.com/saml/7"),
+            (
+                "Sign-in address (SSO URL)",
+                "https://login.example.com/saml/7/sign-in",
+            ),
+            ("Fingerprint", "EF:01"),
         ] {
             let mut lines = said.lines();
             let line = lines.find(|line| line.trim_start().starts_with(name));
@@ -1585,10 +1610,15 @@ mod tests {
                 "{name}: {said}"
             );
         }
+        // To be copied as it stands, and nothing in it writes to the terminal.
+        assert!(
+            said.contains("\n-----BEGIN-----\nMIIC\u{fffd}\n-----END-----"),
+            "{said}"
+        );
         for word in [
             "PKCE",
             "Client",
-            "Issuer",
+            "\u{1b}",
             "Names are meant for",
             "Signing in",
         ] {

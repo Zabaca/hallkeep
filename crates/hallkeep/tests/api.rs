@@ -12,9 +12,11 @@ use std::sync::Arc;
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
     ASKS, Acting, Asking, Event, GroupId, KeyId, Mail, Management, MayTry, NewKey, OrganizationId,
-    Organizations, OwnMailServer, PersonId, Postbox, Role, Sessions, SignedInBy, Undelivered,
+    Organizations, OwnMailServer, PersonId, Postbox, Role, SamlLogins, SamlSetup, Sessions,
+    SignedInBy, Undelivered,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
+use hallkeep_saml_sign_in::Setup;
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
@@ -24,6 +26,7 @@ use time::{Duration, OffsetDateTime};
 use parts::PARTS;
 
 mod parts;
+mod saml_set_up;
 
 const ISSUER: &str = "https://login.example.com";
 const LINES: &str = "application/x-ndjson";
@@ -141,7 +144,18 @@ impl Api {
         let fixture = Fixture::create().await;
         fixture.agents_need_no_approval().await;
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        let router = Mounted::new(fixture.store.clone(), ring.into(), Arc::new(Post)).routes();
+        let ring = Arc::new(ring);
+        let saml = Setup { ring: ring.clone() };
+        // Those of the fixture do not open.
+        fixture.database.run("DELETE FROM saml_keys").await;
+        for side in [&fixture.a, &fixture.b] {
+            let now = OffsetDateTime::now_utc();
+            let key = saml.new_key(side.organization, now).unwrap();
+            let by = Acting::operator(side.organization);
+            fixture.store.begin_saml(&by, &key, now).await.unwrap();
+        }
+        let store = fixture.store.clone();
+        let router = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml)).routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
@@ -1345,6 +1359,12 @@ async fn the_description_is_true() {
             );
             api.fixture.database.run(again).await;
         }
+        // The key that is asked for signs already, and the one that was made before this is the next.
+        if route.id == "sign_with_saml_key" {
+            let next = "SELECT id::text FROM saml_keys WHERE NOT signs";
+            let next = api.fixture.database.value(next).await;
+            right.path = right.path.replace(&ids["saml_key"], &next);
+        }
         let said = api.ask(&route.method, &right, &admin).await;
         assert_eq!(
             said.status,
@@ -1683,7 +1703,11 @@ async fn an_app_of_a_template_is_made_of_what_the_template_asks_for() {
         (&Value::Null, &json!("app_url"))
     );
     let slack = called("slack").unwrap();
-    assert!(slack["cannot"].as_str().unwrap().contains("SAML"));
+    let cannot = slack["cannot"].as_str().unwrap();
+    assert!(
+        cannot.contains("SAML alone. Hallkeep can do that"),
+        "{cannot}"
+    );
     assert_eq!(slack["blanks"], json!([]));
     assert!(called("any-oidc").is_none() && called("any-saml").is_none());
 }

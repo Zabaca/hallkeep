@@ -1,0 +1,65 @@
+//! What it takes to set an app up with SAML, beside what is kept of it: whatever makes keys, reads
+//! certificates and opens what is sealed (ticket 32e-2). The API knows none of these. `saml-sign-in` does
+//! this, and `hallkeep` hands it on.
+
+use time::OffsetDateTime;
+
+use crate::{NewSamlKey, OrganizationId, SamlCertificate, SamlConnection, SamlKeyId, SamlKeys};
+
+pub trait SamlSetup: Send + Sync {
+    /// A new key for this organization, sealed. It can take a second on a slow machine. What went wrong is for
+    /// the log.
+    fn new_key(
+        &self,
+        organization: OrganizationId,
+        now: OffsetDateTime,
+    ) -> Result<NewSamlKey, String>;
+
+    /// The certificates of an organization that somebody may be shown, the one that signs first. One whose
+    /// private half does not open or is not its own is left out, and is in the log.
+    fn told(&self, keys: &SamlKeys) -> Vec<(SamlKeyId, SamlCertificateText)>;
+
+    /// An app's certificate, as its settings give it.
+    fn certificate(&self, text: &str) -> Result<SamlCertificate, String>;
+
+    /// Whether an app can be saved like this, which the store does not look at.
+    fn fits(&self, connection: &SamlConnection) -> Result<(), SamlUnfit>;
+}
+
+/// A certificate as somebody copies it from one program into another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlCertificateText {
+    pub pem: String,
+    pub fingerprint: [u8; 32],
+    pub ends_at: OffsetDateTime,
+}
+
+/// Why an app cannot be set up like this, and which of its settings it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlUnfit {
+    /// As in [`SamlConnection`].
+    pub field: &'static str,
+    pub detail: String,
+}
+
+/// What becomes of those whom two apps with one id know, when one of the two gets another address.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SamlMove {
+    /// Of so many apps it was said that they are another account than this one, and no longer is.
+    pub apps: u32,
+    /// So many people have a name that somebody else has at another of these apps.
+    pub people: u32,
+    /// One of them is open to another organization, or people came from one to both. What somebody is called
+    /// there is not known here, so none of that is counted, and there can be some.
+    pub of_others: bool,
+}
+
+/// What a change of how an app is connected brings with it, for whoever changes it to read before and after.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SamlDoes {
+    pub moves: SamlMove,
+    /// The other apps that have the id which this one gets, by their titles. They count as one app then.
+    pub same_id: Vec<String>,
+    /// So many people the app knows by what they are called there now, and they are called something else.
+    pub renamed: u32,
+}

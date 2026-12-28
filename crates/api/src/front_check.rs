@@ -321,7 +321,7 @@ impl From<FrontCheckFailure> for Problem {
             FrontCheckFailure::NotThere => Self::new(
                 Code::FrontCheckNotFound,
                 "The app has no front check, so no proxy may ask for it.",
-                "Add one with \"POST /api/v1/organizations/{organization}/apps/{app}/front-check\".",
+                "Add one with \"POST /api/v1/organizations/{organization}/apps/{app}/front-check\". An app that uses SAML gets none: it signs people in itself.",
             ),
             FrontCheckFailure::AlreadyThere => Self::new(
                 Code::FrontCheckExists,

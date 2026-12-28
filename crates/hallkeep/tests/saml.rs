@@ -77,6 +77,7 @@ async fn connect(server: &Server, name: &str, change: impl FnOnce(&mut SamlConne
         name: short,
         title: name.to_owned(),
         launch_address: None,
+        needs_full_name: false,
         connection,
         another_account: false,
     };
@@ -1255,4 +1256,93 @@ async fn an_app_with_saml_stands_wherever_apps_do() {
     assert_eq!(browser.get(&one).await.status, 404);
     let gone = browser.get(&app.asking("", "")).await;
     assert_eq!(gone.status, 400, "{}", gone.body);
+}
+
+/// What there is to do about an app with SAML is not explained yet (ticket 32f). Until then nothing is said of
+/// it that goes for OpenID Connect alone.
+#[tokio::test]
+async fn nothing_false_is_said_of_a_sign_in_by_saml() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Notes", |connection| {
+        connection.checks_requests = true;
+    })
+    .await;
+    server.database.run(IS_THEIRS).await;
+    let all = format!("/api/v1/organizations/{}", app.organization);
+    let person = "SELECT id FROM memberships LIMIT 1";
+    let person = server.database.value(person).await;
+    let explained = async |browser: &mut Browser, asked: &str| {
+        let said = browser.get(&format!("{all}/explanation?{asked}")).await;
+        assert_eq!(said.status, 200, "{}", said.body);
+        for word in [
+            "client_id",
+            "secret",
+            "tokens",
+            "token",
+            "code_",
+            "a code",
+            "redirect_addresses",
+            "acr_values",
+            "userinfo",
+            "exchange",
+        ] {
+            assert!(!said.body.contains(word), "{word}: {}", said.body);
+        }
+        said.json()
+    };
+    let last = async |kind| {
+        let entry = logged(&server, kind).await;
+        format!("reference={}", entry["reference"].as_str().unwrap())
+    };
+    let fix = |told: &Value| told["fix"]["detail"].as_str().unwrap().to_owned();
+    let not_yet = "is not explained yet";
+
+    // Not signed, and it has to be.
+    assert_eq!(browser.get(&app.asking("", "")).await.status, 400);
+    let told = explained(&mut browser, &last("app_request_refused").await).await;
+    assert_eq!(told["code"], "app_not_proven");
+    assert!(
+        told["why"]
+            .as_str()
+            .unwrap()
+            .contains("a request that is not signed")
+    );
+    assert!(fix(&told).contains(not_yet), "{told}");
+    assert_eq!(told["fix"]["requests"], json!([]));
+
+    let free = "UPDATE saml_connections SET checks_requests = false";
+    server.database.run(free).await;
+    let elsewhere = "AssertionConsumerServiceURL=\"https://notes.example.com/other\"";
+    browser.get(&app.asking(elsewhere, "")).await;
+    let told = explained(&mut browser, &last("app_request_refused").await).await;
+    assert_eq!(told["code"], "redirect_address");
+    assert!(fix(&told).contains(not_yet), "{told}");
+
+    let stranger = App {
+        id: "https://other.example.com".to_owned(),
+        saml: app.saml.clone(),
+        address: app.address.clone(),
+        ..app
+    };
+    browser.get(&stranger.asking("", "")).await;
+    let told = explained(&mut browser, &last("app_request_refused").await).await;
+    assert_eq!(told["code"], "app_unknown");
+    assert!(fix(&told).contains("\"saml.id\""), "{told}");
+
+    browser.get(&app.asking("", &wants(&[KERBEROS]))).await;
+    let told = explained(&mut browser, &last("app_request_refused").await).await;
+    assert_eq!(told["code"], "way_of_sign_in");
+    assert!(fix(&told).contains(not_yet), "{told}");
+
+    // Somebody who got in, whom the app fetches nothing for.
+    app.answer(&browser.get(&app.asking("", "")).await);
+    let told = explained(&mut browser, &format!("person={person}&app=notes")).await;
+    assert_eq!(
+        (&told["code"], &told["outcome"]),
+        (&json!("opened"), &json!("opened"))
+    );
+    let steps = told["steps"].as_array().unwrap();
+    let fetched = steps.iter().find(|one| one["step"] == "fetched").unwrap();
+    assert_eq!(fetched["state"], "unknown");
 }
