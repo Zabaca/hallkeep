@@ -2,10 +2,9 @@
 
 Hallkeep stands beside your authentik under a host name of its own, and the apps move over one by one. Until the last one has moved, nothing in authentik is changed, so each step can be taken back.
 
-**This is the first half.** It looks, writes groups and apps as files, and says where the two differ. Three things do not come yet:
+**Not all of it is there yet.** It looks, brings people with their passwords, writes groups and apps as files, and says where the two differ. Two things do not come yet:
 
 - **The ids by which an app knows people.** An app that you move now takes everybody for somebody new. Move one now only if it keeps nothing for each person, such as a page that is only to be closed.
-- **People, with their passwords and second steps.** An owner can read already who would come and say yes to it (see below), but nothing brings them yet. Until then you invite them.
 - **Apps with SAML.**
 
 It reads authentik 2026.11, and 2026.8 from 2026.8.7 on.
@@ -41,7 +40,9 @@ Read it from the top:
 
 An app is told the groups of a person by their short names. If one gives rights by a group's name, as many do for their admins, look for "It has another name here" and write the new name into the app's own settings when you move it.
 
-## 3. Write the files
+## 3. Write the files, without people
+
+If you bring people (below), skip this: the files are written then, with whoever is a member by that time. This is for whoever invites their people by hand.
 
 ```sh
 hallkeep import authentik look https://authentik.example.com --into from-authentik --organization northwind
@@ -59,7 +60,7 @@ For an app that comes for nobody, write into its file whom it is for, in `access
 
 ## Ask an owner
 
-This comes before you invite anybody, and is the first part of bringing people. It reads authentik, brings nobody, and prints a link for an owner of your organization:
+This comes before you invite anybody, and is the first part of bringing people. It reads authentik, brings nobody, and prints two things: a link for an owner of your organization, and the command that brings the people once the owner has said yes.
 
 ```sh
 hallkeep import authentik people https://authentik.example.com --authentik-database postgres://hallkeep_import@127.0.0.1:5432/authentik
@@ -75,11 +76,37 @@ The page has a part for the owner: whose addresses to look at, who comes and who
 
 **Turn off early that people write their own details there,** and do not wait for the page to say so. Whatever somebody wrote before stays written: where an app knows people by it, they start from nothing in that app, and whoever was added before authentik's log begins is shown to the owner with the id, because nobody can look it up.
 
+**You answer for the ids that the page speaks of,** not the owner. They are what authentik tells each app of each person. No app was asked whether it knows them by that.
+
+## Bring them
+
+Within the day, with the same settings, and with the key ring that Hallkeep runs with (`HALLKEEP_KEY_RING_FILE` or `HALLKEEP_KEY_RING`), since the keys of apps with digits are encrypted here:
+
+```sh
+hallkeep import authentik people https://authentik.example.com --authentik-database postgres://hallkeep_import@127.0.0.1:5432/authentik --move 019b5e0c-6b1f-7c52-8a43-0d6f1c2b7e90 --into from-authentik
+```
+
+It reads authentik once more and holds each person against what the owner read. It sends nobody a letter.
+
+| Since the owner looked | What happens |
+|---|---|
+| Nothing is another | They come, with the password and the digits that they have there |
+| Their password, or what is asked for beside it | They come without it, and are named. An admin has a link sent to them, from their page in the console |
+| Their name, their address, what they sign in as, or an id of theirs | They do not come, and are named. If the change is right, ask an owner anew |
+| They were disabled or locked, or can write their own address now | They do not come, and are named. Mend it there and give the same command again |
+| They were added | They do not come. The next page has them |
+
+**If it is broken off,** by the machine, the network or a database, give the same command again. Whoever has come is here whole, the rest follows, and nobody comes twice. After the day it takes a new page and a new yes, and whoever has come stays.
+
+**The files** in the folder are those of step 3, with whoever is a member now. It never writes over a file that is there with something else in it, and says which those are.
+
+**To take it back:** until you give this command, do not give it, and the yes runs out. After it, an admin ends each person here. **Whoever was ended does not come again:** they can only be invited, and an app may then take them for somebody new. In authentik nothing was changed.
+
 **The login can read every password hash until it is removed.** Run [login-remove.sql](login-remove.sql) on the same day.
 
 ## 4. Bring the groups and the apps
 
-Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. `hallkeep person invite` sends each of them a link, and they are a member once they have used it. This and all that follows needs a key for your Hallkeep, as every command does: `hallkeep profile save` keeps it.
+Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. Whoever was brought is one. `hallkeep person invite` sends anybody else a link, and they are a member once they have used it. This and all that follows needs a key for your Hallkeep, as every command does: `hallkeep profile save` keeps it.
 
 Then the groups, which are in `groups-2.toml` and so on too when there are very many, and after them one app after the other:
 

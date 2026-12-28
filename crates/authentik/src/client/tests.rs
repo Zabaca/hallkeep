@@ -907,13 +907,19 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
         let changed = authentik.changed_own(&moving).await.unwrap();
         let wrote = changed.wrote[&TheirPerson(1)];
         // Nothing is said of whoever changed nothing.
-        assert_eq!(changed.last.is_empty(), wrote.any == ByLog::Same);
+        let is_named = !changed.last.is_empty() || !changed.signed_up.is_empty();
+        assert_eq!(is_named, wrote.any != ByLog::Same);
         (wrote.login, wrote.any)
     };
     let (same, nobody, changes) = (ByLog::Same, ByLog::NobodyKnows, ByLog::Changed);
     let made = || named(1, 9, "Kim", 1);
     let all_the_same = vec![made(), signs_in(2, 1, "kim", 2), save(3, 3, "kim", "Kim")];
     assert_eq!(known(all_the_same).await, (same, same));
+    // Whoever made themselves wrote all of it, also when they saved the same later.
+    let mut signs_up = save(2, 2, "kim", "Kim");
+    signs_up["context"]["created"] = json!(true);
+    let twice = vec![signs_up, save(3, 3, "kim", "Kim")];
+    assert_eq!(known(twice).await, (changes, changes));
     // Two that were saved differ, whatever was before.
     let twice = vec![save(3, 3, "kim", "Kim"), save(4, 4, "boss", "Kim")];
     assert_eq!(known(twice).await, (changes, changes));

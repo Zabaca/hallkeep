@@ -39,6 +39,8 @@ fn length(written: &str) -> Option<time::Duration> {
 #[derive(Debug)]
 struct Save {
     at: OffsetDateTime,
+    /// It made them, so whatever is in it they wrote as something new.
+    made_them: bool,
     wrote: BTreeMap<Field, Value>,
 }
 
@@ -63,6 +65,10 @@ impl Before {
 }
 
 fn by_log(field: &Field, saves: &[Save], before: &Before) -> ByLog {
+    let mut made = saves.iter().filter(|save| save.made_them);
+    if made.any(|save| save.wrote.get(field).is_some_and(|wrote| wrote != "")) {
+        return ByLog::Changed;
+    }
     let mut wrote = saves.iter().filter_map(|save| save.wrote.get(field));
     let Some(one) = wrote.next() else {
         return ByLog::Same;
@@ -106,7 +112,12 @@ impl Authentik {
             let wrote = event.context.wrote();
             if !wrote.is_empty() {
                 let at = event.created;
-                saves.entry(person).or_default().push(Save { at, wrote });
+                let made_them = event.context.created();
+                saves.entry(person).or_default().push(Save {
+                    at,
+                    made_them,
+                    wrote,
+                });
             }
             true
         });

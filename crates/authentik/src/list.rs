@@ -283,10 +283,11 @@ impl Reading {
         let signed_up = self.changed.signed_up.contains_key(&id);
         let wrote = self.wrote(id);
         let by_code = told.is_some_and(|told| !told.otherwise.is_empty());
+        // Whoever signed themselves up wrote what was on that page, and the log has it.
         let (can, by_log) = if by_code {
             // The code can read all of it. Whoever can write their address now does not come.
             let can = person.changes_login || person.changes_name || self.moving.writes_attributes;
-            (can, wrote.any)
+            (can || signed_up, wrote.any)
         } else {
             match app.known_by {
                 // Whoever has none is known by an id that nobody writes.
@@ -294,11 +295,11 @@ impl Reading {
                     (self.moving.writes_upn, wrote.upn)
                 }
                 // Whether somebody can write it now is asked for the whole app: `ids`.
-                Some(KnownBy::Login) => (false, wrote.login),
+                Some(KnownBy::Login) => (signed_up, wrote.login),
                 _ => return Chose::No,
             }
         };
-        if can || signed_up || by_log == ByLog::Changed {
+        if can || by_log == ByLog::Changed {
             Chose::Yes
         } else if by_log == ByLog::NobodyKnows || self.was_before(id, person) {
             Chose::NobodyKnows

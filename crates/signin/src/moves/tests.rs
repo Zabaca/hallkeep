@@ -173,7 +173,7 @@ fn who_wrote_their_own_address_stands_before_all_else_that_an_owner_reads() {
     assert!(of(&read, "signed-up").opens() && !of(&read, "before").opens());
     assert_eq!(
         of(&read, "before").says,
-        "Of 2 more nobody can tell whether they did too"
+        "Of 2 other people nobody can tell whether they typed their own address too"
     );
     assert!(of(&read, "before").then[0].contains("before 27 December 2025"));
     // Also when nobody is known to have done so.
@@ -403,7 +403,7 @@ fn whoever_opens_an_app_there_and_not_here_is_named_and_the_reason_said() {
         shut.says,
         "Nobody could open Wiki through the new login yet"
     );
-    assert!(shut.then[1].contains("checks something"));
+    assert!(shut.then[1].contains("makes a check"));
     assert!(read.helper[0].then[0].contains("--let-past only-staff"));
 
     // Somebody said that it may be left out.

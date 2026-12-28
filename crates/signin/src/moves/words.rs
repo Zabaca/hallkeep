@@ -385,7 +385,10 @@ fn whose_addresses(list: &MoveList, around: &Around) -> Chapter {
                 people(count)
             )
         } else {
-            format!("Of {} more nobody can tell whether they did too", count)
+            format!(
+                "Of {} nobody can tell whether they typed their own address too",
+                many(count, "other person", "other people")
+            )
         }
     });
     let (lately, longer): (Vec<_>, Vec<_>) = lines(&changed.people)
@@ -500,7 +503,7 @@ fn who_comes(list: &MoveList) -> Chapter {
     ];
     Chapter {
         title: "Who comes",
-        says: vec!["With the address beside their name they will sign in at the new login. Your yes says that it is theirs. An app is told it only once they have confirmed it themselves.".to_owned()],
+        says: vec!["With the address beside their name they will sign in at the new login. Your yes says that it is theirs. No app is told this address before the person has shown here that it is theirs.".to_owned()],
         items: items.into_iter().flatten().collect(),
         ..Chapter::default()
     }
@@ -510,9 +513,9 @@ fn who_comes(list: &MoveList) -> Chapter {
 fn why_stays(why: WhyStays) -> (&'static str, &'static str, &'static str) {
     match why {
         WhyStays::WritesAddress => (
-            "can type any address",
-            "can type any address",
-            "The old login lets them write whatever address they like, so it does not show whose it is.",
+            "is allowed to change their own address there",
+            "are allowed to change their own address there",
+            "The old login takes whatever address they type, also another person's. So the one that it has does not show who they are.",
         ),
         WhyStays::Locked => (
             "is locked out",
@@ -712,7 +715,11 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
     });
     let as_now = those(list, |one| first_day(one, around).is_none());
     let as_now = item("as-now", as_now, |count| {
-        format!("{} in here as now", who(count, "signs", "sign"))
+        format!(
+            "{} the new login already, and {} on signing in to it as now",
+            who(count, "uses", "use"),
+            if count == 1 { "goes" } else { "go" }
+        )
     });
     let stuck = those(list, is(FirstDay::Nothing));
     let stuck = item("stuck-too", stuck, |count| {
@@ -753,7 +760,7 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
         },
     );
     let owners = owners.map(|item| {
-        item.then("An owner can change everything here. Their copied password does not run out as others do, because no other owner is sure to get in yet. Ask them or another owner to sign in here and to confirm their address, or have their role as owner taken away.")
+        item.then("An owner can change everything here. A copied password that nobody uses stops working after a time. Theirs does not, because without it there might be no owner left who can get in. So ask them or another owner to sign in here and to confirm their address, or have their role as owner taken away.")
             .open()
     });
     let items = items.into_iter().chain([letter]).flatten();
@@ -771,7 +778,9 @@ fn who_may(count: usize) -> String {
 
 fn why_no_id(why: WhyNoId) -> &'static str {
     match why {
-        WhyNoId::Alike => "it could not tell them from somebody else",
+        WhyNoId::Alike => {
+            "it knows somebody else by the same name or number, or by nearly the same"
+        }
         WhyNoId::Invalid => "what it knows them by has a letter that it cannot be told",
         WhyNoId::Written => {
             "what it knows them by is something that they wrote themselves, or can write"
@@ -828,7 +837,8 @@ fn in_their_apps(list: &MoveList) -> Chapter {
             ),
         };
         let loses_nobody = list.who_loses(app).next().is_none();
-        if !ids.is_empty() && loses_nobody && app.nobody_knows.is_empty() {
+        // Of one that nobody can open yet it would sound as if they could.
+        if !ids.is_empty() && loses_nobody && app.nobody_knows.is_empty() && app.open_here > 0 {
             good.push(Line {
                 name: title.clone(),
                 more: vec![opens.clone()],
@@ -859,7 +869,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                     ..Item::default()
                 }
                 .then(format!(
-                    "On the way to it the old login checks something more ({}), and can turn people away there. The new login does not: {opens}.",
+                    "Before somebody gets to {title}, the old login makes a check of its own ({}), and it can turn them away. The new login has no such check: {opens}.",
                     titles(&past)
                 ))
                 .then("If that is too many, have whoever runs the move close it to the others before it is switched.")
@@ -912,7 +922,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
     let all = good.into_iter().map(Item::open);
     Chapter {
         title: "What they find in their apps",
-        says: vec!["This yes switches no app and lets nobody into one. It settles whom each app takes them for, once it is switched.".to_owned()],
+        says: vec!["This yes switches no app and lets nobody into one. It settles which person's things each of them finds in an app, from the day on which that app is switched.".to_owned()],
         items: all.chain(items).chain(logins).chain(not_in_it).collect(),
         ..Chapter::default()
     }
@@ -963,7 +973,7 @@ fn nobody_knows(list: &MoveList, app: &AppComes) -> Option<Item> {
         },
     )?;
     Some(
-        item.then("They were added before the old login's record begins, so nobody can look it up. Whoever wrote another person's there would find that person's things in this app, for good.")
+        item.then("The old login has no record of whether they did, so nobody can look it up. Whoever wrote another person's there would find that person's things in this app, for good.")
             .then("Look whether what stands beside each name is their own. If one is not, do not say yes, and tell whoever runs the move.")
             .mark(Mark::BeforeYes),
     )
@@ -988,7 +998,7 @@ fn cannot_open(list: &MoveList, app: &AppComes) -> Option<Item> {
     }
     let is_flow = |why: &WhyShut| matches!(why, WhyShut::Flow(_));
     let why = if app.shut.iter().all(is_flow) {
-        "On the way to it the old login checks something that the new one does not. So it stays closed until somebody decides that this check may be left out."
+        "Before somebody gets to it, the old login makes a check that the new one does not have. So it stays closed until somebody decides that this check may be left out."
     } else {
         "The old login decides by a rule that the new one does not have. So it stays closed until somebody decides who may open it."
     };
@@ -1079,7 +1089,7 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
         if has(WhyNoId::Written) {
             add(
                 format!("{title}: its ids are made out of something that people can write"),
-                vec!["Somebody's code there makes them, or they are the username or the attribute upn. Whoever wrote theirs, by authentik's log, or signed themselves up starts from nothing in it, and turning anything off does not change that: it could be another person's id. Whoever only could write it keeps theirs once they cannot. So turn off under System, Settings that people change their name and their username, take fields that write to attributes off the pages there, and have the list read again.".to_owned()],
+                vec!["Somebody's code there makes them, or they are the username or the attribute upn. Whoever changed theirs, by authentik's log, or chose it when they signed themselves up, starts from nothing in it, and turning anything off does not change that: it could be another person's id. Whoever only could write it keeps theirs once they cannot. So turn off under System, Settings that people change their name and their username, take fields that write to attributes off the pages there, and have the list read again.".to_owned()],
             );
         }
         for why in &app.shut {
@@ -1104,7 +1114,7 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
         let mut then = one.turns_away.clone();
         let apps: Vec<_> = one.apps.iter().map(String::as_str).collect();
         then.push(format!(
-            "It stands before {}. Hallkeep asks nothing in its place, as you said with --let-past.",
+            "It stands before {}. Hallkeep asks nothing in its place: whoever had the list read said so with --let-past.",
             titles(&apps)
         ));
         add(

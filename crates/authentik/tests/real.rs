@@ -398,7 +398,7 @@ async fn who_signed_themselves_up(authentik: &Authentik, reader: &hallkeep_authe
     assert!(moving.writes_attributes && moving.writes_upn);
     assert!(moving.people[&signed_up].known_as.upn.is_some());
     let changed = reader.changed_own(&moving).await.unwrap();
-    assert_ne!(changed.wrote[&signed_up].upn, ByLog::Same);
+    assert_eq!(changed.wrote[&signed_up].upn, ByLog::Changed);
     assert!(changed.signed_up.keys().eq([&signed_up]), "{changed:?}");
     assert!(!changed.last.contains_key(&signed_up), "{changed:?}");
     // Its log begins with itself: everybody here was made after that, but for the one that it has from the start.

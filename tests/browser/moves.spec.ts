@@ -147,6 +147,7 @@ test("an owner reads who comes and says yes with the keyboard alone", async ({
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
     "What only you can say",
     "What cannot be undone",
+    "What can be undone, and until when",
   ]);
   await expect(page.getByRole("heading", { level: 3 })).toHaveText([
     "Who comes",

@@ -430,15 +430,8 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 
 **What 36d-2 has to do besides**
 
-- The files of `look --into` name people who stay behind and people who are no members yet, so `apply` would refuse them. They have to leave out whoever was not brought.
 - On a later run, "whose ids are new" is not said yet; who comes for the first time and who has not been here is.
 - *A log with a hole in the middle.* Somebody can take entries out of it, or a time of it, and its first entry says nothing of that. Hallkeep takes it as whole from there on.
-- "In 1 app everybody finds their own things again" stands also over an app that 0 of the 1 who come can open.
-- For an app by `upn`, "whoever signed themselves up starts from nothing" is more than has to be: the log says whether the page had the attribute.
-- *Words that somebody who had seen nothing read twice or did not understand:* "It settles whom each app takes them for, once it is switched"; "An app finds what belongs to somebody by an id that the login tells it"; "An app is told it only once they have confirmed it themselves"; "it could not tell them from somebody else"; "Of 2 more nobody can tell whether they did too"; "The copied password of an owner does not run out while no other owner could get in"; "On the way to it the old login checks something more"; "1 person can type any address" (a fault or a permission?); "1 person signs in here as now"; "as you said with --let-past" (the owner said no such thing, whoever ran the move did).
-- *Who checked the ids?* They cannot be undone, and an owner cannot check them. The owner's part has to say that whoever runs the move answers for them, and by what they were checked.
-
-**Not done:** the page in the guide past the link, and `people --move`.
 
 ## 36d-2, before any code
 
@@ -501,3 +494,22 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - *A log with a hole in the middle* cannot be seen in its entries. authentik counts them by six hours (`events/events/volume`), for a time of its own at most. To look at: how far back that goes, and whether days without any entry are worth a line for whoever runs the move. It can be a quiet week as well.
 - *The ids of 10,000 people* held up their new sign-ins for some 20 s. To measure with 500 at a time.
 - *A yes for ids that nobody can check.* The page is to say who checked them: whoever runs the move. How they can: 36d-2b prints for each app three people with the id that is kept and the one that the app has, to compare in the app itself.
+
+### 36d-2a, built
+
+2026-12-28. `people --move ID` in `crates/hallkeep/src/moving/bring.rs`. Whether somebody still is as the owner read them is judged by `crates/core/src/move_held.rs`; who changed what is read by `crates/authentik/src/changes.rs`.
+
+**Decided here, where it differs from the paper**
+
+- *Whoever saved their own details since the yes, and is the same as before, comes.* The paper left them out. Their name, address, what they sign in as and their ids are held against what the owner read, and nothing else could have changed what comes.
+- *A letter at the yes stays a letter.* Whoever had no password that could come, and has one by now, comes without it: no owner read of it.
+- *An app that was added since, or a person who was,* changes nothing for those who were read. They need another page.
+- *`--let-past` and `--unused-days` are taken from what was agreed,* and refused beside `--move`.
+- *The key ring has to be the one of this database.* It is looked at before anything is read there, also when nobody has digits.
+- *Files that are there already* are left when something else is in them, and named. A missing one is written. So the same command goes on after it was broken off among the files too.
+- *Somebody who signed themselves up on a page without `upn`* keeps the id of an app that knows people by it: the log has what was on that page.
+- *"In 1 app everybody finds their own things again"* no longer stands over an app that nobody who comes can open here.
+
+**What the page says of undoing** is true for 2a alone. With 2c, "whoever is removed is not copied a second time" and "tell whoever runs the move" change.
+
+**Tried:** the real program, killed while the third of six was being written, and the database shut at the same place: two were here whole, nothing of the third, and the same command brought the rest. A database that is gone only for a moment is asked again by itself. Between the look and the doing one person each got another password, address or name, was disabled, locked, or allowed to write their address, and one was added. The files were planned and applied as they were written. Somebody signed in with the password and the digits from there. The authentik in these tests is one of ours, with a real Postgres and the login of docs/moving. A real authentik into Hallkeep is the "Done when" of 36, in 2b.

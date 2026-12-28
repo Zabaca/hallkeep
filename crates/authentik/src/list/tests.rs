@@ -402,11 +402,14 @@ fn an_id_that_code_makes_out_of_what_somebody_writes_is_not_kept() {
 /// Refusal: to turn off that people write something gives nobody the id that they wrote before.
 #[test]
 fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
-    let wrote = |known_by, by_code: bool, wrote: Wrote| {
+    let kept = |known_by, by_code: bool, wrote: Wrote, signed_up: bool| {
         let mut reading = reading(3, known_by);
         // Everybody was made after its log began.
         reading.changed.since = Some(DAY - time::Duration::days(9));
         reading.changed.wrote.insert(TheirPerson(1), wrote);
+        if signed_up {
+            reading.changed.signed_up.insert(TheirPerson(1), DAY);
+        }
         for one in reading.moving.people.values_mut() {
             one.known_as.upn = Some(format!("{}@corp", one.known_as.login));
         }
@@ -425,6 +428,12 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
         };
         (kept, list.changed.logins.contains(&one))
     };
+    let wrote = |known_by, by_code, wrote| kept(known_by, by_code, wrote, false);
+    // Whoever signed themselves up on a page that has no upn did not write the one they have.
+    let none = Wrote::default();
+    assert_eq!(kept(KnownBy::Upn, false, none, true).0, "kept");
+    assert_eq!(kept(KnownBy::Login, false, none, true).0, "no id");
+    assert_eq!(kept(KnownBy::Hashed, true, none, true).0, "no id");
     for (by_log, is) in [
         (ByLog::Changed, "no id"),
         // It was saved, and what it was before is not known. An owner has to say.
