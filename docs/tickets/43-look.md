@@ -190,3 +190,18 @@ Each can go to `main` alone. A second language is not in it.
 **Decided.** A colour is kept as the accent that it comes to, written `#rrggbb`. A link opens where the page is, and tells where it came from to nobody. A page that sets up somebody's own passkey, password or second step takes the look of an app that is being opened, and never that of the only organization, since it is also reached from "how you sign in". A test sign-in signs in before the app is looked up, so those pages look as a sign-in for no app does.
 
 **Left.** Pictures (43d); the line of text, a configuration file and agents' plans (43e: until then a file holds no look, `LEFT_OUT` in `shape.rs`); the console form (43f).
+
+## Result of 43d (2026-12-28): pictures
+
+**What works.** An organization, and each of its apps, has a picture and one for dark screens: `PUT` and `DELETE` on `/look/picture` and `/look/picture-dark` under an organization and under `/apps/{app}`, the file as the body or `{"picture": base64}`, and `hallkeep look picture FILE [--dark] [--app NAME]` and `look remove-picture`. It stands on the question side of the sign-in page and of its steps, of an invitation and join, of going on, choosing an organization and signing out, above the name, at most 240 by 72 and on a phone beside the name at most 144 by 40. It is given out at `/look/picture/{organization}/{hash}.png` to anybody, as `image/png` under `default-src 'none'; sandbox`, kept a day. An agent's picture waits for a person, whose page shows the one that is there and the one asked for.
+
+**How large.** At most 512 KB sent (WebP 128 KB), 1024 a side, 200 KB kept. A logo of 480 by 144 with a soft ground is kept at 3 KB. A page loads one of the two, once a day.
+
+**Built.** The EXIF turn and the 200 KB in `hallkeep-look`; the pictures in `store/src/looks.rs` (table of 0054, no new migration); the routes in `api/src/looks.rs`, where a route can say that its body may be a picture file, which is read as the JSON that holds it, so that approvals and replays go on as they were; `signin` `picture.rs` and `place.html`; `img-src 'self'` on the sign-in pages. A picture is drawn one at a time, in the line of its caller and organization, and an organization sends at most 30 in an hour (counted by each copy of the server on its own, as letters are).
+
+**Found on the way.** The page of somebody's apps and the one that asks about signing out read the whole look as a person, who cannot see pictures: with a picture set they failed. It reads the colour alone now.
+
+**Decided.** Setting a picture is a command of its own, `look picture`, not a flag of `look set`: one command stays one request, with one version and one yes. The page of somebody's apps shows no picture. A picture for dark screens alone is shown on dark screens alone. The same file sent twice is one picture.
+
+**Not looked at.** Firefox and WebKit: the journeys ran in Chromium. A picture with a wide gamut.
+
