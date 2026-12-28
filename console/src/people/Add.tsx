@@ -11,6 +11,7 @@ import { ActionButton, Button } from "../kit/Button.tsx";
 import { Checks, Field } from "../kit/Form.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
 import { SecretOnce } from "../kit/SecretOnce.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { unlessHeld } from "../lib/holding.ts";
 import { ready } from "../lib/load.ts";
 import { type Problem, ProblemError, toProblem } from "../lib/problem.ts";
@@ -116,7 +117,7 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
   useEffect(() => {
     if (done !== undefined || !returned.current) return;
     returned.current = false;
-    form.current?.querySelector("textarea")?.focus();
+    moveFocus(form.current?.querySelector("textarea"));
   }, [done]);
 
   useEffect(() => {
@@ -377,14 +378,14 @@ const Results = ({
   const links = useRef<HTMLDivElement>(null);
   const savedLine = useRef<HTMLParagraphElement>(null);
   const shown = useRef(value);
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => moveFocus(heading.current), []);
   useEffect(() => {
     if (shown.current === value) return;
     shown.current = value;
-    links.current?.focus();
+    moveFocus(links.current);
   }, [value]);
   useEffect(() => {
-    if (kept !== undefined) savedLine.current?.focus();
+    if (kept !== undefined) moveFocus(savedLine.current);
   }, [kept]);
 
   /** A new link in place of the one there is, to be passed on. */

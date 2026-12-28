@@ -7,6 +7,7 @@ import { CopyButton } from "../kit/CopyButton.tsx";
 import { Icon } from "../kit/Icon.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Steps } from "../kit/Steps.tsx";
+import { isTyping, moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { hostOf } from "./address.ts";
 import { Explained, type Explanation, MayMiss, offers } from "./Explained.tsx";
@@ -72,10 +73,10 @@ export const Top = ({
   useEffect(() => {
     if (was.current === stage.is) return;
     was.current = stage.is;
-    if (!moves && !mended) return;
+    if ((!moves && !mended) || isTyping()) return;
     box.current?.scrollIntoView({ block: "nearest" });
     const next = mended ? box.current?.querySelector<HTMLElement>("a.button") : undefined;
-    (next ?? box.current)?.focus({ preventScroll: true });
+    moveFocus(next ?? box.current, { preventScroll: true });
   }, [stage.is, moves, mended]);
 
   const content = () => {
