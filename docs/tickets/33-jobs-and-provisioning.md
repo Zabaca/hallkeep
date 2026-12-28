@@ -388,10 +388,31 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
   - It goes in where a `Profile` is made (`should` in `provisioning.rs`, `told` in `provisioning/reading.rs`), and in the crate where `userName` is written, compared and asked for (`taking.rs`, `matching.rs`, `app.rs`). The store reads it as `oidc.rs` does.
   - **Shown by** an app moved from another login server whose people keep the name in both ways, at sign-in and in their account. 33d-1 touches none of these lines, so it is not in it.
 - **For 33f, the report on leaving** names each who waits after leaving: `app_accounts.waits` of somebody who should have none, with the account in it (`Waits::account`, or the ids of `SeveralAccounts`). Nothing in the report says it yet.
-- **For 33d-2:** where our id takes the place of another one, a yes to taking an account over is not yet one to closing it when they leave. They are asked about again.
 - **An account that was known is gone, and a yes gave another one:** whoever leaves then is asked about that one, though the yes said whose it is.
 - **An account that an app made more than ten minutes late,** for somebody who has lost the app meanwhile (33c), is found by the next preview. Where the app keeps our id it stands under what closing is, as theirs, and the yes to the whole closes it. Where it keeps none it is `of_others`, or `of_nobody` when they have left the organization too, and then somebody closes it by hand in the app.
 - **An app that sends ten accounts at a time** can be read up to nearly 20,000, since a list ends after 2,000 requests. Then it stops as `too_slow`.
 - **An address can be theirs in the preview and not when it is their turn,** since the organization does not see whether it was shown to be theirs elsewhere. Then "made" was said and nothing is.
 
 **Not checked:** a real app; the reading through `Outgoing`; memory with eight lists of the largest size.
+
+## Result of 33d-2, as far as it is
+
+**There is:** who waits, the yes to one and to many, and "this is Kim's now". **Not begun:** the limit on deletions in a day, why an app refused a deletion, and the daily look.
+
+| | |
+|---|---|
+| Who waits | `Store::accounts_that_wait`: each with what a yes would mean (`YesTo`), whether it is to be given alone, and a print of what they wait with |
+| Yes | `Store::agree_to_accounts`, for up to 100 who are alike, all of them or none. In the log it is `account_answered`, one for each |
+| Do | Settle, as for the whole. `App::take_over` for an account with an id from elsewhere, `App::hand_over` for one that was somebody else's here |
+
+**Decided here**
+
+- **A yes by name is to what somebody waits with, and not to a line of a preview.** A list can say less than the account does, and would ask the same for ever. The print is of all that is kept of the question, so with anything in it changed the yes is refused (`question_outdated`).
+- **Alone** is answered whatever names somebody else here. The rest goes together when the yes means the same for all.
+- **"This is Kim's now" is an answer to Kim's question,** `SomebodyElses` or `SeveralPeople` with one other person. Robin loses the account in the moment when Kim is written down as having it, and not with the yes: else Robin's own job would find it by our id again. Until then Robin's jobs leave it alone, closing too, for as long as the yes counts.
+- **Two whom the organization shows with one address** get no such answer. Whatever was said, both would lead to the account again.
+- **In an app that keeps our first id for good, Robin gets no second account,** since the app could not tell the two apart. Robin waits, with Kim named. Whoever has left does not wait for it.
+- **Whoever leaves after a yes to an account with an id from elsewhere is out of it,** also before our id took its place.
+- **A leaver's account with an id from elsewhere that nobody said yes to** is closed by hand in the app: nobody can answer it here.
+
+**Tried:** each kind of app, with the answer to every request lost once. 27 guards were taken out one at a time, and each made a test fail.
