@@ -55,6 +55,7 @@ key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
 known_elsewhere   | si   | su   | su   |      |
 known_files       | siud |      |      |      |
+last_chosen       |      | siud | siud |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
 last_turns        |      |      |      |      | jobs siud

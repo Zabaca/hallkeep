@@ -51,6 +51,7 @@ const PARAMETERS: &[&str] = &[
     "prompt",
     "max_age",
     "id_token_hint",
+    "organization",
     "login_hint",
     "acr_values",
     "claims",
