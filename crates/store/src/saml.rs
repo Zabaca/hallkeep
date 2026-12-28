@@ -7,9 +7,9 @@ use hallkeep_core::{
     Acting, AppId, EmailTold, Event, Failure, Granted, Listed, Made, MembershipId, Mention, Named,
     NewSamlApp, NewSamlKey, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Profile,
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
-    SamlChange, SamlConnection, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom, SamlNaming,
-    SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource, SessionId, Thing,
-    highest,
+    SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom,
+    SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource,
+    SessionId, Thing, highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::name_in;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{before, each, id_and_name, listed, mention, missing, rows_of};
 use crate::organization::expected;
@@ -263,6 +264,9 @@ impl SamlApps for Store {
             };
             let address = new.launch_address.clone();
             tx.create_app_rows(&[(app.clone(), address)]).await?;
+            if new.needs_full_name {
+                tx.need_full_names(&[id]).await?;
+            }
             tx.save_saml_connection(id, &new.connection).await?;
             tx.record(by.actor(), &Event::AppAdded { app: app.clone() })
                 .await?;
@@ -294,9 +298,7 @@ impl SamlApps for Store {
             let (becomes, changes) = was.connection.changed(change);
             let mut over = Vec::new();
             if !changes.is_empty() {
-                if becomes.id != was.connection.id && tx.saml_id_is_fixed(id).await? {
-                    return Err(SamlFailure::IdFixed.into());
-                }
+                tx.may_become(id, &was.connection, &becomes).await?;
                 over = tx.save_saml_connection(id, &becomes).await?;
                 let app = was.app.clone();
                 tx.record(by.actor(), &Event::AppChanged { app, changes })
@@ -315,6 +317,20 @@ impl SamlApps for Store {
             tx.tell_shared_id(by, was.app, &becomes, had, &over).await?;
             let is = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, is))
+        })
+        .await
+    }
+
+    async fn saml_would(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        change: &SamlChange,
+    ) -> Result<SamlDoes> {
+        self.read(by, |mut tx| async move {
+            let was = tx.saml_app(app).await?;
+            let does = tx.saml_would(&was, change).await?;
+            Ok((tx, does))
         })
         .await
     }
@@ -344,7 +360,7 @@ impl SamlApps for Store {
                 Ok(SamlPersonId {
                     member: Named {
                         id: MembershipId::from_uuid(row.try_get("id")?),
-                        name: row.try_get("name")?,
+                        name: name_in(row, "name")?,
                     },
                     id: row.try_get("called")?,
                 })
@@ -889,6 +905,7 @@ mod tests {
             name: name.to_owned(),
             title: name.to_uppercase(),
             launch_address: None,
+            needs_full_name: false,
             connection,
             another_account: false,
         }

@@ -12,7 +12,7 @@ The crate alone, since it needs nothing of the others: reading a request, making
 
 ## In parts
 
-Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML app before 32e**, so what is on `main` until then can be reached by nobody. Lines are without tests and are guesses, by what the front check and OIDC took.
+Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML app before 32e-2**, so what is on `main` until then can be reached by nobody. Lines are without tests and are guesses, by what the front check and OIDC took.
 
 | Part | What | Owns | Migration | Lines |
 |---|---|---|---|---|
@@ -20,7 +20,9 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 | **32c What is kept** | An app's connection: its id, addresses, certificates, name id, attributes, what is signed. A person's id from elsewhere for one app. The ids of requests, for ten minutes. What is kept of a request while the person signs in, `wants` with it. Each new kind of log entry with its `Event::risk` | `saml.rs` in `core` and `store` | 0033 | 1,300 |
 | **32d Signing in** | Redirect and POST, from my apps, `decide_access`, the posting page, our metadata at its address. One whole sign-in with an app that python3-saml makes | a crate of its own, `crates/saml-sign-in`, so that `crates/saml` stays without a clock and a database; its lines in `server.rs`; the memory of names in `core` and `store` | 0044 | 2,300 |
 | **32e-1 Beside the others** | An app with SAML stands in the list, has a page, is changed, turned off and removed, by the API, the command, files and the console. Answer addresses are compared by host and port | `App` in `core`, `apps.rs` in `store` and `api` | none | 1,000 |
-| **32e-2 Setting up** | API, command, files and plans, all at once, so that no way in lacks a setting that another has. The app's metadata, pasted or fetched through `outgoing.rs`, shown before it is saved | `saml.rs` in `api` and `cli`; the connection in `config` | 0034, if plans need one | 1,400 |
+| **32e-2 Setting up by the API** | An app with SAML is added, changed and looked at before by the API; the organization's keys and what its apps are told, by the API and the command. Who is still in is said wherever somebody acts on it | `saml.rs` and `saml_keys.rs` in `api`; `setup.rs` in `saml-sign-in`; `saml.rs` in `cli` | none | 1,400 |
+| **32e-3 Metadata, people's ids and the command** | The app's metadata, pasted or fetched through `outgoing.rs`, shown before it is saved. The ids that people have at an app from before. Adding, changing and all of this by the command. `add_saml_app.rs` goes | the same files | none | 800 |
+| **32e-4 Files** | Files, plans and exports, so that no way in lacks a setting that another has. "Do not hold this app to what it asks for" | the connection in `config`, `plans.rs` | 0034 | 1,200 |
 | **32f Explaining and trying** (18) | Each refusal of `crates/saml` has its step, its reason and its fix; trying shows the name id and the attributes | `explain_saml.rs` in `core`, `store` and `api` | 0035 | 900 |
 | **32g Console** | Adding an app, its page, changing the certificate, the line on Home | `console/src/apps/saml` | none | 1,200 |
 | **32h Judges** | SimpleSAMLphp, mod_auth_mellon and GitLab, whole, once now and then weekly; GitHub's rules as its pages say them. Stage 6 runs the same against the image of a release | `tests/saml`, a weekly job | none | 500 |
@@ -301,3 +303,30 @@ Built 2026-12-28. Nothing makes an app with SAML on `main` until 32e-2.
 **Tried:** against the running program (`hallkeep` `saml::an_app_with_saml_stands_wherever_apps_do`), and its page in Chromium, wide and narrow, light and dark (`console-apps-saml.spec.ts`).
 
 **Left:** `hallkeep explain` and the page that explains a sign-in still speak of OpenID Connect for such an app (32f). One service behind two hosts, or behind a name and an IP address, is not seen as one: an agent that may act alone is not asked there.
+
+## Result of 32e-2
+
+Built 2026-12-28. It came out as three parts: with metadata, people's ids and the whole command it would have been about 2,100 lines, and files come on top of that.
+
+- **Adding:** `POST /apps` takes `saml` in place of `oidc`. The id and the addresses are asked for, and the rest has its usual value: people by their address, both parts signed, requests not checked. The first key is made with it.
+- **What the app has to be given** is in `saml_settings` of each such app: our id, the sign-in address, the metadata's address, the certificates in PEM with fingerprint and end. The command shows it with `hallkeep app show`.
+- **Changing:** `PATCH /apps/{app}` with `saml` and nothing beside it, since the two are saved apart and half of it could be done. What is not named stays. Certificates and addresses are given whole; one that the app has is named by its fingerprint. What was held together is saved only over the version that was read, also where the caller names none.
+- **Before a change,** `POST /apps/{app}/saml/check` takes the same and changes nothing: how the app would be connected, and what else that does: a word of two accounts that ends (with the two numbers), the id of others, and people whom the app knows who are called something else from then on. An id that is fixed and an address that is taken are refused there too. The change says and refuses the same, from one place in the store and one in the API. What somebody is called in another organization is not known here, so that is not counted, and it says so when one of the two apps is open to one, or people came from one to both. Whoever adds an app under the id of others, or gives one such an id, is told which and what goes for people then. An app is added from a template or with `saml`, and not with both.
+- **The keys:** `GET /saml`, `POST /saml/keys`, `POST /saml/keys/{saml_key}/sign`, `DELETE /saml/keys/{saml_key}`, and `hallkeep saml show`, `new-key`, `sign-with`, `end-key`. The id and the addresses are told before there is a key, for an app that wants them first. A key that does not open is refused with `saml_key_closed` before anybody is asked for their word, and its certificate is shown to nobody.
+- **`saml-sign-in` does what the API may not know** (`SamlSetup` in `core`): it makes keys, reads certificates and says which setting does not fit.
+- **Who is still in** is said by `hallkeep app remove`, `hallkeep access remove`, the API's description (also where an app is closed to an organization or given up, and where somebody leaves), the agents' `end_access` and `person_leaves`. That an app was turned off is told of OpenID Connect alone where a sign-in is explained.
+- **An explained sign-in** says of an app with SAML what is known, and that the way to mend it is not explained yet (32f). Before that it spoke of a client_id and a secret, and of tokens that such an app never comes for.
+- **A template of a product that takes SAML alone** says that the API can add such an app, and that no template sets it up yet.
+- **In the log** an agent that asks for another key "asked to sign with another key for SAML, whose certificate each app has to have".
+- `docs/signing-key.md` says what to do when such a key does not open and when the ring is lost, `docs/approval/README.md` what waits.
+
+**Decided here**
+
+- **No route of its own for the connection.** The app is read whole and has one version, so a second address for a part of it would be a second truth.
+- **A person who adds an app under an id that is there already is not stopped,** and reads it in the answer. An agent waits, as before.
+
+**Tried:** against the running program with the command (`command::the_key_for_saml_is_changed_with_the_command`) and by the API (`api::saml_set_up`).
+
+**Not checked:** an app at work (32h). The mutants of the new files.
+
+**Left:** for 32e-3 and 32e-4 what the table says. Until then an export has a line that a file does not say how the app uses SAML, metadata is read by a person, and an id from before cannot be given. Of which others "another account" was said is shown by 32g.

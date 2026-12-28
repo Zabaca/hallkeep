@@ -22,8 +22,8 @@ use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
     Differs, EndedBy, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Mention,
     Method as Way, Missing, OidcConnection, Permission, Reason, Ref, RequestFault, Role, Rules,
-    SignInFound, SignInStep, Works, compare, could_be, is_as_sent, is_back_address, may_return_to,
-    to_register,
+    SignInFound, SignInStep, Works, compare, could_be, is_as_sent, is_back_address, is_by_saml,
+    may_return_to, to_register,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -583,7 +583,7 @@ impl<'a> Teller<'a> {
             InTheWay::Removed(Some(now)) => elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "{} was removed here, and there is another app with the name {} now. If that is the same one, added again, it has a client_id and a secret of its own, which have to be in its settings: \"GET {}/apps/{}\" shows the client_id.",
+                    "{} was removed here, and there is another app with the name {} now. If that is the same one, added again, what it was given before is not good for it any more. \"GET {}/apps/{}\" shows what its settings have to have now.",
                     self.the_app(),
                     named(&now.name),
                     self.at(),
@@ -593,7 +593,7 @@ impl<'a> Teller<'a> {
             InTheWay::Removed(None) => elsewhere(
                 WhoFixes::Admin,
                 format!(
-                    "{} was removed here, and the audit log says by whom. If it is still needed, add it again. It gets a new client_id and a new secret then, which have to go into its settings.",
+                    "{} was removed here, and the audit log says by whom. If it is still needed, add it again. What it is given then has to go into its settings.",
                     self.the_app()
                 ),
             ),
@@ -675,7 +675,9 @@ impl<'a> Teller<'a> {
                 "{who} was signed out of {app} at {when}: by signing out there, or because {app} gave its token back."
             ),
             EndedBy::AppOff => {
-                format!("{the_app} was turned off at {when}, which ends every sign-in to it.")
+                format!(
+                    "{the_app} was turned off at {when}, which ends every sign-in to an app with OpenID Connect."
+                )
             }
             EndedBy::MembershipEnded => format!(
                 "The membership of {who} ended at {when}, and with it every sign-in through this organization."
@@ -888,6 +890,26 @@ impl<'a> Teller<'a> {
         compare(sent, now.as_ref().unwrap_or(allowed), public)
     }
 
+    fn has_saml(&self) -> bool {
+        self.own_app().is_some_and(|app| app.saml().is_some())
+    }
+
+    /// Whether it is about SAML, as far as that shows: of an app that is not this organization's own, or not
+    /// there any more, only by what it did.
+    fn is_saml(&self, attempt: Option<&Attempted>) -> bool {
+        self.has_saml()
+            || attempt.is_some_and(|one| {
+                let is_unknown = matches!(
+                    one.event,
+                    Event::AppRequestRefused {
+                        why: RequestFault::AppUnknown,
+                        ..
+                    }
+                );
+                is_unknown || is_by_saml(&one.event)
+            })
+    }
+
     fn own_oidc(&self) -> Option<&OidcConnection> {
         self.own_app().and_then(App::oidc)
     }
@@ -918,7 +940,7 @@ impl<'a> Teller<'a> {
             }
             Cause::Request(why, _) => match why {
                 RequestFault::AppUnknown => {
-                    "An app came with a client_id that Hallkeep does not have.".to_owned()
+                    "An app came with an id that Hallkeep does not have.".to_owned()
                 }
                 RequestFault::AppNotProven => format!(
                     "{the_app} came {}. So Hallkeep could not know that it was {app}, and gave it nothing.",
@@ -1105,10 +1127,19 @@ impl<'a> Teller<'a> {
                     "Ask the organization that {app} belongs to. Under the same reference it sees what the app sent, and what to do."
                 ),
             )),
+            Cause::Request(why, _) if self.has_saml() && *why != RequestFault::AppUnknown => {
+                keeper(format!(
+                    "How to mend this for an app that uses SAML is not explained yet. \"GET {}/apps/{}\" shows what Hallkeep has of {app}, and what {app} has to have in its settings: hold the two against each other.",
+                    self.at(),
+                    self.app_name()
+                ))
+            }
             Cause::Request(why, asked_at) => match why {
-                RequestFault::AppUnknown => keeper(
-                    "Set the app's client_id to the one that Hallkeep shows for it. It is made when the app is added, and is another one in each Hallkeep.".to_owned(),
-                ),
+                // No organization has one of an app with OpenID Connect in its log.
+                RequestFault::AppUnknown => keeper(format!(
+                    "What an app with SAML calls itself has to be its \"saml.id\" here, letter for letter. \"GET {}/apps\" shows it for each.",
+                    self.at()
+                )),
                 RequestFault::AppNotProven => Some(self.fix_secret(attempt)),
                 RequestFault::RedirectAddress => {
                     let gone = attempt.and_then(sent).filter(|sent| is_back_address(sent));
@@ -1191,6 +1222,9 @@ impl<'a> Teller<'a> {
                 "Sign in to {app} again. If it goes on, {app} has to keep the new refresh token that comes with each answer and never use the old one, also when several of its servers ask at once."
             )),
             Cause::Opened if attempt.is_none() => None,
+            Cause::Opened if attempt.is_some_and(|one| is_by_saml(&one.event)) => keeper(format!(
+                "If {app} does not let them in, look in its own log at that time. What it makes of the answer is not known here."
+            )),
             Cause::Opened => {
                 let roles = match &self.found.opens {
                     Some(Ok(roles)) if !roles.is_empty() => {
@@ -1598,7 +1632,7 @@ impl<'a> Teller<'a> {
                     self.step(step, attempt, cause)
                 };
                 let detail = if detail.is_empty() {
-                    self.not_known(step)
+                    self.not_known(step, self.is_saml(attempt))
                 } else {
                     detail
                 };
@@ -1657,9 +1691,13 @@ impl<'a> Teller<'a> {
             SignInStep::Rules if was_decided => {
                 done("How they signed in is enough for the organization.".to_owned())
             }
+            SignInStep::Answered if opened.is_some() && self.is_saml(attempt) => done(format!(
+                "Hallkeep sent them to {app} with an answer that says who they are."
+            )),
             SignInStep::Answered if opened.is_some() => {
                 done(format!("Hallkeep sent them back to {app} with a code."))
             }
+            SignInStep::Fetched if self.is_saml(attempt) && opened.is_some() => unknown,
             SignInStep::Fetched if own.is_none() && attempt.is_some() => unknown,
             SignInStep::Fetched => match attempt.map(|attempt| attempt.fetched) {
                 Some(Fetched::Yes) => done(format!(
@@ -1699,9 +1737,15 @@ impl<'a> Teller<'a> {
     }
 
     /// What a step would tell, for one that was not reached or is not known.
-    fn not_known(&self, step: SignInStep) -> String {
+    fn not_known(&self, step: SignInStep, by_saml: bool) -> String {
         let app = self.app();
         match step {
+            SignInStep::Answered if by_saml => {
+                format!("Hallkeep sends them to {app} with an answer that says who they are.")
+            }
+            SignInStep::Fetched if by_saml => {
+                "The app has all that it is told in the answer, and fetches nothing. Whether it took the answer is not known here.".to_owned()
+            }
             SignInStep::Request => format!("What {app} asks for."),
             SignInStep::SignedIn => "Who signs in, and how.".to_owned(),
             SignInStep::App => format!("Whether {app} is turned on."),

@@ -562,6 +562,8 @@ mod tests {
             since,
         };
         assert_eq!(asked.events, [told(&two, false, at)]);
+        // The log has no app to name here.
+        assert_eq!(asked.asked_for().saml_key, Some(two.id));
         assert_eq!(store.saml_keys(&by).await, Ok(Some(ready)));
         // What it signs with already needs nobody's word.
         store.sign_with_saml_key(&by, one.id, at).await.unwrap();

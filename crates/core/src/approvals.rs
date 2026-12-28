@@ -961,6 +961,7 @@ impl Asked {
             }
             Some(Event::KeyMade { agent, .. }) => about.agent = Some(agent.clone()),
             Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
+            Some(Event::SamlKeyActivated { key, .. }) => about.saml_key = Some(*key),
             _ => {}
         }
         about

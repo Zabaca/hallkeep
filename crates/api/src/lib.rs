@@ -22,8 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans, Postbox, Sessions,
-    SignIns, Tries,
+    Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans, Postbox, SamlApps,
+    SamlLogins, SamlSetup, Sessions, SignIns, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -85,6 +85,8 @@ pub trait Storage:
     + Approvals
     + Explains
     + Answers
+    + SamlApps
+    + SamlLogins
     + Clone
     + 'static
 {
@@ -108,6 +110,8 @@ impl<S> Storage for S where
         + Approvals
         + Explains
         + Answers
+        + SamlApps
+        + SamlLogins
         + Clone
         + 'static
 {
@@ -119,6 +123,8 @@ struct App<S> {
     /// For what is kept sealed.
     ring: Arc<KeyRing>,
     post: Arc<dyn Postbox>,
+    /// What knows SAML, and reaches the metadata of apps.
+    saml: Arc<dyn SamlSetup>,
     tests: Arc<mail::Tests>,
     /// Read once: it never changes after setup.
     issuer: OnceLock<Arc<str>>,
@@ -165,6 +171,8 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         explain::routes(),
         recovery::routes(),
         asking::routes(),
+        saml_keys::routes(),
+        saml::routes(),
     ]
     .into_iter()
     .flatten()
@@ -183,6 +191,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         explain::NAMES,
         asking::NAMES,
         log::NAMES,
+        saml_keys::NAMES,
     ]
     .into_iter()
     .flatten()
@@ -195,12 +204,18 @@ pub struct Api<S> {
 }
 
 impl<S: Storage> Api<S> {
-    pub fn new(storage: S, ring: Arc<KeyRing>, post: Arc<dyn Postbox>) -> Self {
+    pub fn new(
+        storage: S,
+        ring: Arc<KeyRing>,
+        post: Arc<dyn Postbox>,
+        saml: Arc<dyn SamlSetup>,
+    ) -> Self {
         Self {
             app: Arc::new(App {
                 storage,
                 ring,
                 post,
+                saml,
                 tests: Arc::default(),
                 issuer: OnceLock::new(),
                 callers: limits::Callers::default(),

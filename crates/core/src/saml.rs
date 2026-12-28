@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AppId, Change, Granted, Listed, MembershipId, Mention, Named, NewSamlKey, NotKept,
-    Once, OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, Storage, manage::Setter,
-    shown_fingerprint,
+    Once, OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, SamlDoes, Storage,
+    manage::Setter, shown_fingerprint,
 };
 
 /// How long the id of a request is remembered once it was answered. Somebody can have sent the same request
@@ -350,6 +350,7 @@ pub struct NewSamlApp {
     pub name: String,
     pub title: String,
     pub launch_address: Option<String>,
+    pub needs_full_name: bool,
     pub connection: SamlConnection,
     /// Whether it is another account at the same service than every app with its id that there is or was, with
     /// people of its own. Until a person says so, all of them count as one app, and ask about each other's
@@ -558,6 +559,14 @@ pub trait SamlApps: Storage {
         version: Option<i64>,
         change: &SamlChange,
     ) -> impl Future<Output = Result<SamlApp, Self::Error>> + Send;
+
+    /// What a change would bring with it. It is refused as the change itself is, and changes nothing.
+    fn saml_would(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        change: &SamlChange,
+    ) -> impl Future<Output = Result<SamlDoes, Self::Error>> + Send;
 
     /// Who is called at the app what they were called there before.
     fn saml_person_ids(
