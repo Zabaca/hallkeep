@@ -211,7 +211,7 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 - How an app is connected is under Advanced on its page. What both pages need is in `console/src/apps/saml`.
 - Our own words on these pages do not say SAML; an app's own menu and field names do, where they are quoted.
 - **Walked** in Chromium, Firefox, WebKit and by keyboard, at a phone's width and a desk's, light and dark. **Not tried with any app:** all stay `read`.
-- **After the first reading, the order:** every sign-in from an app is refused until it is added here, so the page, `hallkeep app templates` and the agents' `what_is_here` say first that nothing is tested, confirmed or required there before. What is done in the app last is `once_added` in its template, said once it is added. Access is asked for where it can be given: at the last step, and after.
+- **After the first reading, the order:** every sign-in from an app is refused until it is added here, so the page, `hallkeep app templates` and the agents' `what_is_here` say first that nothing is tested, confirmed or required there before. What is done in the app last is `once_added` in its template, said once it is added. Access is asked for where it can be given: at the last step, and after. It can be days until the last thing is done, so the add page has it too, as a third section, for whoever comes back in another tab.
 - The page says what the server says: that another app has the id, with the way to say that it is another account; what a file that was read asks for; and why one is refused.
 
 ## Build

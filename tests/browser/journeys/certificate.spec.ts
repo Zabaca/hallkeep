@@ -20,6 +20,9 @@ for (const { width, scheme } of WAYS) {
     const { home } = await northwind(hallkeep, page);
     await page.goto(`${home}/apps?open=new-app`);
     await robin.type(page.getByLabel("Which app is it?"), "slack");
+    // Enter does nothing before the list has come.
+    const list = page.getByRole("list", { name: "Apps that can be added" });
+    await expect(list.getByRole("listitem").filter({ hasText: "Slack" }).first()).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(title(page)).toHaveText("Add Slack");
     await see("certificate-add");

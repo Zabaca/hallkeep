@@ -2,9 +2,11 @@
 //! missing here and has no default stops the reading, since nobody can say what its absence means.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -124,7 +126,7 @@ pub struct Preview {
     pub preview: BTreeMap<String, serde_json::Value>,
 }
 
-/// An entry of its log. What was written is in it too, a password as stars, and is passed over here.
+/// An entry of its log. What was written is in it too, a password as stars.
 #[derive(Debug, Deserialize)]
 pub struct Event {
     pub pk: Uuid,
@@ -152,6 +154,11 @@ pub struct EventUser {
     pub is_agent: bool,
     #[serde(default)]
     pub on_behalf_of: Option<Behind>,
+    /// What they signed in as at that time, and their address.
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -170,38 +177,82 @@ impl EventUser {
 }
 
 /// The fields of the page, each by its key as a [`Prompt`] has it, and what else authentik puts beside them.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(transparent)]
-pub struct EventContext(BTreeMap<String, Part>);
+pub struct EventContext(BTreeMap<String, Value>);
 
-/// What was written is passed over, but for the names of what is in it.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Part {
-    Is(bool),
-    Of(BTreeMap<String, IgnoredAny>),
-    Else(IgnoredAny),
+impl fmt::Debug for EventContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("EventContext")
+    }
+}
+
+/// Something of theirs that an app can know somebody by.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Field {
+    Login,
+    Name,
+    Address,
+    /// By the first part of its key, which stands for all that is in it.
+    Attribute(String),
+}
+
+impl Field {
+    pub fn upn() -> Self {
+        Self::Attribute("upn".to_owned())
+    }
 }
 
 impl EventContext {
     /// Whether they were made by it.
     pub fn created(&self) -> bool {
-        matches!(self.0.get("created"), Some(Part::Is(true)))
+        self.0.get("created") == Some(&Value::Bool(true))
     }
 
-    pub fn has(&self, field: &str) -> bool {
-        self.0.contains_key(field)
+    /// What somebody wrote that counts. authentik puts the attributes into one, whichever way their fields are
+    /// written, and the language of its pages is in it on every one of its own.
+    pub fn wrote(&self) -> BTreeMap<Field, Value> {
+        let mut all = BTreeMap::new();
+        for (key, value) in &self.0 {
+            match (key.as_str(), value) {
+                ("username", value) => {
+                    all.insert(Field::Login, value.clone());
+                }
+                ("name", value) => {
+                    all.insert(Field::Name, value.clone());
+                }
+                ("email", value) => {
+                    all.insert(Field::Address, value.clone());
+                }
+                ("attributes", Value::Object(attributes)) => {
+                    for (key, value) in attributes {
+                        let mut value = value.clone();
+                        if let ("settings", Value::Object(settings)) = (key.as_str(), &mut value) {
+                            settings.remove("locale");
+                            if settings.is_empty() {
+                                continue;
+                            }
+                        }
+                        all.insert(Field::Attribute(key.clone()), value);
+                    }
+                }
+                (key, value) => {
+                    if let Some(attribute) = attribute(key) {
+                        let first = attribute.split('.').next().unwrap_or_default();
+                        all.insert(Field::Attribute(first.to_owned()), value.clone());
+                    }
+                }
+            }
+        }
+        all
     }
 
-    /// The attributes that count. Code of somebody's can write several at once.
-    pub fn attributes(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().flat_map(|(field, part)| {
-            let of = match part {
-                Part::Of(all) if field == "attributes" => Some(all.keys().map(String::as_str)),
-                _ => None,
-            };
-            of.into_iter().flatten().chain(attribute(field))
-        })
+    /// What this person was called, when it is an entry about them.
+    pub fn name_of(&self, person: i64) -> Option<&str> {
+        let model = self.0.get("model")?;
+        let is_theirs =
+            model.get("model_name")? == "user" && model.get("pk")?.as_i64() == Some(person);
+        model.get("name").filter(|_| is_theirs)?.as_str()
     }
 }
 
@@ -216,7 +267,7 @@ fn attribute(field: &str) -> Option<&str> {
 
 /// authentik itself can make an id of this one.
 pub fn is_upn(attribute: &str) -> bool {
-    attribute == "upn" || attribute.starts_with("upn.")
+    attribute.split('.').next() == Some("upn")
 }
 
 /// Its answer on whether somebody can open an app.

@@ -36,6 +36,7 @@ crates/hallkeep/src/links.rs: hallkeep invitation send-again {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
+crates/hallkeep/src/moving.rs: --authentik-database {}
 
 # A host of a front check: letters, digits, dots, hyphens and a port (`values::host`).
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
@@ -98,6 +99,7 @@ crates/cli/src/problem.rs: hallkeep offer make {app}
 crates/cli/src/problem.rs: hallkeep person departure {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
+crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
 crates/cli/src/run.rs: --blank {blank_name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
@@ -117,6 +119,8 @@ crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
 crates/hallkeep/src/links.rs: --organization {}
 crates/hallkeep/src/links.rs: hallkeep key create --owner --organization {name}
+crates/hallkeep/src/moving.rs: --move {id}
+crates/hallkeep/src/moving.rs: --organization {}
 crates/mcp/src/requests.rs: hallkeep app close {app}
 crates/mcp/src/requests.rs: hallkeep app new-secret {app}
 crates/mcp/src/requests.rs: hallkeep app opened-to {app}

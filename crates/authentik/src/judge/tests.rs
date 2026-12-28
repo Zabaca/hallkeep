@@ -1355,7 +1355,7 @@ fn groups_that_would_have_one_name_stop_the_move() {
         Why::SameName(vec!["Admins".to_owned(), "ADMINS".to_owned()])
     );
     let no_file = moving
-        .files("northwind", &crate::Said::default())
+        .files("northwind", &crate::Said::default(), moving.reached())
         .unwrap_err();
     assert_eq!(no_file, crate::NoFile::SameName(vec!["admins".to_owned()]));
     // One that has it keeps it, and the other has a number: that is said and stops nothing.

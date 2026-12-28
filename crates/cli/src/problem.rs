@@ -60,6 +60,8 @@ pub struct Problem {
     sent: Option<Value>,
     /// Whether a name and an address were given by flags, and not by themselves.
     by_flags: bool,
+    /// More of it for people, after all else.
+    below: Option<String>,
 }
 
 impl Problem {
@@ -70,7 +72,18 @@ impl Problem {
             said: json!({ "code": code, "detail": detail.into(), "fix": fix.into() }),
             sent: None,
             by_flags: false,
+            below: None,
         }
+    }
+
+    /// With those whom it is about: under this name for a program, and written out for people.
+    #[must_use]
+    pub fn naming(mut self, name: &str, all: Vec<Value>, words: String) -> Self {
+        if let Some(said) = self.said.as_object_mut() {
+            said.insert(name.to_owned(), all.into());
+        }
+        self.below = Some(words);
+        self
     }
 
     /// With more to do about it, after what there is.
@@ -176,6 +189,7 @@ impl Problem {
             said,
             sent,
             by_flags: false,
+            below: None,
         })
     }
 
@@ -215,6 +229,7 @@ impl Problem {
             said,
             sent,
             by_flags: false,
+            below: None,
         }
     }
 
@@ -320,6 +335,9 @@ impl fmt::Display for Problem {
         if self.exit == Exit::Failed && !reference.is_empty() {
             write!(f, "\n  Its reference in the server's log is {reference}.")?;
         }
+        if let Some(below) = &self.below {
+            write!(f, "\n\n{below}")?;
+        }
         Ok(())
     }
 }
@@ -423,6 +441,45 @@ fn in_commands(said: &mut Value) {
     }
 }
 
+/// A setting of an app with SAML that stands beside the request that sends it becomes the whole command, or
+/// whoever reads it has to know that this is not one of `hallkeep app change`.
+fn whole_commands(text: &str) -> String {
+    let mut told = String::new();
+    let mut rest = text;
+    while let Some((before, one)) = rest.split_once("\"saml.") {
+        told.push_str(before);
+        let command = one.split_once("\": ").and_then(|(field, after)| {
+            let (value, after) = after.split_once(" in \"PATCH /api/v1/organizations/")?;
+            let (path, after) = after.split_once('"')?;
+            let (_, app) = path.split_once("/apps/")?;
+            let flag = given(&format!("saml.{field}"));
+            let value = match field {
+                "certificates" => "FILE",
+                _ => value.trim_matches('"'),
+            };
+            let is_one = |word: &str| !word.contains(['"', ' ', '/']);
+            (flag.starts_with("--") && is_one(field) && is_one(value) && is_one(app)).then(|| {
+                (
+                    format!("\"hallkeep saml change {app} {flag} {value}\""),
+                    after,
+                )
+            })
+        });
+        match command {
+            Some((command, after)) => {
+                told.push_str(&command);
+                rest = after;
+            }
+            None => {
+                told.push_str("\"saml.");
+                rest = one;
+            }
+        }
+    }
+    told.push_str(rest);
+    told
+}
+
 /// The parts between quotes that are a request of the API become the command that sends it.
 pub(crate) fn with_commands(text: &str) -> String {
     if let Some((before, after)) = text.split_once("If-Match: \"")
@@ -430,6 +487,7 @@ pub(crate) fn with_commands(text: &str) -> String {
     {
         return format!("{before}--if-version {version}{after}");
     }
+    let text = &whole_commands(text);
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
     let text = text.replace("\"another_account\": true", "--another-account");
@@ -447,7 +505,12 @@ pub(crate) fn with_commands(text: &str) -> String {
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
         .collect();
-    parts.join("\"")
+    let text = parts.join("\"");
+    // What an app with SAML alone has is changed by a command of its own.
+    if text.contains("\"--address\"") || text.contains("\"--attribute\"") {
+        return text.replace("\"hallkeep app change ", "\"hallkeep saml change ");
+    }
+    text
 }
 
 fn command_for(request: &str) -> Option<String> {
@@ -476,7 +539,10 @@ fn command_for(request: &str) -> Option<String> {
     ) {
         return Some(given(request));
     }
-    if matches!(request, "saml.answers_anyway" | "saml.naming.meant_for") {
+    if matches!(
+        request,
+        "saml.answers_anyway" | "saml.naming.meant_for" | "saml.addresses" | "saml.attributes"
+    ) {
         return Some(given(request));
     }
     if matches!(request, "saml.checks_requests" | "checks_requests") {
@@ -665,6 +731,19 @@ mod tests {
             (
                 "Give it those with \"saml.naming.from\": \"permanent_id\", or set \"saml.naming.meant_for\".",
                 "Give it those with \"--name-from permanent_id\", or set \"--name-for\".",
+            ),
+            (
+                "Give it \"saml.naming.from\": \"address\" in \"PATCH /api/v1/organizations/northwind/apps/wiki\", or \"saml.answers_anyway\": true in \"PATCH /api/v1/organizations/northwind/apps/wiki\".",
+                "Give it \"hallkeep saml change wiki --name-from address\", or \"hallkeep saml change wiki --answers-anyway true\".",
+            ),
+            (
+                "Give it \"saml.certificates\": [\"CERTIFICATE\"] in \"PATCH /api/v1/organizations/northwind/apps/wiki\".",
+                "Give it \"hallkeep saml change wiki --certificate FILE\".",
+            ),
+            // Nothing that is more than a word gets into a command.
+            (
+                "Give it \"saml.id\": \"a b\" in \"PATCH /api/v1/organizations/northwind/apps/wiki\".",
+                "Give it \"saml.id\": \"a b\" in \"hallkeep app change wiki\".",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             (
