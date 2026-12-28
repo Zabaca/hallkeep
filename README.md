@@ -71,7 +71,7 @@ What a small number costs is time. A fifth is for invitations and letters to adm
 
 | `HALLKEEP_LETTERS_AT_ONCE`, one copy | Codes and links a second | The last of 500 people who ask at once waits | In ten minutes |
 |---|---|---|---|
-| 3 | 1 | 9 minutes | 540, but 300 through a mailbox of Exchange Online |
+| 3 | 1 | 9 minutes, but about 17 through a mailbox of Exchange Online | 540, but 300 through a mailbox of Exchange Online |
 | 10 | 4 | 2 minutes 20 seconds | 2,100 |
 | 20 | 8 | 1 minute 10 seconds | 4,300 |
 | 50 | 20 | half a minute | 10,800 |
