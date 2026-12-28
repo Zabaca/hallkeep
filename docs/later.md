@@ -353,3 +353,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A new passkey with an RSA 4096 key is refused with 422, though it is under the limit | Common devices make none; say so, or allow it | PR 185 |
 | Letters for signing up count for all or for none, but for one gap: when the database fails in the middle of the counting, what was counted stays | Give back before the error goes out (`count_all`, `crates/store/src/tries.rs`) | PR 195 |
 | Whoever shares a network with somebody who presses all the time reads only "Try again in a moment" at the last button of signing up, each time, and not that it is the network | Say it after some tries | PR 195 |
+| `walls::what_is_being_ended_is_given_nothing_meanwhile` gives an insert 300 ms to begin, so on a busy machine it can be red (42501); nobody gets anything | Wait until the insert has begun (`testing::patient`) | 33d-3 |
