@@ -9,12 +9,16 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode};
 use serde::de::DeserializeOwned;
+use time::OffsetDateTime;
 use url::{Host, Url};
 
-use crate::theirs::{Device, Listed, Me, Page, Passing, Preview, Settings, Theirs, Version};
+use crate::theirs::{
+    Device, Event, Listed, Me, Oldest, Page, Passing, Preview, Settings, Theirs, Version, is_upn,
+};
 use crate::told::ToldOf;
 use crate::{
-    Connection, Moving, NotRead, Said, SecondStep, Secret, TheirPerson, ToldTo, judge, seen,
+    Connection, Moving, NotRead, OwnChanges, Said, SecondStep, Secret, TheirPerson, ToldTo, judge,
+    seen,
 };
 
 /// What is read at most.
@@ -48,6 +52,26 @@ const PAGE: usize = 100;
 const AT_ONCE: usize = 8;
 /// How often one question is asked at most.
 const TRIES: u32 = 5;
+
+/// A length of time as authentik writes it, such as `weeks=3;days=2`.
+fn length(written: &str) -> Option<time::Duration> {
+    let mut all = time::Duration::ZERO;
+    for part in written.split([';', ',']) {
+        let (what, many) = part.split_once('=')?;
+        let many: f64 = many.trim().parse().ok()?;
+        let one = match what.trim().to_ascii_lowercase().as_str() {
+            "weeks" => 604_800.0,
+            "days" => 86_400.0,
+            "hours" => 3_600.0,
+            "minutes" => 60.0,
+            "seconds" => 1.0,
+            _ => return None,
+        };
+        let seconds = time::Duration::checked_seconds_f64(many * one)?;
+        all = all.checked_add(seconds)?;
+    }
+    Some(all)
+}
 
 /// An authentik somewhere, and a token that opens it. It is only ever asked, and nothing there is changed.
 #[derive(Debug)]
@@ -142,6 +166,93 @@ impl Authentik {
         tokio::time::timeout(self.limits.whole, asked)
             .await
             .map_err(|_| NotRead::TooLong)?
+    }
+
+    /// Who signed themselves up there, and who changed their own details, as far back as its log goes. A password
+    /// alone is none of them. Which of their details it was, authentik does not say: it writes down all that its
+    /// page had on it.
+    pub async fn changed_own(&self, moving: &Moving) -> Result<OwnChanges, NotRead> {
+        tokio::time::timeout(self.limits.whole, self.each_change(moving))
+            .await
+            .map_err(|_| NotRead::TooLong)?
+    }
+
+    async fn each_change(&self, moving: &Moving) -> Result<OwnChanges, NotRead> {
+        let mut changed = OwnChanges {
+            since: self.log_begins(&moving.log_kept).await?,
+            ..OwnChanges::default()
+        };
+        let mut back_to = None;
+        // From the newest on, so what comes meanwhile only moves the rest along, and nothing is passed over.
+        let mut seen = BTreeSet::new();
+        for number in 1_usize.. {
+            let query = [
+                ("action", "user_write".to_owned()),
+                ("ordering", "-created".to_owned()),
+                ("page_size", PAGE.to_string()),
+                ("page", number.to_string()),
+            ];
+            let page: Page<Event> = self.get(&["events", "events"], &query).await?;
+            let before = seen.len();
+            for event in page.results {
+                if !seen.insert(event.pk) {
+                    continue;
+                }
+                back_to = Some(event.created);
+                let wrote = &event.context;
+                let login = wrote.has("username");
+                let is_detail = login || wrote.has("name") || wrote.has("email");
+                let mut attributes = wrote.attributes().peekable();
+                let is_more = attributes.peek().is_some();
+                let upn = attributes.any(is_upn);
+                let person = event.user.whose().map(TheirPerson);
+                let person = person.filter(|person| moving.people.contains_key(person));
+                let Some(person) = person.filter(|_| event.action == "user_write") else {
+                    continue;
+                };
+                if is_detail || is_more {
+                    let all = changed.wrote.entry(person).or_default();
+                    all.login |= login;
+                    all.upn |= upn;
+                }
+                if is_detail || wrote.created() {
+                    let of = if wrote.created() {
+                        &mut changed.signed_up
+                    } else {
+                        &mut changed.last
+                    };
+                    let last = of.entry(person).or_insert(event.created);
+                    *last = event.created.max(*last);
+                }
+            }
+            if number.saturating_mul(PAGE) >= page.pagination.count || seen.len() == before {
+                // Nothing is older than this.
+                back_to = None;
+                break;
+            }
+            if seen.len() >= self.limits.things {
+                break;
+            }
+        }
+        changed.since = changed.since.max(back_to);
+        self.as_superuser().await?;
+        Ok(changed)
+    }
+
+    /// Before this its log tells nothing. An entry can be older than it is kept for now, and then others of its
+    /// time are gone already. None when there is no entry: somebody emptied it, and nobody can say when.
+    async fn log_begins(&self, kept: &str) -> Result<Option<OffsetDateTime>, NotRead> {
+        let query = [
+            ("ordering", "created".to_owned()),
+            ("page_size", "1".to_owned()),
+        ];
+        let page: Page<Oldest> = self.get(&["events", "events"], &query).await?;
+        let Some(oldest) = page.results.first().map(|event| event.created) else {
+            return Ok(None);
+        };
+        let kept = length(kept);
+        let kept = kept.and_then(|kept| OffsetDateTime::now_utc().checked_sub(kept));
+        Ok(Some(oldest).max(kept))
     }
 
     /// What each app with OpenID Connect is told of those who can open it there. authentik makes it as when
@@ -294,6 +405,7 @@ impl Authentik {
             validate: self
                 .list(&["stages", "authenticator", "validate"], &[])
                 .await?,
+            prompts: self.list(&["stages", "prompt", "prompts"], &[]).await?,
             brands: self.list(&["core", "brands"], &[]).await?,
             entitlements: self
                 .list(&["core", "application_entitlements"], &[])
@@ -358,14 +470,17 @@ impl Authentik {
 
     /// Under load authentik changes its workers every few hundred answers, and says 503 for a moment
     /// meanwhile: 3 times in 20,000. A question changes nothing there, so it is asked again. One that got no
-    /// answer at all is asked once more, and not again and again: each time can take as long as the first.
+    /// answer at all is asked once more, and not again and again: each time can take as long as the first. So is
+    /// one that failed (500), which can be the load as well as somebody's code that fails each time.
     async fn ask(&self, url: &Url) -> Result<(StatusCode, Vec<u8>), NotRead> {
         let mut pause = self.limits.pause;
         let mut tries = 1;
         let mut broke_off = false;
+        let mut failed = false;
         loop {
             match self.once(url).await {
                 Ok((status, _)) if matches!(status.as_u16(), 502..=504) && tries < TRIES => {}
+                Ok((StatusCode::INTERNAL_SERVER_ERROR, _)) if !failed => failed = true,
                 Err(NotRead::Unreachable) if !broke_off => broke_off = true,
                 answer => return answer,
             }

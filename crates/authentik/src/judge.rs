@@ -9,7 +9,9 @@ use hallkeep_config::values;
 use hallkeep_core::Holder;
 use uuid::Uuid;
 
-use crate::theirs::{Application, Attributes, Binding, Flow, OAuth2, StageBinding, Theirs, User};
+use crate::theirs::{
+    Application, Attributes, Binding, Flow, OAuth2, Prompt, StageBinding, Theirs, User, is_upn,
+};
 use crate::{
     About, Access, App, Condition, Connection, Frozen, Gate, Group, KnownAs, KnownBy, Left, Moving,
     NotRead, Oidc, Person, Saml, TheirApp, TheirGroup, TheirPerson, Turns, Why, file, seen,
@@ -64,8 +66,10 @@ struct Judge<'a> {
     steps: Cell<usize>,
 }
 
-/// Who can change their own address.
+/// Who can change something of their own.
 struct Changes {
+    /// Whether an attribute says so.
+    says: fn(&Attributes) -> Option<bool>,
     /// Whoever nothing else is said of.
     usual: bool,
     groups: HashMap<Uuid, bool>,
@@ -73,8 +77,8 @@ struct Changes {
 
 impl Changes {
     fn of(&self, user: &User) -> bool {
-        if let Some(own) = &user.attributes.can_change_email {
-            return counts(own);
+        if let Some(own) = (self.says)(&user.attributes) {
+            return own;
         }
         let groups = user
             .groups
@@ -234,7 +238,16 @@ impl<'a> Judge<'a> {
 
     fn people(&mut self) -> Result<(), NotRead> {
         let mut addresses: HashMap<String, Vec<TheirPerson>> = HashMap::new();
-        let changes = self.changes_addresses()?;
+        let settings = &self.theirs.settings;
+        let changes_address = self.changes(settings.default_user_change_email, |attributes| {
+            attributes.can_change_email.as_ref().map(counts)
+        })?;
+        let changes_login = self.changes(settings.default_user_change_username, |attributes| {
+            attributes.can_change_username.as_ref().map(counts)
+        })?;
+        let changes_name = self.changes(settings.default_user_change_name, |attributes| {
+            attributes.can_change_name.as_ref().map(counts)
+        })?;
         for user in &self.theirs.users {
             let id = TheirPerson(user.pk);
             let about = About::Person(id);
@@ -274,7 +287,11 @@ impl<'a> Judge<'a> {
                     &user.name
                 }),
                 address,
-                changes_address: changes.of(user),
+                changes_address: changes_address.of(user),
+                changes_login: changes_login.of(user),
+                changes_name: changes_name.of(user),
+                made_at: user.date_joined,
+                locked: user.password_locked,
                 password_set_at: user.password_change_date,
                 known_as: KnownAs {
                     hashed: user.uid.clone(),
@@ -301,12 +318,16 @@ impl<'a> Judge<'a> {
         Ok(())
     }
 
-    /// Who can write another address for themselves, by the settings of authentik's own page for that.
-    fn changes_addresses(&self) -> Result<Changes, NotRead> {
-        let says = |attributes: &Attributes| attributes.can_change_email.as_ref().map(counts);
+    /// Who can write something else for themselves, by the settings of authentik's own page for that.
+    fn changes(
+        &self,
+        usual: bool,
+        says: fn(&Attributes) -> Option<bool>,
+    ) -> Result<Changes, NotRead> {
         let brands = self.theirs.brands.iter();
         let mut changes = Changes {
-            usual: self.theirs.settings.default_user_change_email
+            says,
+            usual: usual
                 || brands
                     .filter_map(|one| says(&one.attributes))
                     .any(|yes| yes),
@@ -400,6 +421,8 @@ impl<'a> Judge<'a> {
             return Err(NotRead::NoSuchGate(seen(name)));
         }
         self.installation(&gates, &used);
+        let prompts = &self.theirs.prompts;
+        let attributes = || prompts.iter().filter_map(Prompt::attribute);
         Ok(Moving {
             version: seen(&self.theirs.version),
             people: self.people,
@@ -408,6 +431,9 @@ impl<'a> Judge<'a> {
             apps,
             gates: gates.into_values().collect(),
             left: self.left,
+            log_kept: seen(&self.theirs.settings.event_retention),
+            writes_attributes: attributes().next().is_some(),
+            writes_upn: attributes().any(is_upn),
         })
     }
 

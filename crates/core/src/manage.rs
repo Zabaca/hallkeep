@@ -12,10 +12,10 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
-    EntryId, ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
-    MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId,
-    PlanFailure, Role, RoleId, SamlConnection, SamlFailure, SamlKeyFailure, Session, Storage,
-    provisioning::ProvisioningFailure,
+    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, InvitationFailure, KeyId,
+    MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
+    OrganizationId, PlanFailure, Role, RoleId, SamlConnection, SamlFailure, SamlKeyFailure,
+    Session, Storage, provisioning::ProvisioningFailure,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -559,6 +559,9 @@ pub enum Failure {
     Gone,
     /// The change was meant for an earlier version than this one.
     VersionOld(i64),
+    /// So much goes for good with an app that is to be removed, and not all of it is of a kind that whoever removes
+    /// it knew of.
+    GoesForGood(ForGood),
     /// The app cannot keep a secret.
     AppIsPublic,
     /// An app without a secret has to use PKCE.
@@ -711,6 +714,13 @@ pub trait Management: Storage<Error: Into<Failure>> {
         app: &Ref<AppId>,
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
 
+    /// What goes with this app when it is removed and cannot be made again.
+    fn lost_with_app(
+        &self,
+        by: &Acting,
+        app: AppId,
+    ) -> impl Future<Output = Result<ForGood, Self::Error>> + Send;
+
     /// Adds an app that is open to the organization's own members, none of whom has access yet.
     fn add_app(
         &self,
@@ -736,6 +746,18 @@ pub trait Management: Storage<Error: Into<Failure>> {
         by: &Acting,
         app: &Ref<AppId>,
         version: Option<i64>,
+    ) -> impl Future<Output = Result<App, Self::Error>> + Send {
+        self.remove_app_knowing(by, app, version, None)
+    }
+
+    /// The same for whoever knows what goes for good with it. When something of another kind goes too, nothing is
+    /// removed, and it is [`Failure::GoesForGood`]. An agent that has to ask asks for all of it.
+    fn remove_app_knowing(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        known: Option<&ForGood>,
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
 
     /// Puts another secret in the place of the app's, which stops working.

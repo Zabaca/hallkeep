@@ -28,6 +28,8 @@ pub enum Exit {
     Later = 8,
     /// Nothing is wrong, and a person has to allow it first.
     Waits = 9,
+    /// Nothing was done, because something would go that nobody can make again.
+    ForGood = 10,
 }
 
 pub const EXIT_CODES: &str = "\
@@ -42,6 +44,7 @@ Exit codes:
   7  A value that was given cannot be taken.
   8  Nothing was done. Try the same again later.
   9  A person has to allow it first. Nothing was done yet, and nothing is to be sent again.
+  10 Nothing was done, because something would go that nobody can make again. The message says what.
 
 With --json an error is an object on standard error. Decide by its \"code\", which never changes. When
 something was done all the same, \"done\" in it says what. With 9 the object is on standard output, because it
@@ -68,6 +71,21 @@ impl Problem {
             sent: None,
             by_flags: false,
         }
+    }
+
+    /// With more to do about it, after what there is.
+    #[must_use]
+    pub fn and(mut self, more: &str) -> Self {
+        let fix = self
+            .said
+            .get("fix")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let fix = format!("{fix} {more}").trim().to_owned();
+        if let Value::Object(said) = &mut self.said {
+            said.insert("fix".to_owned(), fix.into());
+        }
+        self
     }
 
     /// Of a command that takes a name and an address as `--name` and `--address`.
@@ -143,6 +161,7 @@ impl Problem {
         let exit = match (code.as_str(), status) {
             // The server lost sight of it in the middle.
             ("database_interrupted" | "took_too_long", _) => Exit::Failed,
+            ("goes_for_good", _) => Exit::ForGood,
             (_, 401) => Exit::Key,
             (_, 403) => Exit::NotPermitted,
             (_, 404) => Exit::NotFound,
@@ -167,6 +186,20 @@ impl Problem {
             && let Some(fix) = self.said.get_mut("fix")
         {
             *fix = json!("Try again in a moment. If it goes on, tell whoever runs Hallkeep.");
+        }
+        self
+    }
+
+    /// What to do when more goes for good than whoever typed it said they know of.
+    pub(crate) fn for_good(mut self, was_said: bool) -> Self {
+        if self.exit == Exit::ForGood
+            && let Some(fix) = self.said.get_mut("fix")
+        {
+            *fix = json!(if was_said {
+                "Something of this came a moment ago. If that is what you want, type the same again."
+            } else {
+                "If that is what you want, say so with --for-good."
+            });
         }
         self
     }

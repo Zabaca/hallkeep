@@ -29,11 +29,23 @@ export const words = {
     title: (app: string) => `Remove ${app}?`,
     access: "All access to it that was given.",
     secrets: "Its client ID and secret. Added again, it gets new ones, which go into it anew.",
-    /** The two of one that uses SAML. */
-    saml: "Its addresses, its certificates and the IDs that were given by hand are gone for good. Added again, it may take people who had such an ID for somebody new.",
+    ids: (n: number) =>
+      `${n === 1 ? "1 person is" : `${n} people are`} known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new.`,
+    saml: "What was set up in it for SAML goes for good: its addresses and its certificates.",
+    accounts: (n: number, known: boolean) =>
+      `What is known of the accounts that ${n === 1 ? "1 person has" : `${n} people have`} or may have in it goes for good${known ? ", with any yes that was given to one of them" : ""}. Hallkeep closes none of them after that, also not for people who have left.`,
+    /** Of one that uses SAML and that nobody has come to so, since whoever set it up can do so again. */
+    connection: "Its addresses and its certificates for SAML.",
+    /** Of one that uses SAML. */
     staysIn: (app: string) =>
       `Whoever is in ${app} now stays in until it ends that itself, or somebody ends it there.`,
     front: "Its front check: the proxy is refused, and nobody reaches the app through it.",
+    /** By now more goes than the dialog said. */
+    more: {
+      title: "Something else goes for good too",
+      detail: "Nothing was removed. The list above says now all that goes.",
+      fix: "Read it, and decide again.",
+    },
     yes: (app: string) => `Yes, remove ${app}`,
     busy: "Removing…",
     no: (app: string) => `Keep ${app}`,
