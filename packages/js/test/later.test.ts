@@ -1,7 +1,8 @@
 // What comes after signing in: refresh, both ways of signing out, and the check of a token.
 
 import { describe, expect, test } from "bun:test";
-import { createHallkeep, memoryStore, type Store, tokenCheck } from "../src/index.ts";
+import { inspect } from "node:util";
+import { createHallkeep, HallkeepError, memoryStore, type Store, tokenCheck } from "../src/index.ts";
 import { APP, CLIENT, forged, ISSUER, PERSON, setUp, sign } from "./fake.ts";
 
 /** A promise and the means to keep it. */
@@ -64,6 +65,80 @@ describe("refresh", () => {
     const one = await signedIn();
     for (let i = 0; i < 3; i++) expect(await one.app.refresh(one.browser.request("/"))).not.toBeNull();
     expect(one.fake.refreshes).toBe(3);
+  });
+
+  const lossy: [string, () => Response | Promise<Response>][] = [
+    ["comes too late", () => Promise.reject(new DOMException("late", "TimeoutError"))],
+    ["is cut off by the network", () => Promise.reject(new TypeError("fetch failed"))],
+    ["ends with an error of the runtime's own", () => Promise.reject(new Error("Network connection lost."))],
+    ["breaks off halfway", () => new Response('{"access_token":"ey', { headers: { "content-type": "application/json" } })],
+    ["is a proxy's error", () => new Response("<h1>Bad Gateway</h1>", { status: 502, headers: { "content-type": "text/html" } })],
+    ["is Hallkeep's own error", () => Response.json({ error: "temporarily_unavailable" }, { status: 503 })],
+  ];
+  for (const [how, answer] of lossy) {
+    test(`a refresh whose answer ${how} is asked again`, async () => {
+      const one = await signedIn();
+      let asked = 0;
+      const fetch = (async (u: string, i: RequestInit) => {
+        if (String(u).endsWith("/oauth/token") && ++asked === 1) return answer();
+        return one.fake.fetch(u, i);
+      }) as typeof globalThis.fetch;
+      const app = createHallkeep({ ...one.options, fetch });
+      expect(await app.refresh(one.browser.request("/"))).not.toBeNull();
+      expect(asked).toBe(2);
+    });
+  }
+
+  test("an error holds none of the tokens that were read", async () => {
+    const wrong: Record<string, (body: Record<string, unknown>) => Response> = {
+      "a type that is no text": (body) => Response.json({ ...body, token_type: 7 }),
+      "a time that is no number": (body) => Response.json({ ...body, expires_in: "soon" }),
+      "a signature that is not Hallkeep's": (body) => Response.json({ ...body, id_token: `${String(body.id_token).slice(0, -8)}AAAAAAAA` }),
+      "text that is no JSON": (body) => new Response(`x${JSON.stringify(body)}`, { headers: { "content-type": "application/json" } }),
+    };
+    for (const [how, alter] of Object.entries(wrong)) {
+      const one = await signedIn();
+      const tokens: string[] = [];
+      let body: Record<string, string> | undefined;
+      const fetch = (async (u: string, i: RequestInit) => {
+        if (!String(u).endsWith("/oauth/token")) return one.fake.fetch(u, i);
+        // Asked again, it is the same answer, as Hallkeep gives within 30 seconds.
+        if (!body) {
+          body = (await (await one.fake.fetch(u, i)).json()) as Record<string, string>;
+          tokens.push(body.access_token!, body.refresh_token!, body.id_token!);
+        }
+        return alter(body);
+      }) as typeof globalThis.fetch;
+      const app = createHallkeep({ ...one.options, fetch });
+      const error = await app.refresh(one.browser.request("/")).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect([how, error instanceof HallkeepError]).toEqual([how, true]);
+      const logged = Bun.inspect(error, { depth: 20 }) + inspect(error, { depth: 20, maxStringLength: Infinity });
+      // A parser quotes the beginning of what it could not read, so a part of a token counts.
+      const found = tokens.filter((token) => logged.includes(token.slice(0, 16)));
+      expect([how, found]).toEqual([how, []]);
+    }
+  });
+
+  test("on Workers no request waits for what another began", async () => {
+    const own = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    Object.defineProperty(navigator, "userAgent", { value: "Cloudflare-Workers", configurable: true });
+    try {
+      const one = await signedIn();
+      let asked = 0;
+      // The first request has ended: what it asked never comes.
+      const fetch = (async (u: string, i: RequestInit) =>
+        String(u).endsWith("/oauth/token") && ++asked === 1 ? new Promise<Response>(() => {}) : one.fake.fetch(u, i)) as typeof globalThis.fetch;
+      const app = createHallkeep({ ...one.options, fetch });
+      void app.refresh(one.browser.request("/"));
+      while (asked === 0) await Bun.sleep(1);
+      expect(await app.refresh(one.browser.request("/"))).not.toBeNull();
+    } finally {
+      if (own) Object.defineProperty(navigator, "userAgent", own);
+      else delete (navigator as { userAgent?: string }).userAgent;
+    }
   });
 
   test("when Hallkeep says that it is over, it is over", async () => {
@@ -153,6 +228,13 @@ async function telling(one: ReturnType<typeof setUp>, claims: Record<string, unk
 }
 
 describe("signing out from Hallkeep", () => {
+  test("a body that breaks off is refused, and nothing is thrown", async () => {
+    const one = await signedIn();
+    const body = new ReadableStream({ pull: (stream) => stream.error(new Error("aborted")) });
+    const request = new Request(`${APP}/auth/backchannel`, { method: "POST", body, duplex: "half" } as RequestInit);
+    expect((await one.app.handle(request))?.status).toBe(400);
+  });
+
   test("ends the sign-in that it names", async () => {
     const one = await signedIn();
     const response = await one.logout(await telling(one));

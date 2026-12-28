@@ -18,8 +18,8 @@ The first command prints the client id and secret. In production the addresses b
 ## 2. Add it to the app
 
 ```ts
-// app.ts, run with: bun app.ts
-import { createHallkeep, memoryStore } from "@hallkeep/js";
+// app.ts
+import { createHallkeep, HallkeepError, memoryStore } from "@hallkeep/js";
 
 const hallkeep = createHallkeep({
   issuer: "http://localhost:8080", // Hallkeep's public address, letter for letter
@@ -30,28 +30,47 @@ const hallkeep = createHallkeep({
   store: memoryStore(), // one process only: see "The store"
 });
 
+const escaped = (text: string) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
 async function app(request: Request): Promise<Response> {
-  const answer = await hallkeep.handle(request); // the routes under /auth
-  if (answer) return answer;
+  try {
+    const answer = await hallkeep.handle(request); // the routes under /auth
+    if (answer) return answer;
 
-  const session = await hallkeep.session(request); // who is this
-  const html = session
-    ? `<p>Hello ${Bun.escapeHTML(session.person.name ?? "")}</p>
-       <form method="post" action="${hallkeep.signOutPath}"><button>Sign out</button></form>`
-    : `<a href="${hallkeep.signInPath("/")}">Sign in</a>`;
-  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+    const session = await hallkeep.session(request); // who is this
+    const html = session
+      ? `<p>Hello ${escaped(session.person.name ?? "")}</p>
+         <form method="post" action="${hallkeep.signOutPath}"><button>Sign out</button></form>`
+      : `<a href="${hallkeep.signInPath("/")}">Sign in</a>`;
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+  } catch (error) {
+    if (error instanceof HallkeepError) return error.response(); // such as: Hallkeep did not answer
+    throw error;
+  }
 }
+```
 
+On **Bun**:
+
+```ts
 Bun.serve({ port: 3000, fetch: app });
 ```
 
-On **Node**, wrap `app` (and read a request's body nowhere before it):
+On **Node** (read a request's body nowhere before `toRequest`):
 
 ```ts
 import { createServer } from "node:http";
 import { send, toRequest } from "@hallkeep/js/node";
 
-createServer(async (req, res) => send(await app(toRequest(req, "http://localhost:3000")), res)).listen(3000);
+createServer(async (req, res) => {
+  try {
+    await send(await app(toRequest(req, "http://localhost:3000")), res);
+  } catch (error) {
+    console.error(error); // an error that nothing catches ends Node, for everyone
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  }
+}).listen(3000);
 ```
 
 On **Workers**, keep the sign-ins in Durable Objects, and make `hallkeep` once for each isolate:
@@ -77,13 +96,15 @@ export default {
 "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HallkeepStore"] }]
 ```
 
+**Safari, on your own machine:** it drops `Secure` cookies on `http://localhost`, so signing in fails there. Try your app in Chrome or Firefox, or serve it over `https` on your machine and give that address as `url` and to Hallkeep.
+
 ## What you get
 
 - `session.person` has `sub`, `name`, `email` and `emailVerified`. Keep `sub` as who they are: it never changes. `email` is there only when Hallkeep knows that the address is theirs.
-- Every five minutes `session` asks Hallkeep again whether the person may still be there. `refresh(request)` asks at once. When Hallkeep does not answer, both throw a `HallkeepError` with the code `unavailable`, and the sign-in is kept.
+- Every five minutes `session` asks Hallkeep again whether the person may still be there. `refresh(request)` asks at once. When Hallkeep does not answer, both throw a `HallkeepError` with the code `unavailable`, and the app keeps the sign-in. If Hallkeep did answer and the answer was lost both times it was asked, Hallkeep may end the sign-in when the person comes back more than 30 seconds later, and they sign in again.
 - `signInPath("/reports")` comes back to that path. Only paths of your app count.
-- Signing out is a `POST` to `signOutPath`. It ends the sign-in at Hallkeep too.
-- PKCE, `state` and `nonce` are always on. The browser has one cookie with a sealed id; the tokens stay in your store, sealed.
+- Signing out is a `POST` to `signOutPath`. It ends the sign-in at Hallkeep too: for that the browser is sent there with the ID token in the address, so the browser's history and the logs in front of Hallkeep can hold it.
+- PKCE, `state` and `nonce` are always on. The browser has one cookie with a sealed id; the tokens are kept in your store, sealed.
 
 ## An API
 

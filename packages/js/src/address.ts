@@ -45,7 +45,13 @@ export function returnPath(sent: string | null): string {
   if (!sent?.startsWith("/")) return "/";
   // Read as a browser reads it, which takes a backslash for a slash and drops tabs and line ends: what
   // then names another site is passed over, and what is left is written anew.
-  const at = new URL(sent, "https://app.invalid");
+  let at: URL;
+  try {
+    at = new URL(sent, "https://app.invalid");
+  } catch {
+    // Such as `//`, which names a site and gives no name.
+    return "/";
+  }
   // `/.//host` is a path here and becomes `//host`, which a browser reads as another site.
   if (at.origin !== "https://app.invalid" || at.pathname.startsWith("//")) return "/";
   return `${at.pathname}${at.search}${at.hash}`;

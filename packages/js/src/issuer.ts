@@ -58,13 +58,10 @@ export function issuerAt(
     return { configuration, keys };
   }
 
-  let known: Promise<Issuer> | undefined;
-  return () =>
-    (known ??= read().catch((error: unknown) => {
-      // The next one asks again.
-      known = undefined;
-      throw error;
-    }));
+  // The answer is kept, and not the asking for it: on Workers, what one request began never comes to
+  // another that waits for it, once the first has ended. Those that come before it is known each ask.
+  let known: Issuer | undefined;
+  return async () => (known ??= await read());
 }
 
 /** The algorithms that Hallkeep signs with. */

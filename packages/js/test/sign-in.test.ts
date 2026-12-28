@@ -114,6 +114,18 @@ describe("signing in", () => {
     }
   });
 
+  test("a visitor does not wait for what another's request began", async () => {
+    const one = setUp();
+    let asked = 0;
+    // The first request has ended: what it asked never comes.
+    const fetch = (async (u: string, i: RequestInit) =>
+      String(u).includes("/.well-known/") && ++asked === 1 ? new Promise<Response>(() => {}) : one.fake.fetch(u, i)) as typeof globalThis.fetch;
+    const app = createHallkeep({ ...one.options, fetch });
+    void app.handle(one.browser.request("/auth/sign-in"));
+    while (asked === 0) await Bun.sleep(1);
+    expect((await app.handle(one.browser.request("/auth/sign-in")))?.status).toBe(303);
+  });
+
   test("the issuer is held letter for letter against what Hallkeep says", async () => {
     for (const says of [`${ISSUER}/`, "https://LOGIN.example.com"]) {
       const { app, fake, browser } = setUp();
@@ -148,6 +160,10 @@ describe("signing in", () => {
     const hostile = [
       "https://other.example.com/steal",
       "//other.example.com/steal",
+      // These name a site and give no name, which no URL can be made of.
+      "//",
+      "///",
+      "/\\",
       "/\\other.example.com/steal",
       "\\\\other.example.com/steal",
       "/\t/other.example.com/steal",

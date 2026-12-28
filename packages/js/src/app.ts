@@ -137,10 +137,29 @@ function person(sub: string, told: Record<string, unknown>): Person {
   };
 }
 
+/** What of a failure may be logged. openid-client keeps on its errors what it read, an answer with
+ * tokens in it too, and a parser quotes what it could not read: so only the libraries' own words go on. */
+function kind(error: unknown): Error {
+  if (!(error instanceof Error)) return new Error("Something that is no Error was thrown.");
+  const { code, status, cause } = error as { code?: unknown; status?: unknown; cause?: unknown };
+  const why = cause instanceof Error && cause.name === "OperationProcessingError" ? `: ${cause.message}` : "";
+  const more = [code, status].filter((one) => typeof one === "string" || typeof one === "number");
+  return new Error([`${error.name}: ${error.message}${why}`, ...more].join(", "));
+}
+
+/** No answer, or none that can be read: whether the request reached Hallkeep is not known. */
+function lost(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (!(error instanceof oidc.ClientError)) return false;
+  // Without a code, it is something that openid-client has no name for, such as a connection that broke.
+  if (error.code === undefined || error.code === "OAUTH_TIMEOUT" || error.code === "OAUTH_PARSE_ERROR") return true;
+  return error.cause instanceof Response && error.cause.status >= 500;
+}
+
 /** What a failed request to Hallkeep means, for whoever runs the app. */
 function failed(error: unknown): HallkeepError {
   if (error instanceof HallkeepError) return error;
-  const cause = { cause: error };
+  const cause = { cause: kind(error) };
   if (
     (error instanceof oidc.ResponseBodyError && error.error === "invalid_client") ||
     (error instanceof oidc.WWWAuthenticateChallengeError && error.status === 401)
@@ -205,12 +224,12 @@ export function createHallkeep(options: Options): Hallkeep {
 
   const shown = (kept: Kept): Session => ({ person: kept.person, accessToken: kept.accessToken, expiresAt: new Date(kept.accessEnds) });
 
-  /** Once more when there was no answer: within 30 seconds Hallkeep gives the same one again. */
+  /** Once more when the answer was lost: within 30 seconds Hallkeep gives the same one again. */
   async function twice<T>(ask: () => Promise<T>): Promise<T> {
     try {
       return await ask();
     } catch (error) {
-      if (error instanceof TypeError || (error as Error).name === "TimeoutError") return ask();
+      if (lost(error)) return ask();
       throw error;
     }
   }
@@ -265,9 +284,13 @@ export function createHallkeep(options: Options): Hallkeep {
     return shown(next);
   }
 
-  // Requests of one page come at once. In this process they share one refresh.
+  // Requests of one page come at once. In one process they share one refresh. Not on Workers, where
+  // what one request began never comes to another once the first has ended: there each asks, and gets
+  // Hallkeep's same answer.
+  const shares = globalThis.navigator?.userAgent !== "Cloudflare-Workers";
   const asking = new Map<string, Promise<Session | null>>();
   function refreshed(key: string): Promise<Session | null> {
+    if (!shares) return ask(key);
     let running = asking.get(key);
     if (!running) {
       running = ask(key).finally(() => asking.delete(key));
@@ -328,7 +351,7 @@ export function createHallkeep(options: Options): Hallkeep {
       told = await oidc.fetchUserInfo(configuration, tokens.access_token, tokens.claims()!.sub);
     } catch (error) {
       if (error instanceof oidc.AuthorizationResponseError) {
-        throw new HallkeepError("sign_in", `Hallkeep did not sign you in: ${error.error_description ?? error.error}`, { cause: error });
+        throw new HallkeepError("sign_in", `Hallkeep did not sign you in: ${error.error_description ?? error.error}`, { cause: kind(error) });
       }
       throw failed(error);
     }
@@ -386,7 +409,9 @@ export function createHallkeep(options: Options): Hallkeep {
   async function backchannel(request: Request): Promise<Response> {
     const refuse = (why: string) =>
       Response.json({ error: "invalid_request", error_description: why }, { status: 400, headers: { "cache-control": "no-store" } });
-    const sent = (request.headers.get("content-length") ?? "0").length > 5 ? "" : await request.text();
+    // A body that breaks off holds no token.
+    const long = (request.headers.get("content-length") ?? "0").length > 5;
+    const sent = long ? "" : await request.text().catch(() => "");
     const token = new URLSearchParams(sent).get("logout_token");
     if (!token) return refuse("Send the form field logout_token.");
     const { keys } = await read();

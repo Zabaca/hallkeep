@@ -3,6 +3,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 
+/** What a Request of the web may not be, and node:http takes. */
+const FORBIDDEN = new Set(["CONNECT", "TRACE", "TRACK"]);
+
+/** The path and query that were asked for. A proxy is asked with a whole address, and `*` names no
+ * page. */
+function asked(target: string): string {
+  if (target.startsWith("/")) return target;
+  if (!URL.canParse(target)) return "/";
+  const { pathname, search } = new URL(target);
+  return pathname.startsWith("/") ? `${pathname}${search}` : "/";
+}
+
 /**
  * The request as the library reads it. The address is the app's own `url`, and not what the request
  * says of itself. Read the body nowhere before this: Hallkeep tells of a sign-out in one.
@@ -13,10 +25,12 @@ export function toRequest(incoming: IncomingMessage, url: string): Request {
     if (name.startsWith(":")) continue;
     for (const one of Array.isArray(value) ? value : [value ?? ""]) headers.append(name, one);
   }
-  const method = incoming.method ?? "GET";
+  const sent = incoming.method ?? "GET";
+  // Under another name, which nothing answers to, rather than an error that would end Node.
+  const method = FORBIDDEN.has(sent.toUpperCase()) ? `X-${sent}` : sent;
   const hasBody = method !== "GET" && method !== "HEAD";
   // Joined as text: a path such as //other.example.com would else name another host.
-  return new Request(`${new URL(url).origin}${incoming.url ?? "/"}`, {
+  return new Request(`${new URL(url).origin}${asked(incoming.url ?? "/")}`, {
     method,
     headers,
     ...(hasBody ? { body: Readable.toWeb(incoming) as unknown as ReadableStream, duplex: "half" } : {}),

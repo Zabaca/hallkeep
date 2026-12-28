@@ -5,6 +5,8 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { Device } from "../device.ts";
@@ -183,44 +185,113 @@ for (const runtime of Object.keys(RUNTIMES) as (keyof typeof RUNTIMES)[]) {
   });
 }
 
-// The first example of the README, as it is written there, but for the addresses.
-test("the app of the README signs somebody in and out", async ({ hallkeep, device: _, page }) => {
-  await setUp(hallkeep, page);
-  hallkeep.run("vouch", address, "--yes");
-  hallkeep.manage();
-  await hallkeep.agentsWaitForNobody();
-
-  const [port] = freePorts(1);
-  const url = `http://localhost:${port}`;
-  const made = JSON.parse(
-    hallkeep.run(
-      ...["app", "add", "notes", "--title", "Notes", "--redirect", `${url}/auth/callback`],
-      ...["--logout", `${url}/`, "--tell-sign-out", `${url}/auth/backchannel`, "--offline-access", "--json"],
-    ),
-  );
-  hallkeep.run("access", "grant", "--app", "notes", "--person", address);
-
-  const [, written] = /```ts\n(.*?)```/s.exec(await readFile(`${library}/README.md`, "utf8"))!;
-  const program = written!
-    .replace("http://localhost:8080", hallkeep.address)
-    .replaceAll("http://localhost:3000", url)
-    .replace("port: 3000", `port: ${port}`);
-  await mkdir(`${library}/test/app/made`, { recursive: true });
-  await writeFile(`${library}/test/app/made/readme.ts`, `${program}console.log("listening");\n`);
-  const app = await run(["bun", "test/app/made/readme.ts"], {
-    CLIENT_ID: made.settings.client_id,
-    CLIENT_SECRET: made.settings.client_secret,
-    SECRET: randomBytes(32).toString("base64"),
+/** A request as anybody can send it to the app: any method, and any text where the path stands. */
+function sent(port: number, method: string, path: string): Promise<number> {
+  return new Promise((done, failed) => {
+    const asking = request({ host: "127.0.0.1", port, method, path, agent: false }, (answer) => {
+      answer.resume();
+      done(answer.statusCode!);
+    });
+    asking.on("error", failed);
+    asking.end();
   });
-  try {
-    await page.getByRole("button", { name: "Sign out" }).click();
-    await page.goto(url);
-    await page.getByRole("link", { name: "Sign in" }).click();
-    await passkey(page);
-    await expect(page.getByText("Hello Robin Vega")).toBeVisible();
-    await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
-  } finally {
-    await stop(app);
-  }
+}
+
+/** A form that stops after its first letters, when the line is cut. */
+async function brokenOff(port: number) {
+  const socket = connect(port, "127.0.0.1");
+  await once(socket, "connect");
+  const head = "POST /auth/backchannel HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\nlogout";
+  await new Promise<void>((written) => socket.write(head, () => written()));
+  socket.destroy();
+}
+
+// The README's example, on each of the two that run it as a server, as it is written there but for
+// the addresses. Added to it is a clock that the test can move on, to when the access token is about
+// to end.
+const CLOCK = `const real = Date.now;
+let ahead = 0;
+Date.now = () => real() + ahead;
+process.on("SIGUSR2", () => {
+  ahead = 280_000;
+  console.log("later");
 });
+`;
+
+for (const runtime of ["bun", "node"] as const) {
+  test(`the app of the README on ${runtime} signs in and out, and nothing that is sent ends it`, async ({
+    hallkeep,
+    device: _,
+    page,
+  }) => {
+    await setUp(hallkeep, page);
+    hallkeep.run("vouch", address, "--yes");
+    hallkeep.manage();
+    await hallkeep.agentsWaitForNobody();
+
+    const [port] = freePorts(1);
+    const url = `http://localhost:${port}`;
+    const made = JSON.parse(
+      hallkeep.run(
+        ...["app", "add", "notes", "--title", "Notes", "--redirect", `${url}/auth/callback`],
+        ...["--logout", `${url}/`, "--tell-sign-out", `${url}/auth/backchannel`, "--offline-access", "--json"],
+      ),
+    );
+    hallkeep.run("access", "grant", "--app", "notes", "--person", address);
+
+    const readme = await readFile(`${library}/README.md`, "utf8");
+    const [example, onBun, onNode] = [...readme.matchAll(/```ts\n(.*?)```/gs)].map((found) => found[1]!);
+    const program = `${CLOCK}${example}${runtime === "bun" ? onBun : onNode}console.log("listening");\n`
+      .replace("http://localhost:8080", hallkeep.address)
+      .replaceAll("http://localhost:3000", url)
+      .replace("port: 3000", `port: ${port}`)
+      .replace(".listen(3000)", `.listen(${port})`);
+    const written = `test/app/made/readme-${runtime}`;
+    await mkdir(`${library}/test/app/made`, { recursive: true });
+    await writeFile(`${library}/${written}.ts`, program);
+    // Node takes no types, so they are taken out as an app's build would.
+    if (runtime === "node") {
+      const build = ["build", `${written}.ts`, "--target", "node", "--packages", "external", "--outfile", `${written}.mjs`];
+      execFileSync("bun", build, { cwd: library });
+    }
+    const app = await run([runtime, `${written}.${runtime === "node" ? "mjs" : "ts"}`], {
+      CLIENT_ID: made.settings.client_id,
+      CLIENT_SECRET: made.settings.client_secret,
+      SECRET: randomBytes(32).toString("base64"),
+    });
+    const hello = page.getByText("Hello Robin Vega");
+    try {
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await page.goto(url);
+      await page.getByRole("link", { name: "Sign in" }).click();
+      await passkey(page);
+      await expect(hello).toBeVisible();
+
+      expect(await sent(port!, "TRACE", "/")).toBe(200);
+      expect(await sent(port!, "TRACE", "/auth/sign-out")).toBe(405);
+      expect(await sent(port!, "GET", "/auth/sign-in?return_to=//")).toBe(303);
+      expect(await sent(port!, "GET", "http://x/")).toBe(200);
+      expect(await sent(port!, "OPTIONS", "*")).toBeLessThan(500);
+      await brokenOff(port!);
+      expect(await sent(port!, "GET", "/")).toBe(200);
+
+      // Hallkeep answers nothing, just when the app has to ask it about somebody.
+      hallkeep.hang();
+      const moved = once(app.process.stdout!, "data");
+      app.process.kill("SIGUSR2");
+      await moved;
+      const silent = await page.goto(url);
+      expect(silent?.status()).toBe(503);
+      expect(await silent?.json()).toMatchObject({ error: "unavailable" });
+      hallkeep.wake();
+      await page.goto(url);
+      await expect(hello).toBeVisible();
+
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+    } finally {
+      hallkeep.wake();
+      await stop(app);
+    }
+  });
+}
