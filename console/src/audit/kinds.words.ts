@@ -194,4 +194,6 @@ export const kinds: Record<string, Kind> = {
   move_agreed: told("A move from another login server got a yes"),
   member_brought: told("Someone was brought from another login server"),
   app_person_id_kept: told("Who someone is in an app was kept"),
+  saml_name_refused: told("An app knows someone else by the same name", "could not open same name"),
+  saml_id_shared: told("An app can be taken for another", "same id address account"),
 };

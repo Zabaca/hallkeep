@@ -180,6 +180,8 @@ impl Event {
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
+            // Whoever the real app knew by the others, it knows by this one.
+            Self::SamlIdShared { .. } => Some(Risk::ChangesWhoIsWho),
             Self::OrganizationChanged { changes } => {
                 let shorter = |from: &str, to: &str| match (from.parse(), to.parse::<u32>()) {
                     (Ok(from), Ok(to)) => to < from,
@@ -261,7 +263,9 @@ impl Event {
             | Self::AgentEnded { .. }
             // Nothing is signed with either.
             | Self::SamlKeyAdded { .. }
-            | Self::SamlKeyEnded { .. } => None,
+            | Self::SamlKeyEnded { .. }
+            // It says what was not done.
+            | Self::SamlNameRefused { .. } => None,
         }
     }
 
@@ -293,10 +297,26 @@ impl Event {
         })
     }
 
-    /// Whether somebody opens at an app what was somebody's, by the id that this one had there. It waits for a
-    /// person also where agents do everything else at once: whose it was is all that says whether it is right.
+    /// Whether somebody can open at an app what was somebody's: by the id that this one had there, or since it is
+    /// another app that takes the place of the one they had. It waits for a person also where agents do
+    /// everything else at once: whose it was is all that says whether it is right.
     pub fn takes_over(&self) -> bool {
-        matches!(self, Self::SamlPersonIdChanged { was: Some(_), .. })
+        match self {
+            Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
+            Self::SamlIdShared { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
+    pub fn without_counts(&self) -> Self {
+        let mut same = self.clone();
+        if let Self::SamlIdShared { others, .. } = &mut same {
+            for one in others {
+                one.people = 0;
+            }
+        }
+        same
     }
 
     /// Whether an app takes sign-ins at none of the addresses where it did.
@@ -362,10 +382,13 @@ impl Event {
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::SamlPersonIdChanged { member, was, .. } => {
                 names.push(person(member));
-                let was = was.as_ref().filter(|was| was.id != member.id);
+                let was = was.iter().filter(|was| was.id != member.id);
                 names.extend(
                     was.map(|was| (KnownKind::Person, was.id.as_uuid(), was.name.as_str())),
                 );
+            }
+            Self::SamlIdShared { others, .. } => {
+                names.extend(others.iter().map(|one| app(&one.app)))
             }
             Self::GroupAdded { group: one }
             | Self::GroupChanged { group: one, .. }
@@ -432,8 +455,8 @@ impl Event {
             | Self::MemberChanged { member, .. }
             | Self::RecoveryStarted { member } => vec![member.id],
             Self::SamlPersonIdChanged { member, was, .. } => {
-                let was = was.as_ref().map(|was| was.id);
-                [Some(member.id), was].into_iter().flatten().collect()
+                let was = was.iter().map(|was| was.id);
+                was.chain([member.id]).collect()
             }
             _ => Vec::new(),
         }
@@ -464,6 +487,8 @@ impl Event {
             | Self::AccessDeclined { app, .. }
             | Self::SamlPersonIdChanged { app, .. }
             | Self::AppPersonIdKept { app, .. }
+            | Self::SamlNameRefused { app, .. }
+            | Self::SamlIdShared { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
         }
@@ -535,6 +560,10 @@ impl Did {
         // Nobody signs in with a key while nobody has an app that knows it.
         if matches!(event, Event::SamlKeyActivated { .. }) && self.saml_given == Some(false) {
             return None;
+        }
+        // Whether anybody had the others is not known of those that are gone, and this one is often new.
+        if matches!(event, Event::SamlIdShared { .. }) {
+            return Some(risk);
         }
         let Some(app) = event.app() else {
             return Some(risk);
@@ -1436,7 +1465,7 @@ mod tests {
         let called = |from: &str, to: &str| Event::SamlPersonIdChanged {
             app: app(),
             member: member(),
-            was: None,
+            was: Vec::new(),
             changes: vec![change("saml.person_id", from, to)],
         };
         let kept = "audit_kept_days";
@@ -1691,11 +1720,32 @@ mod tests {
         let called = Event::SamlPersonIdChanged {
             app: app.clone(),
             member: who_is(),
-            was: None,
+            was: Vec::new(),
             changes: vec![change("saml.person_id", "", "robin")],
         };
         assert_eq!(given(0, false).risk_of(&called), who);
         assert!(called.changes_who_is_who());
+        // To the real app it is the one that was there before, so it does not matter who has this one.
+        let shared = |people| Event::SamlIdShared {
+            app: app.clone(),
+            saml_id: "https://wiki.example.com".to_owned(),
+            answers_to: Vec::new(),
+            attributes: Vec::new(),
+            others: vec![crate::SamlAppBefore {
+                app: app.clone(),
+                now: crate::SamlAppNow::Removed,
+                people,
+                attributes: Vec::new(),
+                saml_id: "https://wiki.example.com".to_owned(),
+                addresses: Vec::new(),
+                account: crate::SamlAccount::Same,
+            }],
+        };
+        for did in [given(0, false), given(1, false), Did::default()] {
+            assert_eq!(did.risk_of(&shared(0)), who);
+        }
+        assert!(shared(0).takes_over());
+        assert_eq!(shared(7).without_counts(), shared(0));
 
         let over = Event::SamlKeyActivated {
             key: crate::SamlKeyId::new(),
@@ -1711,6 +1761,38 @@ mod tests {
             };
             assert_eq!(did.risk_of(&over), risk);
         }
+    }
+
+    /// Refusals R26 and R44. Whoever gets a name is each of those who had it, so it takes a role that reaches
+    /// every one of them.
+    #[test]
+    fn whoever_had_a_name_is_changed_with_whoever_gets_it() {
+        let member = who_is();
+        let had = || crate::SamlIdHolder {
+            id: MembershipId::new(),
+            name: "Kim Park".to_owned(),
+            left_at: None,
+        };
+        let (sam, kim) = (had(), had());
+        let given = |was: Vec<crate::SamlIdHolder>| Event::SamlPersonIdChanged {
+            app: Mention {
+                id: AppId::new(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
+            },
+            member: member.clone(),
+            was,
+            changes: Vec::new(),
+        };
+        let nobodys = given(Vec::new());
+        assert_eq!(nobodys.changes_people(), [member.id]);
+        assert!(!nobodys.takes_over());
+        let theirs = given(vec![sam.clone(), kim.clone()]);
+        assert_eq!(theirs.changes_people(), [sam.id, kim.id, member.id]);
+        assert!(theirs.takes_over());
+        let names = theirs.names().into_iter();
+        let people = names.filter(|(kind, ..)| *kind == KnownKind::Person);
+        assert_eq!(people.count(), 3);
     }
 
     fn who_is() -> Named<MembershipId> {

@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, PlanId, Proven, Reason, Role, SamlIdHolder,
-    SamlKeyId, SignInRefusal, SignedInBy,
+    MembershipId, Mention, MoveId, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
+    SamlIdHolder, SamlKeyId, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -538,10 +538,10 @@ pub enum Event {
     SamlPersonIdChanged {
         app: Mention<AppId>,
         member: Named<MembershipId>,
-        /// Who was called so there last, if anybody was: the member opens what was theirs from then on. It is
-        /// the member when they get back what they were called.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        was: Option<SamlIdHolder>,
+        /// Who was called so there before, the last one last: the member opens what was theirs from then on.
+        /// The member is among them when they get back what they were called.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        was: Vec<SamlIdHolder>,
         changes: Vec<Change>,
     },
 
@@ -563,6 +563,28 @@ pub enum Event {
     AppPersonIdKept {
         app: Mention<AppId>,
         member: Named<MembershipId>,
+    },
+    // 32d
+    /// Somebody could not open an app that uses SAML, because it knows somebody else by what they would be
+    /// called there. In the log of the organization that they came through.
+    SamlNameRefused {
+        app: Mention<AppId>,
+        /// Whose it was. Of an app of another organization, whoever reads this is not told.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        was: Vec<SamlIdHolder>,
+        /// It was somebody's of another organization too, whom nobody here can see.
+        elsewhere: bool,
+    },
+    /// An app was added or changed that can be taken for others: see [`SamlAppBefore`]. It says how it is set up
+    /// now, since an entry that an app was added does not.
+    SamlIdShared {
+        app: Mention<AppId>,
+        saml_id: String,
+        /// Where people are sent after signing in.
+        answers_to: Vec<String>,
+        /// Each as `name=source`.
+        attributes: Vec<String>,
+        others: Vec<SamlAppBefore>,
     },
 }
 
@@ -790,7 +812,10 @@ impl Event {
             // 31
             | Self::MoveAgreed { .. }
             | Self::MemberBrought { .. }
-            | Self::AppPersonIdKept { .. } => false,
+            | Self::AppPersonIdKept { .. }
+            // 32d
+            | Self::SamlNameRefused { .. }
+            | Self::SamlIdShared { .. } => false,
         }
     }
 
@@ -890,6 +915,8 @@ impl Event {
         "move_agreed",
         "member_brought",
         "app_person_id_kept",
+        "saml_name_refused",
+        "saml_id_shared",
     ];
 }
 
@@ -958,6 +985,11 @@ mod tests {
         };
         let changed = json!([{ "field": "enabled", "from": "true", "to": "false" }]);
         let mut kinds = Vec::new();
+        let kim = || SamlIdHolder {
+            id: member.id,
+            name: "Kim Park".to_owned(),
+            left_at: Some(datetime!(2027-01-10 12:00 UTC)),
+        };
         for (event, stored) in [
             (
                 Event::SessionStarted {
@@ -1564,7 +1596,7 @@ mod tests {
                 Event::SamlPersonIdChanged {
                     app: app.clone(),
                     member: member.clone(),
-                    was: None,
+                    was: Vec::new(),
                     changes: called.clone(),
                 },
                 json!({
@@ -1576,16 +1608,12 @@ mod tests {
                 Event::SamlPersonIdChanged {
                     app: app.clone(),
                     member: member.clone(),
-                    was: Some(SamlIdHolder {
-                        id: member.id,
-                        name: "Kim Park".to_owned(),
-                        left_at: Some(datetime!(2027-01-10 12:00 UTC)),
-                    }),
+                    was: vec![kim()],
                     changes: called,
                 },
                 json!({
                     "kind": "saml_person_id_changed", "app": wiki, "member": robin,
-                    "was": { "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" },
+                    "was": [{ "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" }],
                     "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
                 }),
             ),
@@ -1611,6 +1639,52 @@ mod tests {
                 },
                 json!({ "kind": "app_person_id_kept", "app": wiki, "member": robin }),
             ),
+            // 32d
+            (
+                Event::SamlNameRefused {
+                    app: app.clone(),
+                    was: vec![kim()],
+                    elsewhere: false,
+                },
+                json!({
+                    "kind": "saml_name_refused", "app": wiki, "elsewhere": false,
+                    "was": [{ "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" }],
+                }),
+            ),
+            (
+                Event::SamlNameRefused {
+                    app: app.clone(),
+                    was: Vec::new(),
+                    elsewhere: true,
+                },
+                json!({ "kind": "saml_name_refused", "app": wiki, "elsewhere": true }),
+            ),
+            (
+                Event::SamlIdShared {
+                    app: app.clone(),
+                    saml_id: "https://wiki.example.com".to_owned(),
+                    answers_to: vec!["https://wiki.example.com/saml".to_owned()],
+                    attributes: vec!["role=name".to_owned()],
+                    others: vec![SamlAppBefore {
+                        app: app.clone(),
+                        now: crate::SamlAppNow::AnotherId,
+                        people: 2,
+                        attributes: Vec::new(),
+                        saml_id: "https://wiki.example.com".to_owned(),
+                        addresses: Vec::new(),
+                        account: crate::SamlAccount::Same,
+                    }],
+                },
+                json!({
+                    "kind": "saml_id_shared", "app": wiki, "saml_id": "https://wiki.example.com",
+                    "answers_to": ["https://wiki.example.com/saml"], "attributes": ["role=name"],
+                    "others": [{
+                        "id": wiki["id"], "name": wiki["name"], "title": wiki["title"],
+                        "now": "another_id", "people": 2, "attributes": [], "addresses": [], "account": "same",
+                        "saml_id": "https://wiki.example.com",
+                    }],
+                }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
@@ -1627,6 +1701,7 @@ mod tests {
                 "app_signed_out",
                 "refresh_replayed",
                 "sign_out_not_told",
+                "saml_name_refused",
             ];
             if stored["kind"]
                 .as_str()

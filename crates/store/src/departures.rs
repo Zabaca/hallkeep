@@ -28,9 +28,11 @@ use crate::roles::Whom;
 use crate::scope::{InOrganization, Tx};
 
 /// How long all parts of the report take together. Whoever ends a membership holds up every other change in the
-/// organization meanwhile.
+/// organization meanwhile. They ask the database some forty times, one after the other, and what is missing stays
+/// missing once they have left. So a database that is some way off has to have time for it: with 800 ms, one that
+/// took 20 ms for each question never got to the files.
 #[cfg(not(test))]
-const READS_FOR: Duration = Duration::from_millis(800);
+const READS_FOR: Duration = Duration::from_secs(3);
 /// So that a test of one part that hangs does not go by how much else the machine has to do.
 #[cfg(test)]
 const READS_FOR: Duration = Duration::from_secs(20);

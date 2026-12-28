@@ -95,6 +95,8 @@ Alone, since it needs nothing of stage 4. **Owns:** `scripts/large` (or a better
 
 ## 40b and 40c: what 40a found (2026-12-27, table in PR 119)
 
+**Result, 40b (2026-12-27):** the wall on apps asks the function `person_apps()`, which looks up each organization of the person by the index, as `person_groups()` has done since 0027. Giving a code reads 3,966 rows and not 174,757, refreshing 155 and not 121,746. The wall by which a person becomes known to the owner of an app (`person_creates` on `subjects`) had the same fault and is asked in the same step, so it is in 0043 too, as `person_app_owners()`. `walls::the_walls_on_apps_let_through_what_plain_words_do` keeps the words of 0001 and holds both walls against them. `walls::a_look_at_one_app_reads_no_openings_of_others` goes red when the openings of others are read again. The walls for an organization (`served` on `apps` and `roles`) find theirs by the index and stay as they are.
+
 Measured with 40,000 people in one organization, 5,000 organizations and 17,000 openings of apps to others. Deciding who gets in stays under twice the time of a small database; signing in, too.
 
 **40b, the wall on apps** (hk-b17, branch `40b-wall`, migration 0043, two reviewers who do not see each other). The `person` policy on `apps` reads every row of `app_organizations` at each look at an app; giving a code does so about ten times (120 ms and 175,000 rows). It is most of what code, refresh, front check, home and own sessions take. No index helps: the policy has to be written differently and let through exactly the same rows. Shown by comparing both on databases made by chance, for reading and writing, for every person.
