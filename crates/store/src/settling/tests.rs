@@ -400,6 +400,27 @@ async fn what_comes_late_takes_no_account_from_whom_a_person_gave_it() {
     assert_eq!(queued, ["settle admin", "settle member"]);
 }
 
+/// Refusal R40. A yes says whose an account is no more. When it is known as a third person's by then, it stays theirs.
+#[tokio::test]
+async fn an_account_is_handed_over_only_by_whom_the_yes_names() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (robin, kim, third) = (a.member.membership, a.admin.membership, a.shared.membership);
+    setup.found().await;
+    let kims = setup.read(kim).await;
+    setup.keep_said(third, "7", None).await;
+    let names = ["office@example.com".to_owned()];
+    let handed = |from| Found::HandedOver("7", &names, Some("robins"), from);
+    assert!(!setup.keep(&kims, handed(robin)).await);
+    assert_eq!(setup.has("7").await, "shared");
+    assert!(setup.keep(&kims, handed(third)).await);
+    assert_eq!(setup.has("7").await, "admin");
+    assert_eq!(setup.read(third).await.known.id, None);
+    let now = setup.read(kim).await.known;
+    assert_eq!(now.other_id.as_deref(), Some("robins"));
+    assert!(now.known_as.contains(&names[0]));
+}
+
 /// Refusal R40. An app gives an id out again. The account that it just made is Kim's, and what is still to be done
 /// about Robin, who had the id before, is not done to it.
 #[tokio::test]

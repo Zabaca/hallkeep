@@ -164,8 +164,12 @@ async fn an_account_from_elsewhere_is_given_to_nobody_who_is_not_alone_with_it()
         ),
         "{waits:?}"
     );
-    // Nobody can say it here.
-    assert_eq!(world.asked_of("member").await.answer, None);
+    // It takes a yes that names the other one.
+    let asked = world.asked_of("member").await;
+    assert_eq!(
+        (asked.answer, asked.is_alone),
+        (Some(YesTo::HandOver), true)
+    );
 
     // Whoever should have none by now is given none, and it is closed in the app by hand.
     let (world, id) = {
@@ -384,6 +388,104 @@ async fn an_account_goes_to_somebody_else_by_a_yes_that_names_both() {
                 }
                 at += 1;
             }
+        }
+    }
+}
+
+/// Has only the admin looked at, before anything is done about Robin.
+async fn looks_at_the_admin(world: &World, sends: &impl Sends) {
+    let wants = "UPDATE app_accounts k SET wanted = wanted + 1 FROM memberships m
+        WHERE m.id = k.membership_id AND m.name = 'admin'";
+    world.run(wants).await;
+    world.looks().await;
+    world.does_kind(sends, "find_accounts").await;
+    let others = "DELETE FROM jobs j USING memberships m
+        WHERE m.id = j.membership_id AND m.name <> 'admin'";
+    world.run(others).await;
+    world.does_kind(sends, "settle_account").await;
+}
+
+/// Refusal R40. The yes that names both is to the account as it was read, for a day, and between two whom an address tells
+/// apart. Otherwise nothing is done with the account for the other one, and it goes on being Robin's.
+#[tokio::test]
+async fn a_yes_that_names_both_is_none_when_anything_is_different() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Since {
+        AnotherAddress,
+        OneAddress,
+        OneAddressBefore,
+        RunOut,
+    }
+    let one_address =
+        "UPDATE memberships SET address = 'member-a@example.com' WHERE name = 'member'";
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        for since in [
+            Since::AnotherAddress,
+            Since::OneAddress,
+            Since::OneAddressBefore,
+            Since::RunOut,
+        ] {
+            let what = format!("{:?} {since:?}", quirks.external_ids);
+            let peer = StandIn::new(quirks);
+            let world = World::new(peer_ways(&quirks)).await;
+            let id = office_goes_to_the_admin(&world, &peer).await;
+            if since == Since::OneAddressBefore {
+                world.run(one_address).await;
+            }
+            looks_at_the_admin(&world, &peer).await;
+            let asked = world.asked_of("admin").await;
+            if since == Since::OneAddressBefore {
+                // It is put right here first.
+                assert_eq!(asked.answer, None, "{what}");
+                let old: hallkeep_store::Result<()> = Err(ProvisioningFailure::QuestionOld.into());
+                assert_eq!(world.yes_to(&[&asked]).await, old, "{what}");
+                continue;
+            }
+            world.yes_to(&[&asked]).await.unwrap();
+            match since {
+                Since::AnotherAddress => {
+                    let emails =
+                        json!({ "emails": [{ "value": ROBIN }, { "value": "desk@example.com" }] });
+                    peer.alter(&id, emails).await;
+                }
+                Since::OneAddress => world.run(one_address).await,
+                Since::OneAddressBefore | Since::RunOut => {
+                    let over =
+                        "UPDATE app_accounts SET waits = jsonb_set(waits, '{agreed,until}', '1')
+                        WHERE waits ? 'agreed'";
+                    world.run(over).await;
+                }
+            }
+            let before = one(&peer, &id).await;
+            if since == Since::RunOut {
+                // Robin leaves, and nothing keeps the account open any more. Where only its addresses say whose it is,
+                // that is asked first.
+                world.loses(Loses::Organization).await;
+                world.does_kind(&peer, "find_accounts").await;
+                world.does_kind(&peer, "close_account").await;
+                let is_closed = !is_open(&peer, &id).await;
+                assert_eq!(
+                    is_closed,
+                    quirks.external_ids == ExternalIds::Kept,
+                    "{what}"
+                );
+                assert_eq!(world.robins().await.is_none(), is_closed, "{what}");
+            } else {
+                looks_at_the_admin(&world, &peer).await;
+                assert_eq!(one(&peer, &id).await, before, "{what}");
+                assert!(
+                    world
+                        .asked()
+                        .await
+                        .iter()
+                        .any(|one| one.member.name == "admin")
+                );
+            }
+            let whose = format!(
+                "SELECT m.name FROM app_accounts k JOIN memberships m ON m.id = k.membership_id
+                WHERE k.account_id = '{id}'"
+            );
+            assert_eq!(world.value(&whose).await, "member", "{what}");
         }
     }
 }
