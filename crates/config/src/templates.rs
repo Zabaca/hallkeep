@@ -365,7 +365,7 @@ impl Template {
         match self.oidc() {
             Some(oidc) => oidc.cannot().map_or(Ok(oidc), |why| Err(why.to_owned())),
             None => Err(format!(
-                "{} signs people in by SAML alone. Hallkeep can do that, and has no template to pick for it yet: such an app is added with \"hallkeep saml add\", or by the API with \"saml\" in the place of \"oidc\".",
+                "{} signs people in by SAML alone. Hallkeep can do that, and has no template to pick for it yet: such an app is added with \"hallkeep saml add\", in a file under [apps.NAME.saml], or by the API with \"saml\" in the place of \"oidc\".",
                 self.title
             )),
         }

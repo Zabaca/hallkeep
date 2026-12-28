@@ -360,7 +360,29 @@ Built 2026-12-28, on 32e-3. Migration 0034.
 | transient, also with persistent after it | said before that nobody gets in, and so it is | in |
 | none (it asks for transient then) | said before that nobody may get in, and so it is | in |
 
-**Left:** files, plans and exports, on the joined 32e-2. An explained sign-in says what to set also after somebody has set it (32f).
+**Left:** files, plans and exports (part two, below). An explained sign-in says what to set also after somebody has set it (32f).
+
+## Result of 32e-4, part two
+
+Built 2026-12-28, on part one. No migration.
+
+- **`[apps.NAME.saml]`** in a file has all that the API has, by the same names. With it a new app is made, off if the file says so; in one that is there, only what differs is changed, in the one entry of the plan that the app has. What does not go with it (OpenID Connect, a template, a front check) is told at its own line, and a private key is refused before anything is sent.
+- **An export** writes all of it, so the same organization comes out of its file again, also where the app was removed. A word of two accounts and ids that people have there are in comments.
+- **A plan says what `saml/check` says,** app by app and with what to write into the file: whose id it shares, a word of two accounts that ends, who is called something else. How many people that is, is counted when the plan is made and again when it is applied, since it changes with everybody who signs in; a plan is not outdated by it.
+- **What does not fit is told with its line,** everything at once: an id or address that is missing, no certificate for requests that are to be checked, an id that is fixed, an address that another app has before the plan or after it, and each value that the API would refuse.
+- **An agent waits** with a plan where it waits with the change alone, since both go through the same place in the store. A plan that is only tried leaves nothing, not even a key.
+- **The first key** is made with the plan that adds the first such app, before the organization is held. The answer then says where the values for the app's own settings are (`saml_app_to_be_told`).
+
+**Decided here**
+
+- **`another_account` is a change of its own in the plan** (`saml.another_account`), so whoever reads it sees that it is said. Once applied, the file cannot say it later, and the note then names the change by itself.
+- **An address that moves between two apps with one id takes two plans.** Each step is done by itself, so the plan names the app that still has it.
+
+**Tried:** the model of `config` with files by chance that have apps with SAML (`any_file`), against Postgres (`saml::in_a_plan`), and through the API from export to export (`api::parts::plans`).
+
+**Not checked:** a real app from a file (32h). The mutants.
+
+**Left:** that a plan is told one note for each app, however many it adds with one id.
 
 ## Result of 32e-2
 

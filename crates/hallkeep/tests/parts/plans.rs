@@ -310,11 +310,12 @@ async fn an_app_with_saml_is_made_again_from_its_export() {
         assert_eq!(api.exported(&owner).await, text);
     }
 
-    api.delete(&notes, &owner).await.good();
+    // It knows whom it knew before, so an agent waits for a word on this too.
+    api.delete(&notes, &admin).await.good();
     api.fixture.database.run("DELETE FROM saml_keys").await;
     let plan = api.plan("a.toml", &text, json!({}), &owner).await.good();
     assert_eq!(plan["changes"].as_array().unwrap().len(), 1, "{plan}");
-    let done = api.apply(&plan, &owner).await.good();
+    let done = api.apply(&plan, &admin).await.good();
     // It is told where to find what goes into the app's own settings, and has the key that signs.
     let codes = |plan: &Value| -> Vec<String> {
         let notes = plan["notes"].as_array().unwrap().iter();
@@ -397,16 +398,17 @@ async fn what_is_wrong_with_saml_in_a_file_is_told_with_its_line() {
 #[tokio::test]
 async fn what_a_plan_does_to_who_is_who_is_said_in_the_words_of_a_file() {
     let api = Api::start().await;
-    let owner = api.owner().await;
+    // A person, who needs nobody else to allow it.
+    let admin = api.console(api.fixture.a.admin.person).await;
     let saml = |name: &str, more: &str| {
         format!(
             "[apps.{name}]\naccess = [\"staff\"]\n[apps.{name}.saml]\nid = \"https://notes.example.com\"\naddresses = [{{ address = \"https://{name}.example.com/saml\" }}]\n{more}"
         )
     };
-    api.have("a.toml", &saml("notes", ""), json!({}), &owner)
+    api.have("a.toml", &saml("notes", ""), json!({}), &admin)
         .await;
     let both = saml("notes", "") + &saml("second", "");
-    let plan = api.plan("a.toml", &both, json!({}), &owner).await.good();
+    let plan = api.plan("a.toml", &both, json!({}), &admin).await.good();
     let note = |plan: &Value, code: &str| {
         let notes = plan["notes"].as_array().unwrap().clone();
         let note = notes.into_iter().find(|note| note["code"] == code);
@@ -425,7 +427,7 @@ async fn what_a_plan_does_to_who_is_who_is_said_in_the_words_of_a_file() {
     );
     // Said in the file it is no longer so, and is in the plan as something that it does.
     let apart = saml("notes", "") + &saml("second", "another_account = true\n");
-    let plan = api.plan("a.toml", &apart, json!({}), &owner).await.good();
+    let plan = api.plan("a.toml", &apart, json!({}), &admin).await.good();
     assert!(
         !plan["notes"].to_string().contains("saml_id_shared"),
         "{plan}"
@@ -436,8 +438,8 @@ async fn what_a_plan_does_to_who_is_who_is_said_in_the_words_of_a_file() {
             .contains("saml.another_account")
     );
     // Done without that, the file is no longer where it can be said.
-    let plan = api.plan("a.toml", &both, json!({}), &owner).await.good();
-    let done = api.apply(&plan, &owner).await.good();
+    let plan = api.plan("a.toml", &both, json!({}), &admin).await.good();
+    let done = api.apply(&plan, &admin).await.good();
     let fix = note(&done, "saml_id_shared")["fix"]
         .as_str()
         .unwrap()

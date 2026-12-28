@@ -176,7 +176,7 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn beginning(&self) -> String {
         let mut beginning = String::from(
-            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys, offers to other\n# organizations, and the mail server. Of the people here only their first and last names are in it.\n",
+            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys (also the one for\n# SAML), offers to other organizations, and the mail server. Of the people here only their first and last\n# names are in it.\n",
         );
         if self.setup.own_mail_server {
             beginning.push_str(
