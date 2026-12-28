@@ -1178,3 +1178,55 @@ async fn whoever_waited_to_be_deleted_is_turned_off_when_closing_is_that() {
     assert!(!is_open.contains(&"member-a@example.com".to_owned()));
     assert_eq!((all, world.waits().await), (3, Vec::new()));
 }
+
+/// Refusal R40. Once a night the app's list is held against what should be there. That changes nothing by itself, until
+/// somebody has turned on that it is put right. Then it does what waits for nobody, and whatever is asked is asked on.
+#[tokio::test]
+async fn what_differs_at_night_is_put_right_only_where_that_is_turned_on() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let shared = id_of(&peer, "shared@example.com").await;
+    let robins = id_of(&peer, "member-a@example.com").await;
+    let admins = id_of(&peer, "admin-a@example.com").await;
+    peer.alter(&shared, json!({ "displayName": "Another" }))
+        .await;
+    let more = json!([{ "value": "member-a@example.com" }, { "value": "office@example.com" }]);
+    peer.alter(&robins, json!({ "displayName": "Another", "emails": more }))
+        .await;
+    peer.removes(&admins);
+    let before = peer.all().await;
+
+    let at = "SELECT bool_and(next_at > now() AND next_at <= now() + interval '1 day'
+            AND extract(hour FROM next_at AT TIME ZONE 'UTC') < 6) AND count(*) = 1
+        FROM jobs WHERE key LIKE 'read_accounts % each night' AND done_at IS NULL";
+    for puts_right in [false, true] {
+        assert_eq!(world.value(at).await, "true");
+        world
+            .run("UPDATE provisioning SET puts_right = false")
+            .await;
+        if puts_right {
+            world.run("UPDATE provisioning SET puts_right = true").await;
+        }
+        world
+            .run("UPDATE jobs SET next_at = now() WHERE key LIKE '% each night'")
+            .await;
+        world.does_kind(&peer, "read_accounts").await;
+        let last = world.look().await.last.unwrap();
+        assert_eq!((last.asked_by, last.agreed), (None, None));
+        for kind in [Kind::Asks, Kind::Make, Kind::Change] {
+            assert_eq!(last.counts.get(&kind), Some(&1), "{kind:?} {last:?}");
+        }
+        world.works(&peer).await;
+        if !puts_right {
+            assert_eq!(peer.all().await, before);
+            assert_eq!(world.waits().await, []);
+            // The next one is for another night.
+            world.looks().await;
+            world.does_kind(&peer, "find_accounts").await;
+        }
+    }
+    assert_ne!(one(&peer, &shared).await["displayName"], "Another");
+    assert_eq!(peer.all().await.len(), 3);
+    assert_eq!(one(&peer, &robins).await["displayName"], "Another");
+}

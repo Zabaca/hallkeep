@@ -62,6 +62,16 @@ words!(
     }
 );
 
+impl Kind {
+    /// Whether the account is not as it should be, and it waits for nobody that it is put right.
+    pub fn is_put_right(self) -> bool {
+        matches!(
+            self,
+            Self::DeleteAtOnce | Self::Make | Self::Change | Self::TurnOff
+        )
+    }
+}
+
 impl Part {
     pub fn covers(self, kind: Kind) -> bool {
         match self {

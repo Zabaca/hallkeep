@@ -113,6 +113,26 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// Queues the look at the whole list for the next night, of an app that is on: between 0 and 6 UTC, and for each app at a
+    /// moment of its own, so that they do not all come at once.
+    async fn look_at_night(&mut self, app: AppId) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO jobs (id, organization_id, kind, app_id, key, next_at)
+            SELECT gen_random_uuid(), organization_id, 'read_accounts', app_id,
+                concat_ws(' ', 'read_accounts', app_id, 'each night'),
+                CASE WHEN tonight > now() THEN tonight ELSE tonight + interval '1 day' END
+            FROM provisioning, LATERAL (SELECT date_trunc('day', now(), 'UTC')
+                + make_interval(secs => (hashtextextended(app_id::text, 0) & 2147483647) % 21600) AS tonight) AS night
+            WHERE organization_id = $1 AND app_id = $2 AND agreed_at IS NOT NULL AND stopped IS NULL
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// The person's row, as long as nobody else changes it. None when nothing is known of them, or the app is
     /// not connected any more.
     async fn hold_wanted(&mut self, app: AppId, member: MembershipId) -> Result<Option<i64>> {
@@ -290,6 +310,7 @@ impl Store {
             .bind(app.as_uuid())
             .execute(tx.connection())
             .await?;
+            tx.look_at_night(app).await?;
             Ok((tx, ()))
         })
         .await
