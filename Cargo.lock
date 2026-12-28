@@ -1454,6 +1454,7 @@ dependencies = [
  "clap",
  "hallkeep-authentik",
  "hallkeep-config",
+ "hallkeep-core",
  "hallkeep-mcp",
  "reqwest",
  "serde",
