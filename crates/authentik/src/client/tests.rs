@@ -945,9 +945,11 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
         save(3, 3, "kim", "The Boss"),
     ];
     assert_eq!(known(own).await, (same, nobody));
+    let mut right_before = named(5, 9, "The Boss", 2);
+    right_before["created"] = json!("2026-12-01T09:02:58Z");
     let moment = vec![
         signs_in(2, 1, "kim", 2),
-        named(5, 9, "The Boss", 3),
+        right_before,
         save(3, 3, "kim", "The Boss"),
     ];
     assert_eq!(known(moment).await, (same, nobody));
