@@ -1,0 +1,762 @@
+use std::time::Instant;
+
+use hallkeep_core::provisioning::{
+    Closing, ConnectionChange, Provisioning, SealedToken, Side as Settles, Stopped, Ways,
+};
+use hallkeep_core::{
+    Acting, Doing, Invitations, Jobs, Management, MemberChange, Met, Ref, Whose, Work,
+};
+use time::Duration;
+
+use super::*;
+use crate::manage::tests::inside;
+use crate::testing::{Fixture, Side, end_membership};
+
+const HERE: &str = "https://app.example.com/scim/v2";
+
+/// Work waits from when the database says it was queued, and its clock can be a little ahead.
+fn soon() -> OffsetDateTime {
+    OffsetDateTime::now_utc() + Duration::seconds(5)
+}
+
+fn token(is: u8) -> ConnectionChange {
+    ConnectionChange {
+        token: Some(SealedToken(vec![is])),
+        ..ConnectionChange::default()
+    }
+}
+
+/// An app that is connected, to which somebody has said yes. Everybody shows an address that they said is theirs.
+struct Setup {
+    fixture: Fixture,
+    by: Acting,
+}
+
+impl Setup {
+    async fn new() -> Self {
+        let fixture = Fixture::create().await;
+        let sql = "SET session_replication_role = replica;
+            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
+            UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
+                WHERE e.person_id = m.person_id AND m.ended_at IS NULL";
+        fixture.database.run(sql).await;
+        let by = inside(&fixture.store, &fixture.a, &fixture.a.admin).await;
+        let setup = Self { fixture, by };
+        setup
+            .connect(ConnectionChange {
+                address: Some(HERE.to_owned()),
+                ..token(1)
+            })
+            .await;
+        let agree = "UPDATE provisioning SET agreed_at = now()";
+        setup.fixture.database.run(agree).await;
+        setup
+    }
+
+    fn store(&self) -> &Store {
+        &self.fixture.store
+    }
+
+    fn a(&self) -> &Side {
+        &self.fixture.a
+    }
+
+    async fn connect(&self, change: ConnectionChange) -> State {
+        let app = Ref::Id(self.a().app);
+        let changed = self
+            .store()
+            .change_provisioning(&self.by, &app, None, &change);
+        changed.await.unwrap().state
+    }
+
+    /// What everything that changes who can open the app does.
+    async fn begin(&self) {
+        let own = self.a().organization;
+        let begun = self.store().in_organization(own, |mut tx| async move {
+            tx.begin_finds(own.as_uuid(), None, None).await?;
+            Ok((tx, ()))
+        });
+        begun.await.unwrap();
+    }
+
+    async fn value(&self, sql: &str) -> String {
+        self.fixture.database.value(sql).await
+    }
+
+    async fn take(&self) -> Vec<Job> {
+        let taken = self.store().take_jobs(&Doing::default(), soon()).await;
+        taken.unwrap()
+    }
+
+    async fn find(&self, job: &Job) {
+        let Work::FindAccounts { changed } = &job.work else {
+            panic!("{:?}", job.work)
+        };
+        let found = self.store().find_accounts(
+            job,
+            self.a().organization,
+            self.a().app,
+            changed,
+            OffsetDateTime::now_utc(),
+        );
+        found.await.unwrap();
+    }
+
+    /// Does what looks for who differs, until nothing of it is left, and gives the names of those who are queued.
+    async fn found(&self) -> Vec<String> {
+        while let Some(job) = self.take_one("find_accounts").await {
+            self.find(&job).await;
+        }
+        self.queued().await
+    }
+
+    async fn queued(&self) -> Vec<String> {
+        let names = "SELECT coalesce(string_agg(split_part(j.kind, '_', 1) || ' ' || m.name, ', '
+                ORDER BY j.kind, m.name), '')
+            FROM jobs j JOIN memberships m ON m.id = j.membership_id WHERE j.done_at IS NULL";
+        let names = self.value(names).await;
+        let names = names.split(", ").filter(|name| !name.is_empty());
+        names.map(str::to_owned).collect()
+    }
+
+    /// Takes one of this kind and leaves the others as they were.
+    async fn take_one(&self, kind: &str) -> Option<Job> {
+        let others = format!(
+            "UPDATE jobs SET next_at = next_at + interval '10 years'
+            WHERE kind <> '{kind}' AND done_at IS NULL"
+        );
+        self.fixture.database.run(others).await;
+        let mut doing = Doing::default();
+        let mut taken = self.store().take_jobs(&doing, soon()).await.unwrap();
+        let one = (!taken.is_empty()).then(|| taken.remove(0));
+        for one in &taken {
+            doing.begins(&one.line, soon());
+        }
+        let back = format!(
+            "UPDATE jobs SET next_at = next_at - interval '10 years'
+            WHERE kind <> '{kind}' AND done_at IS NULL"
+        );
+        self.fixture.database.run(back).await;
+        for one in taken {
+            let sql = format!(
+                "UPDATE jobs SET attempts = attempts - 1, next_at = now() WHERE id = '{}'",
+                one.id.as_uuid()
+            );
+            self.fixture.database.run(sql).await;
+        }
+        one
+    }
+
+    async fn read(&self, member: MembershipId) -> ToSettle {
+        let (own, app) = (self.a().organization, self.a().app);
+        let read = self.store().to_settle(own, app, member).await;
+        read.unwrap().unwrap()
+    }
+
+    async fn end(&self, job: &Job, was: &ToSettle) -> bool {
+        let settled = Settled {
+            side: was.should.side(),
+            account: None,
+            waits: None,
+        };
+        let of = (self.a().organization, self.a().app);
+        let now = OffsetDateTime::now_utc();
+        let ended = self.store().end_settling(job, of, was, Some(&settled), now);
+        ended.await.unwrap()
+    }
+
+    /// Settles all who are queued, as whoever asks the app does.
+    async fn settle_all(&self) {
+        self.found().await;
+        for kind in ["close_account", "settle_account"] {
+            while let Some(job) = self.take_one(kind).await {
+                let was = self.read(of(&job)).await;
+                assert!(self.end(&job, &was).await);
+            }
+        }
+    }
+
+    async fn keep(&self, was: &ToSettle, found: Found<'_>) -> bool {
+        let (own, app) = (self.a().organization, self.a().app);
+        let kept = self.store().keep_found(own, app, was, found);
+        kept.await.unwrap()
+    }
+
+    async fn keep_said(&self, member: MembershipId, id: &str, other_id: Option<&str>) {
+        let (own, app) = (self.a().organization, self.a().app);
+        let at = self.store().connection_of(own, app).await.unwrap().unwrap();
+        let is = KnownAccount {
+            member,
+            id: Some(id.to_owned()),
+            known_as: Vec::new(),
+            other_id: other_id.map(str::to_owned),
+        };
+        let kept = self.store().keep_account(own, app, &at, &is);
+        kept.await.unwrap();
+    }
+
+    /// Whose account this is.
+    async fn has(&self, id: &str) -> String {
+        let whose = format!(
+            "SELECT coalesce(string_agg(m.name, ' '), '') FROM app_accounts k
+            JOIN memberships m ON m.id = k.membership_id WHERE k.account_id = '{id}'"
+        );
+        self.value(&whose).await
+    }
+}
+
+fn of(job: &Job) -> MembershipId {
+    match job.work {
+        Work::SettleAccount { member } | Work::CloseAccount { member } => member,
+        _ => panic!("{:?}", job.work),
+    }
+}
+
+const NOBODY: [&str; 0] = [];
+
+/// Whoever can open the app and whose address may be told has an account, and nobody else.
+#[tokio::test]
+async fn whoever_differs_is_found_once_and_again_when_something_changes() {
+    let setup = Setup::new().await;
+    let (store, a, by) = (setup.store(), setup.a(), &setup.by);
+    let app = Ref::Id(a.app);
+    // Not whoever has left, who never had one here.
+    let all = ["settle admin", "settle member", "settle shared"];
+    assert_eq!(setup.found().await, all);
+    assert_eq!(setup.found().await, all);
+    setup.settle_all().await;
+    assert_eq!(setup.found().await, NOBODY);
+
+    // An app that is turned off closes nobody's account, and whoever leaves meanwhile is found all the same.
+    let off = hallkeep_core::AppChange {
+        enabled: Some(false),
+        ..hallkeep_core::AppChange::default()
+    };
+    let now = OffsetDateTime::now_utc();
+    store.change_app(by, &app, None, &off, now).await.unwrap();
+    assert_eq!(setup.found().await, NOBODY);
+    end_membership(store, by, a.shared.membership)
+        .await
+        .unwrap();
+    assert_eq!(setup.found().await, ["close shared"]);
+    setup.settle_all().await;
+
+    let group = Ref::Id(a.group);
+    let member = a.member.membership;
+    store.remove_from_group(by, &group, member).await.unwrap();
+    assert_eq!(setup.found().await, ["close member"]);
+    // It was not done yet when they came back, and one person has one job.
+    store.add_to_group(by, &group, member).await.unwrap();
+    assert_eq!(setup.found().await, ["settle member"]);
+    setup.settle_all().await;
+
+    let change = MemberChange {
+        name: Some("Robin".to_owned()),
+        ..MemberChange::default()
+    };
+    store
+        .change_person(by, member, None, &change)
+        .await
+        .unwrap();
+    assert_eq!(setup.found().await, ["settle Robin"]);
+    setup.settle_all().await;
+    assert_eq!(setup.found().await, NOBODY);
+
+    // Another address is not said to be theirs, so it is neither: nobody is made, changed or closed.
+    let change = MemberChange {
+        address: Some("other@example.com".to_owned()),
+        ..MemberChange::default()
+    };
+    store
+        .change_person(by, member, None, &change)
+        .await
+        .unwrap();
+    assert_eq!(setup.found().await, NOBODY);
+    setup
+        .fixture
+        .joined_with(member, "member@example.com")
+        .await;
+    setup.begin().await;
+    assert_eq!(setup.found().await, ["settle Robin"]);
+}
+
+/// The next look comes by itself, whatever came between, and there is one of it.
+#[tokio::test]
+async fn it_is_looked_at_each_hour() {
+    let setup = Setup::new().await;
+    let waits =
+        "SELECT coalesce(string_agg(round(extract(epoch FROM next_at - now()) / 600)::text, ' '), '')
+        FROM jobs WHERE kind = 'find_accounts' AND done_at IS NULL";
+    for _ in 0..3 {
+        setup.found().await;
+        assert_eq!(setup.value(waits).await, "6");
+        let sql =
+            "UPDATE jobs SET next_at = now() WHERE kind = 'find_accounts' AND done_at IS NULL";
+        setup.fixture.database.run(sql).await;
+    }
+    // Several changes are one look.
+    let own = setup.a().organization;
+    let mut tx = setup
+        .store()
+        .begin(InOrganization::from(own))
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        tx.begin_finds(own.as_uuid(), None, None).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    let job = setup.take_one("find_accounts").await.unwrap();
+    setup.find(&job).await;
+    assert_eq!(setup.value(waits).await, "6");
+    // One that another copy has by now does nothing.
+    let done = "SELECT count(*)::text FROM jobs WHERE done_at IS NOT NULL";
+    let before = setup.value(done).await;
+    setup.find(&job).await;
+    assert_eq!(setup.value(done).await, before);
+}
+
+/// Each change is followed, also one that comes while the job on the same person is under way.
+#[tokio::test]
+async fn a_change_in_the_middle_of_the_work_on_somebody_is_not_lost() {
+    let setup = Setup::new().await;
+    let (store, a, by) = (setup.store(), setup.a(), &setup.by);
+    let (group, member) = (Ref::Id(a.group), a.member.membership);
+    setup.settle_all().await;
+    store.remove_from_group(by, &group, member).await.unwrap();
+    setup.found().await;
+    let job = setup.take_one("close_account").await.unwrap();
+    let was = setup.read(member).await;
+    assert_eq!(was.should, ShouldBe::HaveNone);
+
+    store.add_to_group(by, &group, member).await.unwrap();
+    // Not found yet, so nothing says so. It is when it is found, before the job ends or after.
+    setup.found().await;
+    assert!(!setup.end(&job, &was).await);
+    assert_eq!(setup.queued().await, ["settle member"]);
+    let was = setup.read(member).await;
+    assert!(matches!(was.should, ShouldBe::Have(_)));
+    assert!(setup.end(&job, &was).await);
+    assert_eq!(setup.found().await, NOBODY);
+
+    store.remove_from_group(by, &group, member).await.unwrap();
+    setup.found().await;
+    let job = setup.take_one("close_account").await.unwrap();
+    let was = setup.read(member).await;
+    store.add_to_group(by, &group, member).await.unwrap();
+    assert!(setup.end(&job, &was).await);
+    assert_eq!(setup.found().await, ["settle member"]);
+
+    // Of a job that another copy has taken since, nothing is written.
+    let job = setup.take_one("settle_account").await.unwrap();
+    let was = setup.read(member).await;
+    let taken = format!(
+        "UPDATE jobs SET attempts = attempts + 1 WHERE id = '{}'",
+        job.id.as_uuid()
+    );
+    setup.fixture.database.run(taken).await;
+    assert!(setup.end(&job, &was).await);
+    assert_eq!(setup.queued().await, ["settle member"]);
+    assert!(
+        !store
+            .hold_job(&job, OffsetDateTime::now_utc())
+            .await
+            .unwrap()
+    );
+    let mut now = job;
+    now.attempts += 1;
+    assert!(
+        store
+            .hold_job(&now, OffsetDateTime::now_utc())
+            .await
+            .unwrap()
+    );
+}
+
+/// Refusal R40. What was found by itself never stands above what a person said, however late it comes.
+#[tokio::test]
+async fn what_comes_late_takes_no_account_from_whom_a_person_gave_it() {
+    let setup = Setup::new().await;
+    let (robin, kim) = (setup.a().member.membership, setup.a().admin.membership);
+    setup.found().await;
+    let (robins, kims) = (setup.read(robin).await, setup.read(kim).await);
+    // A person gives Kim an account while the work on Robin finds the same one.
+    setup.keep_said(kim, "7", Some("from-elsewhere")).await;
+    assert!(!setup.keep(&robins, Found::There("7")).await);
+    assert!(!setup.keep(&robins, Found::Made("7")).await);
+    assert!(!setup.keep(&kims, Found::Gone).await);
+    assert_eq!(setup.has("7").await, "admin");
+    let said = "SELECT other_id FROM app_accounts WHERE account_id = '7'";
+    assert_eq!(setup.value(said).await, "from-elsewhere");
+    // Nor does it bring back what was taken from Robin.
+    setup.keep_said(robin, "8", None).await;
+    let robins = setup.read(robin).await;
+    setup.keep_said(kim, "8", None).await;
+    assert!(!setup.keep(&robins, Found::There("8")).await);
+    assert_eq!(setup.has("8").await, "admin");
+    // Whoever it was taken from is looked at again.
+    setup.settle_all().await;
+    setup.keep_said(robin, "8", None).await;
+    let queued = setup.found().await;
+    assert_eq!(queued, ["settle admin", "settle member"]);
+}
+
+/// Refusal R40. An app gives an id out again. The account that it just made is Kim's, and what is still to be done
+/// about Robin, who had the id before, is not done to it.
+#[tokio::test]
+async fn an_id_that_is_given_out_again_goes_to_whom_it_was_made_for() {
+    let setup = Setup::new().await;
+    let (robin, kim) = (setup.a().member.membership, setup.a().admin.membership);
+    setup.keep_said(robin, "7", None).await;
+    setup.found().await;
+    let kims = setup.read(kim).await;
+    assert!(!setup.keep(&kims, Found::There("7")).await);
+    assert!(setup.keep(&kims, Found::Made("7")).await);
+    assert_eq!(setup.has("7").await, "admin");
+    assert_eq!(setup.read(robin).await.known.id, None);
+}
+
+/// Some apps have one address for all their customers, so another token can be for somebody else's accounts.
+#[tokio::test]
+async fn after_a_new_token_nothing_is_done_before_the_app_is_known_to_be_the_same() {
+    let setup = Setup::new().await;
+    let (own, app, robin) = (
+        setup.a().organization,
+        setup.a().app,
+        setup.a().member.membership,
+    );
+    let store = setup.store();
+    // Nobody is known in there yet, so there is nothing to tell it by, and nothing to be wrong about.
+    assert_eq!(setup.connect(token(2)).await, State::On);
+    setup.keep_said(robin, "7", None).await;
+    let with = async || store.connection_of(own, app).await.unwrap().unwrap();
+    let before = with().await;
+    assert_eq!(setup.connect(token(3)).await, State::NewToken);
+    assert_eq!(setup.found().await, NOBODY);
+    // It stays so whatever else is changed.
+    let ways = ConnectionChange {
+        ways: Some(Ways {
+            plain_json: true,
+            ..Ways::default()
+        }),
+        ..ConnectionChange::default()
+    };
+    assert_eq!(setup.connect(ways).await, State::NewToken);
+    let known = store.accounts_seen_last(own, app).await.unwrap();
+    assert_eq!(known.len(), 1);
+    // What was found with the token of before says nothing.
+    store
+        .token_was_tried(own, app, &before, true)
+        .await
+        .unwrap();
+    assert_eq!(with().await.state, State::NewToken);
+    let is = with().await;
+    store.token_was_tried(own, app, &is, true).await.unwrap();
+    assert_eq!(with().await.state, State::On);
+
+    assert_eq!(setup.connect(token(4)).await, State::NewToken);
+    let is = with().await;
+    store.token_was_tried(own, app, &is, false).await.unwrap();
+    assert_eq!(with().await.state, State::SettingUp);
+    assert_eq!(setup.found().await, NOBODY);
+    // What is known stays for whoever gives the right one after all.
+    assert_eq!(setup.has("7").await, "member");
+}
+
+/// A later version adds a way, and a row from before does not have it.
+#[tokio::test]
+async fn a_connection_from_before_there_was_a_setting_is_stopped_as_well() {
+    let setup = Setup::new().await;
+    let (own, app) = (setup.a().organization, setup.a().app);
+    let store = setup.store();
+    let sql = "UPDATE provisioning SET ways = '{\"plain_json\": true}'";
+    setup.fixture.database.run(sql).await;
+    let with = store.connection_of(own, app).await.unwrap().unwrap();
+    let stop = async |why| {
+        let stopped = store.stop_provisioning(own, app, &with, why);
+        stopped.await.unwrap()
+    };
+    assert!(stop(Stopped::TokenRefused).await);
+    assert!(!stop(Stopped::NotScim).await);
+    assert_eq!(setup.found().await, NOBODY);
+
+    // What came meanwhile is found when it goes on, also what nothing else tells of.
+    let member = setup.a().member.membership;
+    let set = "UPDATE provisioning SET stopped = NULL";
+    setup.fixture.database.run(set).await;
+    setup.begin().await;
+    setup.settle_all().await;
+    let with = store.connection_of(own, app).await.unwrap().unwrap();
+    let stopped = store.stop_provisioning(own, app, &with, Stopped::TokenRefused);
+    assert!(stopped.await.unwrap());
+    let change = MemberChange {
+        name: Some("Robin".to_owned()),
+        ..MemberChange::default()
+    };
+    store
+        .change_person(&setup.by, member, None, &change)
+        .await
+        .unwrap();
+    assert_eq!(setup.found().await, NOBODY);
+    assert_eq!(setup.connect(token(9)).await, State::On);
+    assert_eq!(setup.found().await, ["settle Robin"]);
+}
+
+#[tokio::test]
+async fn an_app_that_did_not_answer_for_a_day_is_given_up_for_all_who_wait() {
+    let setup = Setup::new().await;
+    let store = setup.store();
+    let of_app = (setup.a().organization, setup.a().app);
+    setup.found().await;
+    let mut jobs = Vec::new();
+    while let Some(job) = setup.take_one("settle_account").await {
+        jobs.push(job);
+    }
+    assert_eq!(jobs.len(), 3);
+    let line = jobs[0].line.clone();
+    // The app asks to wait, and all that goes there does.
+    let wait = Duration::hours(3);
+    let now = OffsetDateTime::now_utc();
+    let failed = store.job_failed(&jobs[1], Met::Busy(wait), "Busy.", now);
+    let again = failed.await.unwrap().unwrap().again_at.unwrap();
+    assert!(again >= now + wait);
+    let sql = format!(
+        "SELECT (min(next_at) > now() + interval '2 hours' AND min(new_at) > now() + interval '2 hours')::text
+        FROM silent_lines WHERE line = '{}'",
+        line.name
+    );
+    assert_eq!(setup.value(&sql).await, "true");
+
+    // Two are as old and were tried, and one of those is under way.
+    let sql = format!(
+        "UPDATE jobs SET created_at = now() - interval '2 days',
+            next_at = CASE WHEN id = '{}' THEN now() - interval '1 minute' ELSE next_at END",
+        jobs[1].id.as_uuid()
+    );
+    setup.fixture.database.run(sql).await;
+    let was = setup.read(of(&jobs[0])).await;
+    let settled = Settled {
+        side: Settles::Have,
+        account: None,
+        waits: Some("{\"given_up\": \"No answer.\"}".to_owned()),
+    };
+    let given_up = store.give_up_settling(&jobs[0], of_app, &was, &settled, true, now);
+    assert!(given_up.await.unwrap());
+    let waits = "SELECT count(*) FILTER (WHERE waits ->> 'given_up' = 'No answer.') || ' '
+        || count(*) FILTER (WHERE waits IS NULL) FROM app_accounts";
+    assert_eq!(setup.value(waits).await, "2 1");
+    // They wait for a person, or until something changes, and not for the next hour.
+    assert_eq!(setup.found().await.len(), 1);
+}
+
+/// 5,000 people in a group are one job in the transaction of whoever gives them the app.
+#[tokio::test]
+async fn a_group_of_5000_is_found_at_once() {
+    let setup = Setup::new().await;
+    setup.settle_all().await;
+    setup.fixture.many_open_many(5000, 0).await;
+    let said = "SET session_replication_role = replica; UPDATE memberships SET address_said = true";
+    setup.fixture.database.run(said).await;
+    setup.begin().await;
+    let job = setup.take_one("find_accounts").await.unwrap();
+    let began = Instant::now();
+    setup.find(&job).await;
+    let took = began.elapsed();
+    let count = "SELECT count(*)::text FROM jobs WHERE kind = 'settle_account' AND done_at IS NULL";
+    assert_eq!(setup.value(count).await, "5000");
+    assert!(took.as_secs() < 10, "{took:?}");
+    println!("found 5,000 in {took:?}");
+    // All who are queued are of one organization, which has no more places than any other.
+    assert!(setup.take().await.len() <= 8);
+}
+
+/// Somebody who is to be out does not wait for all who are to be in.
+#[tokio::test]
+async fn closing_goes_before_making() {
+    let setup = Setup::new().await;
+    let (store, a) = (setup.store(), setup.a());
+    let (own, app) = (a.organization, a.app);
+    setup.keep_said(a.ended.membership, "7", None).await;
+    let queued = setup.found().await;
+    assert_eq!(queued.first().unwrap(), "close ended");
+    let making = setup.take_one("settle_account").await.unwrap();
+    let first = async |job: &Job| store.closing_goes_first(job, own, app).await.unwrap();
+    assert!(first(&making).await);
+    let closing = setup.take_one("close_account").await.unwrap();
+    assert!(first(&making).await);
+    assert!(!first(&closing).await);
+    // The app did not answer: it is still the first to go.
+    let now = OffsetDateTime::now_utc();
+    let failed = store.job_failed(&closing, Met::Silence, "Silent.", now);
+    failed.await.unwrap();
+    assert!(first(&making).await);
+    // It answered, and it is about this one alone, who holds up nobody.
+    let later =
+        "DELETE FROM silent_lines; UPDATE jobs SET next_at = now() WHERE kind = 'close_account'";
+    setup.fixture.database.run(later).await;
+    let closing = setup.take_one("close_account").await.unwrap();
+    let failed = store.job_failed(&closing, Met::Doubt, "Open.", now);
+    failed.await.unwrap();
+    assert!(!first(&making).await);
+    assert_eq!(closing.whose, Whose::Organization(own));
+    assert_eq!(Closing::default(), Closing::Deactivate);
+}
+
+/// Whoever removes an app counts what is known of accounts there, and holds the connection's row for that. So whatever
+/// writes something that counts waits for that row, and the rest changes nothing that counts.
+#[tokio::test]
+async fn what_counts_when_an_app_is_removed_is_written_with_its_connection_held() {
+    let setup = Setup::new().await;
+    let (store, a) = (setup.store(), setup.a());
+    let (own, app, robin) = (a.organization, a.app, a.member.membership);
+    let known = async || {
+        let known = "SELECT coalesce(json_agg(json_build_array(membership_id, account_id, known_as) ORDER BY membership_id), '[]')
+            FROM app_accounts WHERE account_id IS NOT NULL OR known_as <> '{}'";
+        setup.value(known).await
+    };
+    // Finding who differs and ending the work on them.
+    let before = known().await;
+    setup.settle_all().await;
+    assert_eq!(known().await, before);
+
+    let was = setup.read(robin).await;
+    let kept = async || drop(store.keep_found(own, app, &was, Found::Made("7")).await);
+    let told = async || {
+        let told = store.note_address_told(own, app, &was.with, robin, "a@example.com", true);
+        told.await.unwrap();
+    };
+    let not_made = async || store.was_not_made(own, app, &was).await.unwrap();
+    let mut removes = setup.fixture.database.superuser().await;
+    for what in 0..3 {
+        let begins = "BEGIN; SELECT FROM provisioning FOR NO KEY UPDATE";
+        sqlx::raw_sql(begins).execute(&mut removes).await.unwrap();
+        let before = known().await;
+        let writes = async {
+            match what {
+                0 => told().await,
+                1 => kept().await,
+                _ => not_made().await,
+            }
+        };
+        let goes_on = async {
+            setup.fixture.database.until_one_waits().await;
+            assert_eq!(known().await, before, "{what}");
+            sqlx::raw_sql("COMMIT").execute(&mut removes).await.unwrap();
+        };
+        tokio::join!(writes, goes_on);
+        assert_eq!(known().await == before, what == 2, "{what}");
+    }
+}
+
+/// Refusal R40. The app was silent for a day about somebody who left while it was tried for the last time. Their job
+/// is about something else by then, so nothing is given up.
+#[tokio::test]
+async fn nothing_is_given_up_that_has_changed_since() {
+    let setup = Setup::new().await;
+    let (store, a) = (setup.store(), setup.a());
+    setup.found().await;
+    let job = setup.take_one("settle_account").await.unwrap();
+    let was = setup.read(of(&job)).await;
+    let old =
+        "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE kind = 'settle_account'";
+    setup.fixture.database.run(old).await;
+    let given_up = Settled {
+        side: was.should.side(),
+        account: None,
+        waits: Some("{\"given_up\": \"It is silent.\"}".to_owned()),
+    };
+    let gives_up = async |was: &ToSettle| {
+        let of = (a.organization, a.app);
+        let now = OffsetDateTime::now_utc();
+        let done = store.give_up_settling(&job, of, was, &given_up, false, now);
+        done.await.unwrap()
+    };
+    let counted = "UPDATE app_accounts SET wanted = wanted + 1";
+    setup.fixture.database.run(counted).await;
+    assert!(!gives_up(&was).await);
+    let waits = "SELECT count(*) FROM app_accounts WHERE waits IS NOT NULL";
+    assert_eq!(setup.value(waits).await, "0");
+    assert!(gives_up(&setup.read(of(&job)).await).await);
+    assert_eq!(setup.value(waits).await, "1");
+}
+
+/// What becomes a closing has been tried for no time at all.
+#[tokio::test]
+async fn a_closing_is_as_old_as_the_leaving() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    setup.found().await;
+    let robin = a.member.membership;
+    let old = "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL";
+    setup.fixture.database.run(old).await;
+    let group = Ref::Id(a.group);
+    let left = setup.store().remove_from_group(&setup.by, &group, robin);
+    left.await.unwrap();
+    assert!(setup.found().await.contains(&"close member".to_owned()));
+    let is_new = "SELECT string_agg(kind || ' ' || (created_at > now() - interval '1 hour'), ', ' ORDER BY kind)
+        FROM (SELECT DISTINCT kind, created_at FROM jobs WHERE done_at IS NULL AND kind IN ('settle_account', 'close_account')) j";
+    assert_eq!(
+        setup.value(is_new).await,
+        "close_account true, settle_account false"
+    );
+}
+
+#[tokio::test]
+async fn what_may_have_been_made_is_known_until_it_is_seen() {
+    let setup = Setup::new().await;
+    let store = setup.store();
+    let (own, app, robin) = (
+        setup.a().organization,
+        setup.a().app,
+        setup.a().member.membership,
+    );
+    setup.found().await;
+    let was = setup.read(robin).await;
+    let tell = async |is_unsure| {
+        let told = store.note_address_told(own, app, &was.with, robin, "a@example.com", is_unsure);
+        told.await.unwrap();
+    };
+    tell(false).await;
+    assert!(setup.read(robin).await.unsure_since.is_none());
+    tell(true).await;
+    tell(false).await;
+    assert!(setup.read(robin).await.unsure_since.is_some());
+    // Whoever looked before it was to be made has seen nothing.
+    store.was_not_made(own, app, &was).await.unwrap();
+    let is = setup.read(robin).await;
+    assert!(is.can_come_late());
+    // The app can still be at it, and then none being there says nothing.
+    store.was_not_made(own, app, &is).await.unwrap();
+    assert!(setup.read(robin).await.unsure_since.is_some());
+    let before = "UPDATE app_accounts SET unsure_since = now() - interval '10 minutes'";
+    setup.fixture.database.run(before).await;
+    let is = setup.read(robin).await;
+    assert!(is.unsure_since.is_some() && !is.can_come_late());
+    store.was_not_made(own, app, &is).await.unwrap();
+    assert!(setup.read(robin).await.unsure_since.is_none());
+    tell(true).await;
+    // What is found then can be of another request, and this one is still to come.
+    let is = setup.read(robin).await;
+    for found in [Found::Made("7"), Found::There("7"), Found::Gone] {
+        let is = setup.read(robin).await;
+        assert!(setup.keep(&is, found).await);
+        assert!(setup.read(robin).await.can_come_late());
+    }
+    let known = KnownAccount {
+        member: robin,
+        id: Some("7".to_owned()),
+        known_as: Vec::new(),
+        other_id: None,
+    };
+    let kept = store.keep_account(own, app, &is.with, &known).await;
+    kept.unwrap();
+    assert!(setup.read(robin).await.can_come_late());
+    setup.fixture.database.run(before).await;
+    let is = setup.read(robin).await;
+    assert!(setup.keep(&is, Found::There("7")).await);
+    assert!(setup.read(robin).await.unsure_since.is_none());
+    // The app answered the only request that there was.
+    let is = setup.read(robin).await;
+    tell(true).await;
+    assert!(setup.keep(&is, Found::Made("7")).await);
+    assert!(setup.read(robin).await.unsure_since.is_none());
+}

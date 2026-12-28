@@ -137,6 +137,21 @@ fn kinds() -> [(Quirks, Ways); 4] {
     ]
 }
 
+/// All that can come of a course.
+const KINDS: [&str; 8] = [
+    "made",
+    "held",
+    "different",
+    "written",
+    "written by a yes",
+    "closed",
+    "closed by a yes",
+    "closed with a strange address",
+];
+
+/// After so many rounds of 1,000 courses a kind that is still rare does not come up any more, and that is a fault.
+const MOST_ROUNDS: usize = 10;
+
 /// What came of all courses together, so that none of them is about nothing.
 #[derive(Default)]
 struct Seen(BTreeMap<&'static str, usize>);
@@ -144,6 +159,11 @@ struct Seen(BTreeMap<&'static str, usize>);
 impl Seen {
     fn one(&mut self, what: &'static str) {
         *self.0.entry(what).or_default() += 1;
+    }
+
+    /// Whether each of them came up often enough to have been tried.
+    fn is_enough(&self) -> bool {
+        KINDS.iter().all(|what| self.0.get(what) > Some(&5))
     }
 }
 
@@ -407,43 +427,36 @@ fn nobodys_account_gets_another_persons_address_by_itself() {
         prop::collection::vec(there, 0..4),
         prop::collection::vec(happens(), 1..30),
     );
-    let mut runner = TestRunner::new(Config {
-        cases: 1000,
-        // A course that failed once would fail for every mutant after it.
-        failure_persistence: None,
-        ..Config::default()
-    });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let ran = runner.run(&course, |(kind, closing, there, course)| {
-        let mut own = Seen::default();
-        runtime.block_on(async {
-            let mut world = World::of(kind, closing, &there).await;
-            for what in &course {
-                world.goes_on(what, &mut own).await;
-            }
+    // The rarest kinds come up a few times in 1,000 courses, and now and then too seldom to say anything.
+    let mut rounds = 0;
+    while rounds < MOST_ROUNDS && !seen.borrow().is_enough() {
+        rounds += 1;
+        let mut runner = TestRunner::new(Config {
+            cases: 1000,
+            // A course that failed once would fail for every mutant after it.
+            failure_persistence: None,
+            ..Config::default()
         });
-        for (what, times) in own.0 {
-            *seen.borrow_mut().0.entry(what).or_default() += times;
+        let ran = runner.run(&course, |(kind, closing, there, course)| {
+            let mut own = Seen::default();
+            runtime.block_on(async {
+                let mut world = World::of(kind, closing, &there).await;
+                for what in &course {
+                    world.goes_on(what, &mut own).await;
+                }
+            });
+            for (what, times) in own.0 {
+                *seen.borrow_mut().0.entry(what).or_default() += times;
+            }
+            Ok(())
+        });
+        if let Err(why) = ran {
+            panic!("{why}");
         }
-        Ok(())
-    });
-    if let Err(why) = ran {
-        panic!("{why}");
     }
-    let seen = seen.into_inner().0;
-    for what in [
-        "made",
-        "held",
-        "different",
-        "written",
-        "written by a yes",
-        "closed",
-        "closed by a yes",
-        "closed with a strange address",
-    ] {
-        let times = seen.get(what).copied().unwrap_or_default();
-        assert!(times > 5, "{what}: {times} of {seen:?}");
-    }
+    let seen = seen.into_inner();
+    assert!(seen.is_enough(), "in {rounds} rounds: {:?}", seen.0);
 }

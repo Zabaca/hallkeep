@@ -10,6 +10,8 @@ use hallkeep_core::{
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
+use toml_parser::Source;
+use toml_parser::lexer::TokenKind;
 
 use crate::names::nearest;
 use crate::shape::{self, Takes, WAYS};
@@ -24,6 +26,11 @@ const KEPT: usize = 1000;
 /// How many bytes are counted at most to say in which column something is.
 const BLOCK: usize = 256;
 const SPLIT: &str = "Split it into several files: each can set its own part of the organization.";
+/// Tables in a file, which take more than anything else in it. A file of the greatest length with nothing but small groups has 35,000 (docs/numbers.md).
+const MOST_TABLES: usize = 70_000;
+/// Words, signs and ends of lines. People with a role each in an app, on one line,
+/// are 300,000.
+const MOST_PIECES: usize = 400_000;
 
 /// What kind of fault it is. A code never changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +196,19 @@ pub fn read_within(
     reader.letters = blocks.collect();
     // For what is wrong at the very end.
     reader.letters.push(before);
+    if let Some(at) = too_much(text) {
+        let spot = reader.spot(at);
+        reader.fault(
+            spot,
+            "",
+            Code::TooLong,
+            format!(
+                "There is more in the file than Hallkeep reads at once: up to here {MOST_TABLES} tables or {MOST_PIECES} words, signs and line ends. A dot in the name of a setting begins a table too."
+            ),
+            SPLIT,
+        );
+        return Err(reader.told());
+    }
     let table = match DeTable::parse(text) {
         Ok(table) => table,
         Err(error) => {
@@ -222,6 +242,30 @@ pub fn read_within(
         wanted,
         secrets: reader.secrets,
     })
+}
+
+/// Where a file has more in it than is read, by its parts and not by its length. It is looked at piece by
+/// piece, and nothing is kept.
+fn too_much(text: &str) -> Option<usize> {
+    let (mut tables, mut pieces) = (0, 0);
+    let mut begins_line = true;
+    for piece in Source::new(text).lex() {
+        let kind = piece.kind();
+        if matches!(kind, TokenKind::Whitespace | TokenKind::Comment) {
+            continue;
+        }
+        pieces += 1;
+        tables += usize::from(match kind {
+            TokenKind::Dot | TokenKind::LeftCurlyBracket => true,
+            TokenKind::LeftSquareBracket => begins_line,
+            _ => false,
+        });
+        if tables > MOST_TABLES || pieces > MOST_PIECES {
+            return Some(piece.span().start());
+        }
+        begins_line = kind == TokenKind::Newline;
+    }
+    None
 }
 
 /// The words of the parser, which can have a line break or a letter of the file in them.

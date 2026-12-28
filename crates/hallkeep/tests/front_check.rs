@@ -124,7 +124,7 @@ impl<'a> Api<'a> {
             "{}/api/v1/organizations/{}{path}",
             self.server.base, self.organization
         );
-        let request = reqwest::Client::new().request(method, address);
+        let request = self.server.http.request(method, address);
         let mut request = request.bearer_auth(&self.key);
         if !body.is_null() {
             request = request.json(&body);
