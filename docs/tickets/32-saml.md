@@ -279,3 +279,5 @@ Built 2026-12-27: the way in. Nothing makes an app with SAML on `main` until 32e
 **Tried:** the whole way against the running program (`hallkeep` `saml`); with an app that python3-saml makes, which signs its requests (`scripts/test-saml`); in Chromium, Firefox and WebKit with a password, to an app that leads on to another host, by redirect and by POST, with the script and without. In this walk only Chromium stopped when the app's address was named in the policy, and not WebKit as in the try above. 100 requests at once by a stranger take 5 transactions at most.
 
 **Not checked:** an app at work, such as Slack; that comes with 32e and 32h. The mutants of the new files.
+
+**Left:** the app is told `Origin: null` with the answer, in all three browsers, since our pages say where somebody comes from to nobody else (`Referrer-Policy: same-origin`). An app that takes forms only from origins that it knows would refuse it, and cannot allow `null`. `strict-origin` on this one page would name our own address, which the app has anyway. It stays as it is until an app is met that needs it (32h).
