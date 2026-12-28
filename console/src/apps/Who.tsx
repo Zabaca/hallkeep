@@ -7,7 +7,9 @@ import { Handle, Section } from "../app/Page.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Name } from "../kit/Name.tsx";
+import { ProblemView } from "../kit/ProblemView.tsx";
 import { byName } from "../lib/by-name.ts";
+import { type Problem, toProblem } from "../lib/problem.ts";
 import { More } from "../log/Happened.tsx";
 import { words } from "./Who.words.ts";
 
@@ -145,6 +147,8 @@ const Everyone = ({ of }: { of: Opens }) => {
 /** Finds a person or a group by what is typed, and lets them in with one press. */
 const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest: boolean }) => {
   const [typed, setTyped] = useState("");
+  // Told here and not at their line, which goes with the next letter that is typed.
+  const [refused, setRefused] = useState<Problem>();
   const [asked, setAsked] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setAsked(typed.trim()), PAUSE);
@@ -159,6 +163,7 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
         value={typed}
         onChange={setTyped}
       />
+      {refused !== undefined && <ProblemView problem={refused} />}
       {(suggest || typed.trim() !== "") && (
         <Candidates
           app={app}
@@ -166,6 +171,8 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
           search={typed.trim() === "" ? "" : asked}
           // What they typed to find this one is done with. What they typed since is not.
           onGiven={() => setTyped((now) => (now === typed ? "" : now))}
+          onTry={() => setRefused(undefined)}
+          onRefused={setRefused}
         />
       )}
     </div>
@@ -177,11 +184,15 @@ const Candidates = ({
   given,
   search,
   onGiven,
+  onTry,
+  onRefused,
 }: {
   app: string;
   given: string[];
   search: string;
   onGiven: () => void;
+  onTry: () => void;
+  onRefused: (problem: Problem) => void;
 }) => {
   const api = useApi();
   const { caller } = useOrganization();
@@ -192,11 +203,18 @@ const Candidates = ({
   );
   const people = useRead("/people", {}, search === "" ? { limit: 1 } : { search, limit: MOST });
 
-  const give = (to: { group: string } | { person: string }) => ({
+  const give = (to: { group: string } | { person: string }, name: string) => ({
     label: words.give,
     busyLabel: words.giving,
     action: async () => {
-      await api.post("/access", {}, { app, ...to });
+      onTry();
+      try {
+        await api.post("/access", {}, { app, ...to });
+      } catch (thrown) {
+        const problem = toProblem(thrown);
+        onRefused({ ...problem, title: words.notGiven(name, problem.title) });
+        return;
+      }
       onGiven();
       readAgain();
     },
@@ -219,17 +237,17 @@ const Candidates = ({
     <div role="status">
       <Lines label={words.offered}>
         {you && (
-          <Line act={give({ person: caller.id })}>
+          <Line act={give({ person: caller.id }, caller.name)}>
             <Name kind="person" name={caller.name} /> <span className="soft">{words.me}</span>
           </Line>
         )}
         {offered.map((group) => (
-          <Line key={group.id} act={give({ group: group.id })}>
+          <Line key={group.id} act={give({ group: group.id }, group.title)}>
             <Name kind="group" name={group.title} />
           </Line>
         ))}
         {found.map((person) => (
-          <Line key={person.id} act={give({ person: person.id })}>
+          <Line key={person.id} act={give({ person: person.id }, person.name)}>
             <Name kind="person" name={person.name} /> <span className="soft">{person.address}</span>
           </Line>
         ))}

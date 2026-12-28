@@ -1477,6 +1477,42 @@ test("the next name, typed before somebody is let in, stays when the answer come
   await expect(find).toHaveValue("Jonas");
 });
 
+test("that somebody was not let in stays told, with their name, while the next one is typed", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=app.${apps.get("grafana")}`);
+  await page.route(/\/access$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fulfill({
+      status: 409,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        code: "changed_meanwhile",
+        title: "It changed meanwhile",
+        detail: "Nothing was done.",
+        fix: "Try again.",
+      }),
+    });
+  });
+  const find = page.getByLabel("Let someone in");
+  await find.fill("Priya");
+  await offered(page, "Priya Natarajan").click();
+  const told = beside(page).getByRole("alert").filter({ hasText: "Priya Natarajan was not let in" });
+  await expect(told).toContainText("It changed meanwhile");
+  // Their line goes, and what was said of them does not go with it.
+  await find.fill("Jonas");
+  await expect(offered(page, "Jonas Weber")).toBeVisible();
+  await expect(offered(page, "Priya Natarajan")).toHaveCount(0);
+  await expect(told).toBeVisible();
+  // The next try says its own.
+  await page.unroute(/\/access$/);
+  await offered(page, "Jonas Weber").click();
+  await expect(told).toHaveCount(0);
+});
+
 test("the next address, typed before one is added, stays when the answer comes", async ({
   hallkeep,
   device: _,
