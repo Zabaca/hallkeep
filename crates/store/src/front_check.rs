@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::{TakingAway, app_named, before, each};
+use crate::manage::{TakingAway, app_named, before, each, of_oidc};
 use crate::scope::{AsPerson, InOrganization, Mode, System, Tx};
 use crate::tokens::Ended;
 use crate::turns::Caller;
@@ -229,8 +229,9 @@ impl Tx<InOrganization> {
         version: Option<i64>,
         new: &NewFrontCheck,
     ) -> Result<FrontCheck> {
-        let app = app_named(&self.app_to_change(app, version).await?);
-        let id = app.id;
+        let app = self.app_to_change(app, version).await?;
+        of_oidc(&app)?;
+        let (app, id) = (app_named(&app), app.id);
         self.add_front_checks(by, &[(app, new)]).await?;
         self.front_check(id).await
     }
@@ -763,9 +764,12 @@ mod tests {
     ) -> (Vec<String>, Option<String>, Vec<String>) {
         let by = Acting::operator(side.organization);
         let app = fixture.store.app(&by, &Ref::Id(side.app)).await.unwrap();
-        let connected = fixture.store.connected_app(&app.oidc.client_id).await;
+        let connected = fixture
+            .store
+            .connected_app(&app.oidc().unwrap().client_id)
+            .await;
         let connected = connected.unwrap().unwrap();
-        let oidc = app.oidc;
+        let oidc = app.oidc().unwrap().clone();
         (
             oidc.redirect_addresses,
             oidc.front_check_address,

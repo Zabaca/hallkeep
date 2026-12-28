@@ -304,7 +304,9 @@ pub enum AppCommand {
         /// Its id, from "hallkeep app from-others"
         id: String,
     },
-    /// Remove an app, and all access to it. Adding it again gives it another client id and secret.
+    /// Remove an app, and all access to it. Added again, one with OpenID Connect gets another client id and
+    /// secret. Of one with SAML the addresses, the certificates and the ids that were given by hand are gone
+    /// for good: added again, it may take people who had such an id for somebody new
     Remove {
         /// Its short name or its id
         app: String,
@@ -323,7 +325,8 @@ pub struct AppToChange {
     #[arg(long, help = "What people read")]
     pub title: Option<String>,
     /// With false, nobody can sign in to it, and nothing else about it is lost. With true, all who
-    /// were given access can again, also in other organizations that it is open to
+    /// were given access can again, also in other organizations that it is open to. Whoever is in an app
+    /// with SAML when it is turned off stays in until it ends that itself
     #[arg(long, value_name = "true|false")]
     pub enabled: Option<bool>,
     /// Where people may be sent after they signed in. These take the place of all that are there, but

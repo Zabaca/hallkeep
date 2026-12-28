@@ -92,6 +92,7 @@ const WORDS: &[&str] = &[
     "app_is_public",
     "app_keeper",
     "app_not_found",
+    "app_not_oidc",
     "app_not_proven",
     "app_not_provisioned",
     "app_not_saml",

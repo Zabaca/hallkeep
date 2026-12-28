@@ -188,7 +188,8 @@ async fn whoever_cannot_begin_a_sign_in_is_told_and_not_sent_round() {
     server.database.run(used_up).await;
     let page = refused(429, "That was tried too often").await;
     let wait: u32 = page.header("retry-after").parse().unwrap();
-    assert!((30..=90).contains(&wait), "{wait}");
+    // The database's clock and the program's are two, and the program rounds up.
+    assert!((30..=95).contains(&wait), "{wait}");
 
     // What is kept for it cannot be.
     server.database.run("DELETE FROM tries").await;
