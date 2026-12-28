@@ -895,3 +895,178 @@ async fn programs_of_either_age_are_understood_and_the_end_is_quiet() {
         assert_eq!(one.child.wait().unwrap().code(), Some(0));
     }
 }
+
+/// What is another one each time that something is made anew: ids, times, secrets, references.
+fn without_what_is_new(text: &str) -> String {
+    let in_a_word = |c: char| c.is_ascii_alphanumeric() || "-_:".contains(c);
+    text.split_inclusive(|c| !in_a_word(c))
+        .map(|word| {
+            let digits = word.bytes().filter(u8::is_ascii_digit).count();
+            if digits > 2 || word.len() > 40 {
+                "#"
+            } else {
+                word
+            }
+        })
+        .collect()
+}
+
+/// All that this organization can be told of one person by an agent's tools, by the page of an approval and
+/// by the API. A tool or a route that is new is asked too, or fails here until somebody says with what.
+async fn all_that_is_told(place: &Place, key: &str, shown: bool) -> Vec<(String, String)> {
+    let (one, a) = (&place.a.shared, &place.a);
+    let (id, who) = (one.membership, one.person.as_uuid());
+    let show = format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES (gen_random_uuid(), '{who}', 'guess@example.com', now())"
+    );
+    let asks_for_access = format!(
+        "SET session_replication_role = replica;
+        DELETE FROM access_requests;
+        INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
+            VALUES (gen_random_uuid(), '{}', '{}', '{id}', '{who}', now(), now() + interval '30 days')",
+        a.organization,
+        a.app.as_uuid()
+    );
+    let database = &place.server.database;
+    database
+        .run(format!(
+            "SET session_replication_role = replica;
+            DELETE FROM approvals; DELETE FROM plans; DELETE FROM audit_log;
+            DELETE FROM membership_roles WHERE membership_id = '{id}';
+            DELETE FROM person_emails WHERE person_id = '{who}' AND address = 'guess@example.com';
+            {};
+            {asks_for_access}",
+            if shown { &show } else { "" },
+        ))
+        .await;
+    let app = format!("SELECT name FROM apps WHERE id = '{}'", a.app.as_uuid());
+    let app = database.value(app).await;
+    let (mut agent, mut admin) = (place.agent(key), place.admin().await);
+    let mut told = Vec::new();
+
+    let tools = agent.asks("tools/list", json!({}))["result"]["tools"].clone();
+    let tools = tools.as_array().unwrap();
+    let file = format!("[roles]\nadmin = [\"{id}\", \"{}\"]\n", a.admin.membership);
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let person = json!({ "app": app, "person": id.to_string() });
+        let calls = match name {
+            "what_is_here" => {
+                let parts = tool["inputSchema"]["properties"]["what"]["enum"].as_array();
+                let parts = parts.unwrap_or_else(|| panic!("{tool}")).iter();
+                let mut calls: Vec<_> = parts.map(|part| json!({ "what": part })).collect();
+                calls.push(json!({ "what": "people", "search": "guess" }));
+                calls
+            }
+            "who_can_use" => vec![json!({ "app": app }), person],
+            "explain_sign_in" | "end_access" | "give_access" => vec![person],
+            "person_leaves" => vec![json!({ "person": id.to_string() })],
+            "plan_changes" => vec![
+                json!({ "text": "[rules]\nmethods = [\"email_code\"]\n" }),
+                json!({ "text": file }),
+            ],
+            "invite_person" => vec![json!({ "address": "guess@example.com" })],
+            "give_role" => vec![json!({ "person": "guess@example.com", "role": "admin" })],
+            "search_log" => vec![json!({}), json!({ "about": id.to_string() })],
+            // It is about apps alone.
+            "add_app" => Vec::new(),
+            // With each plan below, once it is made.
+            "apply_plan" => Vec::new(),
+            _ => panic!("{name} is new: say here how it is asked about a person"),
+        };
+        let mut calls: Vec<_> = calls.into_iter().map(|sent| (name, sent)).collect();
+        while !calls.is_empty() {
+            let (name, sent) = calls.remove(0);
+            let (said, wrong) = agent.calls(name, sent.clone());
+            told.push((format!("{name} {sent}"), format!("{wrong} {said}")));
+            if name == "plan_changes" {
+                assert!(!wrong, "{said}");
+                calls.insert(0, ("apply_plan", json!({ "plan": said["plan"] })));
+            }
+            if let Some(page) = said["page"].as_str() {
+                let page = admin.get(page.strip_prefix(ISSUER).unwrap()).await;
+                assert_eq!(page.status, 200, "{}", page.body);
+                told.push((format!("the page of {name}"), page.body));
+            }
+        }
+    }
+    // What was done above has to be in it, or nothing was asked.
+    let (said, _) = agent.calls("what_is_here", json!({ "what": "waiting" }));
+    assert_ne!(said["changes"], json!([]));
+    told.push(("what waits after all this".to_owned(), said.to_string()));
+
+    // Whoever was given access asks no longer.
+    database.run(asks_for_access).await;
+    let description = include_str!("../../../docs/api/openapi.json");
+    let description: Value = serde_json::from_str(description).unwrap();
+    for (path, does) in description["paths"].as_object().unwrap() {
+        if does.get("get").is_none() {
+            continue;
+        }
+        let mut asked = path.clone();
+        for (part, table) in [
+            ("{request}", "access_requests"),
+            ("{agent}", "agents"),
+            ("{approval}", "approvals"),
+            ("{entry}", "audit_log"),
+            ("{invitation}", "invitations"),
+            ("{plan}", "plans"),
+        ] {
+            if asked.contains(part) {
+                let last = format!(
+                    "SELECT id::text FROM {table} WHERE organization_id = '{}' ORDER BY id DESC LIMIT 1",
+                    a.organization
+                );
+                let last = database.value(format!("SELECT coalesce(({last}), 'no {table}')"));
+                asked = asked.replace(part, &last.await);
+            }
+        }
+        asked = asked
+            .replace("{organization}", "org-a")
+            .replace("{person}", &id.to_string())
+            .replace("{app}", &a.app.as_uuid().to_string())
+            .replace("{app_role}", &a.app_role.as_uuid().to_string())
+            .replace("{group}", &a.group.as_uuid().to_string());
+        assert!(!asked.contains('{'), "{asked}: say here what that is");
+        let more = match path.rsplit('/').next().unwrap() {
+            "people" => "?search=guess".to_owned(),
+            "departure" => "?before=true".to_owned(),
+            "explanation" => format!("?person={id}&app={app}"),
+            _ => String::new(),
+        };
+        let answer = admin.get(&format!("{asked}{more}")).await;
+        assert_eq!(answer.status, 200, "{path}{more}: {}", answer.body);
+        told.push((path.clone(), answer.body));
+    }
+    told.into_iter()
+        .map(|(what, said)| (without_what_is_new(&what), without_what_is_new(&said)))
+        .collect()
+}
+
+/// Refusal: an organization writes an address for somebody, and hears nowhere whether they have shown it
+/// elsewhere. Once they have said here that it is theirs it may, and then these answers do differ.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_tool_and_no_route_tells_whether_an_address_that_was_written_is_theirs() {
+    let place = Place::new().await;
+    let key = place.key("ops", Role::Admin).await;
+    let id = place.a.shared.membership;
+    for said_here in [false, true] {
+        let write = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET address = 'guess@example.com', address_said = {said_here} WHERE id = '{id}'"
+        );
+        place.server.database.run(write).await;
+        // The first time gives and ends access, and so finds something else than those after it.
+        all_that_is_told(&place, &key, true).await;
+        let has = all_that_is_told(&place, &key, true).await;
+        let has_not = all_that_is_told(&place, &key, false).await;
+        assert_eq!(has.len(), has_not.len());
+        let others: Vec<_> = has.iter().zip(&has_not).filter(|(a, b)| a != b).collect();
+        if said_here {
+            assert!(!others.is_empty(), "nothing asked here would show it");
+        } else {
+            assert!(others.is_empty(), "{others:#?}");
+        }
+    }
+}
