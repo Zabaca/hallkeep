@@ -629,7 +629,9 @@ fn lost(for_good: &ForGood) -> String {
         ));
     }
     if saml {
-        said.push_str(" People sign in to it by SAML, and what was set up for that goes for good: its addresses and its certificates.");
+        said.push_str(
+            " What was set up in it for SAML goes for good: its addresses and its certificates.",
+        );
     }
     said
 }
@@ -1558,7 +1560,7 @@ mod tests {
                 removed(1, true),
                 Risk::LosesForGood,
                 "Remove \"Wiki\" for good",
-                "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. People sign in to it by SAML, and what was set up for that goes for good: its addresses and its certificates.",
+                "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. What was set up in it for SAML goes for good: its addresses and its certificates.",
             ),
             (
                 changed("saml.attribute", "", "groups=name"),

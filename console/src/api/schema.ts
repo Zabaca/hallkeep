@@ -2749,7 +2749,10 @@ export interface components {
              * @example 37
              */
             ids: number;
-            /** @description Whether it signed people in by SAML, so that its addresses and certificates went too. */
+            /**
+             * @description Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
+             *     that nobody had come to so, and that knew nobody by an id of their own.
+             */
             saml: boolean;
         };
         /** @description A group. */

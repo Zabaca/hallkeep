@@ -367,7 +367,8 @@ pub struct GoneForGood {
     /// How many people it knew by an id of their own.
     #[schema(example = 37)]
     ids: usize,
-    /// Whether it signed people in by SAML, so that its addresses and certificates went too.
+    /// Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
+    /// that nobody had come to so, and that knew nobody by an id of their own.
     saml: bool,
 }
 
