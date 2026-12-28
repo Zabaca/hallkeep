@@ -86,9 +86,9 @@ One night a week `scripts/large check` compares the rows with `scripts/large.row
 | log: of a kind that there is none of | 2.2 / 0 | 2.5 / 0 | 9.7 / 0 | 3.6 / 0 |
 | log: about a person | 10.1 / 0 | 3.9 / 0 | 14.7 / 0 | 4.5 / 0 |
 | log: about an app | 3.9 / 106 | 4.5 / 104 | 6.3 / 104 | 5.9 / 104 |
-| log: about a group and a person | 4.5 / 3 | 5.6 / 3 | 32.6 / 3 | 5.0 / 3 |
-| log: about an app by a person | 4.1 / 140 | 3.8 / 140 | 64.8 / 140 | 5.9 / 140 |
-| log: about an app of a kind that there is none of | 7.6 / 3 | 2.5 / 3 | 60.8 / 3 | 4.7 / 3 |
+| log: about a group and a person | 8.2 / 4 | 6.4 / 4 | 5.3 / 4 | 4.7 / 4 |
+| log: about an app by a person | 10.2 / 177 | 6.1 / 183 | 7.5 / 183 | 6.7 / 183 |
+| log: about an app of a kind that there is none of | 8.9 / 4 | 7.8 / 4 | 7.1 / 4 | 5.0 / 4 |
 | log: by a reference | 4.6 / 2 | 4.1 / 2 | 11.4 / 2 | 3.6 / 2 |
 | log: 200 days ago | 3.3 / 102 | 3.1 / 102 | 26.1 / 102 | 7.9 / 102 |
 | why somebody did not get in | 21.2 / 1,864 | 29.6 / 9,646 | 96.3 / 9,011 | 28.3 / 14,805 |

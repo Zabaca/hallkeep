@@ -1113,7 +1113,7 @@ mod tests {
                     .begin(InOrganization::from(whose))
                     .await
                     .unwrap();
-                let found = tx.entries_within(100, &filter, page.clone()).await.unwrap();
+                let found = tx.entries_within(100, &filter, page).await.unwrap();
                 let case = format!("{filter:?}, {rows} rows on {pages} pages");
                 assert_eq!(found.items.len(), 0, "{case}");
                 let mut explained = select_entries("EXPLAIN ", whose.as_uuid(), &filter, page, 100);
