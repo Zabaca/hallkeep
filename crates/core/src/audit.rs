@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::provisioning::{Kind, Part};
+use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, PlanId, PreviewId, Proven, Reason, Role,
@@ -622,6 +622,12 @@ pub enum Event {
         /// How many there were of each kind that the yes covers.
         counts: BTreeMap<Kind, u32>,
     },
+    /// Somebody read whose an account in an app seems to be, and said that it is this person's.
+    AccountAnswered {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        answer: YesTo,
+    },
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -888,7 +894,8 @@ impl Event {
             | Self::SamlAnswerTooLong { .. }
             | Self::SamlIdShared { .. }
             // 33. They can open the app as before.
-            | Self::AccountsAgreed { .. } => false,
+            | Self::AccountsAgreed { .. }
+            | Self::AccountAnswered { .. } => false,
         }
     }
 
@@ -993,6 +1000,7 @@ impl Event {
         "saml_answer_too_long",
         "saml_id_shared",
         "accounts_agreed",
+        "account_answered",
         // 40
         "signed_up",
     ];
@@ -1833,6 +1841,16 @@ mod tests {
                 json!({
                     "kind": "accounts_agreed", "app": wiki, "preview": id, "part": "usual",
                     "counts": { "make": 40, "turn_off": 2 },
+                }),
+            ),
+            (
+                Event::AccountAnswered {
+                    app: app.clone(),
+                    member: member.clone(),
+                    answer: YesTo::TakeOver,
+                },
+                json!({
+                    "kind": "account_answered", "app": wiki, "member": robin, "answer": "take_over",
                 }),
             ),
             // 40

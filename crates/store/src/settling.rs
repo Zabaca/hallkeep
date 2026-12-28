@@ -457,11 +457,12 @@ impl Store {
     ) -> Result<bool> {
         self.in_organization(owner, |mut tx| async move {
             tx.hold_connection_at(app, was.with.place).await?;
-            let (id, is_new, known_as) = match found {
-                Found::Made(id) => (Some(id), true, &[][..]),
-                Found::There(id) => (Some(id), false, &[][..]),
-                Found::Agreed(id, known_as) => (Some(id), false, known_as),
-                Found::Gone => (None, false, &[][..]),
+            let is_new = matches!(found, Found::Made(_));
+            let (id, known_as, other_id) = match found {
+                Found::Made(id) | Found::There(id) => (Some(id), &[][..], None),
+                Found::Agreed(id, known_as) => (Some(id), known_as, None),
+                Found::AgreedWith(id, known_as, other) => (Some(id), known_as, Some(other)),
+                Found::Gone => (None, &[][..], None),
             };
             let member = was.known.member;
             let held = tx.hold_accounts(app, member, id).await?;
@@ -483,7 +484,7 @@ impl Store {
                 "UPDATE app_accounts SET account_id = $4,
                     known_as = last_names(known_as || $5),
                     unsure_since = CASE WHEN $6 THEN unsure_since END,
-                    other_id = CASE WHEN account_id = $4 THEN other_id END
+                    other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END)
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
             .bind(tx.organization())
@@ -492,6 +493,7 @@ impl Store {
             .bind(id)
             .bind(known_as)
             .bind(was.can_come_late())
+            .bind(other_id)
             .execute(tx.connection())
             .await?;
             Ok((tx, true))

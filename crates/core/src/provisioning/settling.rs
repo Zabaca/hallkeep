@@ -99,6 +99,8 @@ pub enum Found<'a> {
     There(&'a str),
     /// The same, and a person has said that it is theirs, with these addresses and names in it as they saw it.
     Agreed(&'a str, &'a [String]),
+    /// The same for one with this id from somewhere else in it, which the app never takes out.
+    AgreedWith(&'a str, &'a [String], &'a str),
     /// It is there no more.
     Gone,
 }

@@ -1,0 +1,272 @@
+//! A yes to the account of somebody by name.
+
+use hallkeep_core::provisioning::{Closing as Closes, Part, ProvisioningFailure, Waiting, YesTo};
+
+use hallkeep_scim::Unclear;
+
+use super::leaving::{Loses, Unheard, is_open};
+use super::yes::{one, there};
+use super::*;
+
+const ROBIN: &str = "member-a@example.com";
+
+impl World {
+    async fn asked(&self) -> Vec<Waiting> {
+        let app = self.app();
+        let all = self.store().accounts_that_wait(&self.by, &app, None, 100);
+        all.await.unwrap()
+    }
+
+    async fn asked_of(&self, name: &str) -> Waiting {
+        let all = self.asked().await;
+        let own = all.into_iter().find(|one| one.member.name == name);
+        own.unwrap()
+    }
+
+    async fn yes_to(&self, all: &[&Waiting]) -> hallkeep_store::Result<()> {
+        let all: Vec<_> = all.iter().map(|one| (one.member.id, one.read)).collect();
+        let app = self.app();
+        let agreed = self.store().agree_to_accounts(&self.by, &app, &all, now());
+        agreed.await
+    }
+
+    /// An app that is looked after, where this account waits for a person as Robin's.
+    async fn waiting(quirks: &Quirks, peer: &StandIn, account: Value) -> (Self, String) {
+        let world = Self::before(quirks).await;
+        let id = peer.put_there(account).await;
+        let preview = world.reads(peer).await;
+        world.agrees(preview, Part::Usual).await;
+        world.works(peer).await;
+        (world, id)
+    }
+}
+
+/// One that another system looks after.
+fn from_elsewhere() -> Value {
+    let mut account = there(ROBIN);
+    account["externalId"] = json!("elsewhere-7");
+    account
+}
+
+fn with_an_office() -> Value {
+    let mut account = there(ROBIN);
+    account["emails"] = json!([{ "value": ROBIN }, { "value": "office@example.com" }]);
+    account
+}
+
+/// Refusal R40. Nothing is done with an account from another system, or with a strange address in it, before somebody says
+/// yes to it by name. After that it is Robin's, whichever request nobody hears the answer to, and there is no second one.
+#[tokio::test]
+async fn a_yes_by_name_gives_the_account_that_was_read() {
+    for (quirks, account, answer) in [
+        (STRICT, from_elsewhere(), YesTo::TakeOver),
+        (LIKE_SLACK, from_elsewhere(), YesTo::TakeOver),
+        (STRICT, with_an_office(), YesTo::Theirs),
+        (KEEPS_NO_ID, with_an_office(), YesTo::Theirs),
+    ] {
+        let mut at = 0;
+        loop {
+            let what = format!("{:?} {answer:?} {at}", quirks.external_ids);
+            let peer = StandIn::new(quirks);
+            let (world, id) = World::waiting(&quirks, &peer, account.clone()).await;
+            let many = peer.all().await.len();
+            let before = one(&peer, &id).await;
+            assert_eq!(before["displayName"], "Another", "{what}");
+            let asked = world.asked_of("member").await;
+            assert_eq!((asked.answer, asked.is_alone), (Some(answer), false));
+
+            world.yes_to(&[&asked]).await.unwrap();
+            assert!(
+                world
+                    .asked()
+                    .await
+                    .iter()
+                    .all(|one| one.member.name != "member")
+            );
+            world.does_kind(&peer, "find_accounts").await;
+            let unheard = Unheard {
+                peer: &peer,
+                at,
+                asked: AtomicUsize::new(0),
+            };
+            world.does_kind(&unheard, "settle_account").await;
+            world.hours(&peer).await;
+            assert_eq!(world.robins().await, None, "{what}");
+            let after = one(&peer, &id).await;
+            assert_ne!(after["displayName"], "Another", "{what}");
+            assert_eq!(peer.all().await.len(), many, "{what}");
+            // It is known as Robin's, so it is closed when Robin leaves.
+            world.loses(Loses::Organization).await;
+            world.hours(&peer).await;
+            assert!(!is_open(&peer, &id).await, "{what}");
+            assert_eq!(world.robins().await, None, "{what}");
+            if unheard.asked.load(Ordering::Relaxed) <= at {
+                assert!(at > 2, "{what}");
+                break;
+            }
+            at += 1;
+        }
+    }
+}
+
+/// Refusal R40. Whoever leaves after a yes to an account from another system, and before it was carried out, is out of it.
+#[tokio::test]
+async fn whoever_leaves_after_a_yes_by_name_is_out() {
+    for quirks in [STRICT, LIKE_SLACK] {
+        for closing in [Closes::Deactivate, Closes::Delete] {
+            let what = format!("{:?} {closing:?}", quirks.external_ids);
+            let peer = StandIn::new(quirks);
+            let (world, _) = World::waiting(&quirks, &peer, there("else@example.org")).await;
+            world.closing(closing).await;
+            let id = peer.put_there(from_elsewhere()).await;
+            let had =
+                "UPDATE app_accounts k SET account_id = NULL, other_id = NULL FROM memberships m
+                WHERE m.id = k.membership_id AND m.name = 'member'";
+            world.run(had).await;
+            for one in peer.all().await {
+                if one["emails"][0]["value"] == ROBIN && one["id"] != id.as_str() {
+                    peer.removes(one["id"].as_str().unwrap());
+                }
+            }
+            world.wants().await;
+            world.hours(&peer).await;
+            let asked = world.asked_of("member").await;
+            assert_eq!(asked.answer, Some(YesTo::TakeOver), "{what}");
+            world.yes_to(&[&asked]).await.unwrap();
+            world.loses(Loses::Organization).await;
+            world.hours(&peer).await;
+            assert!(!is_open(&peer, &id).await, "{what}");
+            assert_eq!(world.robins().await, None, "{what}");
+        }
+    }
+}
+
+/// Refusal R40. Somebody else here has to do with the account by the time of the yes, or whoever it was for has left. What
+/// was asked is something else then, and nothing is written there.
+#[tokio::test]
+async fn an_account_from_elsewhere_is_given_to_nobody_who_is_not_alone_with_it() {
+    let peer = StandIn::new(STRICT);
+    let mut account = from_elsewhere();
+    account["emails"] = json!([{ "value": ROBIN }, { "value": "office@example.com" }]);
+    let (world, id) = World::waiting(&STRICT, &peer, account).await;
+    let before = one(&peer, &id).await;
+    let asked = world.asked_of("member").await;
+    world.yes_to(&[&asked]).await.unwrap();
+    let office = "UPDATE memberships SET address = 'office@example.com' WHERE name = 'admin'";
+    world.run(office).await;
+    world.hours(&peer).await;
+    assert_eq!(one(&peer, &id).await, before);
+    let waits = world.robins().await.unwrap();
+    assert!(
+        matches!(
+            waits.step(),
+            Some(Step::Unclear(Unclear::SeveralPeople { .. }))
+        ),
+        "{waits:?}"
+    );
+    // Nobody can say it here.
+    assert_eq!(world.asked_of("member").await.answer, None);
+
+    // Whoever should have none by now is given none, and it is closed in the app by hand.
+    let (world, id) = {
+        let peer = StandIn::new(STRICT);
+        let (world, id) = World::waiting(&STRICT, &peer, from_elsewhere()).await;
+        world.loses(Loses::Organization).await;
+        world.hours(&peer).await;
+        (world, id)
+    };
+    let asked = world.asked_of("member").await;
+    assert!(asked.waits.as_ref().unwrap().contains(&id));
+    assert_eq!(asked.answer, None);
+    let old: hallkeep_store::Result<()> = Err(ProvisioningFailure::QuestionOld.into());
+    assert_eq!(world.yes_to(&[&asked]).await, old);
+}
+
+/// Refusal R40. A yes is to what was read. An account that has changed since, before the yes or after it, is asked about
+/// anew, and nothing is written in it.
+#[tokio::test]
+async fn a_yes_by_name_is_none_to_what_came_since() {
+    let old = || Err(ProvisioningFailure::QuestionOld.into());
+    for account in [from_elsewhere(), with_an_office()] {
+        let peer = StandIn::new(STRICT);
+        let (world, id) = World::waiting(&STRICT, &peer, account).await;
+        let asked = world.asked_of("member").await;
+        let more = json!({ "emails": [{ "value": ROBIN }, { "value": "desk@example.com" }] });
+        peer.alter(&id, more).await;
+        world.wants().await;
+        world.hours(&peer).await;
+        assert_eq!(world.yes_to(&[&asked]).await, old());
+
+        let now = world.asked_of("member").await;
+        assert_ne!(now.read, asked.read);
+        world.yes_to(&[&now]).await.unwrap();
+        // The same yes counts once.
+        assert_eq!(world.yes_to(&[&now]).await, old());
+        let more = json!({ "emails": [{ "value": ROBIN }, { "value": "third@example.com" }] });
+        peer.alter(&id, more).await;
+        let before = one(&peer, &id).await;
+        world.hours(&peer).await;
+        assert_eq!(one(&peer, &id).await, before);
+        assert!(world.asked_of("member").await.answer.is_some());
+    }
+}
+
+/// Refusal R40. An account that has the address of somebody else here is answered by itself, and what is not alike is not
+/// answered at once.
+#[tokio::test]
+async fn one_yes_is_for_what_is_alike() {
+    let one_by_one = || Err(ProvisioningFailure::OneByOne.into());
+    let peer = StandIn::new(STRICT);
+    let world = World::before(&STRICT).await;
+    peer.put_there(from_elsewhere()).await;
+    let mut admins = there("admin-a@example.com");
+    admins["emails"] =
+        json!([{ "value": "admin-a@example.com" }, { "value": "office@example.com" }]);
+    peer.put_there(admins).await;
+    let mut shareds = there("shared@example.com");
+    shareds["emails"] = json!([{ "value": "shared@example.com" }, { "value": "desk@example.com" }]);
+    peer.put_there(shareds).await;
+    let preview = world.reads(&peer).await;
+    world.agrees(preview, Part::Usual).await;
+    world.works(&peer).await;
+    let robins = world.asked_of("member").await;
+    let admins = world.asked_of("admin").await;
+    let shareds = world.asked_of("shared").await;
+    let before = peer.all().await;
+    assert_eq!(world.yes_to(&[&robins, &admins]).await, one_by_one());
+    let many = vec![&robins; 101];
+    assert_eq!(world.yes_to(&many).await, one_by_one());
+    let old: hallkeep_store::Result<()> = Err(ProvisioningFailure::QuestionOld.into());
+    assert_eq!(world.yes_to(&[]).await, old);
+    // With the question of somebody else.
+    let mixed = Waiting {
+        read: admins.read,
+        ..shareds.clone()
+    };
+    assert_eq!(world.yes_to(&[&mixed]).await, old);
+
+    // Office is the address of somebody here by now.
+    let names = "UPDATE app_accounts k SET waits = jsonb_set(waits, '{step,change,strange,0,of}',
+            jsonb_build_array(jsonb_build_object('member', gen_random_uuid())))
+        FROM memberships m WHERE m.id = k.membership_id AND m.name = 'admin'";
+    world.run(names).await;
+    let named = world.asked_of("admin").await;
+    assert!(named.is_alone);
+    assert_eq!(world.yes_to(&[&named, &shareds]).await, one_by_one());
+    world.hours(&peer).await;
+    assert_eq!(peer.all().await, before);
+
+    world.wants().await;
+    world.hours(&peer).await;
+    let admins = world.asked_of("admin").await;
+    let shareds = world.asked_of("shared").await;
+    assert_eq!(world.yes_to(&[&admins, &shareds]).await, Ok(()));
+    let log =
+        "SELECT string_agg(details -> 'member' ->> 'name' || ' ' || (details ->> 'answer'), ', '
+        ORDER BY details -> 'member' ->> 'name') FROM audit_log WHERE kind = 'account_answered'";
+    assert_eq!(world.value(log).await, "admin theirs, shared theirs");
+    world.hours(&peer).await;
+    let who: Vec<_> = world.asked().await;
+    assert_eq!(who.len(), 1);
+    assert_eq!(who[0].member.name, "member");
+}

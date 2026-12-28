@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
-use hallkeep_core::provisioning::{Kind, Part};
+use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
@@ -367,6 +367,9 @@ pub struct Details {
     part: Option<String>,
     #[schema(nullable = false)]
     counts: Option<AgreedCounts>,
+    /// What a yes to somebody's account in an app was: `theirs`, `take_over`, `turn_off` or `delete`.
+    #[schema(nullable = false, example = "theirs")]
+    answer: Option<String>,
     // 40
     /// The app that an organization was made for, as a customer of whoever has the app.
     #[schema(nullable = false)]
@@ -1130,6 +1133,21 @@ pub fn did(event: &Event) -> String {
                 format!("had accounts in {} deleted: {}", app(one), accounts(counts))
             }
         },
+        Event::AccountAnswered {
+            app: one,
+            member,
+            answer,
+        } => {
+            let (app, whose) = (app(one), member.name.as_str());
+            match answer {
+                YesTo::Theirs => format!("said which account in {app} is that of {whose}"),
+                YesTo::TakeOver => format!(
+                    "gave {whose} an account in {app} that another system looked after, or that was somebody else's"
+                ),
+                YesTo::TurnOff => format!("had the account of {whose} in {app} closed"),
+                YesTo::Delete => format!("had the account of {whose} in {app} deleted"),
+            }
+        }
         // 10b
         Event::TriesRefused {
             what,

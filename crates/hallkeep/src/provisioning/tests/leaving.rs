@@ -11,13 +11,13 @@ const ROBIN: &str = "member-a@example.com";
 
 /// How somebody loses an app.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Loses {
+pub enum Loses {
     Group,
     Organization,
 }
 
 impl World {
-    async fn loses(&self, how: Loses) {
+    pub async fn loses(&self, how: Loses) {
         if how == Loses::Group {
             self.leaves(self.robin()).await;
         } else {
@@ -26,7 +26,7 @@ impl World {
         }
     }
 
-    async fn closing(&self, closing: Closes) {
+    pub async fn closing(&self, closing: Closes) {
         let change = ConnectionChange {
             closing: Some(closing),
             ..ConnectionChange::default()
@@ -35,7 +35,7 @@ impl World {
     }
 
     /// Whatever can be done now is done, some hours long.
-    async fn hours(&self, sends: &impl Sends) {
+    pub async fn hours(&self, sends: &impl Sends) {
         for _ in 0..2 {
             // Nobody waits for those who are to be out, whose jobs come first.
             self.looks().await;
@@ -45,7 +45,7 @@ impl World {
         }
     }
 
-    async fn robins(&self) -> Option<Waits> {
+    pub async fn robins(&self) -> Option<Waits> {
         self.waits_with("member").await
     }
 
@@ -78,7 +78,7 @@ impl World {
     }
 }
 
-async fn is_open(peer: &StandIn, id: &str) -> bool {
+pub async fn is_open(peer: &StandIn, id: &str) -> bool {
     let all = peer.all().await;
     let one = all.iter().find(|one| one["id"] == id);
     one.is_some_and(|one| one["active"] != json!(false))
@@ -136,10 +136,10 @@ async fn whoever_leaves_after_a_yes_is_out() {
 }
 
 /// The app does what this request asks, and nobody hears of it.
-struct Unheard<'a> {
-    peer: &'a StandIn,
-    at: usize,
-    asked: AtomicUsize,
+pub struct Unheard<'a> {
+    pub peer: &'a StandIn,
+    pub at: usize,
+    pub asked: AtomicUsize,
 }
 
 impl Sends for Unheard<'_> {

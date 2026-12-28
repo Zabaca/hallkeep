@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use hallkeep_core::provisioning::Part;
+use hallkeep_core::provisioning::{Part, YesTo};
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
     Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
@@ -124,6 +124,19 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             Part::Usual => format!("Look after the accounts in {}", short(&app.title)),
             Part::Deletions => format!("Delete accounts in {}", short(&app.title)),
         },
+        Event::AccountAnswered {
+            app,
+            member: one,
+            answer,
+        } => {
+            let (app, whose) = (short(&app.title), member(one));
+            match answer {
+                YesTo::Theirs => format!("Say which account is that of {whose} in {app}"),
+                YesTo::TakeOver => format!("Give {whose} an account in {app} that is there"),
+                YesTo::TurnOff => format!("Close the account of {whose} in {app}"),
+                YesTo::Delete => format!("Delete the account of {whose} in {app}"),
+            }
+        }
         Event::SamlPersonIdChanged {
             app, member: one, ..
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
@@ -757,6 +770,28 @@ fn will(event: &Event, known: &[Known]) -> String {
                 ),
                 Part::Deletions => format!(
                     "Delete accounts in the app {app}, with whatever the app deletes along with them: {accounts}. Nothing brings them back."
+                ),
+            }
+        }
+        Event::AccountAnswered {
+            app,
+            member: one,
+            answer,
+        } => {
+            let (app, whose) = (of(app), person(one));
+            let look = "Only what the app has shown says whose it is. Look at it there first.";
+            match answer {
+                YesTo::Theirs => format!(
+                    "Say that an account in the app {app} is that of {whose}, and keep it as it should be from now on. {look}"
+                ),
+                YesTo::TakeOver => format!(
+                    "Give {whose} an account in the app {app} that another system looks after, or that was somebody else's, with all that is in it. {look}"
+                ),
+                YesTo::TurnOff => {
+                    format!("Close the account of {whose} in the app {app}. {look}")
+                }
+                YesTo::Delete => format!(
+                    "Delete the account of {whose} in the app {app}, with whatever the app deletes along with it. Nothing brings it back. {look}"
                 ),
             }
         }

@@ -577,6 +577,15 @@ impl<S: Sends> Accounts<'_, S> {
             let waits = self.may_be_there(&app, &person, to, &among).await?;
             return settled(None, waits);
         }
+        // Everybody as they are now, and the account as it was read, are asked about in there.
+        if let (Some(Step::Unclear(Unclear::AnotherId(seen))), Step::Unclear(Unclear::AnotherId(_))) =
+            (agreed, &found)
+            && person.should != Should::HaveNone
+        {
+            let everybody = everybody(Instant::now()).await?;
+            let taken = self.take_over(&app, to, &person, seen, &everybody).await?;
+            return settled(Some(&taken), None);
+        }
         // Somebody can have come, or taken an address, while the app was asked.
         let is_waiting = |step: &Step| is_asked || is_waiting(step, before, said.as_ref());
         let agreed = agreed.filter(|_| is_waiting(&found));
@@ -649,6 +658,47 @@ impl<S: Sends> Accounts<'_, S> {
             return Err(Stop::Again);
         }
         settled(taken.account.as_ref(), None)
+    }
+
+    /// Has an account that has an id from somewhere else be theirs, as somebody has said yes to it.
+    async fn take_over(
+        &self,
+        app: &App,
+        to: &ToSettle,
+        person: &Person,
+        seen: &AppAccount,
+        everybody: &Everybody,
+    ) -> Result<AppAccount, Stop> {
+        let tells = match &person.should {
+            Should::Have(profile) => Some(profile.address.as_str()),
+            Should::HaveNone => None,
+        };
+        let sends = AsRead {
+            accounts: self,
+            to,
+            tells,
+            stopped: OnceLock::new(),
+        };
+        let taken = app.take_over(&sends, person, seen, everybody, now()).await;
+        if let Some(stopped) = sends.stopped.into_inner() {
+            return Err(stopped);
+        }
+        let taken = match taken {
+            Err(Fault::Different) => return Err(Stop::NotAsAgreed),
+            taken => taken?,
+        };
+        let theirs = person.after_a_yes_to(seen);
+        let id = taken.id.as_str();
+        let stays = app.ways().external_ids == ExternalIds::KeptAsMade;
+        let found = match &theirs.other_id {
+            Some(other) if stays => Found::AgreedWith(id, &theirs.known_as, other),
+            _ => Found::Agreed(id, &theirs.known_as),
+        };
+        let kept = self.store.keep_found(self.owner, self.app, to, found).await;
+        if !kept.map_err(NotDone::silence)? {
+            return Err(Stop::Again);
+        }
+        Ok(taken)
     }
 
     /// For somebody who should have none, and of whom none was found that is open. When one was to be made and

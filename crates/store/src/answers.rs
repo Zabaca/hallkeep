@@ -1,0 +1,198 @@
+//! Whose accounts in an app wait for a person by name, and the yes to them (ticket 33).
+//!
+//! As with a whole preview, a yes does nothing in the app: it is kept beside the person, and whoever settles the
+//! account does by it what was read, or asks anew.
+
+use hallkeep_core::provisioning::{
+    AGREED_FOR, ANSWERED_AT_ONCE, ProvisioningFailure, Read, State, Waiting, YesTo,
+};
+use hallkeep_core::{Acting, Actor, AppId, Event, MembershipId, Named, Permission, Ref};
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::Store;
+use crate::called::name_in;
+use crate::error::{Error, Result};
+use crate::manage::each;
+
+/// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
+/// crate `scim` is written, which this reads. Of somebody who should have no account, one with an id from elsewhere is
+/// closed by hand in the app.
+macro_rules! question {
+    () => {
+        "CASE
+        WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
+        WHEN waits #>> '{step,close,how}' = 'delete' THEN 'delete'
+        WHEN waits #> '{step,close}' IS NOT NULL THEN 'turn_off'
+        WHEN waits #> '{step,unclear,another_id}' IS NOT NULL AND seen ->> 'should' = 'have' THEN 'take_over'
+    END AS answer,
+    jsonb_path_exists(waits, '$.step.*.strange[*].of[*]') AS is_alone,
+    sha256(convert_to(waits::text, 'UTF8')) AS read"
+    };
+}
+
+/// Its answer, and whether it is to be given alone.
+fn question(row: &PgRow) -> Result<(Option<YesTo>, bool, Read)> {
+    let answer: Option<&str> = row.try_get("answer")?;
+    let read: Vec<u8> = row.try_get("read")?;
+    let read = read.try_into().map_err(|_| Error::Refused {
+        state: "read".to_owned(),
+    })?;
+    Ok((
+        answer.and_then(YesTo::from_word),
+        row.try_get("is_alone")?,
+        Read(read),
+    ))
+}
+
+impl Store {
+    /// Whose accounts wait for a person, those who have waited longest first, after this one of the page before.
+    pub async fn accounts_that_wait(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        after: Option<(OffsetDateTime, MembershipId)>,
+        limit: u16,
+    ) -> Result<Vec<Waiting>> {
+        let is_agent = matches!(by.actor(), Actor::Agent(_));
+        self.read(by, |mut tx| async move {
+            let app = tx.own_app(app).await?.id;
+            let rows = sqlx::query(concat!(
+                "SELECT k.membership_id, m.name::text AS name, k.waits_since, ",
+                question!(),
+                ",
+                    CASE WHEN NOT $3 THEN k.waits::text END AS waits
+                FROM app_accounts k
+                JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
+                WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL
+                    AND NOT k.waits ? 'agreed'
+                    AND ($4::timestamptz IS NULL OR (k.waits_since, k.membership_id) > ($4, $5))
+                ORDER BY k.waits_since, k.membership_id LIMIT $6"
+            ))
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(is_agent)
+            .bind(after.map(|(since, _)| since))
+            .bind(after.map(|(_, id)| id.as_uuid()))
+            .bind(i64::from(limit))
+            .fetch_all(tx.connection())
+            .await?;
+            let read = |row: &PgRow| -> Result<Waiting> {
+                let (answer, is_alone, read) = question(row)?;
+                Ok(Waiting {
+                    member: Named {
+                        id: MembershipId::from_uuid(row.try_get("membership_id")?),
+                        name: name_in(row, "name")?,
+                    },
+                    since: row.try_get("waits_since")?,
+                    answer,
+                    is_alone,
+                    read,
+                    waits: row.try_get("waits")?,
+                })
+            };
+            let all = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, all))
+        })
+        .await
+    }
+
+    /// Somebody's yes to the accounts of these people, each as it was read. It counts for [`AGREED_FOR`], and only as
+    /// long as the account is as it was.
+    ///
+    /// All of them or none: [`ProvisioningFailure::QuestionOld`] and [`ProvisioningFailure::OneByOne`].
+    pub async fn agree_to_accounts(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        whom: &[(MembershipId, Read)],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+            let app = tx.hold_app(app).await?;
+            tx.hold_connection(app).await?;
+            let is = tx.provisioned(app).await?;
+            let is = is.ok_or(ProvisioningFailure::NotConnected)?;
+            match is.state {
+                State::On => {}
+                State::Stopped(why) => return Err(ProvisioningFailure::HasStopped(why).into()),
+                State::SettingUp | State::NewToken => {
+                    return Err(ProvisioningFailure::QuestionOld.into());
+                }
+            }
+            if whom.len() > ANSWERED_AT_ONCE {
+                return Err(ProvisioningFailure::OneByOne.into());
+            }
+            let rows = sqlx::query(concat!(
+                "SELECT k.membership_id, m.name::text AS name, ",
+                question!(),
+                "
+                FROM app_accounts k
+                JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
+                WHERE k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = ANY ($3)
+                    AND k.waits IS NOT NULL
+                ORDER BY k.membership_id FOR NO KEY UPDATE OF k"
+            ))
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .fetch_all(tx.connection())
+            .await?;
+            let mut all = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let id: Uuid = row.try_get("membership_id")?;
+                let (answer, is_alone, read) = question(row)?;
+                let is_read = whom.contains(&(MembershipId::from_uuid(id), read));
+                let answer = answer.filter(|_| is_read);
+                let answer = answer.ok_or(ProvisioningFailure::QuestionOld)?;
+                let member = Named {
+                    id: MembershipId::from_uuid(id),
+                    name: name_in(row, "name")?,
+                };
+                all.push((member, answer, is_alone));
+            }
+            if all.is_empty() || all.len() != whom.len() {
+                return Err(ProvisioningFailure::QuestionOld.into());
+            }
+            let is_same = all.windows(2).all(|two| match two {
+                [(_, one, _), (_, other, _)] => one == other,
+                _ => true,
+            });
+            if all.len() > 1 && (!is_same || all.iter().any(|(_, _, is_alone)| *is_alone)) {
+                return Err(ProvisioningFailure::OneByOne.into());
+            }
+            sqlx::query(
+                "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,
+                    waits = jsonb_build_object('agreed', jsonb_build_object(
+                        'step', waits -> 'step', 'until', $5::bigint))
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(each(&all, |(member, _, _)| member.id.as_uuid()))
+            .bind(now)
+            .bind((now + AGREED_FOR).unix_timestamp())
+            .execute(tx.connection())
+            .await?;
+            tx.begin_finds(tx.organization(), Some(app), None).await?;
+            for (member, answer, _) in all {
+                let event = Event::AccountAnswered {
+                    app: is.app.clone(),
+                    member,
+                    answer,
+                };
+                tx.record(by.actor(), &event).await?;
+            }
+            Ok((tx, ()))
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+pub(crate) use tests::every_change;
+
+#[cfg(test)]
+mod tests;

@@ -267,6 +267,7 @@ impl Event {
             Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
+            Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
             // Whoever the real app knew by the others, it knows by this one.
             Self::SamlIdShared { .. } => Some(Risk::ChangesWhoIsWho),
             Self::OrganizationChanged { changes } => {
@@ -404,7 +405,9 @@ impl Event {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
-            Self::SamlIdShared { .. } | Self::AccountsAgreed { .. } => true,
+            Self::SamlIdShared { .. }
+            | Self::AccountsAgreed { .. }
+            | Self::AccountAnswered { .. } => true,
             _ => false,
         }
     }
@@ -491,6 +494,7 @@ impl Event {
             | Self::BroughtPasswordEnded { member }
             | Self::AppPersonIdKept { member, .. }
             | Self::SignedUp { member, .. }
+            | Self::AccountAnswered { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
@@ -611,6 +615,7 @@ impl Event {
             | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
             | Self::AccountsAgreed { app, .. }
+            | Self::AccountAnswered { app, .. }
             | Self::SignedUp { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
@@ -2021,6 +2026,20 @@ mod tests {
         };
         assert_eq!(new.risks(), waits.into_iter().collect());
         assert!(agreed.takes_over());
+        let answered = Event::AccountAnswered {
+            app: app.clone(),
+            member: crate::Named {
+                id: crate::MembershipId::new(),
+                name: "Robin Vega".to_owned(),
+            },
+            answer: provisioning::YesTo::Theirs,
+        };
+        let new = Did {
+            events: vec![Event::AppAdded { app: app.clone() }, answered.clone()],
+            ..Did::default()
+        };
+        assert_eq!(new.risks(), [Risk::ChangesWhoIsWho].into());
+        assert!(answered.takes_over());
         // None hides behind another.
         let both = of(vec![
             change("launch_address", "", there),
