@@ -567,3 +567,60 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - With 200 people the look, the bringing and the ids took about a minute each on 2026.11, and between two and three on 2026.8, nearly all of it authentik's.
 
 **What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.
+
+## 36d-2c, before any code
+
+Written 2026-12-28 on top of 36d-2b. Read in the code that is there; nothing was run. It takes the place of "If the owner changes their mind the same day" where the two differ.
+
+**The line between what can be put right and what cannot is whether an app was told.** Whoever nobody told of can be let go or put right here whole. Once an app has seen somebody by an id or a sign-in name, it keeps their things under it, and nothing here changes that. The database knows it already: a sign-in to the app that began (`app_sessions`), one that is over (`last_opened`), or an account in it (`app_accounts`). The first two are what `OpenedAlready` goes by. The third has to come to it.
+
+### Three things that an owner can do
+
+| What | How | For whom |
+|---|---|---|
+| **Take back the yes** | A button on the page of the move, until its day is over. No page and no command goes by it any more | Nobody has come by it yet, or the rest is not to come |
+| **Take back the people** | On the same page, a second question with both numbers: "Take back 178 people? 2 stay: they have signed in here." By a sign-in from the last 15 minutes, as the yes. After the day the same for one person, on their page in the console and as `hallkeep person take-back`, since the page is gone by then | Whom a move made, who was never here, has no role but member, was put into no group by hand and has no account in an app |
+| **Put a sign-in name right** | **By the next yes, and with no button.** The page says "Lee Hart is boss here, and lee at the old login by now. With your yes it is lee here too". If the one here is right, it is given back to them in authentik and the list read again, as now | Whoever comes by today's list, also if they have signed in here, as long as no app that is told sign-in names was told of them |
+
+Where such an app was told already, the page says so by name, and that this app must not be switched, or not without that person's things being moved in the app itself. That is the one case that stays for good.
+
+### Whoever stays behind, is disabled or is gone
+
+Their name is not put right, since no owner reads a line of theirs. Whoever stays behind is settled in authentik first and then comes by the next page. Whoever left is ended here, as anybody who leaves.
+
+### What it needs in the database (0051)
+
+- `known_elsewhere.brought_by`, the move that brought them. Its row goes after a day, so there is no foreign key. It is empty for whoever came before 0051, and they are taken back one by one.
+- `known_elsewhere.let_go_at`. The row stays, so that the next page can say "was taken back on 3 January", and an owner who removed somebody on purpose does not bring them again by a yes to 200 names: they are a list of their own, marked "Look at this before you say yes".
+- The id there and the sign-in name are one person's only among rows that were not let go. Two people who swapped names have to be put right in one statement, so the two `UNIQUE` become constraints that are looked at when the statement ends, for the rows that count (`EXCLUDE ... WHERE (let_go_at IS NULL) DEFERRABLE`). To try first: that an index of that kind is as fast for 10,000 people, and that nothing names the old ones in an `ON CONFLICT`. In `moving.rs` nothing does.
+- `name_there` may change, and a row of `app_person_ids` may go, while the app was not told of that person. Two triggers hold that and not the program alone. Today both refuse always.
+- Whoever is brought again after they were taken back is **a new person with a new membership.** The old one stays ended, as the log has it. So `LeftHere` must not see an address of somebody who was let go, or nobody could come back.
+
+### What happens to whoever is taken back
+
+The membership ends by the same way as any other, with its line in the log and its report. Their password and digits go, and the ids that were kept for them. No letter is sent: they have never heard of this login. Their address was never shown to be theirs, so nothing of that is to be let go.
+
+### Refusals to write first
+
+1. Whoever has signed in, or got in by a letter, a moment before is not taken back. The person is held as they are when they are brought.
+2. Whoever was a member before the move is never taken back by it.
+3. No name and no id changes at an app that was told of them: by a sign-in, by one that is over, by an account.
+4. The last owner who can get in is not taken back.
+5. By no yes from before: whoever was taken back does not come by the same command with the old id of the move.
+6. An owner of another organization, an admin and an agent get the same answer as for a page that is not there.
+7. Nobody gets the name or the id of somebody who was not let go, also when two swap and a third takes one of theirs.
+
+### In which order, and how large
+
+| Part | Lines without tests |
+|---|---|
+| 0051, letting go and putting a name right in the store, with the two triggers | 300 |
+| The name by the next yes: page, `bring`, and `keep_app_person_ids` for whoever has another by now. The page has the number 4 | 200 |
+| Taking back: the page, the console, `person take-back`, the log | 350 |
+
+With 850 it is more than the 600 that were guessed. The name comes first, since the page sends owners to it today, and it can be merged by itself. Taking back can follow.
+
+### For the lead
+
+- *Putting a name right by the next yes, without a button,* is what I would do. The other way is a button for each person, which 200 names make a day's work.
+- *The ids go with the person,* which differs from what was written before ("only with the app"): then the app had to go and come again. As no app was told, nothing is lost by it.
