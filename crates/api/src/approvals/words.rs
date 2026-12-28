@@ -102,6 +102,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppChanged { app, .. } if risk == Risk::ChangesWhoIsWho => {
             format!("Change who people are in {}", short(&app.title))
         }
+        Event::AppChanged { app, .. } if risk == Risk::ChangesAppAccounts => {
+            format!("Change what becomes of accounts in {}", short(&app.title))
+        }
         Event::AppChanged { app, .. } if event.replaces_every_address() => {
             format!("Replace every address of {}", short(&app.title))
         }
@@ -1561,6 +1564,12 @@ mod tests {
                 Risk::LosesForGood,
                 "Remove \"Wiki\" for good",
                 "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. What was set up in it for SAML goes for good: its addresses and its certificates.",
+            ),
+            (
+                changed("provisioning.closing", "deactivate", "delete"),
+                Risk::ChangesAppAccounts,
+                "Change what becomes of accounts in \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). Whoever is to have no account in it any more has theirs deleted there, with whatever the app deletes along with it.",
             ),
             (
                 changed("saml.attribute", "", "groups=name"),

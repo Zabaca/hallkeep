@@ -255,12 +255,20 @@ impl World {
         let person = &self.people[who];
         let whole = preview(&self.app, &self.peer, &self.people).await;
         let shown = whole.steps[who].1.clone();
-        let alone = self.app.look_up(&self.peer, person, NOW).await.unwrap();
-        let alone = self.app.beside(person, &alone, &self.people);
-        // Both ways of looking say the same of an account.
-        if shown.account().is_some() && alone.account().is_some() {
+        let everybody = here(&self.people);
+        let alone = self.app.look_up(&self.peer, person, &everybody, NOW);
+        let alone = alone.await.unwrap();
+        // Both ways of looking say the same, and name the same people. Only for an app that cannot be asked for an
+        // address or an id, a second account beside the known one is not looked for as long as nobody is asked.
+        let reads_all =
+            self.ways.finds_by_address == FindsByAddress::Never || !self.ways.finds_by_external_id;
+        let asks = matches!(alone, Step::Unclear(_)) || alone.waits_for_a_person();
+        if asks || !reads_all {
             assert_eq!(shown, alone);
+        } else if shown != alone {
+            assert!(matches!(shown, Step::Unclear(_)), "{shown:?} {alone:?}");
         }
+        assert_eq!(self.app.beside(person, &alone, &everybody), alone);
         if from_preview { shown } else { alone }
     }
 
@@ -300,14 +308,13 @@ impl World {
         let before = self.peer.all().await;
         let done = match &another {
             Some(account) => {
-                let mut others = self.people.clone();
-                others.retain(|one| one.id != person.id && one.should != Should::HaveNone);
+                let everybody = here(&self.people);
                 let done = self
                     .app
-                    .take_over(&self.peer, &person, account, &others, NOW);
+                    .take_over(&self.peer, &person, account, &everybody, NOW);
                 done.await.map(Some)
             }
-            None => self.app.take(&self.peer, &person, step, NOW).await,
+            None => take(&self.app, &self.peer, &person, step).await,
         };
         let after = self.peer.all().await;
         // One that somebody else shows by now is theirs no more, unless it was read just now.
@@ -319,7 +326,9 @@ impl World {
 
         match done {
             Ok(there) => {
-                person.known_as.extend(said);
+                if let Some(read) = read {
+                    person = person.after_a_yes_to(read);
+                }
                 if let Some(there) = there {
                     // An account of the app belongs to one person here.
                     for other in &mut self.people {

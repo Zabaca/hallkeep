@@ -24,6 +24,7 @@ access_requests   | siud | s    |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
+app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
 app_person_ids    | si   | s    | s    |      |
@@ -75,6 +76,9 @@ pending_requests  |      |      |      |      | sign_in siud
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator su, find_person s
 plans             | siud |      |      |      |
+provisioning      | siud |      |      |      |
+provisioning_previews | siud |      |      |      |
+provisioning_steps | siud |      |      |      |
 recovery_links    |      | su   | su   |      | operator i, find_person s, jobs siu
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
@@ -1619,7 +1623,7 @@ async fn rules_hold_whatever_the_program_does() {
     let a = &fixture.a;
     let org = organization(a.organization);
     let me = person(a.member.person);
-    let (id, member) = (a.organization, a.member.membership);
+    let (id, member, admin) = (a.organization, a.member.membership, a.admin.membership);
     let (group, app, app_role) = (a.group, a.app, a.app_role);
     let myself = a.member.person.as_uuid();
     let new = "gen_random_uuid()";
@@ -1633,6 +1637,8 @@ async fn rules_hold_whatever_the_program_does() {
         ("the same, by saying it is not inside", org, format!("INSERT INTO membership_roles (organization_id, membership_id, role_id, inside) VALUES ('{id}', '{member}', '{app_role}', false)"), CHECK),
         ("an agent with a role in an app", org, format!("UPDATE agents SET role_id = '{app_role}'"), FOREIGN_KEY),
         ("a role inside Hallkeep that Hallkeep does not know", org, format!("INSERT INTO roles (id, organization_id, key, title) VALUES ({new}, '{id}', 'boss', 'Boss')"), CHECK),
+        ("one account in an app of two people", org, format!("INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id) SELECT organization_id, app_id, '{admin}', account_id FROM app_accounts"), UNIQUE),
+        ("a yes to an account that is nobody's here", org, format!("INSERT INTO provisioning_steps (organization_id, preview_id, place, step, agreed_by, agreed_at) SELECT organization_id, preview_id, 1, step, {new}, now() FROM provisioning_steps"), CHECK),
         ("a second role owner", org, format!("INSERT INTO roles (id, organization_id, key, title) VALUES ({new}, '{id}', 'owner', 'Owner')"), UNIQUE),
         ("an app with neither a secret nor PKCE", org, "UPDATE oidc_connections SET client_secret_hash = NULL, pkce_required = false".into(), CHECK),
         ("an audit log kept for a day", org, "UPDATE organizations SET audit_retention_days = 1".into(), CHECK),
@@ -1874,6 +1880,7 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "plans",
         "access_lost",
         "saml_requests",
+        "provisioning_previews",
         "approvals",
     ];
     for table in expired {

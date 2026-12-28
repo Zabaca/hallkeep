@@ -1371,6 +1371,7 @@ dependencies = [
  "hallkeep-oidc",
  "hallkeep-outside",
  "hallkeep-saml-sign-in",
+ "hallkeep-scim",
  "hallkeep-signin",
  "hallkeep-store",
  "hallkeep-visits",
