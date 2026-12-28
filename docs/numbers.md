@@ -136,7 +136,6 @@ What the image holds (2026-12-28), with an organization of 40,000 people, 400 gr
 | Plan of a file of 75 bytes | 79 | 111 | 232 |
 | Plan of 1 MiB that changes nothing | 90 | 114 | 195 |
 | Plan of 1 MiB: a new group of everybody and a new app for it | 156 | 232 | 364 |
-| A file of 1 MiB made to be hard to read, refused | 567 | 576 | not measured |
 
 Ten at once are not ten times one. One file of an organization is worked on at a time, so of the ten large plans one or two were answered and the rest told to come again, and two or three were not taken in at all, since one address may have 8 MB on the way. Of different organizations two are read or planned at once, and four applied.
 
