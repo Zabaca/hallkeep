@@ -31,6 +31,8 @@ Two rules came of it, and tests hold them:
 - Behind a wall Postgres uses no index for `id = coalesce(a, b)`, nor for `at > a.changed - interval '1 hour'` where `a.changed` is a column. The value is worked out first, in a `LATERAL` or a subquery of its own with `OFFSET 0`.
 - Whoever is looked up by an id is looked up by the id alone, and their organization is compared after. With old counts Postgres goes through everybody in the organization otherwise.
 
+One question became slower with its mend (found by the review of PR 152): who cannot open an app that was given to all 400 groups of the organization takes 1.2 to 1.6 s, and 1.0 to 1.1 s before. The limit of a second is for each statement, and this takes some 80, of which one that was measured by itself took 10 ms.
+
 One night a week `scripts/large check` compares the rows with `scripts/large.rows`.
 
 ## The wall on apps (40b, migration 0043)
