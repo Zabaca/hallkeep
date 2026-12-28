@@ -377,6 +377,25 @@ pub struct Details {
     /// What went with an app that was removed and that nobody can make again. Absent when there was nothing.
     #[schema(nullable = false)]
     for_good: Option<GoneForGood>,
+    // 32f
+    /// Of a request by SAML, which refusal it was, more closely than `why`. The explanation of the sign-in says
+    /// what mends it.
+    #[schema(nullable = false, example = "not_signed")]
+    saml: Option<String>,
+    /// The apps that let nobody in from then on without the certificate of the key that signs.
+    #[schema(nullable = false)]
+    given: Option<AppsGiven>,
+}
+
+/// Apps that somebody has, or ever had.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct AppsGiven {
+    /// By title, and no more than ten.
+    apps: Vec<Short>,
+    /// How many there are beside them.
+    #[schema(example = 0)]
+    more: usize,
 }
 
 /// What goes for good with an app that is removed.
@@ -1818,6 +1837,7 @@ mod tests {
             allowed: Vec::new(),
             asked_at: None,
             told_app: None,
+            saml: None,
         };
         let sent = |allowed: &[&str]| Event::AppRequestRefused {
             app: Some(app.clone()),
@@ -1827,6 +1847,7 @@ mod tests {
             allowed: allowed.iter().map(|one| (*one).to_owned()).collect(),
             asked_at: None,
             told_app: None,
+            saml: None,
         };
         let opened = |email| Event::AppOpened {
             app: app.clone(),
@@ -1878,6 +1899,7 @@ mod tests {
                     allowed: Vec::new(),
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed in to the app Wiki: it asked for someone else.",
             ),
@@ -1890,6 +1912,7 @@ mod tests {
                     allowed: vec!["phr".to_owned()],
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed in to the app Wiki: it insists on another way of signing in. It sent \"mfa\", and may send \"phr\".",
             ),
@@ -1902,6 +1925,7 @@ mod tests {
                     allowed: Vec::new(),
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed out by the app Wiki: what it sent was wrong (sign out hint).",
             ),

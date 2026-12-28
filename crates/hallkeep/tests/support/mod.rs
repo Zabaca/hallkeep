@@ -4,6 +4,7 @@
 #![allow(dead_code, reason = "each file of tests uses a part of it")]
 
 pub mod authentik;
+pub mod helper;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
