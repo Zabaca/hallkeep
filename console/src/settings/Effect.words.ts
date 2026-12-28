@@ -13,6 +13,12 @@ export const words = {
       "who joined in the last seven days is not counted here.",
       "who joined in the last seven days are not counted here.",
     ),
+  notSaid: (n: number) =>
+    persons(
+      n,
+      "has not said yet that their address is theirs, so this cannot be told for them.",
+      "have not said yet that their addresses are theirs, so this cannot be told for them.",
+    ),
   no_way: (n: number) =>
     persons(
       n,

@@ -20,6 +20,22 @@ pub fn say_of_new(changes: &[Change]) -> String {
     each.collect::<Vec<_>>().join(" ")
 }
 
+/// A sign-in rule by name, and what it says as it stands, for where what is now stands beside what would be.
+/// None for what is no rule of those.
+pub fn rule(field: &str, value: &str) -> Option<(&'static str, String)> {
+    Some(match field {
+        "methods" => ("Ways to sign in", methods(value)),
+        "second_step" if value == "true" => (
+            "A second step",
+            "asked of whoever signs in without a passkey".to_owned(),
+        ),
+        "second_step" => ("A second step", "not asked of anyone".to_owned()),
+        "idle_minutes" => ("Signs in again when away for", time(value, 1)),
+        "longest_hours" => ("Signs in again in any case after", time(value, 60)),
+        _ => return None,
+    })
+}
+
 /// What it is, and what it was where that is not said with it.
 fn one(change: &Change) -> (String, Option<String>) {
     let (from, to) = (change.from.as_str(), change.to.as_str());
@@ -47,14 +63,11 @@ fn one(change: &Change) -> (String, Option<String>) {
             return (now, Some(methods(from)));
         }
         "rules" => return alone("The rules before could not be read."),
+        // Which ways people have is another setting, so neither sentence names one that may be off.
         "second_step" if on => {
-            return alone(
-                "Whoever signs in with a password or a code sent by mail has to show a second step too.",
-            );
+            return alone("A second step is asked of whoever signs in without a passkey.");
         }
-        "second_step" => {
-            return alone("A password or a code sent by mail is enough, without a second step.");
-        }
+        "second_step" => return alone("No second step is asked of anyone."),
         NEED_APPROVAL if on => return alone("Agents ask a person before a risky change."),
         NEED_APPROVAL => return alone("Agents make risky changes without asking anyone."),
         "saml.attribute" => return told(from, to),
@@ -216,6 +229,17 @@ mod tests {
     }
 
     /// A plan has the settings of an app by their names in the file, and the log by those of the API.
+    #[test]
+    fn the_second_step_is_said_without_a_way_to_sign_in_that_may_be_off() {
+        for (from, to) in [("true", "false"), ("false", "true")] {
+            let says = said("second_step", from, to);
+            assert!(
+                !says.contains("password") && !says.contains("mail"),
+                "{says}"
+            );
+        }
+    }
+
     #[test]
     fn a_setting_is_said_the_same_by_either_name() {
         for name in [

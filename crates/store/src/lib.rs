@@ -155,7 +155,7 @@ struct Pages {
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
     /// By their links.
-    invitations: Together<[u8; 32], hallkeep_core::Invited>,
+    invitations: Together<[u8; 32], hallkeep_core::OfLink>,
     /// The cookies on the hosts of those apps.
     front_cookies: Together<[u8; 32], PersonId>,
     /// Whether setup has been done.

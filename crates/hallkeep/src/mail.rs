@@ -31,7 +31,7 @@ use lettre::transport::smtp::response::Severity;
 use serde_json::json;
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, timeout};
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls;
 use url::Host;
@@ -40,14 +40,13 @@ use zeroize::Zeroizing;
 use crate::config::{AddressSetting, Faults, Setting};
 use crate::jobs::letters::opened;
 use crate::links::typed_address;
-use at_once::{AtOnce, Held};
-
 use crate::outgoing::{Counted, NotTaken, Outgoing, OutgoingSettings, tls_name, why};
+use turned_away::TurnedAway;
 
-mod at_once;
 mod letter;
 #[cfg(test)]
 pub mod test_server;
+mod turned_away;
 
 /// How long sending one letter takes at most.
 #[derive(Clone, Copy, Debug)]
@@ -140,8 +139,9 @@ pub struct MailSettings {
     mail_letters_a_day_file: Option<PathBuf>,
     /// How many letters each copy of the program has on their way at once, from 2 to 1000, and so how
     /// many connections the mail server sees from it. With several copies, divide what the mail server
-    /// allows by their number. A fifth is for invitations and letters to admins, the rest for codes and
-    /// recovery links. When the mail server turns some away, fewer go at once by themselves. [default: 50]
+    /// allows by their number: with more, how long letters take can tell a stranger whether an address is
+    /// known here. A fifth is for invitations and letters to admins, the rest for codes and recovery
+    /// links. [default: 10]
     #[arg(long, env = "HALLKEEP_LETTERS_AT_ONCE", value_name = "NUMBER")]
     letters_at_once: Option<String>,
     /// A file with that in it.
@@ -149,7 +149,10 @@ pub struct MailSettings {
     letters_at_once_file: Option<PathBuf>,
 }
 
-const LETTERS_AT_ONCE: usize = 50;
+/// What most mail servers take that say how many they do, with one copy (their numbers are in ticket 12).
+const LETTERS_AT_ONCE: usize = 10;
+/// One for codes and recovery links, and one for all other letters.
+const FEWEST_LETTERS_AT_ONCE: usize = 2;
 const MOST_LETTERS_AT_ONCE: usize = 1000;
 
 /// A mail server with its password, so it has no `Debug`.
@@ -203,10 +206,10 @@ impl MailSettings {
             }
         };
         let letters = text.parse().ok();
-        // One for codes and one for all other letters.
-        let letters = letters.filter(|number| (2..=MOST_LETTERS_AT_ONCE).contains(number));
+        let can_be = FEWEST_LETTERS_AT_ONCE..=MOST_LETTERS_AT_ONCE;
+        let letters = letters.filter(|number| can_be.contains(number));
         if letters.is_none() {
-            faults.add(format!("HALLKEEP_LETTERS_AT_ONCE cannot be used. Give a number from 2 to {MOST_LETTERS_AT_ONCE}, or leave it out for {LETTERS_AT_ONCE}. [letters_at_once_wrong]"));
+            faults.add(format!("HALLKEEP_LETTERS_AT_ONCE cannot be used. Give a number from {FEWEST_LETTERS_AT_ONCE} to {MOST_LETTERS_AT_ONCE}, or leave it out for {LETTERS_AT_ONCE}. [letters_at_once_wrong]"));
         }
         letters
     }
@@ -381,19 +384,6 @@ pub async fn test(
     }
 }
 
-/// One of the connections with which it is tried how many the mail server takes.
-#[derive(Clone, Copy, Debug)]
-pub struct Tried {
-    /// When it is made. The server turns away whoever comes last, and who that is must not go by how long it took
-    /// to look up whom a letter is for.
-    pub from: Instant,
-    /// Until when it is kept.
-    pub until: Instant,
-}
-
-/// None when no more letters go than the server was seen to take.
-pub type Trial = Option<Tried>;
-
 /// Sends letters. What it is made with holds a password, so it has no `Debug`.
 #[derive(Clone)]
 pub struct Mailer {
@@ -405,8 +395,7 @@ pub struct Mailer {
     outgoing: Outgoing,
     /// What Hallkeep calls itself: its own public name, and not what its machine is called inside.
     name: String,
-    /// How many letters its own mail server takes at once.
-    at_once: Arc<AtOnce>,
+    turned_away: Arc<TurnedAway>,
     /// Another authority than those that the machine trusts.
     #[cfg(test)]
     trusted: Option<tokio_rustls::TlsConnector>,
@@ -639,21 +628,10 @@ impl Mailer {
             anywhere: outgoing.to_anywhere(),
             outgoing: outgoing.clone(),
             name,
-            at_once: Arc::new(AtOnce::new(LETTERS_AT_ONCE)),
+            turned_away: Arc::default(),
             #[cfg(test)]
             trusted: None,
         }
-    }
-
-    pub fn with_letters_at_once(self, letters: usize) -> Self {
-        Self {
-            at_once: Arc::new(AtOnce::new(letters)),
-            ..self
-        }
-    }
-
-    pub fn at_once(&self) -> &AtOnce {
-        &self.at_once
     }
 
     /// Whether the installation has a mail server. Without one, whatever would be sent is shown to
@@ -664,68 +642,24 @@ impl Mailer {
 
     /// Sends a letter through the installation's own mail server.
     pub async fn send(&self, mail: &Mail) -> Result<(), NotSent> {
-        self.send_by_clock(mail, None).await
+        let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
+        let heard = Some(&self.turned_away);
+        let sent = self.through(&self.anywhere, own, mail, PATIENT, heard);
+        sent.await
+            .inspect_err(|why| self.turned_away.note(*why, Instant::now()))
     }
 
-    /// The same for one that goes by the clock, in a trial or not ([`at_once`]). Then its connection is kept until
-    /// the trial is over. It says before that what came of the letter.
-    pub async fn send_by_clock(&self, mail: &Mail, trial: Trial) -> Result<(), NotSent> {
-        let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
-        let ours = Some((&self.at_once, trial));
-        self.through(&self.anywhere, own, mail, PATIENT, ours).await
+    /// Says in the log when the installation's mail server had enough connections, once an hour at most.
+    pub fn say_if_turned_away(&self, letters_at_once: usize) {
+        self.turned_away.say(letters_at_once, Instant::now());
     }
 
-    /// Writes a letter to an address that nobody has, and throws it away. The mail server hears nothing of it but
-    /// in a trial: somebody could have it turn Hallkeep away by asking for thousands that are not there.
-    pub async fn write_for_nobody(&self, mail: &Mail, trial: Trial) -> Result<(), NotSent> {
+    /// Writes a letter to an address that nobody has, and throws it away. The mail server hears nothing of it:
+    /// somebody could have it turn Hallkeep away by asking for thousands that are not there.
+    pub fn write_for_nobody(&self, mail: &Mail) -> Result<(), NotSent> {
         let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
-        let message = letter::write(&own.server, mail).ok_or(NotSent::NoAddress)?;
-        let Some(tried) = trial else {
-            return Ok(());
-        };
-        sleep_until(tried.from).await;
-        let ours = Some((&self.at_once, trial));
-        let begun = self.begin(&self.anywhere, own, &message, ours);
-        let begun = timeout(PATIENT.ready, begun).await;
-        let (connection, held) = begun.map_err(|_| NotSent::TooSlow)??;
-        leave(connection, held, trial).await;
+        letter::write(&own.server, mail).ok_or(NotSent::NoAddress)?;
         Ok(())
-    }
-
-    /// A connection on which the server took from whom the letter is, and whether it did is noted when it is the
-    /// installation's own.
-    async fn begin(
-        &self,
-        outgoing: &Outgoing,
-        opened: &Opened,
-        message: &lettre::Message,
-        ours: Option<(&Arc<AtOnce>, Trial)>,
-    ) -> Result<(AsyncSmtpConnection, Option<Held>), NotSent> {
-        let until = ours.and_then(|(_, trial)| trial).map(|tried| tried.until);
-        if let (Some((at_once, _)), Some(until)) = (ours, until) {
-            at_once.tries(until);
-        }
-        let begun = async {
-            let mut connection = self.connect(outgoing, opened).await?;
-            let taken = say_from_whom(&mut connection, message).await;
-            if taken.is_err() {
-                // What it said is known, whatever it still says.
-                let _ = timeout(GOODBYE, connection.abort()).await;
-            }
-            taken.map(|()| connection)
-        };
-        match (begun.await, ours) {
-            (Ok(connection), ours) => {
-                let held = ours.map(|(at_once, _)| at_once.took(until, Instant::now()));
-                Ok((connection, held))
-            }
-            (Err(why), ours) => {
-                if let Some((at_once, _)) = ours {
-                    at_once.refused(until, why.may_be_too_many(), Instant::now());
-                }
-                Err(why)
-            }
-        }
     }
 
     /// The same through the one that an organization named.
@@ -745,7 +679,7 @@ impl Mailer {
         opened: &Opened,
         mail: &Mail,
         patience: Patience,
-        ours: Option<(&Arc<AtOnce>, Trial)>,
+        heard: Option<&Arc<TurnedAway>>,
     ) -> Result<(), NotSent> {
         let is_over = |until| until <= OffsetDateTime::now_utc();
         if mail.good_until.is_some_and(is_over) {
@@ -754,35 +688,21 @@ impl Mailer {
             return Ok(());
         }
         let message = letter::write(&opened.server, mail).ok_or(NotSent::NoAddress)?;
-        let trial = ours.and_then(|(_, trial)| trial);
-        // A server that has enough can also say so only here.
-        let said_later = |why: NotSent| {
-            if let Some((at_once, _)) = ours {
-                at_once.refused(None, why.may_be_too_many(), Instant::now());
-            }
-        };
-        if let Some(tried) = trial {
-            sleep_until(tried.from).await;
-        }
         let ready = async {
-            let begun = self.begin(outgoing, opened, &message, ours).await?;
-            let (mut connection, held) = begun;
-            match say_for_whom(&mut connection, &message).await {
-                Ok(()) => Ok((connection, held)),
-                Err(why) => {
-                    said_later(why);
-                    leave(connection, held, trial).await;
-                    Err(why)
-                }
+            let mut connection = self.connect(outgoing, opened).await?;
+            let taken = announce(&mut connection, &message).await;
+            if taken.is_err() {
+                // What it said is known, whatever it still says.
+                let _ = timeout(GOODBYE, connection.abort()).await;
             }
+            taken.map(|()| connection)
         };
         let ready = timeout(patience.ready, ready).await;
-        let (mut connection, held) = ready.map_err(|_| NotSent::TooSlow)??;
+        let mut connection = ready.map_err(|_| NotSent::TooSlow)??;
+        let _open = heard.map(TurnedAway::took_on);
         let taken = timeout(patience.taken, hand_over(&mut connection, &message)).await;
-        taken
-            .unwrap_or(Err(NotSent::NotConfirmed))
-            .inspect_err(|why| said_later(*why))?;
-        leave(connection, held, trial).await;
+        taken.unwrap_or(Err(NotSent::NotConfirmed))?;
+        let _ = timeout(GOODBYE, connection.quit()).await;
         Ok(())
     }
 
@@ -865,25 +785,8 @@ impl Mailer {
     }
 }
 
-/// Says goodbye, in a trial only when that is over. Nobody waits for it then, also not whoever writes down what
-/// came of the letter when the program stops.
-async fn leave(mut connection: AsyncSmtpConnection, held: Option<Held>, trial: Trial) {
-    let goodbye = async move {
-        if let (Some(tried), Some(_)) = (trial, &held) {
-            sleep_until(tried.until).await;
-        }
-        let _ = timeout(GOODBYE, connection.abort()).await;
-        drop(held);
-    };
-    if trial.is_some() {
-        tokio::spawn(goodbye);
-    } else {
-        goodbye.await;
-    }
-}
-
-/// Says from whom a letter is. Some servers count connections only here.
-async fn say_from_whom(
+/// Says from whom and for whom a letter is, until the server is ready for it.
+async fn announce(
     connection: &mut AsyncSmtpConnection,
     message: &lettre::Message,
 ) -> Result<(), NotSent> {
@@ -891,15 +794,7 @@ async fn say_from_whom(
     let sender = commands::Mail::new(envelope.from().cloned(), Vec::new());
     let taken = connection.command(sender).await;
     taken.map_err(|error| at(&error, NotSent::Sender))?;
-    Ok(())
-}
-
-/// And for whom, until the server is ready for it.
-async fn say_for_whom(
-    connection: &mut AsyncSmtpConnection,
-    message: &lettre::Message,
-) -> Result<(), NotSent> {
-    for to in message.envelope().to() {
+    for to in envelope.to() {
         let taken = connection.command(commands::Rcpt::new(to.clone(), Vec::new()));
         taken.await.map_err(|error| match error.status() {
             Some(answer) => at_recipient(answer.into(), &words_of(&error)),
@@ -1240,85 +1135,6 @@ mod tests {
                 assert_eq!(mailer.send(&mail()).await, Ok(()), "{how:?}");
             }
             assert_eq!((server.connections(), server.resumed()), (3, 0), "{how:?}");
-        }
-    }
-
-    /// Refusal R13: it holds a place for as long as a letter to somebody does, and only while it is tried how many
-    /// there are.
-    #[tokio::test]
-    async fn a_letter_for_nobody_makes_a_connection_in_a_trial_only() {
-        let answers = Answers {
-            at_once: 1,
-            ..Answers::default()
-        };
-        let server = TestServer::start(Security::None, answers).await;
-        let mailer = mailer(Some(opened(&server, MailSecurity::None)), None);
-        assert_eq!(mailer.write_for_nobody(&mail(), None).await, Ok(()));
-        assert_eq!(server.connections(), 0);
-        let until = Instant::now() + Duration::from_secs(2);
-        let from = until - Duration::from_millis(1500);
-        let trial = Some(Tried { from, until });
-        assert_eq!(mailer.write_for_nobody(&mail(), trial).await, Ok(()));
-        for _ in 0..2 {
-            // Whichever of the two comes second.
-            let away = Err(NotSent::TooMany(421));
-            assert_eq!(mailer.write_for_nobody(&mail(), trial).await, away);
-            assert_eq!(mailer.send_by_clock(&mail(), trial).await, away);
-        }
-        assert!(Instant::now() >= from, "it did not wait for its moment");
-        assert_eq!((server.connections(), server.turned_away()), (5, 4));
-        // It is over by itself, and one to somebody keeps its place too.
-        let patience = Instant::now() + Duration::from_secs(30);
-        while mailer.send_by_clock(&mail(), None).await.is_err() {
-            assert!(Instant::now() < patience, "it was never let go");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(Instant::now() >= until, "it was let go too soon");
-        let from = Instant::now();
-        let until = from + Duration::from_secs(20);
-        let trial = Some(Tried { from, until });
-        assert_eq!(mailer.send_by_clock(&mail(), trial).await, Ok(()));
-        let away = Err(NotSent::TooMany(421));
-        assert_eq!(mailer.write_for_nobody(&mail(), trial).await, away);
-        assert_eq!(server.letters().len(), 2);
-    }
-
-    /// Refusal R13: nobody can have many connections or logins made by asking for addresses that are not there.
-    #[tokio::test]
-    async fn a_server_that_takes_none_hears_little_of_letters_for_nobody() {
-        for (security, answers) in [
-            (
-                Security::Tls,
-                Answers {
-                    login: "535 5.7.8 no",
-                    ..Answers::default()
-                },
-            ),
-            (
-                Security::Tls,
-                Answers {
-                    sender: "550 5.7.1 not as this one",
-                    ..Answers::default()
-                },
-            ),
-        ] {
-            let server = TestServer::start(security, answers).await;
-            let own = with_login(opened(&server, MailSecurity::Tls));
-            let mailer = mailer(Some(own), Some(&server));
-            for _ in 0..200 {
-                let now = Instant::now();
-                mailer.at_once().look(now, 1);
-                let trial = mailer.at_once().is_trial(1, now).then_some(Tried {
-                    from: now,
-                    until: now,
-                });
-                let _ = mailer.write_for_nobody(&mail(), trial).await;
-            }
-            assert!(
-                server.logins() < 20,
-                "{} logins, {answers:?}",
-                server.logins()
-            );
         }
     }
 
@@ -1903,7 +1719,7 @@ mod tests {
     #[test]
     fn whoever_runs_it_says_how_many_letters_are_on_their_way() {
         for (given, expected) in [
-            (vec![], Some(50)),
+            (vec![], Some(10)),
             (vec![("at_once", "2")], Some(2)),
             (vec![("at_once", "1000")], Some(1000)),
             (vec![("at_once", "1")], None),

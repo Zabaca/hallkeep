@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type ReadList, readAgain, useInLists, useList, useRead } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
 import { Line, Lines } from "../app/Lines.tsx";
 import { Handle, Section } from "../app/Page.tsx";
+import { useRefused } from "../app/Refused.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Field } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
@@ -25,11 +26,14 @@ export const Who = ({
   step,
   calm,
   lacking,
+  notLookedUp,
 }: {
   app: string;
   title: string;
   /** Who of those who may lacks a first or a last name, where the app needs them. */
   lacking: Lacking;
+  /** That could not be looked up, which is not the same as nobody. */
+  notLookedUp: boolean;
   /** Whether something else waits for the reader first. */
   calm: boolean;
   /** Its number among the steps of a new app. */
@@ -109,6 +113,7 @@ export const Who = ({
             <Everyone of={opens} />
           )}
           {lacking !== null && <Unnamed of={lacking} title={title} />}
+          {notLookedUp && <p role="status">{words.lacking.notLookedUp}</p>}
         </>
       )}
       {may && access.load.state === "ready" && (
@@ -186,12 +191,14 @@ const Everyone = ({ of }: { of: Opens }) => {
 const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest: boolean }) => {
   const [typed, setTyped] = useState("");
   const [asked, setAsked] = useState("");
+  const field = useRef<HTMLDivElement>(null);
+  const refused = useRefused(field);
   useEffect(() => {
     const timer = setTimeout(() => setAsked(typed.trim()), PAUSE);
     return () => clearTimeout(timer);
   }, [typed]);
   return (
-    <div className="stack-tight">
+    <div className="stack-tight" ref={field}>
       <Field
         name="let-in"
         label={words.find}
@@ -199,6 +206,7 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
         value={typed}
         onChange={setTyped}
       />
+      {refused.shown}
       {(suggest || typed.trim() !== "") && (
         <Candidates
           app={app}
@@ -206,6 +214,7 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
           search={typed.trim() === "" ? "" : asked}
           // What they typed to find this one is done with. What they typed since is not.
           onGiven={() => setTyped((now) => (now === typed ? "" : now))}
+          attempt={refused.attempt}
         />
       )}
     </div>
@@ -217,11 +226,13 @@ const Candidates = ({
   given,
   search,
   onGiven,
+  attempt,
 }: {
   app: string;
   given: string[];
   search: string;
   onGiven: () => void;
+  attempt: ReturnType<typeof useRefused>["attempt"];
 }) => {
   const api = useApi();
   const { caller } = useOrganization();
@@ -232,11 +243,16 @@ const Candidates = ({
   );
   const people = useRead("/people", {}, search === "" ? { limit: 1 } : { search, limit: MOST });
 
-  const give = (to: { group: string } | { person: string }) => ({
+  const give = (to: { group: string } | { person: string }, name: string) => ({
     label: words.give,
     busyLabel: words.giving,
     action: async () => {
-      await api.post("/access", {}, { app, ...to });
+      const done = await attempt(
+        "group" in to ? to.group : to.person,
+        (why) => words.notGiven(name, why),
+        () => api.post("/access", {}, { app, ...to }),
+      );
+      if (!done) return;
       onGiven();
       readAgain();
     },
@@ -259,17 +275,17 @@ const Candidates = ({
     <div role="status">
       <Lines label={words.offered}>
         {you && (
-          <Line act={give({ person: caller.id })}>
+          <Line act={give({ person: caller.id }, caller.name)}>
             <Name kind="person" name={caller.name} /> <span className="soft">{words.me}</span>
           </Line>
         )}
         {offered.map((group) => (
-          <Line key={group.id} act={give({ group: group.id })}>
+          <Line key={group.id} act={give({ group: group.id }, group.title)}>
             <Name kind="group" name={group.title} />
           </Line>
         ))}
         {found.map((person) => (
-          <Line key={person.id} act={give({ person: person.id })}>
+          <Line key={person.id} act={give({ person: person.id }, person.name)}>
             <Name kind="person" name={person.name} /> <span className="soft">{person.address}</span>
           </Line>
         ))}

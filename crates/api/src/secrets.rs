@@ -24,6 +24,7 @@ pub struct Made {
     pub hash: [u8; 32],
     /// None when it was shown before.
     pub shown: Option<String>,
+    pub kind: TokenKind,
 }
 
 impl Secrets {
@@ -45,12 +46,17 @@ impl Secrets {
         shown: impl Fn(&str) -> String,
     ) -> Result<Made, Problem> {
         if let Some(hash) = self.before {
-            return Ok(Made { hash, shown: None });
+            return Ok(Made {
+                hash,
+                shown: None,
+                kind,
+            });
         }
         let token = RandomToken::new(kind).map_err(Problem::failed)?;
         let made = Made {
             hash: *token.hash().as_bytes(),
             shown: Some(shown(token.expose())),
+            kind,
         };
         let mut place = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         *place = Some(made.clone());
@@ -78,6 +84,7 @@ impl Secrets {
         Ok(Made {
             hash: *token.hash().as_bytes(),
             shown: None,
+            kind,
         })
     }
 

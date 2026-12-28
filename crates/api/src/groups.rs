@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::people::{Person, listed};
-use crate::problem::Problem;
+use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, SEARCH, an_id, page, page_by_name, search};
 use crate::shown::List;
 use crate::{Storage, rules};
@@ -216,7 +216,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 }
 
 async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
-    let mut body = call.body;
+    let mut body = std::mem::take(&mut call.body);
     let name = body.need("name", "\"staff\"", rules::name);
     let title = body.may("title", rules::title);
     let external_id = body.may("external_id", rules::outside_id);
@@ -230,10 +230,30 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let made = call
         .storage
         .add_group(&call.by, &new, once.as_ref(), call.now);
-    let made = made.await.map_err(failed)?;
+    let made = match made.await.map_err(failed) {
+        Ok(made) => made,
+        Err(taken) if taken.code == Code::NameTaken => {
+            return Err(there(&call, &new.name).await.unwrap_or(taken));
+        }
+        Err(other) => return Err(other),
+    };
     let before = matches!(made, Made::Before(_));
     let group = GroupShown::from(made.into_inner());
     Ok(Answer::made(&group, before).at_version(group.version))
+}
+
+/// Names the group that has the name, so that whoever asked can go to it. None where it cannot be
+/// read any more.
+async fn there<S: Storage>(call: &Call<S>, name: &str) -> Option<Problem> {
+    let name = Ref::Name(name.to_owned());
+    let group = call.storage.group(&call.by, &name).await.ok()?;
+    let fault = Fault::new(
+        "name",
+        Code::NameTaken,
+        format!("There is a group called {} already.", group.name),
+        "Use that one, or choose another name.",
+    );
+    Some(fault.as_problem())
 }
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

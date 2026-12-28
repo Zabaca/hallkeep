@@ -27,7 +27,8 @@ pub fn theirs(text: &str) -> Value {
     json!({ THEIRS: cut(&clean(text), LONGEST) })
 }
 
-/// A sentence of the audit log. The names in it stand without quotes, so all of it is marked.
+/// A sentence of the audit log, or the reason that a person typed with a no: longer than a name. In a
+/// sentence the names stand without quotes, so all of it is marked.
 pub fn entry(text: &str) -> Value {
     json!({ THEIRS: cut(&clean(text), LONGEST_SENTENCE) })
 }

@@ -1475,6 +1475,53 @@ test("the next name, typed before somebody is let in, stays when the answer come
   const who = page.getByRole("list", { name: "Who can use it", exact: true });
   await expect(who).toContainText("Priya Natarajan");
   await expect(find).toHaveValue("Jonas");
+  // What was typed to find somebody is done with, once that one is let in.
+  await offered(page, "Jonas Weber").click();
+  await expect(who).toContainText("Jonas Weber");
+  await expect(find).toHaveValue("");
+});
+
+test("that somebody was not let in stays told, with their name, while the next one is typed", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=app.${apps.get("grafana")}`);
+  await page.route(/\/access$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fulfill({
+      status: 409,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        code: "changed_meanwhile",
+        title: "It changed meanwhile",
+        detail: "Nothing was done.",
+        fix: "Try again.",
+      }),
+    });
+  });
+  const find = page.getByLabel("Let someone in");
+  await find.fill("Priya");
+  await offered(page, "Priya Natarajan").click();
+  const told = beside(page).getByRole("alert").filter({ hasText: "Priya Natarajan was not let in" });
+  await expect(told).toContainText("It changed meanwhile");
+  // Their line goes, and what was said of them does not go with it.
+  await find.fill("Jonas");
+  await expect(offered(page, "Jonas Weber")).toBeVisible();
+  await expect(offered(page, "Priya Natarajan")).toHaveCount(0);
+  await expect(told).toBeVisible();
+  // Nor does it go with what is done for somebody else.
+  await page.unroute(/\/access$/);
+  await offered(page, "Jonas Weber").click();
+  await expect(page.getByRole("list", { name: "Who can use it", exact: true })).toContainText(
+    "Jonas Weber",
+  );
+  await expect(told).toBeVisible();
+  // It goes when it is put away.
+  await told.getByRole("button", { name: "Put away" }).click();
+  await expect(told).toHaveCount(0);
+  await expect(find).toBeFocused();
 });
 
 test("the next address, typed before one is added, stays when the answer comes", async ({
@@ -1545,4 +1592,9 @@ test("who lacks a first or a last name is named with the app, and written on the
   await page.goto(wiki);
   await expect(unnamed.getByRole("listitem")).toHaveCount(count - 1);
   await expect(unnamed.getByRole("button", { name: /Ana Duarte/ })).toHaveCount(0);
+  // Where the two cannot be looked up, the page says that and not nothing.
+  await hallkeep.database`ALTER TABLE memberships RENAME COLUMN given_name TO gone`;
+  await page.reload();
+  await expect(page.getByText("could not be looked up")).toBeVisible();
+  await expect(unnamed).toHaveCount(0);
 });

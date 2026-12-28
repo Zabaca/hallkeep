@@ -205,6 +205,7 @@ const All = ({ read, app, front }: Parts) => {
         app={app.id}
         title={app.title}
         lacking={app.lacking_names}
+        notLookedUp={app.lacking_names_not_looked_up}
         step={stepOf("who")}
         calm={unsaved}
       />

@@ -27,6 +27,7 @@ const OF_ANY = [
   "needs_full_name",
   // Shown with who can use it.
   "lacking_names",
+  "lacking_names_not_looked_up",
 ];
 const KNOWN = [
   ...OF_ANY,

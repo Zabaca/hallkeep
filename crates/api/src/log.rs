@@ -7,10 +7,10 @@ use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
-    Actor, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId, Event,
-    Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, NotKept,
-    OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SamlAccount, SecondStep,
-    SignInRefusal, Thing, Through, ToldApp, decide_inside,
+    Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
+    Event, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed,
+    NotKept, OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SamlAccount,
+    SecondStep, SignInRefusal, Thing, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -25,7 +25,7 @@ use crate::approvals::words;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
-use crate::plans::words::count;
+use crate::plans::words::{count, quoted};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -225,7 +225,7 @@ pub struct Details {
     roles: Option<Vec<RoleShown>>,
     #[schema(nullable = false)]
     changes: Option<Vec<Changed>>,
-    /// Why the app was refused.
+    /// Why the app was refused. Of a no to an agent, why, in the words of whoever said it.
     #[schema(nullable = false)]
     reason: Option<String>,
     /// What was wrong with what an app sent, or why nobody was signed in.
@@ -307,6 +307,9 @@ pub struct Details {
     approval: Option<Uuid>,
     #[schema(nullable = false)]
     approved: Option<bool>,
+    /// The agent that had asked for what was answered. `what` and whom or what it is about are with it.
+    #[schema(nullable = false)]
+    asked_by: Option<Who>,
     /// How many more things an agent asked for at once than the one that is told of here.
     #[schema(nullable = false)]
     more: Option<usize>,
@@ -609,6 +612,24 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         format!(", and {more}")
     });
     format!("asked to {asked}{}", more.unwrap_or_default())
+}
+
+/// What a person answered an agent, with what it had asked for.
+fn answered(approved: bool, of: &Answered) -> String {
+    // An entry of an older version holds the answer alone.
+    let (Some(agent), Some(what)) = (&of.asked_by, &of.what) else {
+        let answer = if approved { "approved" } else { "refused" };
+        return format!("{answer} what an agent asked for");
+    };
+    let answer = if approved { "yes" } else { "no" };
+    let why = of.reason.as_deref();
+    let why = why.map(|why| format!(", and said why: {}", quoted(why)));
+    format!(
+        "said {answer} to the agent {}, which {}{}",
+        agent.name,
+        asked_for(what, &of.about),
+        why.unwrap_or_default()
+    )
 }
 
 /// What someone did, after their name.
@@ -1017,12 +1038,7 @@ pub fn did(event: &Event) -> String {
         Event::PlanApplied { file, .. } => format!("applied a plan from the file {file}"),
         // 17
         Event::ApprovalAsked { what, about, .. } => asked_for(what, about),
-        Event::ApprovalAnswered { approved, .. } => if *approved {
-            "approved what an agent asked for"
-        } else {
-            "refused what an agent asked for"
-        }
-        .to_owned(),
+        Event::ApprovalAnswered { approved, of, .. } => answered(*approved, of),
         Event::AgentEnded { agent } => format!("ended the agent {} and its keys", agent.name),
         // 25b
         // Whoever did it is who asked.
