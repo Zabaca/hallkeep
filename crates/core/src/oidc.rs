@@ -261,6 +261,14 @@ pub trait Connections: AccessStorage {
     where
         Self: Sized;
 
+    /// Which organization they last opened the app through, to put it first where they are asked which. It
+    /// is theirs alone, and nothing is decided by it.
+    fn last_chosen(
+        &self,
+        person: PersonId,
+        app: AppId,
+    ) -> impl Future<Output = Result<Option<OrganizationId>, Self::Error>> + Send;
+
     fn connected_app(
         &self,
         client_id: &str,

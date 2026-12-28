@@ -2666,6 +2666,7 @@ async fn an_admin_hears_of_who_asks_through_the_installations_mail_server() {
         AppId::from_uuid(wiki),
         "Wiki",
         why,
+        None,
         OffsetDateTime::now_utc(),
     );
     asked.await.unwrap();
@@ -2723,6 +2724,7 @@ async fn an_admin_hears_of_who_asks_through_the_installations_mail_server() {
         PersonId::from_uuid(person),
         AppId::from_uuid(wiki),
         "Wiki",
+        None,
         None,
         OffsetDateTime::now_utc(),
     );
