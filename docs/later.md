@@ -267,3 +267,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No page for whoever builds an app names the parameter `organization`, and an app that sent one of its own with a name in it is told `invalid_request` since | With 46, in the guide; a line in the notes of the first release | PR 186 |
 | Turning round the order of the checks at `crates/oidc/src/authorize.rs:244` leaves the tests green | Harmless in the walk that was tried; with 50 | PR 186 |
 | When a wall between organizations is really open, its test is red at the kind of answer (`api.rs:118`) and names neither the route nor the text | Compare the status with 404 before `problem()`, in both tests | PR 188 |
+| With another `saml.id` sent beside a template, "what to enter" still gives the template's | Take it from the finished app | PR 189 |
+| `naming` with only `from` sent beside a template drops its `within`, `meant_for` and format without a word; the answer shows the result | Keep what was not sent, or say it | PR 189 |
+| Two addresses with a comma between them at a blank for one address (figma) become one address | Refuse it as at AWS | PR 189 |
