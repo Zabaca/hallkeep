@@ -56,6 +56,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | An agent that sets up an app by SAML at a server where another app already gets its answers waits for a person, whatever the path | One question more for whoever has several apps on one server. Before, 950 of 287,024 ways to write an address got past it | 32e |
 | An owner's password that came over from authentik and was never used stays good until another owner can surely get in; for everybody else it ends after 90 days | Such an old password can stay longer than the 90 days that the owner agreed to. The other way, a company could be shut out | 31, 26c |
 | Connecting an app that gets its accounts from Hallkeep shows first what would happen, and one yes does the plain part of it: making, changing, turning off, and taking over an account whose every address is that person's. Deleting, an id from elsewhere or a strange address is agreed to apart, up to 100 of a kind; an account with somebody else's address one at a time | For whoever comes from another login system, a few more presses | 33 |
+| `hallkeep app remove` stops when something would go that nobody can make again (ids from before, SAML that people came by, whose account is whose), says what, and wants `--for-good` | One more word for whoever means it, and a script has to know it | 31 |
 
 ## Done when
 
