@@ -8,12 +8,12 @@ use std::collections::BTreeSet;
 use filled::{APPS, Authentik, Person, company};
 use hallkeep_authentik::{
     Condition, Connection, Database, Differs, Digits, Form, Moving, NotOpened, NotRead, Said,
-    SecondStep, Secret, TheirApp, TheirPerson, Why,
+    SecondStep, Secret, TheirApp, TheirPerson, Why, Wrote,
 };
 use hallkeep_keys::{Checked, Password, Totp};
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection as _, PgConnection};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 fn as_reader(authentik: &Authentik, token: &str) -> hallkeep_authentik::Authentik {
     let token = Secret::new(token.to_owned());
@@ -52,13 +52,16 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     each_app_knows_them_by_what_it_did(&authentik, &reader, &moving, &said).await;
     what_people_prove_themselves_with(&authentik, &reader, &moving, &ids).await;
     what_only_its_database_has(&authentik, &reader, &ids).await;
+    who_changed_their_own_details(&authentik, &reader, &ids).await;
     who_can_change_an_address(&authentik, &reader, &ids).await;
     a_setting_closes_what_is_given_to_nobody(&authentik, &reader, &moving).await;
     let another = as_reader(&authentik, &authentik.token_of_another().await);
     let refused = another.read(&[]).await.unwrap_err();
     assert_eq!(refused, NotRead::NeedsSuperuser);
-    // Last, since it closes nearly everything.
+    // Late, since it closes nearly everything.
     a_condition_on_signing_in(&authentik, &reader).await;
+    // Last, since nobody before it counts with one more person.
+    who_signed_themselves_up(&authentik, &reader).await;
 }
 
 async fn access(
@@ -343,6 +346,57 @@ async fn what_only_its_database_has(
     connection.close().await.unwrap();
     let refused = login.read(&moving).await.unwrap_err();
     assert_eq!(refused, NotOpened::LoginRefused);
+}
+
+/// authentik writes it down when somebody does so themselves, and neither what an admin writes for them nor
+/// all that was filled in here looks like it.
+async fn who_changed_their_own_details(
+    authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
+    ids: &[(&Person, TheirPerson)],
+) {
+    let moving = reader.read(&[]).await.unwrap();
+    authentik.rename(ids[15].1.0, "Written by an admin").await;
+    let changed = reader.changed_own(&moving).await.unwrap();
+    assert!(
+        changed.last.is_empty() && changed.signed_up.is_empty(),
+        "{changed:?}"
+    );
+    let before = OffsetDateTime::now_utc() - Duration::MINUTE;
+    authentik.renames_themselves("person016", "Written by themselves", "");
+    let changed = reader.changed_own(&moving).await.unwrap();
+    assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
+    assert!(changed.last[&ids[16].1] > before, "{changed:?}");
+    // They changed only their name. What they sign in as is on the same page, and the log cannot tell the two apart.
+    let (login, upn) = (true, false);
+    assert_eq!(changed.wrote[&ids[16].1], Wrote { login, upn });
+    assert!(!moving.writes_attributes);
+    assert_eq!(moving.log_kept, "days=365");
+
+    // The one it was done to, and not the admin who did it.
+    authentik.renames_themselves("person017", "Written as them", "akadmin");
+    let changed = reader.changed_own(&moving).await.unwrap();
+    let last: Vec<_> = changed.last.keys().collect();
+    assert_eq!(last, [&ids[16].1, &ids[17].1], "{changed:?}");
+    assert!(changed.signed_up.is_empty(), "{changed:?}");
+}
+
+async fn who_signed_themselves_up(authentik: &Authentik, reader: &hallkeep_authentik::Authentik) {
+    let signed_up = TheirPerson(authentik.signs_up("herself"));
+    let moving = reader.read(&[]).await.unwrap();
+    assert!(moving.people.contains_key(&signed_up), "{:?}", moving.left);
+    // Its page has the attribute, and the log says that they wrote it.
+    assert!(moving.writes_attributes && moving.writes_upn);
+    assert!(moving.people[&signed_up].known_as.upn.is_some());
+    let changed = reader.changed_own(&moving).await.unwrap();
+    let (login, upn) = (true, true);
+    assert_eq!(changed.wrote[&signed_up], Wrote { login, upn });
+    assert!(changed.signed_up.keys().eq([&signed_up]), "{changed:?}");
+    assert!(!changed.last.contains_key(&signed_up), "{changed:?}");
+    // Its log begins with itself: everybody here was made after that, but for the one that it has from the start.
+    let since = changed.since.unwrap();
+    let older = moving.people.values().filter(|one| one.made_at < since);
+    assert!(older.count() <= 1, "{since}");
 }
 
 async fn who_can_change_an_address(

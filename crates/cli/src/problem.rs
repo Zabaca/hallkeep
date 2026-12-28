@@ -73,6 +73,21 @@ impl Problem {
         }
     }
 
+    /// With more to do about it, after what there is.
+    #[must_use]
+    pub fn and(mut self, more: &str) -> Self {
+        let fix = self
+            .said
+            .get("fix")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let fix = format!("{fix} {more}").trim().to_owned();
+        if let Value::Object(said) = &mut self.said {
+            said.insert("fix".to_owned(), fix.into());
+        }
+        self
+    }
+
     /// Of a command that takes a name and an address as `--name` and `--address`.
     pub(crate) fn by_flags(self) -> Self {
         Self {

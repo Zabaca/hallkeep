@@ -36,6 +36,7 @@ const FORMS: &[(&str, Leads)] = &[
         On("going on without an address leads on to the app"),
     ),
     ("/approvals/{organization}/{approval}", Here),
+    ("/moves/{organization}/{move}", Here),
     ("/invitation/{link}", Here),
     ("/invitation/{link}/sign-in", Here),
     ("/invitation/{link}/join", Here),

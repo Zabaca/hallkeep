@@ -21,7 +21,7 @@ fn user(number: i64, groups: &[u128]) -> crate::theirs::User {
     read(json!({
         "pk": number, "uuid": id(number.unsigned_abs().into()), "uid": format!("hash-{number}"),
         "username": format!("person{number}"), "name": "", "email": format!("person{number}@example.com"),
-        "is_active": true, "type": "internal", "attributes": {}, "password_locked": false,
+        "is_active": true, "date_joined": "2026-01-01T09:00:00Z", "type": "internal", "attributes": {}, "password_locked": false,
         "groups": groups.iter().map(|group| id(*group)).collect::<Vec<_>>(),
     }))
 }
@@ -1299,6 +1299,31 @@ fn whoever_can_write_another_address_there_is_known() {
         theirs.brands[0].attributes = yes(json!(!of_all));
         assert_eq!(can(&theirs), [2]);
     }
+}
+
+/// An app may know them by it, and then they could be somebody else to it.
+#[test]
+fn whoever_can_write_another_login_there_is_known_apart_from_that() {
+    let can = |theirs: &Theirs| {
+        let people = judged(theirs).people.into_iter();
+        let can = people.map(|(id, one)| {
+            assert!(!one.changes_address);
+            (id.0, one.changes_login, one.changes_name)
+        });
+        can.collect::<Vec<_>>()
+    };
+    let mut theirs = three_deep();
+    theirs.users = vec![user(1, &[3]), user(2, &[])];
+    assert_eq!(can(&theirs), [(1, false, false), (2, false, false)]);
+    let yes = json!({ "goauthentik.io/user/can-change-username": true });
+    theirs.groups[2].attributes = read(yes);
+    assert_eq!(can(&theirs), [(1, true, false), (2, false, false)]);
+    theirs.settings.default_user_change_username = true;
+    assert_eq!(can(&theirs), [(1, true, false), (2, true, false)]);
+    theirs.settings.default_user_change_name = true;
+    let no = json!({ "goauthentik.io/user/can-change-name": false });
+    theirs.groups[2].attributes = read(no);
+    assert_eq!(can(&theirs), [(1, true, false), (2, true, true)]);
 }
 
 /// Whoever left and came back has a new number there, and mostly the address of before.

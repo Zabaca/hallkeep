@@ -1,0 +1,212 @@
+// The page on which an owner says yes to who comes from an authentik. The command that makes it is tested in
+// crates/hallkeep/tests/command.rs; here its list is written as that command writes it.
+
+import { randomBytes } from "node:crypto";
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
+
+const names = [
+  "Kim Okafor",
+  "Ana Lindqvist",
+  "Jonas Weber",
+  "Priya Raman",
+  "Tom Halloran",
+  "Mei Tanaka",
+  "Luis Ortega",
+  "Sara Nyberg",
+  "David Cohen",
+  "Ngozi Adeyemi",
+  "Elena Petrova",
+  "Bartholomew Featherstonehaugh-Wellington",
+];
+const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString();
+const id = (number: number) => `11d8a1a0-0000-4000-8000-${`${number}`.padStart(12, "0")}`;
+
+function person(number: number) {
+  const name = names[number] ?? `Person ${number}`;
+  const login = name.toLowerCase().replaceAll(/[^a-z0-9]+/g, ".");
+  const password = { rounds: 1_000_000, set_at: day(200) };
+  return {
+    name,
+    address: `${login}@example.com`,
+    address_here: null as string | null,
+    login,
+    ids: { hashed_user_id: `hash-${number}` },
+    comes_in: (number % 3 === 0
+      ? { password_and_digits: password }
+      : { password }) as unknown,
+    here: "no",
+  };
+}
+
+const app = (title: string, count: number) => ({
+  app: title.toLowerCase(),
+  name: title.toLowerCase(),
+  title,
+  open_there: count,
+  open_here: count,
+  only_there: [] as string[],
+  closed_to: [] as string[],
+  shut: [] as unknown[],
+  ids: { kind: "hashed_user_id" } as unknown,
+  tells_login: false,
+  without: {} as Record<string, string>,
+  lose_nothing: [] as string[],
+  nobody_knows: [] as string[],
+});
+
+/** So many with a password each, and three apps. Nothing is odd. */
+function list(count: number) {
+  const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
+  return {
+    from: "https://authentik.example.com",
+    release: "2026.11.1",
+    people: Object.fromEntries(people),
+    stay: [] as unknown[],
+    owners_wait: [] as unknown[],
+    changed: {
+      since: day(365),
+      people: [] as unknown[],
+      signed_up: [] as unknown[],
+      before: [] as string[],
+      logins: [] as string[],
+    },
+    apps: [app("Wiki", count), app("Grafana", count), app("Nextcloud", count)],
+    let_past: [] as unknown[],
+    unused_days: 90,
+    login: { everybody_may: [] as string[], has_no_end: false },
+  };
+}
+
+/** The same with something of every kind. */
+function odd() {
+  const all = list(12);
+  const of = (number: number) => all.people[id(number)] as ReturnType<typeof person>;
+  const changed = (number: number, ago: number) => ({ person: id(number), at: day(ago) });
+  all.changed.people = [changed(1, 2), changed(11, 40), changed(5, 200)];
+  all.changed.signed_up = [changed(8, 20)];
+  all.changed.before = [id(9), id(10)];
+  all.changed.logins = [id(8)];
+  all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
+  all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
+  of(2).here = "member";
+  of(9).here = "waits";
+  of(9).address_here = "ngozi@example.com";
+  of(7).login = "snyberg";
+  of(3).comes_in = { letter: "beside" };
+  of(4).comes_in = { letter: "no_password" };
+  const stays = (name: string, why: string) => {
+    const login = name.toLowerCase().replace(" ", ".");
+    return { name, login, address: `${login}@example.com`, why };
+  };
+  all.stay = [
+    stays("Rosa Marin", "writes_address"),
+    stays("Otto Brandt", "locked"),
+    stays("Ivy Chen", "disabled"),
+  ];
+  all.let_past = [
+    { flow: "only-staff", called: "Staff only", turns_away: ["It asks for a group."], apps: ["Wiki"] },
+  ];
+  const [wiki, grafana, nextcloud] = all.apps as [
+    ReturnType<typeof app>,
+    ReturnType<typeof app>,
+    ReturnType<typeof app>,
+  ];
+  wiki.without = { [id(6)]: "alike", [id(7)]: "alike" };
+  grafana.ids = { nobody: "login_can_change" };
+  nextcloud.open_here = 11;
+  nextcloud.only_there = [id(6)];
+  nextcloud.closed_to = [id(6)];
+  nextcloud.tells_login = true;
+  nextcloud.nobody_knows = [id(9), id(10)];
+  return all;
+}
+
+/** Keeps the list as `hallkeep import authentik people` does, and gives the address of its page. */
+async function shows(hallkeep: Hallkeep, shown: object): Promise<string> {
+  const move = crypto.randomUUID();
+  await hallkeep.database`INSERT INTO moves (id, organization_id, print, shown, made_at, expires_at)
+    SELECT ${move}, id, ${randomBytes(32)}, ${hallkeep.database.json(shown as never)}, now(),
+      now() + interval '1 day' FROM organizations`;
+  return `${hallkeep.address}/moves/northwind-dental/${move}`;
+}
+
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+
+test("an owner reads who comes and says yes with the keyboard alone", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(await shows(hallkeep, list(12)));
+  await expect(heading(page)).toHaveText("Copy 12 people from your old login to the new one?");
+  await expect(page.getByText("Nothing changes for anybody tomorrow.")).toBeVisible();
+  // A small firm with nothing odd has little to read.
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "What only you can say",
+    "What cannot be undone",
+  ]);
+  await expect(page.getByRole("heading", { level: 3 })).toHaveText([
+    "Who comes",
+    "How they get in the first time",
+    "What they find in their apps",
+  ]);
+  await expect(page.getByText("kim.okafor@example.com").first()).toBeVisible();
+  await page.getByRole("button", { name: "Yes, copy 12 people" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Robin Vega said yes just now.")).toBeVisible();
+  await expect(page.getByRole("button")).toHaveCount(0);
+});
+
+test("a very long list has pages of its own", async ({ hallkeep, device: _, page }) => {
+  await setUp(hallkeep, page);
+  const at = await shows(hallkeep, list(501));
+  await page.goto(at);
+  await expect(page.getByText("kim.okafor@example.com")).toBeHidden();
+  const all = page.getByRole("link", { name: "Read all 501 names" });
+  await all.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Kim Okafor")).toBeVisible();
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of [360, 1440]) {
+    test(`it can be read at ${width} px in ${colorScheme}`, async ({ hallkeep, device: _, page }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+      await setUp(hallkeep, page);
+      const look = async (name: string) => {
+        const { violations } = await new AxeBuilder({ page }).analyze();
+        expect(violations).toEqual([]);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+        expect(wide).toBeLessThanOrEqual(width);
+        if (process.env.SHOTS === undefined) return;
+        await page.evaluate(() => document.fonts.ready);
+        // As it reads for somebody who sees the picture, and not where the test runs.
+        const here = new URL(hallkeep.address).host;
+        await page.getByText(here, { exact: true }).evaluateAll((all) => {
+          for (const one of all) one.textContent = "login.example.com";
+        });
+        await page.screenshot({ path: `shots/${name}-${width}-${colorScheme}.png`, fullPage: true });
+      };
+      await page.goto(await shows(hallkeep, list(12)));
+      await look("move");
+      const at = await shows(hallkeep, odd());
+      await page.goto(at);
+      await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
+      await expect(page.getByText('First read the 2 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
+      await look("move-odd");
+      const closed = page.locator("details:not([open]) > summary");
+      while ((await closed.count()) > 0) await closed.first().click();
+      await look("move-odd-open");
+      await page.getByRole("button", { name: "Yes, copy 12 people" }).click();
+      await page.getByText("said yes just now").waitFor();
+      await look("move-answered");
+    });
+  }
+}

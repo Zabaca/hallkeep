@@ -125,6 +125,7 @@ const WORDS: &[&str] = &[
     "arguments_wrong",
     "audit_kept_days",
     "auditor",
+    "authentik_same_address",
     "before",
     "begins_again",
     "being_closed",

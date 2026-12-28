@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% let assets = &frame.assets %}
+{% include "head.html" %}
+{% include "times.html" %}
+<title>{{ item.says }}</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+{% let here = "" %}{% include "top.html" %}
+<main id="main" class="leaves">
+<section class="leaf">
+<h1>{{ item.says }}</h1>
+{% for one in &item.then %}<p class="lede">{{ one }}</p>
+{% endfor %}<p class="quiet"><a href="{{ back }}">Back to the question</a></p>
+</section>
+<section class="leaf sheet coming" aria-label="The names">
+<ul>
+{% for line in self.lines() %}{% include "move_line.html" %}{% endfor %}</ul>
+<p>Page {{ at }} of {{ self.count() }}{% if at > 1 %}. <a href="?page={{ at - 1 }}">The one before</a>{% endif %}{% if at < self.count() %}. <a href="?page={{ at + 1 }}">The next</a>{% endif %}</p>
+</section>
+</main>
+</body>
+</html>

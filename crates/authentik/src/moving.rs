@@ -31,6 +31,12 @@ pub struct Moving {
     /// The flows that can turn people away, each once, with the apps that are behind it.
     pub gates: Vec<Gate>,
     pub left: Vec<Left>,
+    /// How long authentik keeps its log, as it writes that.
+    pub log_kept: String,
+    /// Whether a page there has people write something of their own that somebody's code may make an id of.
+    pub writes_attributes: bool,
+    /// The same of the attribute `upn`, of which authentik itself can make one.
+    pub writes_upn: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +48,13 @@ pub struct Person {
     /// Whether authentik's settings let them write another address there for themselves. Then it says
     /// nothing of whose it is.
     pub changes_address: bool,
+    /// The same of what they sign in as there, by which an app may know them.
+    pub changes_login: bool,
+    /// The same of what they are called.
+    pub changes_name: bool,
+    pub made_at: OffsetDateTime,
+    /// Whether their password is locked there. 2026.8 locks none.
+    pub locked: bool,
     /// When their password was set there, or they were made when they have none. In the database it is
     /// beside the hash, and shows that the two are of the same person.
     pub password_set_at: Option<OffsetDateTime>,
@@ -62,7 +75,7 @@ pub struct KnownAs {
     pub upn: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KnownBy {
     Hashed,
     Number,
@@ -70,6 +83,20 @@ pub enum KnownBy {
     Login,
     Address,
     Upn,
+}
+
+impl KnownBy {
+    /// As authentik names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hashed => "hashed_user_id",
+            Self::Number => "user_id",
+            Self::Uuid => "user_uuid",
+            Self::Login => "user_username",
+            Self::Address => "user_email",
+            Self::Upn => "user_upn",
+        }
+    }
 }
 
 /// A group with those who are in it themselves. Who is only in a group below it is not in it, as for an
@@ -187,6 +214,29 @@ impl Access {
         }
         who
     }
+}
+
+/// Who signed themselves up there, and who changed their own details.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnChanges {
+    /// Each with the last time.
+    pub last: BTreeMap<TheirPerson, OffsetDateTime>,
+    /// Those who were made by a page there, and wrote on it who they are.
+    pub signed_up: BTreeMap<TheirPerson, OffsetDateTime>,
+    /// Whoever wrote something of their own that an app can know them by, also when it is long ago and nobody can
+    /// write it any more.
+    pub wrote: BTreeMap<TheirPerson, Wrote>,
+    /// Nothing is known of what was before. None when its log is empty, and then nothing is known at all.
+    pub since: Option<OffsetDateTime>,
+}
+
+/// What was on the page that they saved. authentik does not say what of it was new.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wrote {
+    /// What they sign in as there.
+    pub login: bool,
+    /// The attribute `upn`.
+    pub upn: bool,
 }
 
 /// What authentik itself answered, for every person who comes and every app: who can open it. It asks

@@ -9,7 +9,7 @@ use crate::asking::Asking;
 use crate::config_files::ConfigFiles;
 use crate::explain::Explain;
 use crate::front_check::FrontCheck;
-use crate::import::Import;
+use crate::import::{Import, PeopleToBring, Source};
 use crate::organization::{ItsVersion, Organization, OrganizationToCreate, SettingsCommand};
 use crate::people::{Membership, People};
 use crate::place::Place;
@@ -92,7 +92,7 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     Explain(Explain),
     #[command(flatten)]
-    Import(Import),
+    Import(Import<M>),
 }
 
 impl<M: Args> Command<M> {
@@ -152,6 +152,18 @@ impl<M: Args> Command<M> {
                 format!("Leave out {flag}, and run this on the machine that Hallkeep runs on."),
             ))
         }))
+    }
+}
+
+impl<M: Args> Command<M> {
+    /// Who is to come from another login server, and what to read there. That is done at the machine itself too.
+    pub fn people_to_bring(&self) -> Option<Result<(&PeopleToBring<M>, Source), Problem>> {
+        let Self::Import(command) = self else {
+            return None;
+        };
+        let people = command.people()?;
+        let source = people.source(command.place());
+        Some(source.map(|source| (people, source)))
     }
 }
 
