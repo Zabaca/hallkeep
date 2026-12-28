@@ -297,6 +297,33 @@ impl SamlApps for Store {
         .await
     }
 
+    async fn saml_same_id(&self, by: &Acting, app: AppId) -> Result<Vec<(Mention<AppId>, bool)>> {
+        self.read(by, |mut tx| async move {
+            let rows = sqlx::query(
+                "SELECT a.id, a.name::text, a.title::text, EXISTS (SELECT FROM saml_other_accounts o
+                    WHERE o.organization_id = $1 AND o.entity_id = c.entity_id
+                        AND ((o.app_id = $2 AND o.other_app_id = a.id)
+                            OR (o.app_id = a.id AND o.other_app_id = $2))) AS another_account
+                FROM saml_connections this
+                JOIN saml_connections c ON c.organization_id = $1 AND c.entity_id = this.entity_id
+                    AND c.app_id <> $2
+                JOIN apps a ON a.organization_id = $1 AND a.id = c.app_id
+                WHERE this.organization_id = $1 AND this.app_id = $2 ORDER BY a.id",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_all(tx.connection())
+            .await?;
+            let read = |row: &PgRow| {
+                let app = mention(row, ["id", "name", "title"], AppId::from_uuid)?;
+                Ok((app, row.try_get("another_account")?))
+            };
+            let same = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, same))
+        })
+        .await
+    }
+
     async fn saml_person_ids(
         &self,
         by: &Acting,

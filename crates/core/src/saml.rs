@@ -778,6 +778,14 @@ pub trait SamlApps: Storage {
         change: &SamlChange,
     ) -> impl Future<Output = Result<SamlDoes, Self::Error>> + Send;
 
+    /// The other apps here that call themselves the same now, each with whether a person said of the two that they
+    /// are two accounts. None for an app that does not use SAML.
+    fn saml_same_id(
+        &self,
+        by: &Acting,
+        app: AppId,
+    ) -> impl Future<Output = Result<Vec<(Mention<AppId>, bool)>, Self::Error>> + Send;
+
     /// Who is called at the app what they were called there before.
     fn saml_person_ids(
         &self,
