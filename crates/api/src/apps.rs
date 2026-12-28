@@ -85,7 +85,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppShown>(),
             remove,
         )
-        .more("Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Whoever is in one with SAML stays in until it ends that itself. What goes, and nobody can make again, is in \"for_good\" of the app: read it first, and send the kinds of it that you read. With any of that an agent's request waits for a person, and a person needs a sign-in from the last 15 minutes. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .more("Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Whoever is in one with SAML stays in until it ends that itself. What goes, and nobody can make again, is in \"for_good\" of the app: read it first, and send the kinds of it that you read. With any of that the request of an agent that has to ask waits for a person. One that need not ask removes it at once. A person needs a sign-in from the last 15 minutes. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
         .filtered(&[Parameter {
             name: "for_good",
             what: "The kinds of what goes for good that you know of, by the names of the fields that are not 0 or false in the app's `for_good`, with commas between them. When something of another kind goes too, nothing is removed, and the answer is `goes_for_good`. Empty when you know of none. Without it the app goes with whatever there is. An agent that has to ask waits for a person all the same.",
