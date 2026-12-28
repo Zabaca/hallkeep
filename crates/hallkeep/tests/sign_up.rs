@@ -467,6 +467,54 @@ async fn so_many_letters_go_to_one_address_and_then_it_says_when_the_next_can() 
     assert_eq!(on, "/");
 }
 
+/// Digits that were right give back what the letter took from the address and the app, and not from the network: a
+/// script that reads its own mail types every code. Whoever is held up by others is told that it is not them.
+#[tokio::test]
+async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
+    let place = Place::open().await;
+    let left = async |kind: &str| {
+        let sql = format!(
+            "SELECT string_agg(held_until::text, ' ' ORDER BY held_until) FROM tries
+            WHERE kind = '{kind}' AND held_until > '-infinity'"
+        );
+        place.value(&sql).await
+    };
+    let kinds = ["sign_up_from", "sign_up_letter", "sign_up_of_app"];
+    let mut browser = place.server.browser();
+    let to = place.asks(&mut browser, KIM).await;
+    let digits = place.digits(KIM, 0).await;
+    let mut sent = Vec::new();
+    for kind in kinds {
+        sent.push(left(kind).await);
+    }
+    browser.fill_in(&to, &[("code", &digits)]).await.onward();
+    let is_kept = [true, false, false];
+    for ((kind, before), kept) in kinds.into_iter().zip(sent).zip(is_kept) {
+        assert_eq!(left(kind).await == before, kept, "{kind}");
+    }
+
+    let used_up = [
+        ("sign_up_of_app", "Many are signing up to this app"),
+        ("sign_up_from", "Many are signing up from where you are"),
+    ];
+    for (kind, title) in used_up {
+        let all = format!(
+            "UPDATE tries SET held_until = now() + interval '9 minutes 30 seconds'
+            WHERE kind = '{kind}' AND held_until > '-infinity'"
+        );
+        place.run(&all).await;
+        let mut other = place.server.browser();
+        let to = place.signs_up(&mut other).await;
+        let page = other.fill_in(&to, &[("address", "new@example.com")]).await;
+        assert_eq!(page.status, 429, "{}", page.body);
+        assert!(page.body.contains(title), "{}", page.body);
+        assert!(page.body.contains("in 10 minutes"), "{}", page.body);
+        assert!(page.body.contains("Nothing is wrong with your address"));
+    }
+    let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
+    assert_eq!(place.value(letters).await, "1");
+}
+
 #[tokio::test]
 async fn without_a_mail_server_nobody_can_sign_up() {
     let mut place = Place::open().await;

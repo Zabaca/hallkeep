@@ -171,6 +171,24 @@ If 1 grows past 1,500, the page for whoever is invited goes first, and not the t
 
 **Decided by the lead (2026-12-28):** everybody goes into one organization at first; the app's limit stays, and part 3 makes it harder to use up, with a count of the letters that nobody answered from one network at one app, about 100, so that it takes ten networks and not four; turning sign-up on, and whatever lets in more, always waits for a person. Migrations: part 1 0052, part 4 0059, part 6 0060, part 7 0061. Part 1 comes before 42c. The captcha and its place are on the owner's list.
 
+## Result of part 1
+
+Somebody new signs up to an app that takes people: "New to Notes? Sign up" on the page of the sign-in, an address, six digits, a name, and Notes opens. Whoever is invited there joins as what the invitation says, by the same button. About 1,450 lines without tests, and 1,900 of tests.
+
+**Decided while building**
+
+- **The store takes the digits,** in the change that makes the person. A row of `email_codes` with the purpose `sign_up` names the app, and once the digits were right it is good for an hour (`shown_until`), in that browser. What nobody got in by leaves it as it was, so whoever finds the line full tries the same button again.
+- **It is `POST /apps/{app}/sign-up`, not `PUT`:** the API has none. Asked again it changes nothing. `owner` is asked for only the first time.
+- **The row outlives turning it off,** and turned on again it goes on with the same organization. When that closes the app the row goes, and the next time makes another.
+- **A yes holds although the customer that waits has another id by then.** An agent that asks again would otherwise ask for something else each time. What the yes is compared by leaves out the id and the short name of the customer to be made.
+- **Whoever is known is signed in by the digits.** That signing up with what they have comes with part 2 is not said to them: they are simply in, and the page that says they have no access says that the app takes new people.
+- **The page for whoever is invited is the page of the name,** with one sentence more and another button.
+- **A file does not say whether people can sign up** (part 5), and an export does not mention it.
+
+**Two walls each:** that the organization is the one the app names, and that it was made for the app, are asked in the statement and held by row security and by the key to `app_organizations` as well. Taking either out of the statement turned no test red. The same for the purpose of the digits, which the table's own checks hold.
+
+**Not checked:** how the pages are with 100,000 people behind them (the questions are held to what they read, `strangers.rs`, and the lock was measured in PR 187); a mail server that is slow; the app's limit used up by many networks against a real mail server.
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.
