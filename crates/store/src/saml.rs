@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Acting, AppId, Event, Failure, Granted, Listed, Made, MembershipId, Mention, Named, NewSamlApp,
-    NewSamlKey, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Profile, Ref,
-    SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate, SamlChange,
-    SamlConnection, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom, SamlNaming, SamlOpened,
-    SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource, SessionId, Thing, highest,
+    Acting, AppId, EmailTold, Event, Failure, Granted, Listed, Made, MembershipId, Mention, Named,
+    NewSamlApp, NewSamlKey, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Profile,
+    Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
+    SamlChange, SamlConnection, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom, SamlNaming,
+    SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource, SessionId, Thing,
+    highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -117,6 +118,17 @@ fn connection(row: &PgRow) -> Result<SamlConnection> {
     })
 }
 
+/// What there is an end to writing down of somebody who is not let in.
+fn not_let_in(what: &'static str, granted: &Granted) -> ToNote {
+    ToNote {
+        what,
+        owner: Some(granted.place().organization),
+        app: Some(granted.app().id),
+        person: Some(granted.person()),
+        from: None,
+    }
+}
+
 /// A word that a later version wrote is none that this one can go by.
 fn known<T>(word: Option<T>) -> Result<T> {
     word.ok_or_else(|| Failure::Fault.into())
@@ -150,6 +162,27 @@ impl Store {
         })
         .await
     }
+
+    async fn saml_apps_by_id(
+        self,
+        asked: Vec<(Uuid, Uuid)>,
+    ) -> Result<HashMap<(Uuid, Uuid), SamlApp>> {
+        let ids: Vec<_> = asked.into_iter().map(|(_, id)| id).collect();
+        let ids = &ids;
+        self.system(System::FindApp, |mut tx| async move {
+            let apps = sqlx::query(select_apps!(
+                "WHERE c.app_id = ANY ($1) AND a.id = ANY ($1)"
+            ));
+            let rows = apps.bind(ids).fetch_all(tx.connection()).await?;
+            let mut found = HashMap::new();
+            for row in &rows {
+                let app = read_app(row)?;
+                found.insert((app.owner.as_uuid(), app.app.id.as_uuid()), app);
+            }
+            Ok((tx, found))
+        })
+        .await
+    }
 }
 
 impl SamlApps for Store {
@@ -161,6 +194,16 @@ impl SamlApps for Store {
         let called = (owner.as_uuid(), id.to_owned());
         let found = self.together(|store| &store.pages.saml_apps, called, Self::saml_apps);
         Ok(found.await?.unwrap_or_default())
+    }
+
+    async fn saml_app_to_open(&self, owner: OrganizationId, app: AppId) -> Result<Option<SamlApp>> {
+        let asked = (owner.as_uuid(), app.as_uuid());
+        self.together(
+            |store| &store.pages.saml_apps_by_id,
+            asked,
+            Self::saml_apps_by_id,
+        )
+        .await
     }
 
     async fn saml_app(&self, by: &Acting, app: &Ref<AppId>) -> Result<SamlApp> {
@@ -345,6 +388,21 @@ impl SamlApps for Store {
         .await
     }
 
+    async fn saml_answer_too_long(&self, granted: &Granted, reference: &str) -> Result<()> {
+        let one = not_let_in("saml_answer", granted);
+        if !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
+            return Ok(());
+        }
+        let app = granted.app().clone();
+        let event = &Event::SamlAnswerTooLong { app };
+        self.as_person(granted.person(), |mut tx| async move {
+            tx.record(Some(granted.place()), Some(reference), event)
+                .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
     async fn open_by_saml(
         &self,
         granted: Granted,
@@ -355,13 +413,7 @@ impl SamlApps for Store {
         let session = granted.session().map(SessionId::as_uuid);
         let browser = Caller::SignedIn(session.unwrap_or_default());
         let (store, turn) = self.for_person(granted.person(), browser).await?;
-        let one = ToNote {
-            what: "saml_name",
-            owner: Some(granted.place().organization),
-            app: Some(granted.app().id),
-            person: Some(granted.person()),
-            from: None,
-        };
+        let one = not_let_in("saml_name", granted);
         // Whoever is not let in can try as often as they like.
         let is_noted = || self.memory.is_noted(one, OffsetDateTime::now_utc());
         let opened = store.as_person(granted.person(), |tx| async move {
@@ -598,9 +650,9 @@ impl Tx<AsPerson> {
         now: OffsetDateTime,
     ) -> Result<(Self, SamlOpened)> {
         let (person, owner) = (granted.person(), granted.app_owner());
-        if self.holds_session(granted).await?.is_none() {
+        let Some(session) = self.holds_session(granted).await? else {
             return Ok((self, SamlOpened::SessionOver));
-        }
+        };
         self.create_subject(owner).await?;
         let through = Some(granted.place().organization);
         let profile = self.profile(owner, through).await?;
@@ -621,6 +673,22 @@ impl Tx<AsPerson> {
         }
         let called = there.called_at(&app, person, &profile).await?;
         let mut tx = there.as_person(person).await?;
+        let mut attributes = app.connection.attributes.iter();
+        let is_asked = attributes.any(|one| one.from == SamlSource::Address);
+        // Whoever is not let in under the name of somebody else has nothing to say first.
+        let wants_address = match called {
+            Called::So { .. } => is_asked,
+            Called::NoAddress => true,
+            Called::LikeAnother(_) => false,
+        };
+        // Everybody, as on the way to an app with OpenID Connect.
+        if opening.may_ask
+            && wants_address
+            && tx.email_told(granted.place().organization).await? == Some(EmailTold::NotSaid)
+            && !tx.leaves_address_out(session, app.app.id).await?
+        {
+            return Ok((tx, SamlOpened::AddressNotSaid));
+        }
         let (name, is_new) = match called {
             Called::So { name, is_new } => (name, is_new),
             Called::NoAddress => return Ok((tx, SamlOpened::NoAddress)),
@@ -665,8 +733,6 @@ impl Tx<AsPerson> {
         let (session, sign_in) = session.ok_or(Error::Reference)?;
         // The app has all that it gets, so it stands with those that have used their code.
         tx.make_room_beside(session).await?;
-        let mut attributes = app.connection.attributes.iter();
-        let is_asked = attributes.any(|one| one.from == SamlSource::Address);
         let email = if is_asked || profile.address.as_ref() == Some(&name) {
             tx.email_told(granted.place().organization).await?
         } else {
@@ -678,6 +744,7 @@ impl Tx<AsPerson> {
             email,
             sign_in: Some(sign_in),
             with: granted.proofs().iter().map(|proof| proof.proven).collect(),
+            not_kept: opening.not_kept.to_vec(),
         };
         tx.record(Some(granted.place()), None, &event).await?;
         let opened = SamlSignIn {
@@ -724,8 +791,8 @@ mod tests {
     use std::sync::Arc;
 
     use hallkeep_core::{
-        ApprovalFailure, Approvals, Decision, PendingRequest, RequestId, Risk, Role, SamlKeyId,
-        SamlLogins, SealedSamlKey, Sessions, Visitor, Waiting, Yes, decide_access,
+        ApprovalFailure, Approvals, Decision, Means, NotKept, PendingRequest, RequestId, Risk,
+        Role, SamlKeyId, SamlLogins, SealedSamlKey, Sessions, Visitor, Waiting, Yes, decide_access,
     };
     use time::Duration;
     use tokio::sync::Barrier;
@@ -1423,6 +1490,8 @@ mod tests {
         request: None,
         address: None,
         reference: "r-1",
+        may_ask: false,
+        not_kept: &[],
     };
 
     pub(super) async fn opened(store: &Store, app: AppId, member: &Member) -> SamlOpened {
@@ -1534,7 +1603,7 @@ mod tests {
             answers: Some((request, BROWSER)),
             request: Some("_1"),
             address: Some("https://wiki.example.com/SAML"),
-            reference: "r-1",
+            ..BEGUN_HERE
         };
         assert_eq!(open(elsewhere).await, SamlOpened::AddressGone);
         let anothers = SamlOpening {
@@ -1579,6 +1648,107 @@ mod tests {
         assert_eq!(over, Ok(SamlOpened::SessionOver));
     }
 
+    /// Refusal R43. Everybody is asked for their word first, whatever is known of the address, and where the app
+    /// gets it as an attribute alone. Who goes on without it opens that app and not one that needs it.
+    #[tokio::test]
+    async fn whose_address_is_not_said_is_asked_before_an_app_is_told_anything() {
+        let fixture = shown().await;
+        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
+        let open = async |may_ask| {
+            let one = granted(store, a.app, me).await;
+            let opening = SamlOpening {
+                may_ask,
+                ..BEGUN_HERE
+            };
+            store.open_by_saml(one, opening, now()).await.unwrap()
+        };
+        let set = async |sql: &str| {
+            let member = me.membership;
+            let set = format!("UPDATE memberships SET address_said = {sql} WHERE id = '{member}'");
+            let always = "SET session_replication_role = replica;";
+            fixture.database.run(format!("{always}{set}")).await;
+        };
+        assert!(matches!(open(true).await, SamlOpened::Opened(_)));
+        set("false").await;
+        assert_eq!(open(true).await, SamlOpened::AddressNotSaid);
+        // Also one that was never shown to be anybody's: the answer is no other.
+        let shown = |at| format!("UPDATE person_emails SET verified_at = {at}");
+        fixture.database.run(shown("NULL")).await;
+        assert_eq!(open(true).await, SamlOpened::AddressNotSaid);
+        fixture.database.run(shown("now()")).await;
+        assert_eq!(open(false).await, SamlOpened::NoAddress);
+
+        // Who has an id of their own there is told by that, and nothing else of them needs the address.
+        let by = admin(&fixture, a).await;
+        let app = Ref::Id(a.app);
+        let give = store.set_saml_person_id(&by, &app, me.membership, Some("robin"), &[]);
+        give.await.unwrap();
+        assert_eq!(name(open(true).await), "robin");
+        let mail = SamlChange {
+            attributes: Some(vec![filled("mail", SamlSource::Address)]),
+            ..SamlChange::default()
+        };
+        of_the_fixture(&fixture, a, &mail).await;
+        assert_eq!(open(true).await, SamlOpened::AddressNotSaid);
+        // Nobody can be asked, so they go on without.
+        assert_eq!(name(open(false).await), "robin");
+
+        store
+            .leave_address_out(me.person, me.session, a.app)
+            .await
+            .unwrap();
+        let SamlOpened::Opened(sign_in) = open(true).await else {
+            panic!("they were asked twice");
+        };
+        assert_eq!(sign_in.profile.address, None);
+        let take = store.set_saml_person_id(&by, &app, me.membership, None, &[]);
+        take.await.unwrap();
+        assert_eq!(open(true).await, SamlOpened::NoAddress);
+    }
+
+    /// What the app asked for and does not get, and that nobody could be told so much, are in the log.
+    #[tokio::test]
+    async fn an_admin_reads_what_an_app_did_not_get() {
+        let fixture = shown().await;
+        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
+        let one = granted(store, a.app, me).await;
+        let opening = SamlOpening {
+            not_kept: &[NotKept::Limits],
+            ..BEGUN_HERE
+        };
+        let opened = store.open_by_saml(one, opening, now()).await.unwrap();
+        assert!(matches!(opened, SamlOpened::Opened(_)));
+        for _ in 0..3 {
+            let one = granted(store, a.app, me).await;
+            store.saml_answer_too_long(&one, "r-7").await.unwrap();
+        }
+        let sql = "SELECT string_agg(kind || ' ' || coalesce(reference, '') || ' '
+                || coalesce(details ->> 'not_kept', ''), ', ' ORDER BY id)
+            FROM audit_log WHERE kind IN ('app_opened', 'saml_answer_too_long')
+                AND organization_id = '";
+        let logged = fixture.database.value(format!("{sql}{}'", a.organization));
+        assert!(
+            logged
+                .await
+                .starts_with(r#"app_opened  ["limits"], saml_answer_too_long r-7 "#)
+        );
+    }
+
+    /// Anybody can name an organization and an app.
+    #[tokio::test]
+    async fn an_app_is_found_only_as_its_own_organizations() {
+        let fixture = shown().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let find = async |owner, app| store.saml_app_to_open(owner, app).await.unwrap();
+        let found = find(a.organization, a.app).await.unwrap();
+        assert_eq!((found.app.id, found.owner), (a.app, a.organization));
+        assert_eq!(find(b.organization, a.app).await, None);
+        assert_eq!(find(a.organization, AppId::new()).await, None);
+        let sql = format!("DELETE FROM saml_connections WHERE app_id = '{}'", a.app);
+        fixture.database.run(sql).await;
+        assert_eq!(find(a.organization, a.app).await, None);
+    }
+
     /// Refusal R35. Whether they come to one server or to two.
     #[tokio::test]
     async fn of_20_answers_to_one_request_at_once_one_is_given() {
@@ -1598,8 +1768,7 @@ mod tests {
                 let opening = SamlOpening {
                     answers: Some((request, browser)),
                     request: Some("_the same"),
-                    address: None,
-                    reference: "r-1",
+                    ..BEGUN_HERE
                 };
                 store.open_by_saml(one, opening, now()).await.unwrap()
             });
