@@ -24,6 +24,7 @@ use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::{Mailer, Post};
 use crate::outgoing::Outgoing;
+use crate::provisioning::Readings;
 use crate::proxies::Proxies;
 use crate::server::{self, LIMITS, Limits, Outside};
 
@@ -92,6 +93,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         keys: opened.keys(),
         mailer,
         outgoing,
+        readings: Readings::default(),
     });
     if !work.mailer.has_server() {
         tracing::info!("Hallkeep has no mail server, so links are shown to be passed on.");

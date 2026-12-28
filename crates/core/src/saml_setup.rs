@@ -1,10 +1,15 @@
-//! What it takes to set an app up with SAML, beside what is kept of it: whatever makes keys, reads
-//! certificates and opens what is sealed (ticket 32e-2). The API knows none of these. `saml-sign-in` does
+//! What it takes to set an app up with SAML, beside what is kept of it: whatever reads and makes the documents,
+//! opens what is sealed and reaches others (ticket 32e-2). The API knows none of these. `saml-sign-in` does
 //! this, and `hallkeep` hands it on.
+
+use std::pin::Pin;
 
 use time::OffsetDateTime;
 
-use crate::{NewSamlKey, OrganizationId, SamlCertificate, SamlConnection, SamlKeyId, SamlKeys};
+use crate::{
+    NewSamlKey, OrganizationId, SamlAddress, SamlCertificate, SamlConnection, SamlKeyId, SamlKeys,
+    SamlNameAsked,
+};
 
 pub trait SamlSetup: Send + Sync {
     /// A new key for this organization, sealed. It can take a second on a slow machine. What went wrong is for
@@ -24,6 +29,18 @@ pub trait SamlSetup: Send + Sync {
 
     /// Whether an app can be saved like this, which the store does not look at.
     fn fits(&self, connection: &SamlConnection) -> Result<(), SamlUnfit>;
+
+    /// Whether an app can be told that somebody is called this.
+    fn is_person_id(&self, id: &str) -> bool;
+
+    /// What the metadata of an app says, or why it says nothing that can be used.
+    fn read(&self, metadata: &str) -> Result<SamlMetadata, String>;
+
+    /// The metadata that is at an address, or why there is none.
+    fn fetch<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
 }
 
 /// A certificate as somebody copies it from one program into another.
@@ -40,6 +57,18 @@ pub struct SamlUnfit {
     /// As in [`SamlConnection`].
     pub field: &'static str,
     pub detail: String,
+}
+
+/// What an app's metadata says. Nothing shows that it is the app's, so a person reads it before it is saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlMetadata {
+    pub id: String,
+    pub addresses: Vec<SamlAddress>,
+    pub certificates: Vec<SamlCertificateText>,
+    /// Whether the app says that it signs its requests.
+    pub signs: bool,
+    /// The kinds of name that it takes, the one that it asks for first. Often it says none.
+    pub names: Vec<SamlNameAsked>,
 }
 
 /// What becomes of those whom two apps with one id know, when one of the two gets another address.

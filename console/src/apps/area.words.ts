@@ -40,6 +40,7 @@ export const words = {
     "saml.name_meant_for": "for whom its names of people are meant",
     "saml.attribute": "what it is told of people",
     "saml.signed": "what is signed of an answer",
+    "saml.answers_anyway": "whether people get in whatever it asks for",
     launch_address: "where the page of apps leads",
     needs_full_name: "whether it needs a first and a last name",
   },

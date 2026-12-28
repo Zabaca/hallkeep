@@ -4,6 +4,12 @@ use hallkeep_store::testing::{hold_changes, until_changes_wait};
 
 use super::*;
 
+/// What an app says of itself.
+pub const METADATA: &str = r#"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://notes.example.com">
+<md:SPSSODescriptor AuthnRequestsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+<md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://notes.example.com/saml" index="3"/>
+</md:SPSSODescriptor></md:EntityDescriptor>"#;
+
 const SAML: &str = "/api/v1/organizations/org-a/saml";
 
 /// Without a key and an app, and as a person, since an agent often waits for one.
@@ -224,6 +230,7 @@ async fn an_app_with_saml_is_told_what_to_enter_and_changed_by_parts() {
             &admin,
         )
         .await,
+        api.get(&format!("{APPS}/closed/saml/people"), &admin).await,
     ] {
         assert_eq!(
             (said.status, said.problem().as_str()),
@@ -541,4 +548,238 @@ async fn of_two_changes_at_once_the_second_is_told_of_the_first() {
     let saml = api.get(&at, &admin).await.good()["saml"].clone();
     let has_none = saml["certificates"] == json!([]);
     assert!(!(has_none && saml["checks_requests"] == true), "{saml}");
+}
+
+/// Refusal R49.
+#[tokio::test]
+async fn metadata_is_shown_and_saves_nothing() {
+    let (api, admin) = start().await;
+    let at = format!("{SAML}/metadata");
+    for (sent, field) in [
+        (json!({}), "text"),
+        (
+            json!({ "text": METADATA, "address": "https://notes.example.com/metadata" }),
+            "text",
+        ),
+        (json!({ "text": "<a/>" }), "text"),
+        (
+            json!({ "address": "https://notes.example.com/other" }),
+            "address",
+        ),
+    ] {
+        let said = api.post(&at, sent, &admin).await;
+        assert_eq!(
+            faults(&said),
+            [(field.to_owned(), "value_wrong".to_owned())]
+        );
+    }
+    for sent in [
+        json!({ "text": METADATA }),
+        json!({ "address": "https://notes.example.com/metadata" }),
+    ] {
+        let said = api.post(&at, sent, &admin).await.good();
+        assert_eq!(said["id"], "https://notes.example.com");
+        assert_eq!(
+            said["addresses"],
+            json!([{ "address": "https://notes.example.com/saml", "number": 3 }])
+        );
+        assert_eq!(
+            (&said["signs_requests"], &said["same_id"]),
+            (&json!(true), &json!([]))
+        );
+    }
+    let apps = api.get(&format!("{APPS}?name=notes"), &admin).await;
+    assert!(!apps.text.contains("notes.example.com"), "{}", apps.text);
+    let app = api.post(APPS, notes(), &admin).await.good();
+    let said = api
+        .post(&at, json!({ "text": METADATA }), &admin)
+        .await
+        .good();
+    assert_eq!(said["same_id"][0]["id"], app["id"]);
+}
+
+/// What kind of name an app asks for decides whether anybody gets in, so it is said before the app is added.
+#[tokio::test]
+async fn metadata_says_what_to_add_the_app_with_for_the_names_that_it_asks_for() {
+    let (api, admin) = start().await;
+    let at = format!("{SAML}/metadata");
+    let (address, id) = (("email", "address"), ("persistent", "permanent_id"));
+    let (not_said, not_made) = ("saml_name_format_not_said", "saml_name_format_not_made");
+    for (kinds, shown, (format, from), note) in [
+        (
+            &["1.1:nameid-format:emailAddress"][..],
+            &["email"][..],
+            address,
+            None,
+        ),
+        (
+            &["1.1:nameid-format:unspecified"],
+            &["unspecified"],
+            address,
+            None,
+        ),
+        (&["2.0:nameid-format:persistent"], &["persistent"], id, None),
+        (&[], &[], address, Some(not_said)),
+        (
+            &["2.0:nameid-format:transient"],
+            &["transient"],
+            address,
+            Some(not_made),
+        ),
+        (
+            &["1.1:nameid-format:X509SubjectName"],
+            &["other"],
+            address,
+            Some(not_made),
+        ),
+        // It may ask for the first, and gets one of the others if it does not.
+        (
+            &[
+                "2.0:nameid-format:transient",
+                "2.0:nameid-format:persistent",
+            ],
+            &["transient", "persistent"],
+            id,
+            Some(not_made),
+        ),
+        (
+            &[
+                "1.1:nameid-format:emailAddress",
+                "2.0:nameid-format:persistent",
+                "2.0:nameid-format:entity",
+                "2.0:nameid-format:encrypted",
+            ],
+            &["email", "persistent", "other"],
+            address,
+            None,
+        ),
+    ] {
+        let kind = |one: &&str| {
+            format!("<md:NameIDFormat>urn:oasis:names:tc:SAML:{one}</md:NameIDFormat>")
+        };
+        let kinds: String = kinds.iter().map(kind).collect();
+        let service = "<md:AssertionConsumerService ";
+        let text = METADATA.replace(service, &format!("{kinds}{service}"));
+        let said = api.post(&at, json!({ "text": text }), &admin).await.good();
+        assert_eq!(said["name_formats"], json!(shown));
+        assert_eq!(said["naming"], json!({ "format": format, "from": from }));
+        let notes = said["notes"].as_array().unwrap().iter();
+        let codes: Vec<_> = notes.map(|one| one["code"].as_str().unwrap()).collect();
+        assert_eq!(codes, note.into_iter().collect::<Vec<_>>(), "{kinds}");
+        // It is taken as it stands.
+        let mut new = notes_as(&said["naming"]);
+        new["name"] = json!(format!("notes-{}", KeyId::new()));
+        new["saml"]["another_account"] = json!(true);
+        new["saml"]["addresses"][0]["address"] =
+            json!(format!("https://notes.example.com/{}", KeyId::new()));
+        let app = api.post(APPS, new, &admin).await.good();
+        assert_eq!(app["saml"]["naming"]["format"], format);
+    }
+}
+
+fn notes_as(naming: &Value) -> Value {
+    let mut new = notes();
+    new["saml"]["naming"] = naming.clone();
+    new
+}
+
+/// Whoever turns it on reads what the app does not get any more: before, in the answer, and on the page where
+/// somebody allows it. An agent waits for that as soon as somebody was given the app.
+#[tokio::test]
+async fn an_app_that_is_answered_anyway_says_so_wherever_it_is_turned_on() {
+    let (api, admin) = start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let ask = "UPDATE organizations SET agents_need_approval = true";
+    api.fixture.database.run(ask).await;
+    let words = "If \"Notes\" asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless your own rules ask for it.";
+    let said = |of: &Value| {
+        let notes = of["notes"].as_array().unwrap().iter();
+        let notes = notes.filter(|note| note["code"] == "saml_answered_anyway");
+        let notes: Vec<_> = notes.map(|note| note["detail"].clone()).collect();
+        assert!(notes.iter().all(|one| one == words), "{notes:?}");
+        !notes.is_empty()
+    };
+    let app = api.post(APPS, notes(), &admin).await.good();
+    assert_eq!(app["saml"]["answers_anyway"], false);
+    assert!(!said(&app));
+    let at = format!("{APPS}/notes");
+    let set = |on: bool| json!({ "saml": { "answers_anyway": on } });
+    let check = format!("{at}/saml/check");
+    assert!(said(&api.post(&check, set(true), &admin).await.good()));
+    assert!(!said(&api.post(&check, set(false), &admin).await.good()));
+    assert_eq!(
+        api.get(&at, &admin).await.good()["saml"]["answers_anyway"],
+        false
+    );
+
+    // Nobody has it yet.
+    let on = api.patch(&at, set(true), &agent).await.good();
+    assert!(said(&on) && on["saml"]["answers_anyway"] == true, "{on}");
+    assert!(said(&api.get(&at, &admin).await.good()));
+    assert!(!said(&api.post(&check, set(true), &admin).await.good()));
+    // What is not named stays.
+    let signed = json!({ "saml": { "signed": "answer" } });
+    assert!(said(&api.patch(&at, signed, &admin).await.good()));
+    assert!(!said(&api.patch(&at, set(false), &agent).await.good()));
+
+    let person = api.fixture.a.member.membership.to_string();
+    let access = json!({ "app": app["id"], "person": person });
+    let given = format!("{}/access", APPS.trim_end_matches("/apps"));
+    api.post(&given, access, &admin).await.good();
+    let waits = api.patch(&at, set(true), &agent).await;
+    assert_eq!(waits.status, 202, "{}", waits.text);
+    let asked = waits.json()["approval"].clone();
+    assert_eq!(asked["risks"], json!(["changes_sign_in_rules"]));
+    let told = asked["says"][0].as_str().unwrap();
+    assert!(told.contains("people get in without that"), "{told}");
+    assert_eq!(
+        api.get(&at, &admin).await.good()["saml"]["answers_anyway"],
+        false
+    );
+    let mut new = notes();
+    new["name"] = json!("notes-2");
+    new["saml"]["id"] = json!("https://notes.example.org");
+    new["saml"]["addresses"][0]["address"] = json!("https://notes.example.org/saml");
+    new["saml"]["answers_anyway"] = json!(true);
+    assert!(said(&api.post(APPS, new, &admin).await.good()));
+}
+
+/// Refusals R36 and R44.
+#[tokio::test]
+async fn somebody_is_given_the_id_that_the_app_knows() {
+    let (api, admin) = start().await;
+    api.post(APPS, notes(), &admin).await.good();
+    let at = format!("{APPS}/notes/saml/people");
+    let (robin, sam) = (
+        api.fixture.a.admin.membership,
+        api.fixture.a.member.membership,
+    );
+    let give = |person: hallkeep_core::MembershipId, id: &str| json!({ "person": person.to_string(), "id_there": id });
+    let unfit = api.post(&at, give(robin, "a\u{202e}b"), &admin).await;
+    assert_eq!(
+        (unfit.status, unfit.problem().as_str()),
+        (422, "saml_person_id_unfit")
+    );
+    let given = api.post(&at, give(robin, "robin-7"), &admin).await.good();
+    let listed = api.get(&at, &admin).await.good();
+    assert_eq!(listed["items"], json!([given]));
+    assert_eq!(
+        (&given["person"]["id"], &given["id_there"]),
+        (&json!(robin.to_string()), &json!("robin-7"))
+    );
+    let taken = api.post(&at, give(sam, "robin-7"), &admin).await;
+    assert_eq!(
+        (taken.status, taken.problem().as_str()),
+        (409, "saml_person_id_taken")
+    );
+    let gone = api.delete(&format!("{at}/{robin}"), &admin).await.good();
+    assert_eq!(gone, given["person"]);
+    let was = api.post(&at, give(sam, "robin-7"), &admin).await;
+    assert_eq!(
+        (was.status, was.problem().as_str()),
+        (409, "saml_person_id_was_taken")
+    );
+    let mut knowing = give(sam, "robin-7");
+    knowing["was"] = json!([robin.to_string()]);
+    api.post(&at, knowing, &admin).await.good();
 }

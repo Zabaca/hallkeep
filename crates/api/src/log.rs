@@ -676,6 +676,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             let agent = agent.as_ref();
             agent.map(|agent| format!("give the agent {} a key", agent.name))
         }
+        ("changes_sign_in_rules", _, _, Some(app)) => Some(format!(
+            "let people in to {app} who do not sign in as it asks"
+        )),
         ("changes_sign_in_rules", ..) => Some("change how everyone signs in".to_owned()),
         ("opens_to_others", _, _, app) => {
             let app = app.unwrap_or_else(|| "an app".to_owned());
@@ -811,6 +814,8 @@ pub fn did(event: &Event) -> String {
                 .map(|one| match one {
                     NotKept::Limits => "limits on the answer",
                     NotKept::AttributeSet => "one set of attributes of several",
+                    NotKept::Way => "another way to sign in",
+                    NotKept::Name => "another kind of name",
                 })
                 .collect();
             let not_kept = if not_kept.is_empty() {

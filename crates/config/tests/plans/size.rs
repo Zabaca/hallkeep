@@ -347,6 +347,79 @@ fn who_gains_an_app_is_looked_at_only_for_a_plan() {
     assert!(looked < 20 * apps, "{looked}");
 }
 
+/// Refusal R54. The place is where it is too much, and nothing after it is looked at.
+#[test]
+fn a_file_with_too_much_in_it_is_refused_before_it_is_read() {
+    let list = |one: &str| until_full("a = [".to_owned(), "]", |_| one.to_owned()).0;
+    let lines = |one: fn(usize) -> String| until_full(String::new(), "", one).0;
+    let dotted = format!("{{{}a=1}},", "a.".repeat(70));
+    for made in [
+        list(&dotted),
+        list("{a.a=1},"),
+        list("{a=1},"),
+        list("{},"),
+        list("[],"),
+        list("1,"),
+        lines(|number| format!("{number:x}.a.a.a.a.a=1\n")),
+        lines(|number| format!("[{number:x}]\na=1\n")),
+        lines(|number| format!("[a.{number:x}.a.a]\n")),
+        lines(|_| "[[a]]\n".to_owned()),
+        lines(|_| "\n".to_owned()),
+        // What is no TOML takes as much until that is found out.
+        list("."),
+        list("="),
+        lines(|_| "'\n".to_owned()),
+    ] {
+        let begins: String = made.chars().take(40).collect();
+        let refused = read_within(&made, "a.toml", None, &mut Effort::unlimited()).unwrap_err();
+        assert_eq!((refused.count, refused.first.len()), (1, 1), "{begins}");
+        let fault = &refused.first[0];
+        assert_eq!(fault.code, Code::TooLong, "{begins}");
+        assert!(fault.detail.contains("70000 tables"), "{}", fault.detail);
+        assert!(fault.fix.starts_with("Split it"));
+        assert!(fault.spot.line > 10_000 || fault.spot.column > 70_000);
+    }
+}
+
+/// The most that an organization has to say in one file, with the shortest names there are.
+#[test]
+fn a_file_with_as_much_in_it_as_a_real_one_can_have_is_read() {
+    let lines = |one: fn(usize) -> String| until_full(String::new(), "", one).0;
+    let out_of_a_group: String = (0..40)
+        .map(|group| {
+            let people = (0..1000).map(|number| format!("    \"p{number}@example.com\",\n"));
+            let people: String = people.collect();
+            format!("[groups.g{group}]\nmembers = [\n{people}]\n")
+        })
+        .collect();
+    let by_role = until_full("[apps.a]\naccess = [".to_owned(), "]", |number| {
+        format!("{{to=\"p{number}@example.com\",role=\"r\"}},")
+    });
+    for real in [
+        lines(|number| {
+            format!("[groups.g{number}]\ntitle = \"G\"\nmembers = [\"p{number}@example.com\"]\n")
+        }),
+        lines(|number| {
+            format!("[people.\"p{number}@example.com\"]\ngiven_name = \"A\"\nfamily_name = \"B\"\n")
+        }),
+        lines(|number| {
+            format!(
+                "[apps.a{number}]\nredirect_addresses = [\"https://a{number}.example.com/callback\"]\naccess = [\"g\"]\n[apps.a{number}.roles]\nadmin = \"A\"\n"
+            )
+        }),
+        out_of_a_group,
+        by_role.0,
+    ] {
+        let read = read_within(&real, "a.toml", None, &mut Effort::unlimited());
+        assert!(
+            read.is_ok(),
+            "{:.60}: {:?}",
+            real,
+            read.unwrap_err().first[0]
+        );
+    }
+}
+
 /// The largest file of nothing but groups is one plan. What has more to say has an end, see
 /// `each_app_with_a_host_is_looked_at_a_few_times`.
 #[test]

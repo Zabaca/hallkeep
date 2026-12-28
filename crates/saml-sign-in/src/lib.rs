@@ -40,7 +40,7 @@ pub use hallkeep_saml::is_name as is_person_id;
 pub use kept::{KeptRequest, LONGEST_KEPT};
 pub use keys::{Certificates, KeyError, certificates, metadata, new_key, open};
 pub use problem::PageProblem;
-pub use setup::Setup;
+pub use setup::{ReadsMetadata, Setup};
 
 /// Where a person comes back to from the sign-in pages.
 pub const CONTINUE: &str = "/saml/continue";

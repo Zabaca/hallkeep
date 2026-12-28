@@ -16,7 +16,7 @@ use hallkeep_core::{
     Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy, Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
-use hallkeep_saml_sign_in::Setup;
+use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
@@ -56,6 +56,23 @@ impl Postbox for Post {
             Ok(())
         };
         Box::pin(async { sent })
+    }
+}
+
+/// The metadata of one app. At any other address there is none.
+struct Metadata;
+
+impl ReadsMetadata for Metadata {
+    fn metadata_at<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+        let read = if address == "https://notes.example.com/metadata" {
+            Ok(saml_set_up::METADATA.to_owned())
+        } else {
+            Err("It answered with 404.".to_owned())
+        };
+        Box::pin(async { read })
     }
 }
 
@@ -145,7 +162,10 @@ impl Api {
         fixture.agents_need_no_approval().await;
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
         let ring = Arc::new(ring);
-        let saml = Setup { ring: ring.clone() };
+        let saml = Setup {
+            ring: ring.clone(),
+            reads: Metadata,
+        };
         // Those of the fixture do not open.
         fixture.database.run("DELETE FROM saml_keys").await;
         for side in [&fixture.a, &fixture.b] {
@@ -992,6 +1012,15 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
             .header("content-type", "application/json")
             .body(long);
         assert_eq!(api.send(request).await.problem(), "body_too_long");
+        // Shorter, and it would take a hundred times its length once it is read (refusal R54).
+        let made = format!("{{\"name\":[{}1]}}", "{\"\":0},".repeat(9_000));
+        let request = api.request(method, &good.path, &admin);
+        let request = request
+            .header("content-type", "application/json")
+            .body(made);
+        let said = api.send(request).await;
+        assert_eq!(said.problem(), "body_too_long");
+        assert!(said.text.contains("too many objects"), "{}", said.text);
     }
     let admin = api.admin(a).await;
     for path in [
@@ -1083,7 +1112,7 @@ async fn no_input_panics_or_is_answered_at_great_length() {
             api.get(&path, &admin).await.good();
         }
     }
-    let ones = json!({ "name": "notes", "oidc": { "redirect_addresses": vec![1; 32_000] } });
+    let ones = json!({ "name": "notes", "oidc": { "redirect_addresses": vec![1; 12_000] } });
     let said = short(&api.post(APPS, ones, &admin).await);
     assert_eq!(said["field"], "oidc.redirect_addresses");
     let unknown: serde_json::Map<_, _> = (0..6000).map(|at| (format!("x{at}"), json!(1))).collect();

@@ -14,18 +14,26 @@
       "name": "entity_id",
       "title": "What the app calls itself",
       "find": "The app's SAML settings or metadata call it the entity ID, audience or issuer of the service provider.",
-      "example": "https://app.example.com/saml/metadata"
+      "example": "https://app.example.com/saml/metadata",
+      "pattern": "^[!-~]{1,1024}$"
     }
   ],
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "Hallkeep does not set SAML up from a template yet.",
-      "app": { "acs_address": "{acs_address}", "entity_id": "{entity_id}" },
-      "name_id": { "value": "What the app says it wants, most often the person's email address." },
-      "attributes": [],
-      "where": { "text": "The app's settings for SAML single sign-on. Give it Hallkeep's metadata when it takes it, and the three values below when it does not." },
+      "hallkeep": "ready",
+      "add": {
+        "id": "{entity_id}",
+        "addresses": ["{acs_address}"],
+        "naming": { "format": "email", "from": "address" },
+        "attributes": [
+          { "name": "email", "from": "address" },
+          { "name": "name", "from": "name" }
+        ]
+      },
+      "where": {
+        "text": "The app's settings for SAML single sign-on. Give it Hallkeep's metadata when it takes it, and the three values below when it does not."
+      },
       "settings": [
         { "field": "IdP metadata", "value": "{saml_metadata_address}", "optional": true },
         { "field": "IdP entity ID (issuer)", "value": "{saml_issuer}" },

@@ -4,8 +4,10 @@ use hallkeep_core::{
 };
 use serde_json::Value;
 use sqlx::postgres::PgArguments;
+#[cfg(test)]
+use sqlx::postgres::PgPool;
 use sqlx::query::Query;
-use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres};
+use sqlx::{AssertSqlSafe, PgConnection, Postgres};
 use uuid::Uuid;
 
 use super::TestDatabase;
@@ -17,14 +19,14 @@ use crate::error::Result;
 /// `shared` belongs to both. Everyone else belongs to one. Each app serves only the organization
 /// that owns it, until [`Fixture::open_app`].
 pub struct Fixture {
+    // First, because it is dropped first: Postgres then closes the connections of the store.
+    pub database: TestDatabase,
     pub store: Store,
     pub issuer: IssuerId,
     pub a: Side,
     pub b: Side,
     pub shared: PersonId,
     pub shared_session: SessionId,
-    // Last, because it is dropped last, when the store has let go of it.
-    pub database: TestDatabase,
 }
 
 /// One organization of the fixture.
@@ -119,7 +121,7 @@ impl Fixture {
         read.parse().expect("a number")
     }
 
-    /// Ends every connection, because only then what it read is sure to be counted.
+    /// Has Postgres end every connection, because only then what it read is sure to be counted.
     #[cfg(test)]
     async fn close_all(&self) {
         let lanes = [
@@ -127,20 +129,27 @@ impl Fixture {
             &self.store.reading,
             &self.store.changing,
         ];
-        for pool in lanes
-            .map(|lane| &lane.pool)
-            .into_iter()
-            .chain([&self.store.pool])
-        {
-            pool.close().await;
-        }
-        self.database.pool().close().await;
-        let others = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
-            AND backend_type = 'client backend' AND pid <> pg_backend_pid()";
-        super::until("the connections are gone", async || {
-            self.database.value(others).await == "0"
+        let lanes = lanes.map(|lane| &lane.pool).into_iter();
+        let pools: Vec<_> = lanes
+            .chain([&self.store.pool, self.database.pool()])
+            .collect();
+        super::until("nothing is under way", async || {
+            let is_at_rest = |pool: &&PgPool| pool.num_idle() == pool.size() as usize;
+            pools.iter().all(is_at_rest)
         })
         .await;
+        let others = "FROM pg_stat_activity WHERE datname = current_database()
+            AND backend_type = 'client backend' AND pid <> pg_backend_pid()";
+        let end = format!("SELECT pg_terminate_backend(pid) {others}");
+        self.database.run(end).await;
+        super::until("the connections are gone", async || {
+            let left = format!("SELECT count(*) {others}");
+            self.database.value(left).await == "0"
+        })
+        .await;
+        for pool in pools {
+            pool.close().await;
+        }
     }
 
     /// Postgres counts no table by itself from here on. Where a test takes long, it would do so in the
@@ -291,7 +300,7 @@ impl Fixture {
         let (shared, shared_session) = person(&mut db, "shared").await;
         let a = side(&mut db, "a", issuer, shared, shared_session).await;
         let b = side(&mut db, "b", issuer, shared, shared_session).await;
-        db.close().await.expect("the connection closes");
+        database.keep(db).await;
         Self {
             store,
             issuer,
@@ -340,6 +349,7 @@ impl Fixture {
             };
             done.expect("the ends are written");
         }
+        self.database.keep(db).await;
     }
 
     /// Whose address this is, without the number that a sign-in goes by.
@@ -354,6 +364,7 @@ impl Fixture {
         let mut db = self.database.superuser().await;
         let version = sqlx::query_scalar(sql).bind(person.as_uuid());
         let version = version.fetch_one(&mut db).await.expect("they are there");
+        self.database.keep(db).await;
         JustShown::new(what, MeansVersion::from_i64(version))
     }
 
@@ -361,6 +372,7 @@ impl Fixture {
     pub async fn open_app(&self, app: AppId, owner: OrganizationId, served: OrganizationId) {
         let mut db = self.database.superuser().await;
         serve(&mut db, app, owner, served).await;
+        self.database.keep(db).await;
     }
 }
 
@@ -914,4 +926,23 @@ async fn sign_in(db: &mut PgConnection, place: &Place, member: &Member) {
             .bind(app_session.as_uuid()),
     )
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Or every test that looks how much is read would find nothing, whatever is.
+    #[tokio::test]
+    async fn what_the_store_read_is_counted_although_postgres_ends_its_connections() {
+        let mut fixture = Fixture::create().await;
+        let before = fixture.rows_read("apps").await;
+        let nothing = fixture.rows_read("apps").await - before;
+        assert_eq!(nothing, 0);
+        let mut tx = fixture.store.pool.begin().await.unwrap();
+        let all = "SET LOCAL ROLE NONE; SET LOCAL search_path = hallkeep; SELECT id FROM apps";
+        sqlx::raw_sql(all).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(fixture.rows_read("apps").await - before, 2);
+    }
 }
