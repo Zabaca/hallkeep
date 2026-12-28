@@ -17,6 +17,14 @@ The lead adds a line here at each decision that changes what people meet. Each c
 
 | Decision | What it costs | Ticket |
 |---|---|---|
+| **His to choose, built as proposed until he says otherwise:** an app's customers sign in with a passkey or a code by mail, without a second step. Their own owner can ask for more | Lighter than for a company's own people | 40 |
+| **His to choose, likewise:** whoever signs up with Google or GitHub also types one code from a letter, once | One step that others do not ask for. Without it they have no way back when they lose their way into Google | 40, 44 |
+| **His to choose, likewise:** an app's own key may see who has access to the app at a customer, invite plain members, and give and take that access. No rules, no ways of signing in, no owners | A maker who wants more has to ask the customer | 40, 42 |
+| **His to choose, likewise:** one person may make ten organizations | Whoever needs more asks whoever runs Hallkeep | 40, 41 |
+| Google and GitHub can be opened to an app's customers; a login whose address the maker typed never can, since whoever runs that server could sign in as anybody at every customer | A maker's own login server works for its own organization only | 44 |
+| Without a click of a person who saw the names, provisioning changes no account that carries an address not known as theirs. The same words in every case, so that an admin learns nothing about anybody | More questions while an app is connected, and a leaver's account that waits stands first in the report | 33 |
+| Moving in from authentik: each app gets a new id and a new secret, and a password that nobody used here within 90 days is removed | Three settings in each app, once; whoever comes later is let in by a letter | 36 |
+| How many letters go out at once is set by hand and does not find itself | Until it fits the mail server, how late letters come can tell who is known. The log says so and names the number | letters-by-hand |
 | A mailbox shows who reads it now, not who somebody was. Whoever left every organization and cannot sign in as before begins as a new person | Somebody who really comes back and lost their passkey starts anew in their apps | 12, 13 |
 | Whoever joins a further organization says which of their other passkeys, addresses and password are theirs; the others stop working | A question more on that page, for whoever has more than the one passkey they signed in with; and they sign in again on their other devices | 12, 13 |
 | An app is told the address that the organization shows, once it is verified, and otherwise none | Some apps let nobody in until the address was shown by a code | 13 |

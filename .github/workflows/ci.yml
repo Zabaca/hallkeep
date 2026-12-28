@@ -69,7 +69,31 @@ jobs:
         env:
           PART: ${{ matrix.part }}
 
-  # Beside the others, so nobody waits for it.
+  # The other tests know one version of Postgres. Which way it goes to an answer is its own affair, and a
+  # later one may go another. When this is on a new major version, README.md names it.
+  next-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:19.0-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready --host 127.0.0.1"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/test-plans
+
+  # These three beside the others, so nobody waits for them.
   saml:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -91,6 +115,17 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: scripts/test-outside
+
+  scim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/test-scim
 
   dependencies:
     runs-on: ubuntu-latest
