@@ -104,7 +104,12 @@ impl Store {
             .bind(i64::from(limit))
             .fetch_all(tx.connection())
             .await?;
-            let read = |row: &PgRow| -> Result<Waiting> {
+            let ids: Vec<Uuid> = rows
+                .iter()
+                .map(|row| row.try_get("membership_id"))
+                .collect::<Result<_, _>>()?;
+            let mut lost = tx.what_took(app, &ids).await?;
+            let mut read = |row: &PgRow| -> Result<Waiting> {
                 let (answer, is_alone, read) = question(row)?;
                 Ok(Waiting {
                     member: Named {
@@ -114,11 +119,12 @@ impl Store {
                     since: row.try_get("waits_since")?,
                     answer,
                     is_alone,
+                    lost: lost.remove(&row.try_get("membership_id")?),
                     read,
                     waits: row.try_get("waits")?,
                 })
             };
-            let all = rows.iter().map(read).collect::<Result<_>>()?;
+            let all = rows.iter().map(&mut read).collect::<Result<_>>()?;
             Ok((tx, all))
         })
         .await
