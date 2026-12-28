@@ -2540,6 +2540,61 @@ async fn a_caller_who_asks_too_much_is_told_to_wait_and_others_are_not() {
     api.get("/api/v1/me", &other).await.good();
 }
 
+/// Postgres stops each of these for taking too long. What can be made less is said, and only that.
+#[tokio::test]
+async fn what_takes_too_long_is_told_with_what_this_question_can_leave_out() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let by = api.admin(a).await;
+    let slow = ["audit_log", "groups", "passwords"].map(|table| {
+        format!(
+            "CREATE POLICY slow ON {table} AS RESTRICTIVE
+                USING ((SELECT count(*) FROM pg_sleep(20)) = 1);"
+        )
+    });
+    // Of whoever joined lately nothing is asked.
+    let long_ago = "UPDATE memberships SET created_at = now() - interval '30 days';";
+    let slow = slow.concat() + long_ago;
+    api.fixture.database.run(slow).await;
+    let of = |path| format!("/api/v1/organizations/{}{path}", a.organization);
+    let (log, groups, export, touches) = (
+        of("/audit-log"),
+        of("/groups"),
+        of("/audit-log/export"),
+        of("/rules/touches"),
+    );
+    let rules = json!({ "second_step": true });
+    let (log, groups, export, touches) = tokio::join!(
+        api.get(&log, &by),
+        api.get(&groups, &by),
+        api.get(&export, &by),
+        api.post(&touches, rules, &by),
+    );
+    for (said, less) in [
+        (
+            log,
+            "Ask for less at once: a smaller \"limit\", or a shorter time, with \"from\" and \"until\".",
+        ),
+        (groups, "Ask for less at once: a smaller \"limit\"."),
+        (
+            export,
+            "Ask for less at once: a shorter time, with \"from\" and \"until\".",
+        ),
+        (
+            touches,
+            "Try again in a moment. If it goes on, tell whoever runs Hallkeep, because nothing that you send makes this less.",
+        ),
+    ] {
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (422, "too_much_to_read"),
+            "{}",
+            said.text
+        );
+        assert_eq!(said.json()["fix"], less);
+    }
+}
+
 #[tokio::test]
 async fn before_setup_the_api_says_so() {
     let api = Api::start().await;
