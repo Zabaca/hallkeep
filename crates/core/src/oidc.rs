@@ -228,9 +228,9 @@ pub struct KnownSignIn {
 /// What an app can be told of a person beside their groups and roles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
-    /// The id that the owner of the app has for them. None before they first signed in to an app of
-    /// it.
-    pub subject: Option<Uuid>,
+    /// What the app knows them by: what it called them before it came to Hallkeep, or else the id that its owner
+    /// has for them. None before they first signed in to an app of it.
+    pub subject: Option<String>,
     /// As the organization calls them that they came through.
     pub name: String,
     /// Their first and last name as that organization has them, and none of another. None where it has
@@ -240,6 +240,9 @@ pub struct Profile {
     /// The one that this organization shows, when they have shown it to be theirs. Otherwise the first
     /// that they have, and never one that only an organization wrote.
     pub address: Option<String>,
+    /// What they signed in as at the login server that they came from. Only for an app that was told it there, and
+    /// of those who came to it with one: another could be read as somebody else there.
+    pub name_there: Option<String>,
 }
 
 /// What the crate `oidc` needs of the database.
@@ -333,13 +336,14 @@ pub trait Connections: AccessStorage {
         app_session: AppSessionId,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// Who someone is to the apps of `owner` when they come `through` an organization. Before that is decided
+    /// Who someone is to an app of `owner` when they come `through` an organization. Before that is decided
     /// there is no address in it.
     fn profile(
         &self,
         person: PersonId,
         session: SessionId,
         owner: OrganizationId,
+        app: AppId,
         through: Option<OrganizationId>,
     ) -> impl Future<Output = Result<Profile, Self::Error>> + Send;
 

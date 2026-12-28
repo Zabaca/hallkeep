@@ -2354,6 +2354,7 @@ mod tests {
             email: None,
             sign_in: None,
             with: with.clone(),
+            not_kept: Vec::new(),
         };
         let place = Place {
             organization: a.organization,

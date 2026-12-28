@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     AppId, AskedAt, CameAs, CodeOf, Event, Mention, Outage, RequestFault, ToldApp,
 };
-use hallkeep_keys::NoKeys;
+use hallkeep_visits::{Failed, Stop};
 use serde::Serialize;
 use time::Duration;
 use uuid::Uuid;
@@ -183,37 +183,13 @@ pub enum AppProblem {
     Failed(Failed),
 }
 
-/// Something of ours did not work.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failed {
-    pub outage: Option<Outage>,
-    /// Finds the line in the log that says what it was.
-    pub reference: Option<String>,
-}
-
-impl Failed {
-    pub fn new(error: impl std::fmt::Display) -> Self {
-        let reference = hallkeep_keys::new_reference().ok();
-        tracing::error!(reference, "a sign-in to an app could not go on: {error}");
-        Self {
-            outage: None,
-            reference,
-        }
-    }
-
-    /// Without a reference: nothing is wrong yet, or the log says what is each minute.
-    pub fn without_keys(why: NoKeys) -> Self {
-        tracing::warn!("a sign-in to an app could not go on: {why}");
-        Self {
-            outage: Some(why.outage()),
-            reference: None,
-        }
-    }
-
-    pub fn stored<S: hallkeep_core::Storage>(error: S::Error) -> Self {
-        Self {
-            outage: S::outage(&error),
-            ..Self::new(error)
+impl From<Stop> for PageProblem {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::RequestOver => Self::RequestOver,
+            Stop::TooManyTries { wait } => Self::TooManyTries { wait },
+            Stop::NotSetUp => Self::NotSetUp,
+            Stop::Failed(failed) => failed.into(),
         }
     }
 }

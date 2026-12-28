@@ -9,6 +9,8 @@ HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgre
 export HALLKEEP_TEST_DATABASE_URL
 
 (cd console && bun install --frozen-lockfile --silent && bun run --silent build --logLevel warn)
+# First, because it is built with what only tests have, and the program is not.
+cargo build --quiet --locked --package hallkeep --example add_saml_app
 HALLKEEP_CONSOLE=required cargo build --quiet --locked --package hallkeep
 cd tests/browser
 bun install --frozen-lockfile --silent
