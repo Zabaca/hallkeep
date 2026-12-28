@@ -1,0 +1,4 @@
+services:
+  app:
+    build: ./tests/saml/simplesamlphp
+    mem_limit: 512m

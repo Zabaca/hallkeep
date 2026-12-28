@@ -11,7 +11,9 @@
 <div class="ask">
 <p class="place">{{ frame.place }}</p>
 <div><h1>{{ title }}</h1></div>
-<p class="soft small"></p>
+<div class="last">
+{% let line = &frame.line %}{% include "line.html" %}
+</div>
 </div>
 <div class="answer accent">
 <div>

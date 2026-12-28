@@ -65,15 +65,18 @@
           { "name": "last_name", "from": "family_name" }
         ]
       },
-      "where": { "text": "A provider named saml in gitlab_rails['omniauth_providers'], in /etc/gitlab/gitlab.rb." },
+      "where": { "text": "A provider named saml in gitlab_rails['omniauth_providers'], in /etc/gitlab/gitlab.rb. The settings that begin with omniauth_ stand outside the entry, as gitlab_rails['omniauth_...']." },
       "settings": [
         { "field": "assertion_consumer_service_url", "value": "{app_url}/users/auth/saml/callback" },
-        { "field": "idp_cert_fingerprint", "value": "The SHA256 fingerprint of {saml_certificate}." },
+        { "field": "idp_cert_fingerprint", "value": "The SHA256 fingerprint of {saml_certificate}.", "note": "It has room for one. Before Hallkeep goes over to another key, put idp_cert_multi: { signing: [both certificates], encryption: [] } in its place. Otherwise nobody gets in from then until GitLab has the new one." },
         { "field": "idp_sso_target_url", "value": "{saml_sso_address}" },
         { "field": "issuer", "value": "{app_url}", "note": "What GitLab calls itself. Any unique name will do; it is the audience." },
-        { "field": "name_identifier_format", "value": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" }
+        { "field": "name_identifier_format", "value": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" },
+        { "field": "omniauth_allow_single_sign_on", "value": "['saml']", "optional": true, "note": "Makes accounts at the first sign-in. Without it each one has to exist and be connected by its owner." },
+        { "field": "omniauth_block_auto_created_users", "value": "false", "optional": true, "note": "Otherwise an admin has to approve each new account. Who may sign in is then decided in Hallkeep alone." },
+        { "field": "omniauth_auto_link_saml_user", "value": "true", "optional": true, "note": "Only while people move over: it joins somebody to the account with the same address, without asking them. Take it out once all of them have signed in this way, since GitLab then knows them without it. While it is there, whoever gets the address of somebody who left gets that person's account, also when it was joined to them before. So block or delete the accounts of those who left first. Without it GitLab asks people to sign in to the old account once and join it themselves." }
       ],
-      "from": ["saml"]
+      "from": ["saml", "tried-saml"]
     }
   ],
   "provisioning": {
@@ -107,7 +110,8 @@
     { "id": "saml", "url": "https://docs.gitlab.com/integration/saml/", "read": "2026-12-27" },
     { "id": "scim", "url": "https://docs.gitlab.com/administration/settings/scim_setup/", "read": "2026-12-27" },
     { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
-    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/gitlab.spec.ts", "read": "2026-12-27" }
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/gitlab.spec.ts", "read": "2026-12-27" },
+    { "id": "tried-saml", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/saml/gitlab.spec.ts", "read": "2026-12-28" }
   ],
   "checked": { "kind": "tried", "date": "2026-12-27", "version": "19.7.0" }
 }

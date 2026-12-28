@@ -1,0 +1,21 @@
+# What `scripts/test-saml-apps` puts over ../browser/apps/compose.yaml. Paths are from the folder of the whole
+# project.
+services:
+  hallkeep:
+    image: ${COMPOSE_PROJECT_NAME}-hallkeep
+    # Where an app's certificate is put for `hallkeep saml add` to read.
+    volumes: ["${TRIES}/given:/given:ro"]
+
+  key-ring:
+    image: ${COMPOSE_PROJECT_NAME}-hallkeep
+
+  proxy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment: { APP_UPSTREAM: "app:80" }
+
+  app:
+    environment:
+      APP_HOST: ${APP_HOST}
+      HALLKEEP_ISSUER: ${HALLKEEP_ISSUER:-}
+      HALLKEEP_METADATA: ${HALLKEEP_METADATA:-}
+    volumes: ["${TRIES}/certs/ca.crt:/certs/ca.crt:ro"]

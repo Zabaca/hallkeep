@@ -33,6 +33,7 @@ done
 touched Cargo.lock "${everything[@]}" 'dependencies '
 touched Dockerfile "${everything[@]}" 'containers '
 touched scripts/test-saml "${everything[@]}" 'saml '
+touched scripts/test-saml-apps "${everything[@]}" 'saml '
 
 # Whichever crate it is, all that is built on it, by however many steps, and so the refusals that run
 # against the real program. A new crate is no exception, since nothing here names any.
@@ -94,6 +95,12 @@ touched docs/api/openapi.json 'binary(=api)' 'check console'
 
 # What only another program can judge.
 touched tests/saml/xmlsec1/Dockerfile 'saml '
+touched tests/saml/mellon/app.conf 'saml '
+touched tests/browser/saml/mellon.spec.ts 'saml ' 'no:check browser'
+touched tests/browser/apps/common.ts 'saml ' 'no:check browser'
+# Only once a week.
+touched tests/browser/saml/gitlab.spec.ts 'check source' 'no:saml  ' 'no:check browser'
+touched tests/saml/gitlab.yaml 'check source' 'no:saml  '
 touched crates/saml/src/lib.rs 'saml  '
 touched crates/core/src/saml.rs 'no:saml  '
 touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik

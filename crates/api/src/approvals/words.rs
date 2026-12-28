@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use hallkeep_core::provisioning::Part;
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
     Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
@@ -120,6 +121,10 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppChanged { app, .. } => {
             format!("Change how people sign in to {}", short(&app.title))
         }
+        Event::AccountsAgreed { app, part, .. } => match part {
+            Part::Usual => format!("Look after the accounts in {}", short(&app.title)),
+            Part::Deletions => format!("Delete accounts in {}", short(&app.title)),
+        },
         Event::SamlPersonIdChanged {
             app, member: one, ..
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
@@ -840,6 +845,20 @@ fn will(event: &Event, known: &[Known]) -> String {
                 )
             }
         },
+        Event::AccountsAgreed {
+            app, part, counts, ..
+        } => {
+            let app = of(app);
+            let accounts = log::accounts(counts);
+            match part {
+                Part::Usual => format!(
+                    "Look after the accounts that people have in the app {app}, from now on: {accounts}. Whose each account is that is there already, only what the app has shown says. Look at it there first."
+                ),
+                Part::Deletions => format!(
+                    "Delete accounts in the app {app}, with whatever the app deletes along with them: {accounts}. Nothing brings them back."
+                ),
+            }
+        }
         Event::AppSecretMade { app } => format!(
             "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
             of(app)
@@ -1222,6 +1241,7 @@ pub fn ends(agent: &Agent) -> String {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::provisioning::Kind;
     use hallkeep_core::{KeyId, without_marks};
     use time::macros::datetime;
 
@@ -1708,6 +1728,22 @@ mod tests {
             )
         );
 
+        let agreed = |part, counts| Event::AccountsAgreed {
+            app: app("Wiki"),
+            preview: hallkeep_core::PreviewId::new(),
+            part,
+            counts,
+        };
+        let usual = agreed(Part::Usual, [(Kind::Make, 40), (Kind::Match, 1)].into());
+        assert_eq!(
+            will(&usual, &[]),
+            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs. Whose each account is that is there already, only what the app has shown says. Look at it there first."
+        );
+        let deletions = agreed(Part::Deletions, [(Kind::Delete, 2)].into());
+        assert_eq!(
+            will(&deletions, &[]),
+            "Delete accounts in the app \"Wiki\" (wiki), with whatever the app deletes along with them: 2 are deleted for good. Nothing brings them back."
+        );
         let changed = |field: &str, from: &str, to: &str| {
             let changes = vec![Change {
                 field: field.to_owned(),
