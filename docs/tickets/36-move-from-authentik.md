@@ -380,3 +380,31 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 - *The yes counts for each person by themselves,* and not all or nothing. "It is asked anew when authentik has changed" holds for whoever changed. Otherwise one changed password voids the yes for a whole company.
 - *36d-4 waits until after 36e.* `people.disabled_at` is for the whole installation, nothing sets it but SQL, and no admin is told of it. So "an admin turns them on" needs a mark on the membership, which every place that asks who gets in has to read. Until then whoever is locked or disabled there stays behind, and a later run brings them with their ids once it is settled in authentik.
 - *Not in the first version:* the clock of a phone that is off (`drift`). Whoever's digits do not work asks for a letter.
+
+### 36d-1, built
+
+2026-12-28. `hallkeep import authentik people` reads, keeps the list for a day and prints a link. An owner reads the page and says yes. Nobody can be brought yet. The list is `MoveList` in `crates/core/src/move_list.rs`, made by `crates/authentik/src/list.rs` and read by the page (`crates/signin/src/moves.rs`) and later by the machine (`Store::move_kept`).
+
+**Decided here, where it differs from the above**
+
+- *"Look at this first" stands before the names,* and only when there is something in it.
+- *The print is SHA-256 over the list as it is written down,* JSON made from the same type each time, and not over lines of our own with lengths. That is as clear, and there is no second form that could leave something out. What the database makes of the text does not matter, since the print is worked out from the list that is read back.
+- *What the print does not hold:* the hash and the key of digits, nor anything worked out from them. It has the rounds of a password and the moment it was set, so another password is another moment.
+- *Ids are kept for whoever comes, of every kind that an app there uses,* and not only for those who can open that app today. Where somebody's code makes them, they are kept as authentik told them, so only for those who can open it.
+- *An app keeps no ids when it knows people by what they sign in as, or is told it, and somebody who comes can write theirs.* The same where authentik does not say whether it is told ("Include claims in id_token" is off), since what is kept is kept for good. Of an app behind a proxy or with SAML nothing is kept, and the page says so.
+- *Two apps that show digits, or more, for one person:* a letter. Hallkeep takes one, and nobody can say which phone they still have.
+- *What somebody signs in as there with letters that cannot be seen,* or that reads the same as another's: they stay behind, and it is said before the yes.
+- *An address that is somebody's in another organization is not told on the page* (R43). Only bringing them refuses it.
+- *With nobody to bring, no owner is asked,* and the command says why each stays.
+- *The command names no refusal of authentik's database without the reminder* of `login-remove.sql` once a login was given, also when it failed.
+- *A list of more than 200 names is closed and one of more than 500 has pages of its own.* Whoever is a member here already is named at the top.
+- Of whoever is disabled there the page has what they sign in as, and not their name.
+
+**Tried against both releases:** authentik writes `user_write` when somebody changes their own details on its page. An admin's change of somebody's name, a password that an admin sets and a company of 200 that is filled in over the API do not look like it.
+
+**What 36d-2 has to do besides**
+
+- The files of `look --into` name people who stay behind and people who are no members yet, so `apply` would refuse them. They have to leave out whoever was not brought.
+- On a later run, "whose ids are new" is not said yet; who comes for the first time and who has not been here is.
+
+**Not done:** the page in the guide past the link, and `people --move`.

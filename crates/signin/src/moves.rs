@@ -352,7 +352,7 @@ fn how_they_get_in(list: &MoveList, sends_mail: bool) -> Chapter {
         items.push(Item {
             key: format!("letter-{at}"),
             says: format!(
-                "{} by a letter that an admin here has to start: {}.",
+                "{} by a letter that an admin here has to start. {}",
                 people(names.len()),
                 why.says()
             ),
@@ -453,12 +453,13 @@ fn apps(list: &MoveList) -> Chapter {
             hallkeep_core::IdsOf::Nobody(why) => why.says(),
             _ => None,
         };
-        if ids > 0 && app.open_here >= app.open_there {
-            let login = if app.tells_login {
-                " It goes on being told what they signed in as there."
-            } else {
-                ""
-            };
+        let login = if ids > 0 && app.tells_login {
+            " It goes on being told what they signed in as there."
+        } else {
+            ""
+        };
+        let is_whole = app.without.is_empty() && app.open_here >= app.open_there;
+        if ids > 0 && is_whole {
             kept.push(Line {
                 name: app.title.clone(),
                 more: format!("{opens}{login}"),
@@ -470,7 +471,12 @@ fn apps(list: &MoveList) -> Chapter {
         if let Some((says, fix)) = trouble {
             then.push(format!("It takes them for somebody new. {says} {fix}"));
         } else if ids > 0 {
-            then.push("It knows those who come again.".to_owned());
+            let but = if app.without.is_empty() {
+                ""
+            } else {
+                ", but for those named at the top"
+            };
+            then.push(format!("It knows those who come again{but}.{login}"));
         }
         items.push(Item {
             says: format!("\"{}\"", app.title),

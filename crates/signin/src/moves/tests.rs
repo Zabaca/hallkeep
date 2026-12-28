@@ -172,7 +172,7 @@ fn whoever_needs_a_letter_or_stays_is_named_with_the_reason() {
     let in_ = words(&all, "How they get in");
     for part in [
         "1 person by a letter",
-        "no password there",
+        "They have no password there.",
         "such as a passkey",
     ] {
         assert!(in_.contains(part), "{part}: {in_}");
@@ -207,18 +207,34 @@ fn an_app_that_takes_people_for_new_ones_is_not_among_those_that_know_them() {
     let mut closed = list.apps[0].clone();
     closed.title = "Ledger".to_owned();
     closed.open_here = 0;
-    list.apps.extend([other, closed]);
+    let mut in_part = list.apps[0].clone();
+    in_part.title = "Notes".to_owned();
+    in_part.tells_login = true;
+    in_part.without = BTreeMap::from([(id(0), WhyNoId::Invalid)]);
+    list.apps.extend([other, closed, in_part]);
     let all = chapters(&list, true, NOW);
     let apps = &all.last().unwrap().items;
     let says: Vec<_> = apps.iter().map(|one| &*one.says).collect();
     assert_eq!(
         says,
-        ["1 app knows everybody again", "\"Vault\"", "\"Ledger\""]
+        [
+            "1 app knows everybody again",
+            "\"Vault\"",
+            "\"Ledger\"",
+            "\"Notes\""
+        ]
     );
     assert!(apps[1].then[1].contains("can-change-username"));
     assert_eq!(
         apps[2].then,
-        ["2 people could open it there, and 0 can here."]
+        [
+            "2 people could open it there, and 0 can here.",
+            "It knows those who come again."
+        ]
+    );
+    assert_eq!(
+        apps[3].then[1],
+        "It knows those who come again, but for those named at the top. It goes on being told what they signed in as there."
     );
 }
 

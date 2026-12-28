@@ -74,20 +74,20 @@ pub enum WhyLetter {
 impl WhyLetter {
     pub fn says(self) -> &'static str {
         match self {
-            Self::DatabaseNotRead => "authentik's database was not read, so no password comes",
-            Self::NoPassword => "have no password there",
-            Self::HashNotKnown => "have a password that Hallkeep cannot check",
+            Self::DatabaseNotRead => "authentik's database was not read, so no password comes.",
+            Self::NoPassword => "They have no password there.",
+            Self::HashNotKnown => "Hallkeep cannot check the password that they have there.",
             Self::Beside => {
-                "are asked there for something beside the password that cannot come, such as a passkey"
+                "They are asked there for something beside the password that cannot come, such as a passkey."
             }
             Self::DigitsDiffer => {
-                "have an app that shows digits of another kind than Hallkeep asks for"
+                "They have an app that shows digits of another kind than Hallkeep asks for."
             }
             Self::SeveralDigits => {
-                "have more than one app that shows digits, and Hallkeep takes one"
+                "They have more than one app that shows digits, and Hallkeep takes one."
             }
             Self::Changed => {
-                "changed something while this was read. If you look again, it can come"
+                "They changed something while this was read. If you look again, it can come."
             }
         }
     }

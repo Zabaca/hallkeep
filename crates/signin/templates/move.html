@@ -2,7 +2,8 @@
 {% block script %}{% include "times.html" %}{% endblock %}
 {% block title %}{{ self.title() }}{% endblock %}
 {% block size %} class="long"{% endblock %}
-{% block question %}{{ self.title() }}{% endblock %}
+{#- A long name of a machine breaks after a dot. -#}
+{% block question %}{% let whole = self.title() %}{% for part in whole.split('.') %}{% if !loop.first %}.<wbr>{% endif %}{{ part }}{% endfor %}{% endblock %}
 {% block tone %}{% if shown.agreed.is_some() %}over{% else %}accent{% endif %} stays{% endblock %}
 {% block more %}
 <div class="coming">

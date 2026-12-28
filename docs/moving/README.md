@@ -5,7 +5,7 @@ Hallkeep stands beside your authentik under a host name of its own, and the apps
 **This is the first half.** It looks, writes groups and apps as files, and says where the two differ. Three things do not come yet:
 
 - **The ids by which an app knows people.** An app that you move now takes everybody for somebody new. Move one now only if it keeps nothing for each person, such as a page that is only to be closed.
-- **People, with their passwords and second steps.** Until then you invite them.
+- **People, with their passwords and second steps.** An owner can read already who would come and say yes to it (see below), but nothing brings them yet. Until then you invite them.
 - **Apps with SAML.**
 
 It reads authentik 2026.11, and 2026.8 from 2026.8.7 on.
@@ -56,6 +56,23 @@ unset AUTHENTIK_TOKEN
 ```
 
 For an app that comes for nobody, write into its file whom it is for, in `access`.
+
+## Ask an owner
+
+This comes before you invite anybody, and is the first part of bringing people. It reads authentik, brings nobody, and prints a link for an owner of your organization:
+
+```sh
+hallkeep import authentik people https://authentik.example.com --authentik-database postgres://hallkeep_import@127.0.0.1:5432/authentik
+```
+
+- Run it **at Hallkeep's own machine,** with the settings that Hallkeep runs with. It needs the token of step 1 in `AUTHENTIK_TOKEN`, and the same `--let-past` as before.
+- For passwords and the digits of apps it reads **the database that authentik runs on, never a copy or a backup.** Make a login for that with [login-2026.11.sql](login-2026.11.sql) or [login-2026.8.sql](login-2026.8.sql), and give its password in `AUTHENTIK_DATABASE_PASSWORD`. Never put it into the address, where the shell's history keeps it.
+- Without `--authentik-database` it works too, and then everybody needs a letter to get in.
+- `--unused-days` is how long a password from there is good if nobody uses it here: 90 unless you say otherwise.
+
+The page names who comes and with which address, how each of them gets in, who stays behind and what to do about it, and which apps know them again. **Read "Look at this first" with somebody who knows the people:** an address that somebody wrote for themselves there may be another person's. The yes lasts for a day.
+
+**The login can read every password hash until it is removed.** Run [login-remove.sql](login-remove.sql) on the same day.
 
 ## 4. Bring the groups and the apps
 

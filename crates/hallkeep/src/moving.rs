@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use hallkeep_authentik::Reading;
 use hallkeep_cli::{Exit, PeopleToBring, Problem, Source};
 use hallkeep_core::{
-    ComesIn, MOVE_LASTS, Mention, MoveId, MoveList, NewMove, OrganizationId, SignIns, day_and_time,
+    ComesIn, HereAlready, MOVE_LASTS, Mention, MoveId, MoveList, NewMove, OrganizationId, SignIns,
+    day_and_time,
 };
 use hallkeep_keys::text_print;
 use hallkeep_store::Store;
@@ -64,8 +65,11 @@ pub async fn ask(
     kept.map_err(|error| reminded(stored(error), source))?;
     let link = format!("{}/moves/{}/{}", installation.issuer, to.name, new.id);
     let until = now + MOVE_LASTS;
-    let by_letter = list.people.values();
-    let by_letter = by_letter.filter(|one| matches!(one.comes_in, ComesIn::Letter(_)));
+    // Whoever is here already gets in as they do now.
+    let by_letter = list.people.values().filter(|one| {
+        matches!(one.here, HereAlready::No | HereAlready::Waits)
+            && matches!(one.comes_in, ComesIn::Letter(_))
+    });
     let by_letter = by_letter.count();
     let reminder = source.has_database().then(|| reminder(&reading));
     if json {
