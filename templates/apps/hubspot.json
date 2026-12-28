@@ -39,8 +39,9 @@
         ],
         "launch_address": "https://app.hubspot.com/login/sso"
       },
+      "once_added": "Finish setting it up there. Requiring it comes last: Require single sign-on is on by default, so see that it is off until you have signed in through Hallkeep. The super admin who turns it on is exempted, and it is worth exempting a second. If Hallkeep is down, an exempted super admin signs in with their HubSpot account and turns it off.",
       "where": {
-        "text": "As a super admin: the settings icon, Security, the Login tab, Single sign-on, Configure. Requiring it comes last: Require single sign-on is on by default, so see that it is off until you have signed in through Hallkeep. The super admin who turns it on is exempted, and it is worth exempting a second. If Hallkeep is down, an exempted super admin signs in with their HubSpot account and turns it off."
+        "text": "As a super admin: the settings icon, Security, the Login tab, Single sign-on, Configure."
       },
       "settings": [
         { "field": "Identity Provider Identifier or Issuer URL", "value": "{saml_issuer}" },

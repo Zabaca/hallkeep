@@ -3181,6 +3181,12 @@ export interface components {
              * @example []
              */
             notes: string[];
+            /**
+             * @description What to do in the app once it is added, and no earlier: testing it, confirming it, turning it
+             *     on. Null when nothing has to wait for that.
+             * @example null
+             */
+            once_added: string | null;
             /** @description In the order of doing it. */
             settings: components["schemas"]["SettingInApp"][];
             /** @example grafana */
@@ -7118,6 +7124,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -7249,6 +7256,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -7627,6 +7635,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -7980,6 +7989,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -10205,6 +10215,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -16171,6 +16182,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
