@@ -289,6 +289,7 @@ const WORDS: &[&str] = &[
     "logout_addresses",
     "long_ago",
     "longest_hours",
+    "loses_for_good",
     "made_and_removed",
     "mail",
     "mail_settings_changed",

@@ -17,6 +17,8 @@ use crate::changes::Walk;
 use crate::manage::tests::{agent, inside};
 use crate::testing::{Fixture, end_membership, until};
 
+mod removing;
+
 /// This part's share of the changes that [`crate::changes`] makes.
 pub(crate) async fn every_change(walk: &mut Walk<'_>) {
     let (store, by, side) = (walk.store, walk.by, walk.side);
@@ -312,9 +314,12 @@ impl Try {
             Self::Offer | Self::TurnOn => &[Risk::OpensToOthers],
             Self::Accept => &[Risk::TakesInApp],
             Self::RemoveCrowd | Self::PlanTheCrowdAway => &[Risk::TakesFromMany],
-            Self::TurnOff | Self::RemoveApp | Self::RemoveRole => {
-                &[Risk::TakesFromMany, Risk::TakesFromOthers]
-            }
+            Self::TurnOff | Self::RemoveRole => &[Risk::TakesFromMany, Risk::TakesFromOthers],
+            Self::RemoveApp => &[
+                Risk::LosesForGood,
+                Risk::TakesFromMany,
+                Risk::TakesFromOthers,
+            ],
             Self::Close => &[Risk::TakesFromOthers],
             Self::SendElsewhere
             | Self::MoveFrontCheck
@@ -2244,7 +2249,8 @@ async fn what_cannot_be_read_is_listed_and_is_shown_before_it_is_done() {
 async fn a_narrower_key_does_no_more_than_it_says() {
     let fixture = Fixture::create().await;
     let (store, a) = (&fixture.store, &fixture.a);
-    let no_front = "TRUNCATE managed; TRUNCATE front_checks CASCADE";
+    // The app holds nothing that nobody can make again.
+    let no_front = "TRUNCATE managed; TRUNCATE front_checks, saml_connections, app_person_ids, provisioning CASCADE";
     fixture.database.run(no_front).await;
     let operator = Acting::operator(a.organization);
     let new = |number, read_only, apps| NewKey {

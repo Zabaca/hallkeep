@@ -2229,6 +2229,8 @@ export interface components {
              * @example 3F:0A:99
              */
             fingerprint?: string;
+            /** @description What went with an app that was removed and that nobody can make again. Absent when there was nothing. */
+            for_good?: components["schemas"]["GoneForGood"];
             /** @description Who lost the role or the access. */
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
@@ -2815,6 +2817,23 @@ export interface components {
             /** @description All of them: a proxy that asks from elsewhere is refused at once. */
             proxy_networks?: string[];
             refuse_sent_headers?: boolean;
+        };
+        GoneForGood: {
+            /**
+             * @description Of how many people an account there was known, or an address by which there can be one.
+             * @example 0
+             */
+            accounts: number;
+            /**
+             * @description How many people it knew by an id of their own.
+             * @example 37
+             */
+            ids: number;
+            /**
+             * @description Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
+             *     that nobody had come to so, and that knew nobody by an id of their own.
+             */
+            saml: boolean;
         };
         /** @description A group. */
         Group: {
@@ -4183,7 +4202,7 @@ export interface components {
          * @example makes_admin
          * @enum {string}
          */
-        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_who_is_who" | "changes_app_accounts" | "changes_way_in" | "changes_mail" | "changes_approval";
+        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "loses_for_good" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_who_is_who" | "changes_app_accounts" | "changes_way_in" | "changes_mail" | "changes_approval";
         /**
          * @description A role inside Hallkeep.
          * @example admin

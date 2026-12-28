@@ -471,6 +471,17 @@ impl Tx<InOrganization> {
         .bind(each(&ids, |id| id.as_uuid()))
         .execute(self.connection())
         .await?;
+        // Whoever keeps what is known of an account holds the connection, and not the app.
+        sqlx::query(
+            "SELECT FROM provisioning WHERE organization_id = $1 AND app_id = ANY ($2)
+            ORDER BY app_id FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(each(&ids, |id| id.as_uuid()))
+        .execute(self.connection())
+        .await?;
+        // While nobody can get an id there or come in by SAML any more, and nothing more is known of an account.
+        let mut for_good = self.lost_with(&ids).await?;
         // Their people there lose them as well.
         let others = self.others_served(&ids).await?.into_iter();
         let closed = others.filter_map(|(id, there, organization)| {
@@ -481,8 +492,11 @@ impl Tx<InOrganization> {
             .await?;
         let ended = self.delete_apps(&ids).await?;
         for app in apps {
-            let app = app.clone();
-            self.record(by.actor(), &Event::AppRemoved { app }).await?;
+            let event = Event::AppRemoved {
+                app: app.clone(),
+                for_good: for_good.remove(&app.id).unwrap_or_default(),
+            };
+            self.record(by.actor(), &event).await?;
         }
         Ok(ended)
     }
