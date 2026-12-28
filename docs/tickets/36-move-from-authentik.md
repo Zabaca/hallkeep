@@ -551,7 +551,7 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 **Decided here, where it differs from the paper**
 
 - *All or nothing is for apps that know people by what they sign in as, or by code.* An app that knows them by another id and is only told the sign-in name goes person by person: whoever has another one there by now is left out and named.
-- *The sign-in name with which somebody came stays.* It is kept once, for all apps. If they have another there by the next page, an app that is told it gets no id for them: it would be told the old name with the new id. The owner and whoever runs the move both read it, so the page has the number 2, and a yes to a page of 2a brings nobody: it takes a new page.
+- *The sign-in name with which somebody came stays* (until 36d-2c). It is kept once, for all apps. If they have another there by the next page, an app that is told it gets no id for them: it would be told the old name with the new id. The owner and whoever runs the move both read it, so the page has the number 2, and a yes to a page of 2a brings nobody: it takes a new page.
 - *All ids of an app are looked at first,* against each other and against what is here. Whoever is refused is named, and the others are kept, 500 at a time. If somebody opens the app from here in the meantime, they are left out too.
 - *`check` names whom an app takes for somebody new,* among those who can open it here, and says nothing of ids where there is nobody. The API says it of each who can open an app (`known_before`). The console does not show it.
 - *Three people to compare are the first by name,* so a second run shows the same three.
@@ -567,6 +567,32 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - With 200 people the look, the bringing and the ids took about a minute each on 2026.11, and between two and three on 2026.8, nearly all of it authentik's.
 
 **What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.
+
+## 36d-2c, the name: built
+
+2026-12-28, on top of 36d-2b (branch `36d-name`, migration 0051). Of the paper below, the lead took the sign-in name alone. **Taking back people and taking back the yes are not built:** a yes does nothing until somebody gives the command, and ends after a day, and whoever was brought by mistake is ended as anybody else. They are a row in `docs/later.md`, with the paper below as its spec. So 0051 has no `brought_by` and no `let_go_at`, and the page promises only what an owner can do today.
+
+**What it does.** The page has the number 4. It names whoever has another sign-in name in authentik by now with both names, marked to look at before the yes. With the yes the command gives them the one there, before anybody new comes, and then puts right the ids that were kept of them and that no app was told. Whoever keeps theirs is named with the reason, by the page and by the command:
+
+- **an app was told it already.** The page has the app's name. That app knows them on by the one here, so it is not among those in which they start from nothing.
+- **somebody else here has the new one, or one that reads the same, and keeps it.** That can be somebody who was ended here.
+- **they can change theirs in authentik themselves.** The paper did not have this one. Whoever may write their own name could otherwise take the free name of somebody who left, and an owner cannot see that they wrote it a moment ago.
+- **they stay behind, are disabled or are gone,** as before.
+
+**Decided here, where it differs from the paper**
+
+- *That an app was told of somebody is kept with their id at the app* (`app_person_ids.told_at`), written with the sign-in and before the app hears of it. The paper went by `app_sessions` and `last_opened`. The first goes an hour after its end, the second with the log, and after that the name of somebody whom an app has known for years could have been changed. It also sees who came through another organization. An account in the app counts from the moment at which the app is told an address for it.
+- *An app that knows people by their sign-in name counts as one that is told it,* also when it gets no `preferred_username`.
+- *Any id that no app was told is put right,* not only one that is made of the sign-in name: also one that is made of an address.
+- *Two who have each other's names or ids are put right at once.* Whoever waits for somebody who stays as they are waits in vain, and so does whoever waits for them (`who_waits_in_vain`). A name that is let go of can go to somebody new by the same yes.
+- *The unique name is looked at as the statement ends* (`DEFERRABLE`). Postgres then takes no `ON CONFLICT` without a target on that table, and nothing but a helper of the tests had one.
+- *The log has it* (`brought_name_changed`), for each person and without the names.
+
+The demand on 36e stands: where the two names differ after all this, `check APP` has to stop. Whether the app was told is in the database for it now.
+
+**Measured** in the store, in a build for tests on a loaded machine, for 10,000 people at one app. To say on the page who has another name: 0.4 s. Before, it took more than 15 s and was broken off, because behind the walls Postgres went through everybody for each of them; a test counts what is read now. To put 10,000 names right: 20 to 35 s, 500 at a time. If each waits for another's, all go in one change, 15 to 26 s, and as many ids in 14 to 36 s. Nobody of these can sign in to an app meanwhile. That many who all wait for each other is made up: it is a few in a real company.
+
+**Tried against a real authentik,** 2026.11: two people of 200 have each other's sign-in names there by the second page. The next yes put both right, and all 1,970 ids are again what authentik tells the apps that day.
 
 ## 36d-2c, before any code
 

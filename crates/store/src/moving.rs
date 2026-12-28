@@ -38,6 +38,8 @@ struct ToKeep<'a> {
     at_app: &'a IdAtApp,
     /// Another one is kept that the app was never told.
     puts_right: bool,
+    /// Somebody else of these has it, or wants the one that they have.
+    goes_with_others: bool,
 }
 
 /// None when it is kept already.
@@ -49,7 +51,12 @@ struct NameByNow {
     name: String,
     kept: String,
     stays: Option<WhyLoginStays>,
+    /// Nobody has the one there by now.
+    is_free: bool,
 }
+
+/// So many get another name in one change, unless some of them wait for each other's.
+const NAMES_AT_ONCE: usize = 500;
 
 /// Each of these wants something that only one can have, beside whoever has it now, if it is somebody else. It is
 /// free once that one lets go of it, and they do so only for what they want themselves. The answer is who cannot
@@ -205,25 +212,30 @@ impl Store {
             let names = tx.names_by_now(asked).await?;
             // Who came before is that person, whatever their address and their name are there by now.
             let rows: Vec<Found> = sqlx::query_as(
-                "SELECT asked.id, k.waits, k.has_left,
+                // Behind a wall Postgres compares no index with what a function makes of each row, and would go
+                // through everybody for each of them. So that is made first.
+                "WITH asked AS MATERIALIZED (
+                    SELECT id, saml_fold(login) AS folded, lower(address COLLATE \"C\") AS address
+                    FROM unnest($2::text[], $3::text[], $4::text[]) AS one (id, login, address))
+                SELECT asked.id, k.waits, k.has_left,
                     coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.came,
-                    count(*) OVER (PARTITION BY saml_fold(asked.login)) > 1 AS twice,
+                    count(*) OVER (PARTITION BY asked.folded) > 1 AS twice,
                     (SELECT o.id_there FROM known_elsewhere o WHERE o.organization_id = $1
-                        AND o.folded = saml_fold(asked.login)) AS holder
-                FROM unnest($2::text[], $3::text[], $4::text[]) AS asked (id, login, address)
+                        AND o.folded = asked.folded) AS holder
+                FROM asked
                 LEFT JOIN LATERAL (
                     SELECT e.was_made AND e.came_at IS NULL AS waits, h.ended_at IS NOT NULL AS has_left,
                         h.address::text AS address
-                    FROM known_elsewhere e JOIN memberships h
-                        ON h.organization_id = e.organization_id AND h.id = e.membership_id
+                    FROM known_elsewhere e
+                    CROSS JOIN LATERAL (SELECT * FROM memberships WHERE id = e.membership_id OFFSET 0) h
                     WHERE e.organization_id = $1 AND e.place = 'authentik' AND e.id_there = asked.id
                     OFFSET 0) k ON true
                 LEFT JOIN LATERAL (
                     SELECT h.ended_at IS NULL AS is_here, h.address_said, h.address::text AS address,
                         EXISTS (SELECT FROM known_elsewhere e
                             WHERE e.organization_id = $1 AND e.membership_id = h.id) AS came
-                    FROM memberships h
-                    WHERE h.organization_id = $1 AND h.address_key = lower(asked.address COLLATE \"C\")
+                    FROM (SELECT * FROM memberships WHERE address_key = asked.address OFFSET 0) h
+                    WHERE h.organization_id = $1
                     ORDER BY h.ended_at IS NULL DESC, h.address_said DESC, h.id LIMIT 1) m ON true",
             )
             .bind(tx.organization())
@@ -454,9 +466,9 @@ impl Store {
         }
     }
 
-    /// Gives those who came the sign-in names that they have there by now, by their ids there, all in one
-    /// statement: two of them can have each other's. Whoever has it already is passed over. The answer is who does
-    /// not get it. It is asked for before anybody new is brought, who can have a name that is let go of here.
+    /// Gives those who came the sign-in names that they have there by now, by their ids there. Whoever has it already
+    /// is passed over. The answer is who does not get it. It is asked for before anybody new is brought, who can have
+    /// a name that is let go of here. When it is broken off, those who have theirs keep it, and the next time goes on.
     ///
     /// It takes an owner's yes as [`Store::bring`] does.
     pub async fn put_names_right(
@@ -466,41 +478,66 @@ impl Store {
         logins: &BTreeMap<String, String>,
         now: OffsetDateTime,
     ) -> Result<Result<BTreeMap<String, MoveRefused>, MoveRefused>> {
+        loop {
+            match self.put_some_names_right(to, by, logins, now).await? {
+                Ok(None) => {}
+                Ok(Some(refused)) => return Ok(Ok(refused)),
+                Err(refused) => return Ok(Err(refused)),
+            }
+        }
+    }
+
+    /// None when there are more. Nobody whose name it changes begins a sign-in meanwhile, so it takes no more of them
+    /// at once than it has to: as long as there are many whose new name nobody has, some of those. Then all the
+    /// others by one statement, since two of them can have each other's.
+    async fn put_some_names_right(
+        &self,
+        to: OrganizationId,
+        by: (MoveId, [u8; 32]),
+        logins: &BTreeMap<String, String>,
+        now: OffsetDateTime,
+    ) -> Result<Result<Option<BTreeMap<String, MoveRefused>>, MoveRefused>> {
         self.in_organization(to, |mut tx| async move {
             tx.hold().await?;
             if let Err(refused) = tx.is_agreed(by, now).await? {
                 return Ok((tx, Err(refused)));
             }
             tx.only_by_index().await?;
-            let ids: Vec<&str> = logins.keys().map(String::as_str).collect();
-            let came = tx.came(&ids).await?;
-            // Nobody of them begins a sign-in to an app until it is done, which would tell the app the name.
-            tx.hold_members(came.values().map(|one| one.membership))
-                .await?;
             // Whether they can write it themselves the owner has read.
             let asked = logins.iter();
             let asked: Vec<_> = asked.map(|(id, login)| (&**id, &**login, false)).collect();
+            let names = tx.names_by_now(&asked).await?;
+            let right = names.iter().filter(|(_, name)| name.stays.is_none());
+            let free = right.clone().filter(|(_, name)| name.is_free);
+            let is_all = free.clone().count() < NAMES_AT_ONCE;
+            let (free, right) = (free.take(NAMES_AT_ONCE), right.filter(|_| is_all));
+            let these: BTreeSet<_> = free.chain(right).map(|(id, _)| id.clone()).collect();
+            let members = these.iter().filter_map(|id| names.get(id));
+            tx.hold_members(members.map(|name| name.membership)).await?;
+            // An app can have been told it since they were looked at.
             let mut refused = BTreeMap::new();
-            let mut right = Vec::new();
+            let mut members = Vec::new();
+            let mut by_now = Vec::new();
+            let mut changed = Vec::new();
             for (id, name) in tx.names_by_now(&asked).await? {
-                match name.stays {
-                    None => right.push((id, name)),
-                    Some(WhyLoginStays::Told(_)) => {
-                        refused.insert(id, MoveRefused::NameTold);
+                let why = match name.stays {
+                    None if these.contains(&id) => {
+                        members.push(name.membership.as_uuid());
+                        by_now.extend(logins.get(&id));
+                        changed.push(Named {
+                            id: name.membership,
+                            name: name.name,
+                        });
+                        continue;
                     }
-                    Some(WhyLoginStays::Taken) => {
-                        refused.insert(id, MoveRefused::NameTaken);
-                    }
-                    Some(WhyLoginStays::TheyWriteIt) => {
-                        refused.insert(id, MoveRefused::NameWritten);
-                    }
-                }
+                    // Only with more to come, but for whoever was in nobody's way a moment ago.
+                    None => continue,
+                    Some(WhyLoginStays::Told(_)) => MoveRefused::NameTold,
+                    Some(WhyLoginStays::Taken) => MoveRefused::NameTaken,
+                    Some(WhyLoginStays::TheyWriteIt) => MoveRefused::NameWritten,
+                };
+                refused.insert(id, why);
             }
-            let members: Vec<_> = right
-                .iter()
-                .map(|(_, one)| one.membership.as_uuid())
-                .collect();
-            let by_now: Vec<_> = right.iter().filter_map(|(id, _)| logins.get(id)).collect();
             sqlx::query(
                 "UPDATE known_elsewhere k SET name_there = one.login
                 FROM unnest($2::uuid[], $3::text[]) AS one (member, login)
@@ -511,15 +548,11 @@ impl Store {
             .bind(&by_now)
             .execute(tx.connection())
             .await?;
-            for (_, name) in right {
-                let member = Named {
-                    id: name.membership,
-                    name: name.name,
-                };
+            for member in changed {
                 let event = Event::BroughtNameChanged { member };
                 tx.record(Actor::Operator, &event).await?;
             }
-            Ok((tx, Ok(refused)))
+            Ok((tx, Ok(is_all.then_some(refused))))
         })
         .await
     }
@@ -545,8 +578,8 @@ impl Store {
             for (who, one) in tx.ids_judged(id, known, false).await? {
                 match one {
                     Ok(Some(one)) => {
-                        if one.puts_right {
-                            looked.put_right.insert(who.to_owned());
+                        if one.goes_with_others {
+                            looked.together.insert(who.to_owned());
                         }
                     }
                     Ok(None) => {
@@ -565,8 +598,8 @@ impl Store {
     /// Keeps as whom an app knew those who came, each by their id there. It is done before the app is opened from
     /// here, for all of these or for nobody. Whoever comes with a login is told by it to the app too, as before. A
     /// refusal says whom it is about, if one person. Nobody of them begins a sign-in to an app meanwhile, so
-    /// whoever has many gives them in portions, first those of whom another one is put right: two of them can have
-    /// each other's.
+    /// whoever has many gives them in portions. Those of [`IdsLookedAt::together`] come first and all at once: two of
+    /// them can have each other's.
     ///
     /// It takes an owner's yes to a move as [`Store::bring`] does, whose print is of these ids too. For an app that
     /// comes after the day of the first, there is another.
@@ -787,12 +820,16 @@ impl Tx<InOrganization> {
         let ids: Vec<&str> = asked.iter().map(|(id, ..)| *id).collect();
         let logins: Vec<&str> = asked.iter().map(|(_, login, _)| *login).collect();
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT asked.id, m.id AS membership, m.name::text AS called, k.name_there AS kept, asked.twice,
+            // As in `who_meets`.
+            "WITH asked AS MATERIALIZED (
+                SELECT id, login, saml_fold(login) AS folded,
+                    count(*) OVER (PARTITION BY saml_fold(login)) > 1 AS twice
+                FROM unnest($2::text[], $3::text[]) AS one (id, login))
+            SELECT asked.id, m.id AS membership, m.name::text AS called, k.name_there AS kept, asked.twice,
                 (SELECT o.id_there FROM known_elsewhere o WHERE o.organization_id = $1
-                    AND o.folded = saml_fold(asked.login) AND o.id_there <> asked.id) AS holder,
+                    AND o.folded = asked.folded AND o.id_there <> asked.id) AS holder,
                 told.apps, told.titles
-            FROM (SELECT id, login, count(*) OVER (PARTITION BY saml_fold(login)) > 1 AS twice
-                FROM unnest($2::text[], $3::text[]) AS one (id, login)) asked
+            FROM asked
             CROSS JOIN LATERAL (SELECT * FROM known_elsewhere k
                 WHERE k.organization_id = $1 AND k.place = 'authentik' AND k.id_there = asked.id OFFSET 0) k
             CROSS JOIN LATERAL (SELECT * FROM memberships m
@@ -824,6 +861,7 @@ impl Tx<InOrganization> {
                 title,
             });
             let told: Vec<_> = told.collect();
+            let is_free = row.holder.is_none();
             let stays = if !told.is_empty() {
                 Some(WhyLoginStays::Told(told))
             } else if writes.contains(row.id.as_str()) {
@@ -839,6 +877,7 @@ impl Tx<InOrganization> {
                 name: row.called.0,
                 kept: row.kept,
                 stays,
+                is_free,
             };
             names.insert(row.id, name);
         }
@@ -1133,6 +1172,7 @@ impl Tx<InOrganization> {
                 came: one,
                 at_app,
                 puts_right: has.is_some(),
+                goes_with_others: false,
             }))
         };
         let all = known.iter();
@@ -1140,9 +1180,16 @@ impl Tx<InOrganization> {
             .map(|(who, at_app)| (who.as_str(), judge(who, at_app)))
             .collect();
         let in_vain = who_waits_in_vain(&wants);
+        let waits = wants.iter();
+        let waits = waits.filter_map(|(one, holder)| Some([*one, (*holder)?]));
+        let together: HashSet<Uuid> = waits.flatten().collect();
         for (_, one) in &mut all {
-            if matches!(one, Ok(Some(one)) if in_vain.contains(&one.came.person.as_uuid())) {
+            let Ok(Some(to_keep)) = one else { continue };
+            let person = to_keep.came.person.as_uuid();
+            if in_vain.contains(&person) {
                 *one = Err(MoveRefused::IdTaken);
+            } else {
+                to_keep.goes_with_others = together.contains(&person);
             }
         }
         Ok(all)
@@ -1965,6 +2012,27 @@ mod tests {
         let read = moving.fixture.all_read().await - before;
         assert_eq!(moving.count("app_person_ids").await, MANY.to_string());
         assert!(read < 100 * MANY, "{read}");
+
+        // So it is when an owner is shown them, and with their names, more than go at once.
+        let names = (1..=MANY).map(|n| (n.to_string(), format!("another {n}")));
+        let names: BTreeMap<_, _> = names.collect();
+        let asked = names.iter().map(|(id, login)| AskedAbout {
+            id_there: id.clone(),
+            login: login.clone(),
+            writes_login: false,
+            address: format!("p{id}@example.com"),
+        });
+        let asked: Vec<_> = asked.collect();
+        let before = moving.fixture.all_read().await;
+        let store = &moving.fixture.store;
+        let met = store.who_meets(organization, &asked).await.unwrap();
+        assert_eq!(met.len(), MANY);
+        let put = store.put_names_right(organization, moving.by, &names, now());
+        assert_eq!(put.await, Ok(Ok(BTreeMap::new())));
+        let read = moving.fixture.all_read().await - before;
+        let right = "known_elsewhere WHERE name_there = 'another ' || id_there";
+        assert_eq!(moving.count(right).await, MANY.to_string());
+        assert!(read < 200 * MANY, "{read}");
     }
 
     /// Refusal: a move gives nobody a way in as somebody who is there already, and joins nobody who left.
@@ -2637,7 +2705,7 @@ mod tests {
         let (store, app) = (&moving.fixture.store, Ref::Id(a.app));
         let looked = store.look_at_app_person_ids(a.organization, &app, &known);
         let both = BTreeSet::from(["1".to_owned(), "2".to_owned()]);
-        assert_eq!(looked.await.unwrap().unwrap().unwrap().put_right, both);
+        assert_eq!(looked.await.unwrap().unwrap().unwrap().together, both);
         let kept = store.keep_app_person_ids(a.organization, moving.by, &app, &known, now());
         assert_eq!(kept.await.unwrap(), Ok(()));
         let ids = "SELECT string_agg(k.id_there || ' ' || i.called, ', ' ORDER BY k.id_there)

@@ -132,8 +132,9 @@ pub struct IdAtApp {
 pub struct IdsLookedAt {
     /// Those whose id is kept already, by their ids there.
     pub kept: BTreeSet<String>,
-    /// Those of whom another one is kept that the app was never told. The new one takes its place.
-    pub put_right: BTreeSet<String>,
+    /// Those who get an id that another of these lets go of, or let go of one: they are kept in one change. The app
+    /// was never told what they let go of.
+    pub together: BTreeSet<String>,
     pub refused: BTreeMap<String, MoveRefused>,
 }
 

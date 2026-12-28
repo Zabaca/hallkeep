@@ -5,6 +5,10 @@
 -- over and the log goes in its time, but what the app was told stays with it.
 ALTER TABLE app_person_ids ADD COLUMN told_at timestamptz;
 DROP TRIGGER permanent ON app_person_ids;
+-- Right after a move Postgres can take the table for empty. By the organization alone it would go through everybody
+-- for each of them.
+DROP INDEX app_person_ids_of_person;
+CREATE INDEX app_person_ids_of_person ON app_person_ids (person_id, organization_id);
 
 ALTER TABLE app_person_ids NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE memberships NO FORCE ROW LEVEL SECURITY;
@@ -110,7 +114,7 @@ BEGIN
     told := ARRAY(SELECT i.told_at FROM hallkeep.app_person_ids i
         WHERE i.organization_id = OLD.organization_id AND i.person_id = OLD.person_id
             AND hallkeep.tells_the_name(i, OLD.folded)
-        ORDER BY i.app_id FOR UPDATE);
+        FOR UPDATE);
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
     IF array_remove(told, NULL) <> '{}' THEN
         RAISE EXCEPTION 'an app was told this name, and keeps what somebody has under it'
