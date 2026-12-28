@@ -37,7 +37,7 @@ These commits go straight to `main`. They name no person, company or host.
 `sweep.yml` runs everything at each push to `main`, one at a time. While one runs only the newest waits, and what stood between is dropped, so nobody starts or stops one. It ends as cancelled, which is neither green nor red, when a newer one waits or when only documents came in.
 
 - **Look at it after each merge and at the start of each turn:** `gh run list --workflow sweep.yml --limit 5`.
-- **A red one names the pull requests since the last green one** in its summary (`gh run view <id>`), also those whose own sweep was dropped. Until it is mended or taken back, nothing is merged that touches the same. When a mend takes longer than an hour, take the merge back.
+- **A red one names the pull requests since the last green one** in its summary (`gh run view <id>`), also those whose own sweep was dropped. Until it is mended or taken back, nothing is merged that touches the same. When a mend takes longer than an hour, take the merge back. Read the log first: what was not to be had elsewhere (Docker Hub answered 502 in the first trial of this) is judged again with `gh run rerun <id> --failed`, and nothing else is.
 - **It also starts the night's mutants and the week's large database** when their timer has not come.
 - **A release needs a green sweep of exactly its commit.** `gh run list --workflow sweep.yml --commit <whole sha> --status success` has to name one. Where there is none, because a newer one took its place, tag or branch that commit and start it there: `gh workflow run sweep.yml --ref <tag>`.
 

@@ -59,7 +59,7 @@ part_dependencies() {
 # Always these crates together, whatever the filterset: with others beside them cargo would build the
 # dependencies with other features, and all of them anew.
 part_tests() {
-  local crates config alone
+  local crates alone red=
   case "$1" in
     store) crates=(--package hallkeep-store) ;;
     others) crates=(--workspace --exclude hallkeep-store) ;;
@@ -67,20 +67,23 @@ part_tests() {
   esac
   command -v cargo-nextest >/dev/null || fail "install nextest first: cargo install --locked cargo-nextest"
   postgres
+  if [ "$1" = store ]; then
+    step cargo nextest run --locked "${crates[@]}" --no-fail-fast --partition "slice:$2" --filterset "$3"
+    return
+  fi
   # Some go by the clock, and have the machine to themselves. In one program they see to it with a lock,
-  # but nextest makes a program of each test. Found by what they call, so that a new one is among them.
+  # but nextest makes a program of each test. Found by what they call, so that a new one is among them, and
+  # dealt out by themselves: together they take longer than all others, and one machine would get most.
   alone="$(awk '
     match($0, /fn [a-z0-9_]+/) { name = substr($0, RSTART + 3, RLENGTH - 3) }
     /Place::alone\(\)/ { print "test(=" name ")" }' crates/hallkeep/tests/means.rs | sort -u | paste -sd '|' -)"
   [ -n "$alone" ] || fail "no test was found that has the machine to itself. Has crates/hallkeep/tests/means.rs changed?"
-  mkdir -p target
-  config="target/nextest-$1.toml"
-  {
-    cat .config/nextest.toml
-    printf '\n[[profile.default.overrides]]\nfilter = "%s"\nthreads-required = "num-test-threads"\n' "$alone"
-  } >"$config"
-  step cargo nextest run --locked "${crates[@]}" --config-file "$config" --no-fail-fast \
-    --partition "slice:$2" --filterset "$3"
+  step cargo nextest run --locked "${crates[@]}" --no-fail-fast --partition "slice:$2" \
+    --filterset "($3)&not($alone)" || red=yes
+  # Only here may there be none: a filterset that meets nothing at all is red above.
+  step cargo nextest run --locked "${crates[@]}" --no-fail-fast --partition "slice:$2" --test-threads 1 \
+    --no-tests pass --filterset "($3)&($alone)" || red=yes
+  [ -z "$red" ]
 }
 
 # These measure how long people wait, so nothing else runs beside them, and the mutants leave them out.
