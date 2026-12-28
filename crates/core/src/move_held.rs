@@ -138,6 +138,7 @@ mod tests {
 
     fn list(person: PersonComes) -> MoveList {
         MoveList {
+            page: MoveList::PAGE,
             from: "https://authentik.example.com".to_owned(),
             release: "2026.11.1".to_owned(),
             people: BTreeMap::from([("7".to_owned(), person)]),

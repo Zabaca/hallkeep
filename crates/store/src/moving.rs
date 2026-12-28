@@ -905,10 +905,15 @@ impl Tx<AsPerson> {
                 }
             }
         }
-        sqlx::query("DELETE FROM passwords WHERE person_id = $1")
-            .bind(self.person())
-            .execute(self.connection())
-            .await?;
+        // They may have used it since it was looked at, and then it is theirs.
+        let ended =
+            sqlx::query("DELETE FROM passwords WHERE person_id = $1 AND unused_until < now()")
+                .bind(self.person())
+                .execute(self.connection())
+                .await?;
+        if ended.rows_affected() == 0 {
+            return Ok((self, false));
+        }
         self.next_means_version().await?;
         for (organization, membership, Called(name), _, is_from_there) in places {
             if is_from_there {
@@ -1471,6 +1476,34 @@ mod tests {
         assert_eq!(named().await, Vec::<String>::new());
         store.remove_expired().await.unwrap();
         assert_eq!(left().await, is("0", "3"));
+    }
+
+    /// Refusal: whoever uses their password in the moment in which it would end keeps it.
+    #[tokio::test]
+    async fn a_password_that_is_used_as_it_ends_stays() {
+        let moving = Moving::begin().await;
+        let (store, database) = (&moving.fixture.store, &moving.fixture.database);
+        let who = comes("7", NEW);
+        assert!(matches!(moving.bring(&who).await, Ok(Brought::New(_))));
+        let over = "UPDATE passwords SET unused_until = now() - interval '1 second'
+            WHERE unused_until IS NOT NULL";
+        database.run(over).await;
+        let mut signs_in = database.superuser().await;
+        let uses = "BEGIN; UPDATE passwords SET unused_until = NULL WHERE unused_until IS NOT NULL";
+        sqlx::raw_sql(uses).execute(&mut signs_in).await.unwrap();
+        let (ended, ()) = tokio::join!(store.end_unused_passwords(), async {
+            database.until_one_waits().await;
+            let done = sqlx::raw_sql("COMMIT").execute(&mut signs_in).await;
+            done.unwrap();
+        });
+        assert_eq!(ended.unwrap(), 0);
+        assert!(store.password_of(NEW).await.unwrap().hash.is_some());
+        assert_eq!(
+            moving
+                .count("audit_log WHERE kind = 'brought_password_ended'")
+                .await,
+            "0"
+        );
     }
 
     /// Postgres takes the tables for empty right after a move brought everybody. The ids are looked up one by one

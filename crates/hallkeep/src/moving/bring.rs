@@ -212,12 +212,12 @@ async fn agreed(
         Problem::new(
             Exit::Conflict,
             "move_changed",
-            "What is kept is not what the owner said yes to, or another version of Hallkeep wrote it. Nobody was brought.",
+            "Another version of Hallkeep made the page that the owner said yes to, or what is kept of it was changed. Nobody was brought.",
             "Ask an owner anew, with the same command without --move.",
         )
     };
     let list: MoveList = serde_json::from_str(&kept.shown).map_err(|_| changed(()))?;
-    if written(&list)?.1 != kept.print {
+    if list.page != MoveList::PAGE || written(&list)?.1 != kept.print {
         return Err(changed(()));
     }
     Ok((id, list))

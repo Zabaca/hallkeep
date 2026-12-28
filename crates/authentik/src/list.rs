@@ -143,6 +143,7 @@ impl Reading {
         }));
         stay.sort_by(|a, b| (a.why, &a.name, &a.login).cmp(&(b.why, &b.name, &b.login)));
         let mut list = MoveList {
+            page: MoveList::PAGE,
             from: from.to_owned(),
             release: self.moving.version.clone(),
             // Hallkeep's own database has them.

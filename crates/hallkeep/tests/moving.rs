@@ -234,6 +234,17 @@ async fn whoever_still_is_as_the_owner_read_them_comes_with_what_they_had() {
         "0"
     );
 
+    // Nor by a yes to the page of another version, which may have named fewer of them.
+    let older = "SET session_replication_role = replica;
+        CREATE TABLE kept AS SELECT id, shown FROM moves; UPDATE moves SET shown = shown - 'page'";
+    there.server.database.run(older).await;
+    let (exit, said) = there.types(&with);
+    assert!(exit == 6 && said.contains("move_changed"), "{said}");
+    assert_eq!(there.owner.0.get(&path).await.status, 404);
+    let back = "SET session_replication_role = replica;
+        UPDATE moves m SET shown = kept.shown FROM kept WHERE kept.id = m.id; DROP TABLE kept";
+    there.server.database.run(back).await;
+
     // All this happens between the owner's look and the doing.
     {
         let mut people = there.people.lock().unwrap();

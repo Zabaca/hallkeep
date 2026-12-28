@@ -14,6 +14,8 @@ use crate::{Has, Method, Rules};
 /// All of it, as it is kept for a day. People are named by their ids there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoveList {
+    /// [`Self::PAGE`] of whoever wrote it. It has no default: one that has none is older than all that are known.
+    pub page: u16,
     /// Where it was read, such as `https://authentik.example.com`.
     pub from: String,
     pub release: String,
@@ -405,6 +407,10 @@ pub struct LoginThere {
 }
 
 impl MoveList {
+    /// Which page an owner reads of this list. It is one more whenever the page names somebody or something that it
+    /// did not before a yes: a yes to the one before brings nobody then.
+    pub const PAGE: u16 = 1;
+
     /// Who would find nothing any more in an app that they can open today.
     pub fn who_loses<'a>(
         &'a self,

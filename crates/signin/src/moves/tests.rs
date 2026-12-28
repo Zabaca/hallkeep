@@ -37,6 +37,7 @@ fn person(number: usize) -> PersonComes {
 /// So many with a password and digits each, and one app that all of them can open. Nothing is odd.
 fn list(count: usize) -> MoveList {
     MoveList {
+        page: MoveList::PAGE,
         from: "https://authentik.example.com".to_owned(),
         release: "2026.11.1".to_owned(),
         people: (0..count)
