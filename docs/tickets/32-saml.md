@@ -388,6 +388,75 @@ Built 2026-12-28, on part one. No migration.
 
 **Left:** that a plan is told one note for each app, however many it adds with one id.
 
+## 32f on paper
+
+Written 2026-12-28, before anything was built.
+
+**What somebody meets today,** by reading the code:
+
+- Each fault in what an app sent by SAML has one answer: "How to mend this for an app that uses SAML is not explained yet."
+- Two pages show a reference that `hallkeep explain` then does not find: the app knows somebody else by the same name, and the app would be told too much. The store looks for four kinds of entries, and theirs are not among them (`KINDS` in `store/src/explain.rs`).
+- Asked by person and app, it says that somebody would get in, also where the app knows somebody else by their name, or knows people by an address and has none of theirs.
+- "Robin got into Wiki" is said once an answer was sent. By SAML nobody here knows whether the app took it.
+- An app with SAML cannot be tried.
+
+### Part one, explaining
+
+**The log says which refusal it was.** Today 14 refusals and more become three faults and a sentence, and an explanation cannot go by a sentence. So the entry `app_request_refused` gets a field `saml` with a code that never changes. It is in the details of the entry, so it needs no migration. An entry from before has none and is explained as today. The step and the code of the fault stay what they are, for programs that go by them. `Wrong::refused` names each refusal, and its "anything else" goes: a new one then does not compile before it has its words.
+
+| `saml` | What is said to do | Who |
+|---|---|---|
+| `not_signed` | Have the app sign its requests, or stop checking them (`hallkeep saml change APP --checks-requests false`) | the app's keeper, or an admin |
+| `wrong_signature` | The app has another certificate than Hallkeep has of it: read its metadata again | an admin |
+| `unfit_signature` | Have the app sign with SHA-256 or better | the app's keeper |
+| `signed_inside` | Only a request by redirect is checked: send it so, or stop checking | the app's keeper, or an admin |
+| `too_old`, `not_yet` | Open the app again. If it goes on, a clock is wrong: the time here is said beside it | the app's keeper |
+| `for_another_address` | The app has another sign-in address than ours, which is shown | the app's keeper |
+| `several_apps` | Several apps have this id: have this one name its address in the request | the app's keeper |
+| `another_binding` | Have the app ask for its answer by POST | the app's keeper |
+| `asks_for_someone` | Have the app leave the person out of its request (`Subject`) | the app's keeper |
+| `no_issuer`, `unfit_id`, `another_version`, `too_long`, `unreadable` | What the app or its library sends wrong, one sentence each | the app's keeper |
+| `name_kind`, `name_meant_for`, `way_not_met`, `way_not_there` | What `Wrong::not_as_asked` says already | as there |
+
+- **To stop checking** is offered with what it means: from then on anybody can begin a sign-in in the app's name. The answer still goes only to the app's own addresses.
+- **An address that the app does not have** is told beside the nearest one, as for OpenID Connect and by the same functions (`compare`). A command is there only for the same host, port and scheme, and only when the log has the address whole. It names all addresses, since they take the place of those that are there. Beside it stands that anybody can have sent this.
+- **Two new causes,** at the step "answered":
+  - `name_of_someone_else`: whose name it was, as far as the entry says it. Two ways out, with their commands: it is the same person (`hallkeep saml give-id` with `--was`), or it is not, and they need another id there. Whose it was in another organization is not said, only that nobody here can give it.
+  - `told_too_much`: send fewer groups or roles.
+- **Asked by person and app,** the store also looks up what they would be called there, by the function that a sign-in uses, and writes nothing. Somebody else's name is said as above. For an address that is missing it says only the condition: "Wiki knows people by their address. Whoever has not shown one, or does not want it told, does not get in." Which of the two it is stays with the person (ADR 0002).
+- **"Got into"** becomes "was last sent to Wiki with an answer", with "whether Wiki let them in is not known here". An app with SAML never counts as working, so no command is held back for that reason, and each has its warning.
+- **Going over to another key** names the apps that somebody was given: in the command's answer, the API's and the question to the person who says yes. Ten by name and the rest as a number.
+- **`is_too_much`** measures with letters that take the most room in XML (`docs/later.md`, from PR 148). Otherwise `told_too_much` is a page 500 without an entry in just the case that it is for.
+
+### Part two, trying
+
+`hallkeep try APP` prints `/saml/ORGANIZATION/try/APP` for such an app, and with `--sent ADDRESS` the very request that the app sent by redirect.
+
+- **For whom:** `decide_trying`, as for OpenID Connect. Everybody else gets one answer, whether there is such an app or not.
+- **What the page has:** the first thing that is wrong with the request. Otherwise the address that the answer goes to, what they would be called and of which kind, each attribute with its values, how they signed in as the app would read it, which parts are signed and by which certificate, and what stands in their own way or in that of others.
+- **What it does not know** stands there too: whether the app has our certificate, and whether it takes the answer.
+- **Nothing comes of it.** No answer is made for the page, not even one that is hidden: a signed answer is a way in for whoever has it. No name is remembered, no id of a request is used up, no sign-in to the app and no entry is made.
+- **Of a request that was pasted** the age is not held against it, since it is always old by then, and the page says so. One from the future is.
+- A request by POST cannot be pasted. The page and `--help` say it.
+
+**Tests that come first,** each seen to fail:
+
+- For each code: the app sends that request, `hallkeep explain` is asked with the reference from the page, and what it says is done. Then the same person gets in.
+- Every command that is printed goes through a shell, as in ticket 18.
+- An admin of an organization that the app is open to reads neither whose name it was nor what the app sent.
+- A row beside R2's and R49's: after trying, the tables of sign-ins, names, requests and the log are as before, and no page has an answer in it. A stranger, a member and an admin of another organization get the same page as for an app that does not exist.
+- The new address keeps the limits of `strangers.rs`.
+
+**Not here:** the console (32g), which needs from this the codes and the link for trying. Certificates that have ended, or our own id given as the app's (`docs/later.md`): `saml/check` could say it, and that is a change of its own.
+
+**Size:** two pull requests, about 550 and 450 lines without tests.
+
+**For the lead to decide:**
+
+1. **0035 is not needed.** The number can go back.
+2. **Somebody without an address** gets a page without a reference and leaves no entry today. I would leave it so: an entry would tell the admin of one person what the condition above leaves open.
+3. **Stopping the check** as a command that is ready to be sent. I would offer it to a person and to an agent alike, since an agent waits for a yes there where the table above says so.
+
 ## Result of 32e-2
 
 Built 2026-12-28. It came out as three parts: with metadata, people's ids and the whole command it would have been about 2,100 lines, and files come on top of that.
