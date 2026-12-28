@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use hallkeep_core::{AppThere, GrantThere, GroupId, Holder, MembershipId, Role, Setup};
+use hallkeep_core::{
+    AppConnection, AppThere, GrantThere, GroupId, Holder, MembershipId, Role, Setup,
+};
 
 /// Longer lists have a line for each.
 const ON_ONE_LINE: usize = 3;
@@ -229,30 +231,35 @@ impl Writer<'_> {
         own.sort_by(|one, other| one.0.row.name.name.cmp(&other.0.row.name.name));
         for (there, own) in own {
             let app = &own.app;
-            let oidc = &app.oidc;
             let _ = write!(file, "\n[apps.{}]\n", app.name);
             line(file, "title", quoted(&app.title));
             line(file, "enabled", app.enabled);
             let or_none = |address: &Option<String>| quoted(address.as_deref().unwrap_or_default());
             line(file, "launch_address", or_none(&app.launch_address));
-            line(file, "public", oidc.public);
-            let check = own.front_check.as_ref().map(|there| &there.check);
-            line(file, "redirect_addresses", texts(&oidc.redirect_addresses));
-            line(file, "logout_addresses", texts(&oidc.logout_addresses));
-            line(file, "pkce_required", oidc.pkce_required);
-            line(file, "groups_in_id_token", oidc.groups_in_id_token);
-            line(file, "profile_in_id_token", oidc.profile_in_id_token);
-            line(file, "offline_access", oidc.offline_access);
-            line(file, "outlasts_sign_out", oidc.outlasts_sign_out);
-            let tell = or_none(&oidc.tell_sign_out_address);
-            line(file, "tell_sign_out_address", tell);
             line(file, "needs_full_name", app.needs_full_name);
-            if !oidc.public {
-                let _ = writeln!(
-                    file,
-                    "# Its secret cannot be read back. To set one from here: secret = {{ variable = \"{}\" }}",
-                    variable(&app.name, "SECRET")
-                );
+            match &app.connection {
+                AppConnection::Oidc(oidc) => {
+                    line(file, "public", oidc.public);
+                    line(file, "redirect_addresses", texts(&oidc.redirect_addresses));
+                    line(file, "logout_addresses", texts(&oidc.logout_addresses));
+                    line(file, "pkce_required", oidc.pkce_required);
+                    line(file, "groups_in_id_token", oidc.groups_in_id_token);
+                    line(file, "profile_in_id_token", oidc.profile_in_id_token);
+                    line(file, "offline_access", oidc.offline_access);
+                    line(file, "outlasts_sign_out", oidc.outlasts_sign_out);
+                    let tell = or_none(&oidc.tell_sign_out_address);
+                    line(file, "tell_sign_out_address", tell);
+                    if !oidc.public {
+                        let _ = writeln!(
+                            file,
+                            "# Its secret cannot be read back. To set one from here: secret = {{ variable = \"{}\" }}",
+                            variable(&app.name, "SECRET")
+                        );
+                    }
+                }
+                AppConnection::Saml(_) => {
+                    file.push_str("# It signs people in with SAML. A file does not say how, and cannot add such an app.\n");
+                }
             }
             self.access(file, there);
             if !there.roles.is_empty() {
@@ -263,7 +270,8 @@ impl Writer<'_> {
                     line(file, &role.name, quoted(&role.title));
                 }
             }
-            if let Some(check) = check {
+            if let Some(there) = &own.front_check {
+                let check = &there.check;
                 let _ = write!(file, "\n[apps.{}.front_check]\n", app.name);
                 line(file, "host", quoted(&check.host));
                 line(file, "proxy_networks", texts(&check.proxy_networks));

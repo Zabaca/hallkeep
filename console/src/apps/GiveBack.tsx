@@ -35,7 +35,7 @@ export const GiveBack = ({
     }
     // It only ever adds, to what is there now.
     const now = await read.fresh();
-    const all = now.value.oidc.redirect_addresses;
+    const all = now.value.oidc?.redirect_addresses ?? [];
     if (!all.includes(address)) {
       const oidc = { redirect_addresses: [...all, address] };
       await api.patch("/apps/{app}", { app: app.id }, { oidc }, { version: now.version });

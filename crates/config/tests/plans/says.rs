@@ -616,7 +616,7 @@ fn a_front_check_that_is_left_out_goes_when_that_is_allowed() {
     let is = applied(&was, less);
     let own = is.apps.values().next().unwrap().own.as_ref().unwrap();
     assert_eq!(
-        own.app.oidc.redirect_addresses,
+        own.app.oidc().unwrap().redirect_addresses,
         ["https://docs.example.com/b"]
     );
 
@@ -1254,7 +1254,7 @@ refuse_sent_headers = false
             .unwrap()
     };
     let phone = find("phone").own.as_ref().unwrap();
-    assert!(phone.app.oidc.public && !phone.app.enabled && phone.secret.is_none());
+    assert!(phone.app.oidc().unwrap().public && !phone.app.enabled && phone.secret.is_none());
     let pages = find("pages").own.as_ref().unwrap();
     assert_eq!(pages.secret, Some([0xee; 32]));
     let check = pages.front_check.as_ref().unwrap();
@@ -1262,9 +1262,12 @@ refuse_sent_headers = false
         (check.proxy_key, check.check.refuse_sent_headers),
         ([0xee; 32], false)
     );
-    assert!(pages.app.oidc.redirect_addresses.is_empty());
+    assert!(pages.app.oidc().unwrap().redirect_addresses.is_empty());
     let back = "https://pages.example.com/_hallkeep/back";
-    assert_eq!(pages.app.oidc.front_check_address.as_deref(), Some(back));
+    assert_eq!(
+        pages.app.oidc().unwrap().front_check_address.as_deref(),
+        Some(back)
+    );
 }
 
 /// How a mark is stored, and read again.
@@ -1467,4 +1470,109 @@ fn a_file_makes_nobody_and_names_each_once() {
     // What cannot be seen is no name.
     let hidden = "[people.\"bo@example.com\"]\ngiven_name = \"\\u200B\"";
     assert!(try_wanted(hidden).is_err());
+}
+
+/// The small organization, whose wiki signs people in with SAML.
+fn by_saml() -> Setup {
+    let mut setup = small();
+    let own = setup
+        .apps
+        .values_mut()
+        .filter_map(|there| there.own.as_mut());
+    let wiki = own.into_iter().find(|own| own.app.name == "wiki").unwrap();
+    wiki.secret = None;
+    wiki.app.connection = AppConnection::Saml(Box::new(SamlConnection {
+        id: "https://wiki.example.com".to_owned(),
+        addresses: vec![SamlAddress {
+            address: "https://wiki.example.com/saml".to_owned(),
+            number: None,
+        }],
+        certificates: Vec::new(),
+        checks_requests: false,
+        naming: SamlNaming {
+            format: SamlNameFormat::Email,
+            from: SamlNameFrom::Address,
+            within: None,
+            meant_for: None,
+        },
+        attributes: Vec::new(),
+        signed: SamlSigned::Both,
+    }));
+    setup
+}
+
+/// Taken for one with OpenID Connect, it would be told that it is connected, and nobody would get in.
+#[test]
+fn a_file_sets_nothing_of_openid_connect_for_an_app_with_saml() {
+    for (line, name) in [
+        ("public = true", "public"),
+        ("public = false", "public"),
+        (
+            "redirect_addresses = [\"https://wiki.example.com/b\"]",
+            "redirect_addresses",
+        ),
+        ("logout_addresses = []", "logout_addresses"),
+        ("pkce_required = true", "pkce_required"),
+        ("groups_in_id_token = false", "groups_in_id_token"),
+        ("profile_in_id_token = false", "profile_in_id_token"),
+        ("offline_access = false", "offline_access"),
+        ("outlasts_sign_out = false", "outlasts_sign_out"),
+        ("tell_sign_out_address = \"\"", "tell_sign_out_address"),
+        ("secret = { variable = \"WIKI\" }", "secret"),
+        (
+            "front_check = { host = \"wiki.example.com\" }",
+            "front_check",
+        ),
+    ] {
+        let text = format!("[apps.wiki]\n{line}");
+        let at = format!("apps.wiki.{name}");
+        let told = faults(&by_saml(), &removing(&text)).into_iter();
+        let told: Vec<_> = told.map(|(_, at, why)| (at, why)).collect();
+        assert_eq!(told, [(at, Misfit::UsesSaml)], "{line}");
+    }
+}
+
+/// A template of an app that is there says nothing of it, and where one with SAML leads no file can change.
+#[test]
+fn a_template_is_left_out_for_an_app_with_saml() {
+    let text = "[apps.wiki]\ntemplate = \"grafana\"\nblanks = { app_url = \"wiki.example.com\" }";
+    let tells = plan(&by_saml(), &wanted(text)).tells;
+    assert_eq!(tells.changes, []);
+    let left: Vec<_> = tells.templates_left.iter().collect();
+    assert_eq!(left.len(), 1);
+    assert_eq!((left[0].name.as_str(), &left[0].elsewhere), ("wiki", &None));
+}
+
+/// What every app has is set by a file, and what the server writes of it changes nothing and says why there
+/// is no more.
+#[test]
+fn a_file_sets_of_an_app_with_saml_what_every_app_has() {
+    let was = by_saml();
+    let text = "[apps.wiki]\ntitle = \"Notes\"\nenabled = false\nneeds_full_name = true\nlaunch_address = \"https://wiki.example.com/\"\naccess = [\"ops\"]\nroles = { boss = \"Boss\" }";
+    let is = apply(&was, &wanted(text));
+    let wiki = |setup: &Setup| {
+        let mut own = setup.apps.values().filter_map(|there| there.own.as_ref());
+        own.find(|own| own.app.name == "wiki").unwrap().app.clone()
+    };
+    let (before, after) = (wiki(&was), wiki(&is));
+    assert_eq!(
+        (&*after.title, after.enabled, after.needs_full_name),
+        ("Notes", false, true)
+    );
+    assert_eq!(
+        after.launch_address.as_deref(),
+        Some("https://wiki.example.com/")
+    );
+    assert_eq!(after.connection, before.connection);
+
+    let written = hallkeep_config::write(&is);
+    let (_, of_wiki) = written.split_once("[apps.wiki]").unwrap();
+    assert!(
+        of_wiki.contains("It signs people in with SAML."),
+        "{written}"
+    );
+    for word in ["redirect_addresses", "pkce", "SECRET", "public"] {
+        assert!(!of_wiki.contains(word), "{written}");
+    }
+    assert!(plan(&is, &wanted(&written)).tells.changes.is_empty());
 }

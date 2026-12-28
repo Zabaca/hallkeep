@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Does scripts/touched pick what a change needs? What it leaves out is seen only on main, so what decides
+# who gets in, and what has no place, are looked at here. Part of `scripts/check source`; runs no checks.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+bad=
+wrong() {
+  echo "scripts/test-touched: $*" >&2
+  bad=yes
+}
+
+# touched <file> <what it needs>...: a part of the output for each, and `no:` before what must not be there.
+touched() {
+  local file="$1" said one
+  shift
+  said="$(scripts/touched --of "$file")"
+  for one in "$@"; do
+    case "$one" in
+      no:*) [[ "$said" != *"${one#no:}"* ]] || wrong "$file should not need '${one#no:}':"$'\n'"$said" ;;
+      *) [[ "$said" == *"$one"* ]] || wrong "$file needs '$one', and gets:"$'\n'"$said" ;;
+    esac
+  done
+}
+
+everything=('tests store 1/1 all()' 'check busy' 'tests others 1/1 all()' 'check console' 'check browser 1/1' 'check library')
+
+# What has no place, and what every test rests on.
+for one in what/nobody.knows crates/no-such-crate/src/lib.rs Cargo.toml rust-toolchain.toml clippy.toml .cargo/config.toml \
+  .config/nextest.toml scripts/touched scripts/guarded .github/workflows/touched.yml; do
+  touched "$one" "${everything[@]}"
+done
+touched Cargo.lock "${everything[@]}" 'dependencies '
+touched Dockerfile "${everything[@]}" 'containers '
+touched scripts/test-saml "${everything[@]}" 'saml '
+
+# Whichever crate it is, all that is built on it, by however many steps, and so the refusals that run
+# against the real program. A new crate is no exception, since nothing here names any.
+workspace="$(cargo metadata --no-deps --format-version 1 --locked --offline)"
+while read -r folder uses_store in_the_program; do
+  touched "crates/$folder/src/any.rs" "package(=hallkeep" "$([ "$in_the_program" = true ] && echo 'package(=hallkeep)' || echo 'check source')" \
+    "$([ "$uses_store" = true ] && echo 'tests store 1/1 all()' || echo 'no:tests store')"
+done < <(jq -r '
+  (.packages | map({ (.name): [.dependencies[] | select(.path) | .name] }) | add) as $uses
+  | def reaches($what): . as $one | $one == $what or any($uses[$one][] | select(. != $one); reaches($what));
+  .packages[] | .name as $name | (.manifest_path | split("/")[-2]) as $folder | select($folder != "store")
+  | [$folder, ("hallkeep-store" | reaches($name)), ("hallkeep" | reaches($name))] | map(tostring) | join(" ")' <<<"$workspace")
+for one in src/walls.rs src/sessions.rs src/rights.sql migrations/0001_first.sql src/testing/fixture.rs; do
+  touched "crates/store/$one" 'tests store 1/1 all()' 'check busy' 'package(=hallkeep)'
+done
+touched crates/oidc/src/token.rs 'package(=hallkeep-oidc)' 'package(=hallkeep)' 'no:check browser'
+touched crates/signin/templates/sign_in.html 'package(=hallkeep)' 'sign-in.spec' 'ways-in.spec' 'no:console-apps.spec'
+# A test of `mcp` reads the source of `api`, which cargo knows nothing of.
+touched crates/api/src/route.rs 'package(=hallkeep-api)' 'package(=hallkeep-mcp)'
+# Nothing is built on a test.
+touched crates/hallkeep/tests/means.rs 'binary(=means)' 'no:package(=hallkeep)|' 'no:tests store'
+touched crates/hallkeep/tests/support/mod.rs 'package(=hallkeep)'
+touched crates/store/src/means/tests.rs 'tests store 1/1 all()' 'no:tests others'
+# What was removed is touched as well.
+touched crates/hallkeep/tests/no_longer_there.rs 'package(=hallkeep)'
+touched tests/browser/no-longer-there.spec.ts 'console-people.spec' 'ways-in.spec'
+
+# Every file that a crate takes in from elsewhere leads to that crate, whatever it is called. They are found
+# here in another way than in scripts/touched: by all that is named with `../` and is there.
+count=0
+while IFS=: read -r reader named; do
+  path="$(realpath "$(dirname "$reader")/$named" 2>/dev/null || true)"
+  [ -f "$path" ] || path="$(realpath "$(cut -d/ -f1-2 <<<"$reader")/$named" 2>/dev/null || true)"
+  path="${path#"$PWD/"}"
+  if [ ! -f "$path" ] || [[ "$path" == crates/* ]]; then continue; fi
+  count=$((count + 1))
+  folder="$(cut -d/ -f2 <<<"$reader")"
+  if [ "$folder" = hallkeep ]; then touched "$path" 'package(=hallkeep)'; else touched "$path" "package(=hallkeep-$folder)"; fi
+done < <(git grep -oE '"(\.\./)+[^" ]+"' -- 'crates/*.rs' | tr -d '"' | grep -v templates/apps/ | sort -u)
+[ "$count" -ge 10 ] || wrong "only $count files were found that a crate takes in from elsewhere"
+# One that is part of the program, and one that so far only the test meets that looks for all of them.
+touched templates/apps/grafana.json 'package(=hallkeep-config)' 'package(=hallkeep-cli)' 'package(=hallkeep)'
+touched templates/apps/new.json 'package(=hallkeep-config)'
+
+# Pages.
+touched console/src/people/Person.tsx 'check console' 'console-people.spec' 'no:console-apps.spec' 'no:tests others'
+# Named after no folder of the console, so it goes with every page.
+touched console/src/people/Person.tsx 'console-picker.spec' ' console.spec'
+touched console/src/apps/Picker.tsx 'console-picker.spec' 'console-apps.spec' 'no:console-people.spec'
+touched console/src/kit/Button.tsx 'console-people.spec' 'console-apps.spec' 'no: sign-in.spec'
+touched console/src/styles/tokens.css 'console-people.spec' ' sign-in.spec' 'package(=hallkeep-signin)'
+touched tests/browser/ways-in.spec.ts 'browser 1/1 ways-in.spec'
+touched tests/browser/hallkeep.ts 'console.spec' 'ways-in.spec' 'journeys '
+
+# Documents. The list is never empty.
+touched docs/later.md 'check source' 'no:tests'
+touched docs/roles.md 'package(=hallkeep-core)' 'no:tests store'
+touched docs/api/openapi.json 'binary(=api)' 'check console'
+
+# What only another program can judge.
+touched tests/saml/xmlsec1/Dockerfile 'saml '
+touched crates/saml/src/lib.rs 'saml  '
+touched crates/core/src/saml.rs 'no:saml  '
+touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik
+
+# One that is left out at both ends would be missed by nobody.
+known="$(sed -nE 's/^judges=\((.*)\)$/\1/p' scripts/touched | tr ' ' '\n' | sort)"
+there="$(sed -n '/^jobs:/,$p' .github/workflows/judges.yml | sed -nE 's/^  ([a-z-]+):$/\1/p' | sort)"
+[ "$known" = "$there" ] || wrong "scripts/touched has the judges $(xargs <<<"$known"), and judges.yml $(xargs <<<"$there")"
+for one in $known; do
+  grep -q "!cancelled() && contains(fromJSON(inputs.which), '$one')" .github/workflows/judges.yml || wrong "judges.yml never asks for '$one'"
+done
+
+# The sweep leaves nothing out.
+plan="$(scripts/touched --plan --all 2>/dev/null)"
+[ "$(jq '.jobs | length' <<<"$plan")" -eq 7 ] || wrong "all of it is seven jobs, and here are: $(jq -c '[.jobs[].name]' <<<"$plan")"
+[ "$(jq '.judges | length' <<<"$plan")" -eq "$(wc -l <<<"$known")" ] || wrong "all of it has every judge"
+[ "$(jq .most <<<"$plan")" -eq 2 ] || wrong "the sweep has two machines beside its judges, and gives way to pull requests"
+
+[ -z "$bad" ] || exit 1
+echo "Each has its place."

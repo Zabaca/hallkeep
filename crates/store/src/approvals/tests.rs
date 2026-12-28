@@ -78,6 +78,7 @@ pub(crate) fn asked_for(risk: Risk) -> Asked {
         not_known: 0,
         alone_at: Vec::new(),
         about: BTreeSet::new(),
+        names_given: Vec::new(),
         file: None,
         all: 1,
         seen: "seen".to_owned(),
@@ -227,7 +228,7 @@ async fn everything(fixture: &Fixture) -> String {
     all + &fixture.database.value(keys).await
 }
 
-fn waits<T: std::fmt::Debug>(result: Result<T>) -> Asked {
+pub(crate) fn waits<T: std::fmt::Debug>(result: Result<T>) -> Asked {
     match result {
         Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => *asked,
         other => panic!("it does not wait: {other:?}"),

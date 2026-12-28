@@ -287,7 +287,10 @@ async fn what_takes_something_away_goes_past_a_full_line() {
         );
     }
     let removes = |change: &&Done| change.noted.told_first.is_some();
-    assert_eq!(known.iter().find(removes).unwrap().name, "remove_app");
+    assert_eq!(
+        known.iter().find(removes).unwrap().name,
+        "remove_app_knowing"
+    );
 
     let done = every_change(When::FullLine).await;
     assert_eq!(done.len(), known.len());
@@ -324,7 +327,7 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "remove_grant",
         "remove_from_group",
         "remove_group",
-        "remove_app",
+        "remove_app_knowing",
         "end_membership",
         "remove_app_role",
         "give_up_app",

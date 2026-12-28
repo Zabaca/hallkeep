@@ -49,6 +49,11 @@ enum Work {
     Give(AppId, MembershipId, Option<String>, Vec<MembershipId>),
 }
 
+/// The server that an address is at.
+fn server(address: &str) -> &str {
+    address.split('/').nth(2).unwrap()
+}
+
 /// The workspace at the service that an address is of. Two of them have different people.
 fn workspace(address: &str) -> &str {
     address.split('/').nth(3).unwrap()
@@ -114,10 +119,11 @@ impl Real {
                 return Some(id.as_str()) == had && *id != is.id && came(id);
             }
             *id == is.id
-                || is
-                    .addresses
-                    .iter()
-                    .any(|one| was.addresses.contains(&one.address))
+                || is.addresses.iter().any(|one| {
+                    was.addresses
+                        .iter()
+                        .any(|it| server(it) == server(&one.address))
+                })
         });
         all.map(|(key, was)| (key.clone(), was.clone())).collect()
     }

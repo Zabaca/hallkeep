@@ -4,11 +4,11 @@
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, ByName, Entry, EntryFilter, EntryId,
-    Event, Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Lacking, Listed,
-    MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown,
-    MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once,
-    OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId, Session,
-    Sorted, Thing, Through, Whoami, Words,
+    Event, Failure, ForGood, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Lacking,
+    Listed, MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown,
+    MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, OidcConnection,
+    Once, OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId,
+    Session, Sorted, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -409,11 +409,17 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(App, Ended)> {
         let was = self.app_to_change(app, version).await?;
+        if change.is_of_oidc() {
+            of_oidc(&was)?;
+        }
         let (becomes, changes) = was.changed(change);
         if changes.is_empty() {
             return Ok((was, Ended::no_access()));
         }
-        if becomes.oidc.public && !becomes.oidc.pkce_required {
+        if becomes
+            .oidc()
+            .is_some_and(|oidc| oidc.public && !oidc.pkce_required)
+        {
             return Err(Failure::PublicNeedsPkce.into());
         }
         let off = was.enabled && !becomes.enabled;
@@ -453,6 +459,7 @@ impl Tx<InOrganization> {
         _: &TakingAway,
         by: &Acting,
         apps: &[Mention<AppId>],
+        known: Option<&ForGood>,
     ) -> Result<Ended> {
         let ids = each(apps, |app| app.id);
         self.hold_saml_sign_ins(&ids).await?;
@@ -476,6 +483,12 @@ impl Tx<InOrganization> {
         .await?;
         // While nobody can get an id there or come in by SAML any more, and nothing more is known of an account.
         let mut for_good = self.lost_with(&ids).await?;
+        if let Some(known) = known
+            && let Some(goes) = for_good.values().find(|goes| goes.has_more_than(known))
+            && !self.is_shown_first()
+        {
+            return Err(Failure::GoesForGood(*goes).into());
+        }
         // Their people there lose them as well.
         let others = self.others_served(&ids).await?.into_iter();
         let closed = others.filter_map(|(id, there, organization)| {
@@ -504,7 +517,7 @@ impl Tx<InOrganization> {
         secret: &[u8; 32],
     ) -> Result<App> {
         let app = self.app_to_change(app, version).await?;
-        if app.oidc.public {
+        if of_oidc(&app)?.public {
             return Err(Failure::AppIsPublic.into());
         }
         self.set_app_secret(app.id, secret).await?;
@@ -514,6 +527,11 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await?;
         self.app(&Ref::Id(app.id)).await
     }
+}
+
+/// For what an app that uses SAML has nothing of.
+pub(crate) fn of_oidc(app: &App) -> Result<&OidcConnection> {
+    app.oidc().ok_or_else(|| Failure::AppUsesSaml.into())
 }
 
 /// One column of rows to write.
@@ -725,6 +743,14 @@ impl Management for Store {
         .await
     }
 
+    async fn lost_with_app(&self, by: &Acting, app: AppId) -> Result<ForGood> {
+        self.read(by, |mut tx| async move {
+            let lost = tx.lost_with(&[app]).await?.remove(&app);
+            Ok((tx, lost.unwrap_or_default()))
+        })
+        .await
+    }
+
     async fn add_app(
         &self,
         by: &Acting,
@@ -770,10 +796,17 @@ impl Management for Store {
         }
     }
 
-    async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
+    async fn remove_app_knowing(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        known: Option<&ForGood>,
+    ) -> Result<App> {
         self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
             let app = tx.app_to_change(app, version).await?;
-            let ended = tx.remove_apps(&taking, by, &[app_named(&app)]).await?;
+            let named = [app_named(&app)];
+            let ended = tx.remove_apps(&taking, by, &named, known).await?;
             Ok((tx, app, ended))
         })
         .await
@@ -1046,7 +1079,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::changes::Walk;
     use crate::testing::{
-        Fixture, Member as Person, Side, end_membership, keys_after_ending, open, until,
+        Fixture, Member as Person, Side, end_membership, keys_after_ending, nobodys_login, open,
+        until,
     };
 
     const HASH: [u8; 32] = [0xcd; 32];
@@ -1198,7 +1232,7 @@ pub(crate) mod tests {
         let done = store.remove_group(by, &group).await;
         walk.did("remove_group", done).await;
         let done = store.remove_app(by, &app_ref, None).await;
-        walk.did("remove_app", done).await;
+        walk.did("remove_app_knowing", done).await;
     }
 
     /// Somebody else removed it meanwhile and added another one by the same name, with addresses of its
@@ -1741,9 +1775,9 @@ pub(crate) mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         for (by, expected) in [
             (SignedInBy::Passkey, vec!["org-a", "org-b"]),
-            (SignedInBy::OutsideLogin(a.organization), vec!["org-a"]),
-            (SignedInBy::OutsideLogin(b.organization), vec!["org-b"]),
-            (SignedInBy::OutsideLogin(OrganizationId::new()), vec![]),
+            (SignedInBy::OutsideLogin(a.outside), vec!["org-a"]),
+            (SignedInBy::OutsideLogin(b.outside), vec!["org-b"]),
+            (SignedInBy::OutsideLogin(nobodys_login()), vec![]),
         ] {
             let session = Session {
                 id: SessionId::new(),

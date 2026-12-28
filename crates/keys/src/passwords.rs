@@ -166,6 +166,11 @@ pub fn is_from_elsewhere(stored: &str) -> bool {
     !stored.starts_with(OURS) || PasswordHash::new(stored).is_err()
 }
 
+/// Whether a hash is one that a password is ever checked against here. It says nothing of the password.
+pub fn can_check(stored: &str) -> bool {
+    Stored::read(stored).is_some()
+}
+
 fn argon2() -> Argon2<'static> {
     Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::DEFAULT)
 }
