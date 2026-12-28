@@ -17,6 +17,8 @@ use crate::changes::Walk;
 use crate::manage::tests::{agent, inside};
 use crate::testing::{Fixture, end_membership, until};
 
+mod removing;
+
 /// This part's share of the changes that [`crate::changes`] makes.
 pub(crate) async fn every_change(walk: &mut Walk<'_>) {
     let (store, by, side) = (walk.store, walk.by, walk.side);
@@ -310,9 +312,12 @@ impl Try {
             Self::Offer | Self::TurnOn => &[Risk::OpensToOthers],
             Self::Accept => &[Risk::TakesInApp],
             Self::RemoveCrowd | Self::PlanTheCrowdAway => &[Risk::TakesFromMany],
-            Self::TurnOff | Self::RemoveApp | Self::RemoveRole => {
-                &[Risk::TakesFromMany, Risk::TakesFromOthers]
-            }
+            Self::TurnOff | Self::RemoveRole => &[Risk::TakesFromMany, Risk::TakesFromOthers],
+            Self::RemoveApp => &[
+                Risk::LosesForGood,
+                Risk::TakesFromMany,
+                Risk::TakesFromOthers,
+            ],
             Self::Close => &[Risk::TakesFromOthers],
             Self::SendElsewhere
             | Self::MoveFrontCheck

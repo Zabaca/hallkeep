@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
+    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
     SamlIdHolder, SamlKeyId, SignInRefusal, SignedInBy,
 };
@@ -213,6 +213,9 @@ pub enum Event {
     /// All access to it went with it.
     AppRemoved {
         app: Mention<AppId>,
+        /// What went for good. Nothing in an entry of a version that did not look.
+        #[serde(default, skip_serializing_if = "ForGood::is_nothing")]
+        for_good: ForGood,
     },
     /// The one before stopped working.
     AppSecretMade {
@@ -1247,8 +1250,21 @@ mod tests {
                 json!({ "kind": "app_changed", "app": wiki, "changes": changed }),
             ),
             (
-                Event::AppRemoved { app: app.clone() },
+                Event::AppRemoved {
+                    app: app.clone(),
+                    for_good: ForGood::default(),
+                },
                 json!({ "kind": "app_removed", "app": wiki }),
+            ),
+            (
+                Event::AppRemoved {
+                    app: app.clone(),
+                    for_good: ForGood {
+                        ids: 37,
+                        saml: true,
+                    },
+                },
+                json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true } }),
             ),
             (
                 Event::AppSecretMade { app: app.clone() },

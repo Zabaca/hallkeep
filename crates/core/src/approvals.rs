@@ -50,6 +50,8 @@ pub enum Risk {
     TakesInApp,
     /// The entries of the audit log that are older go for good.
     ShortensLog,
+    /// An app is removed, and something with it that nobody can make again.
+    LosesForGood,
     /// More than [`MOST_LOSE_ACCESS`] people cannot open an app any more, counting whom agents took it
     /// from within a day.
     TakesFromMany,
@@ -84,6 +86,7 @@ impl Risk {
             Self::OpensToOthers => "opens_to_others",
             Self::TakesInApp => "takes_in_app",
             Self::ShortensLog => "shortens_log",
+            Self::LosesForGood => "loses_for_good",
             Self::TakesFromMany => "takes_from_many",
             Self::TakesFromOthers => "takes_from_others",
             Self::StopsSignIn => "stops_sign_in",
@@ -127,6 +130,38 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
 
 /// The setting of an organization that says whether what its agents do waits.
 pub const NEED_APPROVAL: &str = "agents_need_approval";
+
+/// What goes with an app that is removed and that nobody can make again, also not by adding the app again. What
+/// else goes, such as who has access, an admin or an agent can give again.
+///
+/// Whatever is kept with an app from now on and is lost with it gets a field here. Each place that takes this
+/// apart names all of them, so none is forgotten where it is counted, asked about or told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForGood {
+    /// How many people the app knows by an id of their own: one that an admin gave them there, or that they had
+    /// before the app came to Hallkeep.
+    pub ids: usize,
+    /// How it signs people in by SAML, its addresses and its certificates, once somebody came to it so or has an
+    /// id of their own there. Before that, whoever set it up can do so again.
+    pub saml: bool,
+}
+
+impl ForGood {
+    pub fn is_nothing(&self) -> bool {
+        let Self { ids, saml } = *self;
+        ids == 0 && !saml
+    }
+
+    /// Of what there is something, without how much.
+    fn kinds(self) -> Self {
+        let Self { ids, saml } = self;
+        Self {
+            ids: ids.min(1),
+            saml,
+        }
+    }
+}
 
 impl Event {
     /// Why a change that writes this can be risky. Whom it is about is judged beside this, in
@@ -177,6 +212,9 @@ impl Event {
                 address.then_some(Risk::ChangesWayIn)
             }
             Self::RecoveryStarted { .. } => Some(Risk::ChangesWayIn),
+            Self::AppRemoved { for_good, .. } => {
+                (!for_good.is_nothing()).then_some(Risk::LosesForGood)
+            }
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
@@ -214,7 +252,6 @@ impl Event {
             | Self::GroupMemberAdded { .. }
             | Self::GroupMemberRemoved { .. }
             | Self::AppAdded { .. }
-            | Self::AppRemoved { .. }
             | Self::AccessGiven { .. }
             | Self::AccessTaken { .. }
             | Self::AgentAdded { .. }
@@ -313,10 +350,15 @@ impl Event {
     /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
     pub fn without_counts(&self) -> Self {
         let mut same = self.clone();
-        if let Self::SamlIdShared { others, .. } = &mut same {
-            for one in others {
-                one.people = 0;
+        match &mut same {
+            Self::SamlIdShared { others, .. } => {
+                for one in others {
+                    one.people = 0;
+                }
             }
+            // People come to the app until it goes, and the yes is to what it takes along.
+            Self::AppRemoved { for_good, .. } => *for_good = for_good.kinds(),
+            _ => {}
         }
         same
     }
@@ -477,7 +519,7 @@ impl Event {
     fn about_app(&self) -> Option<&Mention<AppId>> {
         match self {
             Self::AppChanged { app, .. }
-            | Self::AppRemoved { app }
+            | Self::AppRemoved { app, .. }
             | Self::AppSecretMade { app }
             | Self::AccessGiven { app, .. }
             | Self::AccessTaken { app, .. }
@@ -1964,7 +2006,11 @@ mod tests {
         let (plan, file) = (PlanId::new(), "main".to_owned());
         let applied = Event::PlanApplied { plan, file };
         assert_eq!(applied.made(), Some(plan.as_uuid()));
-        assert_eq!(Event::AppRemoved { app }.made(), None);
+        let removed = Event::AppRemoved {
+            app,
+            for_good: ForGood::default(),
+        };
+        assert_eq!(removed.made(), None);
     }
 
     #[test]

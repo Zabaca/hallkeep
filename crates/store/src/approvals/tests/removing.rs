@@ -1,0 +1,249 @@
+//! What goes for good with an app, and who has to say yes to it.
+
+use hallkeep_core::ForGood;
+
+use super::*;
+
+/// Apps that an agent has set up by a file of its own, and that nobody has.
+struct Place {
+    fixture: Fixture,
+    by: Acting,
+}
+
+fn wanted(apps: &[&str]) -> Wanted {
+    let app = |name: &&str| WantedApp {
+        name: (*name).to_owned(),
+        title: Some((*name).to_owned()),
+        redirect_addresses: Some(at(vec![format!("https://{name}.example.com/back")])),
+        ..WantedApp::default()
+    };
+    Wanted {
+        file: "apps".to_owned(),
+        allow_remove: true,
+        apps: apps.iter().map(app).collect(),
+        ..Wanted::default()
+    }
+}
+
+impl Place {
+    async fn with(apps: &[&str]) -> Self {
+        let fixture = Fixture::create().await;
+        let by = owners_agent(&fixture, "planner", 50).await;
+        let place = Self { fixture, by };
+        place.apply(&place.by, apps).await.unwrap();
+        place
+    }
+
+    /// The file says that there are these apps and no other.
+    async fn apply(&self, by: &Acting, apps: &[&str]) -> Result<()> {
+        let store = &self.fixture.store;
+        let plan = store.make_plan(by, &wanted(apps), now()).await.unwrap();
+        store.apply_plan(by, plan.id, now()).await.map(drop)
+    }
+
+    async fn remove(&self, by: &Acting, app: &str) -> Result<()> {
+        let app = Ref::Name(app.to_owned());
+        let removed = self.fixture.store.remove_app(by, &app, None).await;
+        removed.map(drop)
+    }
+
+    async fn keep(&self, app: &str, kept: &[Kept]) {
+        for one in kept {
+            let sql = one.sql(&self.fixture, app);
+            let always = "SET session_replication_role = replica;";
+            self.fixture.database.run(format!("{always}{sql}")).await;
+        }
+    }
+
+    async fn is_there(&self, app: &str) -> bool {
+        let sql = format!("SELECT count(*) FROM apps WHERE name = '{app}'");
+        self.fixture.database.value(sql).await == "1"
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Kept {
+    Saml,
+    /// The member of A came to it so.
+    Came,
+    /// The member of A has one, given by an admin.
+    IdByHand,
+    /// The member of A and so many others had one before the app came here.
+    Brought(usize),
+}
+
+impl Kept {
+    fn sql(self, fixture: &Fixture, app: &str) -> String {
+        let (here, member) = (fixture.a.organization, &fixture.a.member);
+        let person = member.person.as_uuid();
+        let id = format!("(SELECT id FROM apps WHERE name = '{app}')");
+        match self {
+            Self::Saml => format!(
+                "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests,
+                    name_format, name_from, signed)
+                VALUES ('{here}', {id}, 'https://{app}.example.com', false, 'email', 'address', 'both')"
+            ),
+            Self::Came => format!(
+                "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+                VALUES ('{here}', {id}, 'https://{app}.example.com', sha256('robin'), 1, '{person}')"
+            ),
+            Self::IdByHand => format!(
+                "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called)
+                VALUES ('{here}', {id}, '{}', 'robin')",
+                member.membership
+            ),
+            Self::Brought(more) => format!(
+                "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+                SELECT '{here}', {id}, '{person}'::uuid, 'before'
+                UNION ALL SELECT '{here}', {id}, md5('p' || n)::uuid, 'before ' || n
+                    FROM generate_series(1, {more}) AS n
+                ON CONFLICT DO NOTHING"
+            ),
+        }
+    }
+}
+
+/// Refusal R26. An app that nobody used, and that holds nothing of the kind, goes at once: whoever set it up
+/// wrongly takes it away again. With whatever nobody can make again it waits, by hand and by a file, however few
+/// have it. A person does it with a sign-in from the last minutes.
+#[tokio::test]
+async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
+    let nothing = ForGood::default();
+    let ids = |ids| ForGood { ids, ..nothing };
+    let saml = |ids| ForGood { ids, saml: true };
+    for (kept, for_good) in [
+        (&[][..], nothing),
+        // It is set up, and nobody has come to it yet.
+        (&[Kept::Saml], nothing),
+        // It had SAML once.
+        (&[Kept::Came], nothing),
+        (&[Kept::Saml, Kept::Came], saml(0)),
+        (&[Kept::IdByHand], ids(1)),
+        (&[Kept::Saml, Kept::IdByHand], saml(1)),
+        (&[Kept::Brought(0)], ids(1)),
+        (&[Kept::Saml, Kept::Brought(36)], saml(37)),
+        // It is one person who has both.
+        (&[Kept::IdByHand, Kept::Brought(2)], ids(3)),
+    ] {
+        let place = Place::with(&["one", "two", "full"]).await;
+        // What is kept with another app is that one's.
+        let everything = [Kept::Saml, Kept::Came, Kept::IdByHand, Kept::Brought(5)];
+        place.keep("full", &everything).await;
+        for app in ["one", "two"] {
+            place.keep(app, kept).await;
+        }
+        let person = owner(&place.fixture).await;
+        signed_in_before(&place.fixture, 16).await;
+        let by_hand = place.remove(&place.by, "one").await;
+        let by_file = place.apply(&place.by, &["one", "full"]).await;
+        if for_good == nothing {
+            assert_eq!((by_hand, by_file), (Ok(()), Ok(())), "{kept:?}");
+            assert!(!place.is_there("two").await);
+            continue;
+        }
+        for (asked, name) in [(waits(by_hand), "one"), (waits(by_file), "two")] {
+            assert_eq!(asked.risks, [Risk::LosesForGood].into(), "{kept:?}");
+            assert_eq!(asked.needs, Role::Admin);
+            let [
+                Event::AppRemoved {
+                    app,
+                    for_good: goes,
+                },
+            ] = asked.events.as_slice()
+            else {
+                panic!("{kept:?}: {:?}", asked.events);
+            };
+            assert_eq!((app.name.as_str(), *goes), (name, for_good), "{kept:?}");
+        }
+        assert!(place.is_there("one").await && place.is_there("two").await);
+        let late = Err(refused(ApprovalFailure::SignInAgain));
+        assert_eq!(place.remove(&person, "one").await, late, "{kept:?}");
+        signed_in_before(&place.fixture, 14).await;
+        assert_eq!(place.remove(&person, "one").await, Ok(()), "{kept:?}");
+        assert!(!place.is_there("one").await);
+    }
+}
+
+/// People get an id at an app while somebody makes up their mind, so the yes is to what kinds of things go, and
+/// the log says how much went. What was not among them when it was shown is shown first.
+#[tokio::test]
+async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
+    let place = Place::with(&["one", "two"]).await;
+    let store = &place.fixture.store;
+    let person = owner(&place.fixture).await;
+    let ask = async |app: &str| {
+        place.keep(app, &[Kept::Saml, Kept::Brought(0)]).await;
+        // Nobody has come to it by SAML, but with an id it is set up for somebody.
+        let asked = waits(place.remove(&place.by, app).await);
+        let waits = store.ask(&place.by, &to_ask(asked.clone()), now()).await;
+        store.with_yes(Yes {
+            approval: waits.unwrap().id,
+            by: person.clone(),
+            seen: asked.seen,
+        })
+    };
+    let allowed = ask("one").await;
+    place.keep("one", &[Kept::Brought(37)]).await;
+    let one = Ref::Name("one".to_owned());
+    allowed.remove_app(&place.by, &one, None).await.unwrap();
+    let went = "SELECT details ->> 'for_good' FROM audit_log WHERE kind = 'app_removed'";
+    let went = place.fixture.database.value(went).await;
+    assert_eq!(went, r#"{"ids": 38, "saml": true}"#);
+
+    place.keep("two", &[Kept::Brought(0)]).await;
+    let asked = waits(place.remove(&place.by, "two").await);
+    let waiting = store.ask(&place.by, &to_ask(asked.clone()), now()).await;
+    let allowed = store.with_yes(Yes {
+        approval: waiting.unwrap().id,
+        by: person.clone(),
+        seen: asked.seen,
+    });
+    place.keep("two", &[Kept::Saml]).await;
+    let two = Ref::Name("two".to_owned());
+    let changed = allowed.remove_app(&place.by, &two, None).await;
+    let Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(asked)))) = changed else {
+        panic!("{changed:?}");
+    };
+    let [Event::AppRemoved { for_good, .. }] = asked.events.as_slice() else {
+        panic!("{:?}", asked.events);
+    };
+    assert!(for_good.saml);
+    assert!(place.is_there("two").await);
+}
+
+/// What becomes of a table's rows when an app of theirs is removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    /// They go and nobody can make them again: [`ForGood`] counts them, and removing waits.
+    ForGood,
+    /// They go, and somebody can make the same again, or they are of no use without the app.
+    Again,
+    /// They stay, at least until all that waits for the app was told.
+    Stay,
+}
+
+/// Refusal R26. A new table that says something of an app is red here until it is said on which side it is.
+#[tokio::test]
+async fn whatever_is_kept_with_an_app_is_on_one_side() {
+    let fixture = Fixture::create().await;
+    // What goes with an app by its foreign keys, however many lie between, and what has an app in it.
+    let found = "WITH RECURSIVE goes AS (
+            SELECT 'hallkeep.apps'::regclass::oid AS id
+            UNION SELECT c.conrelid FROM pg_constraint c JOIN goes g ON g.id = c.confrelid
+            WHERE c.contype = 'f' AND c.confdeltype = 'c')
+        SELECT string_agg(concat_ws(' ', c.relname, g.id IS NOT NULL), ', ' ORDER BY c.relname)
+        FROM pg_class c LEFT JOIN goes g ON g.id = c.oid
+        WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind IN ('r', 'p')
+            AND c.relname <> 'apps' AND (g.id IS NOT NULL OR EXISTS (
+                SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0
+                    AND NOT a.attisdropped AND a.attname ~ '(^|_)apps?(_|$)'))";
+    let found = fixture.database.value(found).await;
+    let named = SIDES.iter().map(|(table, _)| *table);
+    println!("{found}");
+    assert_eq!(
+        found.split(", ").collect::<Vec<_>>(),
+        named.collect::<Vec<_>>()
+    );
+}
+
+const SIDES: &[(&str, Side)] = &[("", Side::ForGood), ("", Side::Again), ("", Side::Stay)];

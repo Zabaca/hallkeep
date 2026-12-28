@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
+    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
+    Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
     SamlAppBefore, SamlAppNow, SamlIdHolder, by_others,
 };
 use time::{OffsetDateTime, UtcOffset};
@@ -92,6 +92,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             format!("Send people who open {} elsewhere", short(&app.title))
         }
         Event::AppSecretMade { app } => format!("Give {} another secret", short(&app.title)),
+        Event::AppRemoved { app, .. } => format!("Remove {} for good", short(&app.title)),
         Event::ProxyKeyMade { app } => {
             format!("Give the proxy of {} another key", short(&app.title))
         }
@@ -459,7 +460,7 @@ fn elsewhere(event: &Event) -> Option<String> {
             of(organization),
             of(app)
         ),
-        Event::AppRemoved { app } => format!(
+        Event::AppRemoved { app, .. } => format!(
             "The other organizations that use the app {} lose it too.",
             of(app)
         ),
@@ -617,6 +618,22 @@ fn shall(event: &Event, asked: &Asked) -> String {
     )
 }
 
+/// What nobody can make again once the app is gone.
+fn lost(for_good: &ForGood) -> String {
+    let ForGood { ids, saml } = *for_good;
+    let mut said = String::new();
+    if ids > 0 {
+        let known = count(ids, "person is", "people are");
+        said.push_str(&format!(
+            " {known} known there by an id of their own, which nobody can make again."
+        ));
+    }
+    if saml {
+        said.push_str(" People sign in to it by SAML, and what was set up for that goes for good: its addresses and its certificates.");
+    }
+    said
+}
+
 /// What a change does, before it is done.
 fn will(event: &Event, known: &[Known]) -> String {
     let person = |one: &Named<MembershipId>| with_address(who(one), one, known);
@@ -657,9 +674,11 @@ fn will(event: &Event, known: &[Known]) -> String {
             format!("Take {} out of the group {}.", person(member), of(group))
         }
         Event::AppAdded { app } => format!("Add the app {}.", of(app)),
-        Event::AppRemoved { app } => {
-            format!("Remove the app {}, with all access to it.", of(app))
-        }
+        Event::AppRemoved { app, for_good } => format!(
+            "Remove the app {}, with all access to it.{}",
+            of(app),
+            lost(for_good)
+        ),
         Event::AppChanged { app, changes } => match changes.as_slice() {
             [only] if only.field == "enabled" && only.to == "false" => {
                 format!("Turn off the app {}, so nobody can open it.", of(app))

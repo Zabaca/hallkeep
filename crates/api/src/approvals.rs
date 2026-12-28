@@ -140,6 +140,9 @@ pub enum RiskShown {
     TakesInApp,
     /// Older entries of the audit log are removed.
     ShortensLog,
+    /// An app is removed, and something with it that nobody can make again: the ids that it knows people by, or
+    /// how it signs them in by SAML.
+    LosesForGood,
     /// More than ten people lose something, together with those whom agents took something from within
     /// a day.
     TakesFromMany,
@@ -172,6 +175,7 @@ impl From<Risk> for RiskShown {
             Risk::OpensToOthers => Self::OpensToOthers,
             Risk::TakesInApp => Self::TakesInApp,
             Risk::ShortensLog => Self::ShortensLog,
+            Risk::LosesForGood => Self::LosesForGood,
             Risk::TakesFromMany => Self::TakesFromMany,
             Risk::TakesFromOthers => Self::TakesFromOthers,
             Risk::StopsSignIn => Self::StopsSignIn,

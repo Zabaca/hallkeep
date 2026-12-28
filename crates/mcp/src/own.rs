@@ -282,6 +282,7 @@ const WORDS: &[&str] = &[
     "log_shortened",
     "log_shortened_by_owner",
     "login",
+    "loses_for_good",
     "logout_addresses",
     "long_ago",
     "longest_hours",
