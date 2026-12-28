@@ -201,7 +201,16 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 - The list of templates says `connects_with` (`oidc`, `saml` or nothing). A blank says a `usual` value and whether it takes `several`.
 - A blank that would send sign-ins elsewhere is refused (R56). So is `oidc` sent with a template that uses SAML.
 - **After the first part's reading:** Slack's blank takes `NAME.enterprise` too, by which an Enterprise organization's addresses are made. `saml_app` asks the check of any app with SAML itself, and what it refuses is told at the blank; a comma or a semicolon between two addresses is refused. Zoom, Slack, Atlassian and Notion say more of what comes before, what comes last and who gets back in.
-- **Not yet:** the console lists them and says the command (part 3), and a file of settings that names one is refused with the command to use instead (part 4).
+- **Not yet:** the console's form (part 3, below), and a file of settings that names one is refused with the command to use instead (part 4).
+
+### Result, part 3 (2026-12-28): the console
+
+- The picker offers the nine; Microsoft 365 stays "Cannot be added yet", with why. Any app with SAML is not offered there: its page is ticket 32g's.
+- **The page's order** is what has to be so first, then what goes into the app, then what is filled in here. Where there is no certificate a button makes it; adding the app makes it too. What was typed is kept in the tab across going away and loading again.
+- An app that hands out a file or a link that describes it can have the addresses filled in from it. Nothing is saved by reading it, and the person is told to look at them.
+- How an app is connected is under Advanced on its page. What both pages need is in `console/src/apps/saml`.
+- Our own words on these pages do not say SAML; an app's own menu and field names do, where they are quoted.
+- **Walked** in Chromium, Firefox, WebKit and by keyboard, at a phone's width and a desk's, light and dark. **Not tried with any app:** all stay `read`.
 
 ## Build
 
