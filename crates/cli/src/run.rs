@@ -15,7 +15,7 @@ use crate::place::Place;
 use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
-use crate::shown::{flag, items, joined, pairs, table, text, time};
+use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 use crate::{
     approvals, asking, config_files, explain, front_check, import, mcp, organization, people, saml,
 };
@@ -228,7 +228,11 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             if let Some(address) = tell_sign_out_address {
                 oidc.insert("tell_sign_out_address".to_owned(), json!(address));
             }
-            let mut body = Map::from_iter([("oidc".to_owned(), Value::Object(oidc))]);
+            // A template says which way the app is connected, so none is named that nothing was given of.
+            let mut body = Map::new();
+            if template.is_none() || !oidc.is_empty() {
+                body.insert("oidc".to_owned(), Value::Object(oidc));
+            }
             for (field, given) in [
                 ("name", name),
                 ("template", template),
@@ -262,9 +266,13 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                 in_full(app, &begins)
             }))
         }
-        AppCommand::Templates => {
+        AppCommand::Templates { name: None } => {
             let templates = server.ask(Ask::get(&["templates"])).await?;
             Ok(Said::new(templates, templates_shown))
+        }
+        AppCommand::Templates { name: Some(name) } => {
+            let template = server.ask(Ask::get(&["templates", named(name)?])).await?;
+            Ok(Said::new(template, template_shown))
         }
         AppCommand::List => {
             let apps = server.list(|| Ask::get(&["apps"]), ALL).await?;
@@ -646,30 +654,40 @@ fn filled_in(blanks: &[String]) -> Result<Value, Problem> {
     Ok(Value::Object(filled))
 }
 
-/// What to put where in an app that was made of a template, in the words of the app.
+/// What to put where in an app that a template makes, in the words of the app.
 fn in_the_app(app: &Value, begins: &str) -> String {
     let at = |name: &str| text(app, &format!("/in_the_app/{name}"));
-    let settings = items(app, "/in_the_app/settings");
-    let settings: Vec<_> = settings
-        .iter()
-        .map(|one| {
-            let mut value = text(one, "/value");
-            if value.is_empty() && flag(one, "/secret") {
-                if flag(app, "/oidc/public") {
-                    "(none: this app has no secret)"
-                } else {
-                    "(the secret is not shown again)"
-                }
-                .clone_into(&mut value);
+    let mut settings = Vec::new();
+    // A certificate has lines of its own, and stands after the others.
+    let mut in_lines = Vec::new();
+    for one in items(app, "/in_the_app/settings") {
+        let field = text(one, "/field");
+        let written = one.get("value").and_then(Value::as_str);
+        let mut value = match written {
+            Some(written) if written.trim_end().contains('\n') => {
+                let lines: Vec<_> = written.lines().map(clean).collect();
+                in_lines.push(format!("{field}:\n{}", lines.join("\n")));
+                "(below)".to_owned()
             }
-            let optional = if flag(one, "/optional") {
-                "  (optional)"
+            _ => text(one, "/value"),
+        };
+        if value.is_empty() {
+            let why = if !flag(one, "/secret") {
+                "(not there yet)"
+            } else if flag(app, "/oidc/public") {
+                "(none: this app has no secret)"
             } else {
-                ""
+                "(the secret is not shown again)"
             };
-            (text(one, "/field"), format!("{value}{optional}"))
-        })
-        .collect();
+            why.clone_into(&mut value);
+        }
+        let optional = if flag(one, "/optional") {
+            "  (optional)"
+        } else {
+            ""
+        };
+        settings.push((field, format!("{value}{optional}")));
+    }
     let pairs_of: Vec<_> = settings
         .iter()
         .map(|(name, value)| (name.as_str(), value.clone()))
@@ -679,12 +697,16 @@ fn in_the_app(app: &Value, begins: &str) -> String {
         true => address,
         false => format!(" ({address})"),
     };
-    let mut said = format!(
-        "{begins} Put these into {}.\n{}{address}\n\n{}",
-        at("title"),
+    let mut said = format!("{begins} Put these into {}.", at("title"));
+    said.push_str(&before_you_start(app, "/in_the_app/first"));
+    said.push_str(&format!(
+        "\n\n{}{address}\n\n{}",
         at("where/text"),
         pairs(&pairs_of)
-    );
+    ));
+    for one in in_lines {
+        said.push_str(&format!("\n\n{one}"));
+    }
     for one in items(app, "/in_the_app/settings") {
         if !text(one, "/note").is_empty() {
             said.push_str(&format!(
@@ -707,20 +729,76 @@ fn in_the_app(app: &Value, begins: &str) -> String {
     format!("{said}\n\n{checked}{}", notes(app))
 }
 
+/// What costs money in the app, or has to be so there, is read before anything is done there.
+fn before_you_start(of: &Value, at: &str) -> String {
+    let all: String = items(of, at)
+        .iter()
+        .map(|one| format!("\n  - {}", text(one, "")))
+        .collect();
+    match all.is_empty() {
+        true => all,
+        false => format!("\n\nBefore you start:{all}"),
+    }
+}
+
+/// One template, with what to do in the app before it is added.
+fn template_shown(template: &Value) -> String {
+    let title = text(template, "/title");
+    let name = text(template, "/name");
+    let why = text(template, "/cannot");
+    if !why.is_empty() {
+        return format!("{title} cannot be connected yet. {why}");
+    }
+    let mut add = format!("hallkeep app add --template {name}");
+    let mut asks = Vec::new();
+    for blank in items(template, "/blanks") {
+        let blank_name = text(blank, "/name");
+        let usual = text(blank, "/usual");
+        let usual = match usual.is_empty() {
+            true => {
+                add.push_str(&format!(" --blank {blank_name}=..."));
+                usual
+            }
+            false => format!(" Without it, {usual}."),
+        };
+        asks.push(format!(
+            "  {blank_name}: {} Such as {}.{usual}",
+            text(blank, "/find"),
+            text(blank, "/example")
+        ));
+    }
+    let mut said = match template.pointer("/in_the_app").filter(|one| !one.is_null()) {
+        Some(_) => in_the_app(template, &format!("{title}, before it is added.")),
+        None => format!(
+            "{title} is connected with OpenID Connect.{}{}",
+            before_you_start(template, "/first"),
+            notes(template)
+        ),
+    };
+    if !asks.is_empty() {
+        said.push_str(&format!("\n\nIt asks for:\n{}", asks.join("\n")));
+    }
+    format!("{said}\n\nAdd it with \"{add}\".")
+}
+
 fn templates_shown(templates: &Value) -> String {
     let rows = items(templates, "/items").iter().map(|one| {
         let asks: Vec<_> = items(one, "/blanks")
             .iter()
             .map(|blank| text(blank, "/name"))
             .collect();
+        let by_saml = match text(one, "/connects_with").as_str() {
+            "saml" => "by SAML, ",
+            _ => "",
+        };
         let asks = match text(one, "/cannot") {
-            why if why.is_empty() => format!("asks for {}", asks.join(", ")),
+            why if why.is_empty() => format!("{by_saml}asks for {}", asks.join(", ")),
             why => format!("not yet: {why}"),
         };
         [text(one, "/name"), text(one, "/title"), asks]
     });
     format!(
-        "{}\n\nAdd one with \"hallkeep app add --template NAME --blank NAME=VALUE\".",
+        "{}\n\nAdd one with \"hallkeep app add --template NAME --blank NAME=VALUE\". \"hallkeep app templates NAME\" says what to do in the app first.",
         table(["NAME", "APP", "CONNECTING IT"], rows.collect())
     )
 }

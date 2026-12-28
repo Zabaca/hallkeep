@@ -70,6 +70,12 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | No captcha at sign-up, and no place for one: our pages allow no script from elsewhere | Whoever is attacked all the same limits it to certain domains, or lets each new person wait for a yes | 41 |
 | An app's or an organization's own look on the sign-in page is a picture, one colour, one line of text and links. Where somebody types or reads an error only the colour is theirs, and Hallkeep's own line says last whose sign-in it is and at which address. Errors, approvals and recovery never take a look, letters take no picture, and a look has no name of its own | Less freedom than elsewhere (no layout, no CSS), so that no page can be made to deceive | 43 |
 | The sign-in page says which organization the app belongs to, before anybody has signed in | Whoever has the address of an app's sign-in learns the title of the organization that owns it, and nothing more | 43 |
+| Whoever is new and comes by Google, GitHub or another login types six digits from a letter once, a company's own people too; an invitation by letter stands for that | One letter for each on their first day, and without a mail server such a login lets in only whoever is invited. For it nobody becomes two people, and everybody has a way back in without Google | 44 |
+| An account at Google or elsewhere is never connected by its address, only by the person's own sign-in, an invitation or the digits | Whoever is here already signs in once with what they have before Google works for them | 44 |
+| Turning on such a login, or opening it to more people, waits for a person even where an organization lets its agents do everything | One yes, by somebody who has tried it. Whoever runs that server can come in as anybody connected, an owner too | 44 |
+| What an admin of a customer took away from somebody, the app's own server cannot give back; an admin there has to | The server is told no, and has to say "ask an admin of yours" | 42 |
+| When the certificate for SAML is changed, each app goes over by itself, once somebody says that it has the new one | Two certificates count for some weeks, and somebody has to go through the apps. The other way nobody gets in to any of them until all are done | 32g |
+| In the console nobody gives a person the ID that they had in an app before; the command and an agent do | A command to copy, on the rare day that it is needed | 32g |
 
 ## Done when
 

@@ -1544,8 +1544,7 @@ fn a_template_is_left_out_for_an_app_with_saml() {
     assert_eq!((left[0].name.as_str(), &left[0].elsewhere), ("wiki", &None));
 }
 
-/// What every app has is set by a file, and what the server writes of it changes nothing and says why there
-/// is no more.
+/// What every app has is set by a file, and what the server writes of it changes nothing.
 #[test]
 fn a_file_sets_of_an_app_with_saml_what_every_app_has() {
     let was = by_saml();
@@ -1568,12 +1567,304 @@ fn a_file_sets_of_an_app_with_saml_what_every_app_has() {
 
     let written = hallkeep_config::write(&is);
     let (_, of_wiki) = written.split_once("[apps.wiki]").unwrap();
-    assert!(
-        of_wiki.contains("It signs people in with SAML."),
-        "{written}"
-    );
+    assert!(of_wiki.contains("[apps.wiki.saml]\nid = "), "{written}");
     for word in ["redirect_addresses", "pkce", "SECRET", "public"] {
         assert!(!of_wiki.contains(word), "{written}");
     }
     assert!(plan(&is, &wanted(&written)).tells.changes.is_empty());
+}
+
+/// An app that comes with nothing but what it needs, and one with all that there is.
+#[test]
+fn a_new_app_with_saml_is_told_with_all_that_is_its_own() {
+    let usual = "[apps.notes]\naccess = [\"staff\"]\n[apps.notes.saml]\nid = \"https://notes.example.com\"\naddresses = [{ address = \"https://notes.example.com/saml\" }]\n";
+    let planned = plan(&small(), &wanted(usual));
+    assert!(planned.tells.adds_saml());
+    assert!(!planned.tells.needs_owner && !planned.tells.takes_away);
+    assert_eq!(planned.tells.made, []);
+    assert_eq!(planned.tells.without_secret, Vec::<String>::new());
+    assert_eq!(planned.to_count(), []);
+    let told = lines(&planned.tells.changes);
+    assert_eq!(
+        told[0],
+        "Add App apps.notes, saml.id \"\" to \"https://notes.example.com\", saml.addresses \"\" to \"https://notes.example.com/saml\""
+    );
+    assert!(planned.tells.changes[0].by_saml);
+    let does = |planned: &Planned| {
+        let one = &planned.tells.saml[..];
+        assert_eq!(one.len(), 1, "{one:?}");
+        (
+            one[0].name.clone(),
+            one[0].app.is_none(),
+            one[0].does.clone(),
+        )
+    };
+    assert_eq!(
+        does(&planned),
+        ("notes".to_owned(), true, SamlDoes::default())
+    );
+
+    let all = "[apps.notes]\ntitle = \"Notes\"\nenabled = false\nlaunch_address = \"https://notes.example.com/\"\n[apps.notes.saml]\nid = \"urn:notes\"\naddresses = [{ address = \"https://a.example.com\", number = 4 }, { address = \"https://b.example.com\" }]\ncertificates = [\"-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\"]\nchecks_requests = true\nnaming = { from = \"permanent_id\", within = \"urn:a\" }\nattributes = [{ name = \"mail\", from = \"address\" }]\nsigned = \"answer\"\nanswers_anyway = true\nanother_account = true\n"
+        .replace("-----\nAQID\n-----", "-----\\nAQID\\n-----");
+    let was = small();
+    let planned = plan(&was, &wanted(&all));
+    let is = apply(&was, &wanted(&all));
+    let fields: Vec<_> = planned.tells.changes[0]
+        .changes
+        .iter()
+        .map(|one| one.field.as_str())
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "enabled",
+            "launch_address",
+            "saml.id",
+            "saml.addresses",
+            "saml.addresses.number",
+            "saml.certificates",
+            "saml.checks_requests",
+            "saml.naming.format",
+            "saml.naming.from",
+            "saml.naming.within",
+            "saml.attributes",
+            "saml.signed",
+            "saml.answers_anyway",
+            "saml.another_account",
+        ]
+    );
+    let notes = of(&is, "notes");
+    let saml = notes.app.saml().unwrap();
+    assert!(!notes.app.enabled && saml.checks_requests && saml.answers_anyway);
+    assert_eq!(saml.naming.format, SamlNameFormat::Persistent);
+    assert!(notes.said.another_account);
+
+    // It was said once, so the file asks for nothing more, and what is written says that it was said.
+    assert!(plan(&is, &wanted(&all)).tells.changes.is_empty());
+    let written = hallkeep_config::write(&is);
+    assert!(written.contains("# said again: another_account = true"));
+    assert!(plan(&is, &wanted(&written)).tells.changes.is_empty());
+}
+
+fn of<'a>(setup: &'a Setup, name: &str) -> &'a OwnApp {
+    let mut own = setup.apps.values().filter_map(|there| there.own.as_ref());
+    own.find(|own| own.app.name == name).unwrap()
+}
+
+#[test]
+fn a_new_app_with_saml_needs_an_id_and_an_address() {
+    let told = faults(&small(), &wanted("[apps.notes.saml]\nsigned = \"both\""));
+    let at = |name: &str| format!("apps.notes.saml.{name}");
+    assert_eq!(
+        told,
+        [
+            (1, at("id"), Misfit::NeededForSaml),
+            (1, at("addresses"), Misfit::NeededForSaml)
+        ]
+    );
+}
+
+/// What it was is over for everybody who is in it, so nobody is to do that in passing.
+#[test]
+fn an_app_never_goes_from_openid_connect_to_saml() {
+    let text = "[apps.wiki.saml]\nid = \"https://wiki.example.com\"\naddresses = [{ address = \"https://wiki.example.com/saml\" }]";
+    assert_eq!(
+        fault(text),
+        (1, "apps.wiki.saml".to_owned(), Misfit::UsesOidc)
+    );
+    let docs = text.replace("wiki", "docs");
+    assert_eq!(fault(&docs).2, Misfit::UsesOidc);
+}
+
+#[test]
+fn requests_are_checked_only_against_a_certificate() {
+    let at = "apps.wiki.saml.certificates".to_owned();
+    let text = "[apps.wiki.saml]\nchecks_requests = true";
+    let told = faults(&by_saml(), &wanted(text));
+    assert_eq!(told, [(2, at.clone(), Misfit::NoSamlCertificate)]);
+
+    let pem = "\"\"\"-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\"\"\"";
+    let with = format!("{text}\ncertificates = [{pem}]");
+    let is = apply(&by_saml(), &wanted(&with));
+    let none = "[apps.wiki.saml]\ncertificates = []";
+    let told = faults(&is, &wanted(none));
+    assert_eq!(told, [(2, at, Misfit::NoSamlCertificate)]);
+}
+
+/// What an admin said of the people of an app would come along to whatever has the new id.
+#[test]
+fn an_app_of_which_something_was_said_keeps_its_id() {
+    let id = "[apps.wiki.saml]\nid = \"https://other.example.com\"";
+    for said in [
+        SamlSaid {
+            has_own_ids: true,
+            another_account: false,
+            another_says_so: false,
+        },
+        SamlSaid {
+            has_own_ids: false,
+            another_account: true,
+            another_says_so: false,
+        },
+    ] {
+        let mut was = by_saml();
+        let mut own = was.apps.values_mut().filter_map(|there| there.own.as_mut());
+        own.find(|own| own.app.name == "wiki").unwrap().said = said;
+        assert_eq!(
+            faults(&was, &wanted(id)),
+            [(2, "apps.wiki.saml.id".to_owned(), Misfit::SamlIdFixed)]
+        );
+        // The one that it has is no other.
+        let same = "[apps.wiki.saml]\nid = \"https://wiki.example.com\"\nsigned = \"answer\"";
+        assert_eq!(plan(&was, &wanted(same)).tells.changes.len(), 1);
+    }
+    assert_eq!(plan(&by_saml(), &wanted(id)).tells.changes.len(), 1);
+}
+
+/// Each step is done by itself, so an address is taken until the app that has it gave it up.
+#[test]
+fn two_apps_with_one_id_have_no_address_in_common() {
+    let at = |app: &str, address: &str| {
+        format!(
+            "[apps.{app}.saml]\nid = \"https://wiki.example.com\"\naddresses = [{{ address = \"https://{address}.example.com/saml\" }}]\n"
+        )
+    };
+    let taken = |line, app: &str, by: &str| {
+        let at = format!("apps.{app}.saml.addresses");
+        (line, at, Misfit::SamlAddressTaken(by.to_owned()))
+    };
+    assert_eq!(
+        faults(&by_saml(), &wanted(&at("notes", "wiki"))),
+        [taken(3, "notes", "wiki")]
+    );
+    // However the plan moves the one that has it.
+    let moves = at("wiki", "new") + &at("notes", "wiki");
+    assert_eq!(
+        faults(&by_saml(), &wanted(&moves)),
+        [taken(6, "notes", "wiki")]
+    );
+    // Two that both are new.
+    let both = at("notes", "a") + &at("others", "a");
+    let told = faults(&by_saml(), &wanted(&both));
+    assert_eq!(
+        told,
+        [taken(3, "notes", "others"), taken(6, "others", "notes")]
+    );
+    // Or removes it.
+    let mut was = by_saml();
+    was.marks
+        .insert(Mark::App(of(&was, "wiki").app.id), "a.toml".to_owned());
+    let in_its_place = removing(&at("notes", "wiki"));
+    assert_eq!(faults(&was, &in_its_place), [taken(3, "notes", "wiki")]);
+    let is = apply(&by_saml(), &wanted(&at("notes", "notes")));
+    assert_eq!(of(&is, "notes").app.saml().unwrap().addresses.len(), 1);
+}
+
+/// Apps with one id count as one, which whoever writes a file has to hear of whichever of them it makes.
+#[test]
+fn apps_that_get_the_id_of_others_are_told() {
+    let of_wiki = "id = \"https://wiki.example.com\"\naddresses = [{ address = \"https://notes.example.com/saml\" }]\n";
+    let new = format!("[apps.notes.saml]\n{of_wiki}");
+    let same = |setup: &Setup, text: &str| -> Vec<(String, Vec<String>)> {
+        let told = plan(setup, &wanted(text)).tells.saml.into_iter();
+        told.map(|one| (one.name, one.does.same_id)).collect()
+    };
+    let one = |name: &str, titles: &[&str]| {
+        let titles = titles.iter().map(|title| (*title).to_owned()).collect();
+        (name.to_owned(), titles)
+    };
+    assert_eq!(same(&by_saml(), &new), [one("notes", &["Wiki"])]);
+    // By the title that it has in the end.
+    let titled = format!("[apps.wiki]\ntitle = \"The wiki\"\n{new}");
+    assert_eq!(same(&by_saml(), &titled), [one("notes", &["The wiki"])]);
+    let another = format!("{new}another_account = true\n");
+    assert_eq!(same(&by_saml(), &another), [one("notes", &[])]);
+    // Either of two can say it, whichever is made first.
+    let beside = |name: &str, more: &str| {
+        let text = new.replace("notes", name);
+        format!("{text}{more}")
+    };
+    let says = "another_account = true\n";
+    for (archive, notes) in [(says, ""), ("", says), (says, says)] {
+        let both = beside("archive", archive) + &beside("notes", notes);
+        let none = [one("archive", &[]), one("notes", &[])];
+        let was = small();
+        assert_eq!(same(&was, &both), none, "{archive:?} {notes:?}");
+    }
+    // One that gets it later. What had it before says nothing of that.
+    let other = new.replace("//wiki.", "//other.");
+    let was = apply(&by_saml(), &wanted(&other));
+    assert_eq!(same(&was, &new), [one("notes", &["Wiki"])]);
+    let is = apply(&was, &wanted(&new));
+    assert_eq!(same(&is, &new), []);
+    let signed = "[apps.notes.saml]\nsigned = \"answer\"";
+    assert_eq!(same(&is, signed), [one("notes", &[])]);
+}
+
+/// It is a word about one moment. If it held for good, a third app with the id would be set apart unsaid.
+#[test]
+fn another_account_counts_only_with_a_new_id_or_address() {
+    let alone = "[apps.wiki.saml]\nanother_account = true\n";
+    assert_eq!(plan(&by_saml(), &wanted(alone)).tells.changes, []);
+    let with = |line: &str| {
+        let planned = plan(&by_saml(), &wanted(&format!("{alone}{line}")));
+        let steps = planned.steps.iter().map(|step| match step {
+            Step::ChangeSaml(_, change) => change.another_account,
+            _ => panic!("{step:?}"),
+        });
+        assert_eq!(planned.tells.changes.len(), 1);
+        steps.collect::<Vec<_>>()
+    };
+    assert_eq!(with("signed = \"answer\""), [false]);
+    assert_eq!(with("id = \"urn:a\""), [true]);
+    assert_eq!(
+        with("addresses = [{ address = \"https://a.example.com\" }]"),
+        [true]
+    );
+}
+
+/// What a file changes of it is one entry, with whatever else of the app it changes, and says whether anybody
+/// can lose something by it.
+#[test]
+fn a_changed_app_with_saml_is_told_once() {
+    let text = "[apps.wiki]\ntitle = \"Notes\"\n[apps.wiki.saml]\nsigned = \"answer\"\nnaming = { from = \"permanent_id\" }";
+    let planned = plan(&by_saml(), &wanted(text));
+    assert_eq!(
+        lines(&planned.tells.changes),
+        [
+            "Change App apps.wiki, title \"Wiki\" to \"Notes\", saml.naming.format \"email\" to \"persistent\", saml.naming.from \"address\" to \"permanent_id\", saml.signed \"both\" to \"answer\""
+        ]
+    );
+    let steps = &planned.steps[..];
+    assert!(
+        matches!(steps, [Step::ChangeApp(..), Step::ChangeSaml(..)]),
+        "{steps:?}"
+    );
+    // How many are called something else only the database knows.
+    assert_eq!(planned.to_count().len(), 1);
+    for (line, takes) in [
+        ("signed = \"answer\"", true),
+        ("answers_anyway = true", false),
+        ("attributes = [{ name = \"a\", from = \"name\" }]", false),
+        (
+            "addresses = [{ address = \"https://wiki.example.com/saml\" }, { address = \"https://b.example.com\" }]",
+            false,
+        ),
+        (
+            "addresses = [{ address = \"https://b.example.com\" }]",
+            true,
+        ),
+        ("id = \"urn:a\"", true),
+        ("naming = { meant_for = \"urn:a\" }", true),
+    ] {
+        let tells = plan(&by_saml(), &wanted(&format!("[apps.wiki.saml]\n{line}"))).tells;
+        assert_eq!(
+            (tells.takes_away, tells.changes.len()),
+            (takes, 1),
+            "{line}"
+        );
+    }
+    let nothing =
+        "[apps.wiki.saml]\nsigned = \"both\"\nnaming = { from = \"address\", within = \"\" }";
+    assert!(plan(&by_saml(), &wanted(nothing)).steps.is_empty());
 }
