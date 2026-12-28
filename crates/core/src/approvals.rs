@@ -208,6 +208,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::SignedUp { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -370,6 +371,7 @@ impl Event {
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }
             | Self::InvitationAccepted { member, .. }
+            | Self::SignedUp { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
@@ -488,7 +490,9 @@ impl Event {
             | Self::SamlNameRefused { app, .. }
             | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
+            | Self::SignedUp { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
+            Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
         }
     }

@@ -168,6 +168,14 @@ pub enum Event {
 
     OrganizationMade {
         organization: Mention<OrganizationId>,
+        /// The app that it was made for, as a customer. Written in the log of whoever owns the app as well.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        for_app: Option<Mention<AppId>>,
+    },
+    /// Somebody signed up to an app, and belongs here since.
+    SignedUp {
+        member: Named<MembershipId>,
+        app: Mention<AppId>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
@@ -779,6 +787,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::SignedUp { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -927,6 +936,8 @@ impl Event {
         "saml_name_refused",
         "saml_answer_too_long",
         "saml_id_shared",
+        // 40
+        "signed_up",
     ];
 }
 
@@ -1065,8 +1076,23 @@ mod tests {
             (
                 Event::OrganizationMade {
                     organization: organization(),
+                    for_app: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind }),
+            ),
+            (
+                Event::OrganizationMade {
+                    organization: organization(),
+                    for_app: Some(app.clone()),
+                },
+                json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki }),
+            ),
+            (
+                Event::SignedUp {
+                    member: member.clone(),
+                    app: app.clone(),
+                },
+                json!({ "kind": "signed_up", "member": robin, "app": wiki }),
             ),
             (
                 Event::RecoveryLinkMade {

@@ -726,9 +726,20 @@ pub fn did(event: &Event) -> String {
             app(one),
             reason.code().replace('_', " ")
         ),
-        Event::OrganizationMade { organization } => {
-            format!("made the organization {}", organization.title)
-        }
+        Event::OrganizationMade {
+            organization,
+            for_app: None,
+        } => format!("made the organization {}", organization.title),
+        Event::OrganizationMade {
+            organization,
+            for_app: Some(one),
+        } => format!(
+            "made the organization {} as a customer of {}",
+            organization.title,
+            app(one)
+        ),
+        // Whoever did it is who joined.
+        Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
         Event::RecoveryLinkMade { owner } => {
             format!("made a link for {} to add a new passkey", owner.name)
         }

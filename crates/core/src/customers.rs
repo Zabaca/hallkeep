@@ -1,0 +1,389 @@
+//! The customers of an app: organizations that were made for it (ticket 40, refusal R52).
+//!
+//! A customer is an organization like any other, with walls of its own. Whoever made the app gets no way into
+//! it but one narrow door, [`decide_for_customer`], and what goes through that is [`ForCustomer`] and nothing
+//! else. The people of a customer come in by [`decide_access`](crate::decide_access) as everywhere.
+
+use std::collections::BTreeSet;
+use std::future::Future;
+
+use time::OffsetDateTime;
+
+use crate::{
+    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitationId, Keeps, KeyId,
+    KeyRefused, KeyStorage, Method, NameParts, NewLink, NewMeans, NewPasskey, OrganizationId,
+    Permission, PersonId, Role, Rules, Through, ToJoin, decide_key,
+};
+
+/// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
+/// there, so not the rules, not how somebody signs in, no role inside Hallkeep, no other app and not the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ForCustomer {
+    /// Its title.
+    SeeTitle,
+    /// Who has access to this app there, and with which role in it.
+    SeeAccess,
+    /// As plain members. The first owner is invited when the customer is made, and nobody as an owner after that.
+    InviteMembers,
+    /// Access to this app, and roles in it.
+    ChangeAccess,
+}
+
+impl ForCustomer {
+    pub const ALL: [Self; 4] = [
+        Self::SeeTitle,
+        Self::SeeAccess,
+        Self::InviteMembers,
+        Self::ChangeAccess,
+    ];
+
+    /// What the key's own role has to allow, as it would in the organization that the app belongs to.
+    pub fn needs(self) -> Permission {
+        match self {
+            Self::SeeTitle | Self::SeeAccess => Permission::Read,
+            Self::InviteMembers => Permission::ManagePeople,
+            Self::ChangeAccess => Permission::ManageAccess,
+        }
+    }
+}
+
+/// A key of an app, let in at one customer of that app by [`decide_for_customer`].
+///
+/// It is no [`Acting`], and nothing makes one of it. So whatever takes one, which is all that somebody of the
+/// organization itself can do, does not take this:
+///
+/// ```compile_fail,E0308
+/// # use hallkeep_core::*;
+/// fn read_the_log(by: &Acting) {}
+/// fn at_a_customer(by: &ActingForApp) {
+///     read_the_log(by);
+/// }
+/// ```
+///
+/// Nor can it be made by hand:
+///
+/// ```compile_fail,E0451
+/// # use hallkeep_core::*;
+/// fn at_another_one(by: ActingForApp, customer: OrganizationId) -> ActingForApp {
+///     ActingForApp { customer, ..by }
+/// }
+/// ```
+///
+/// What it says was true at one moment. Whoever changes something asks again in the transaction that changes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use]
+pub struct ActingForApp {
+    app: AppId,
+    owner: OrganizationId,
+    customer: OrganizationId,
+    agent: AgentId,
+    key: KeyId,
+    role: Role,
+}
+
+impl ActingForApp {
+    pub fn app(&self) -> AppId {
+        self.app
+    }
+
+    /// The organization that the app and the key belong to.
+    pub fn owner(&self) -> OrganizationId {
+        self.owner
+    }
+
+    pub fn customer(&self) -> OrganizationId {
+        self.customer
+    }
+
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+
+    pub fn key(&self) -> KeyId {
+        self.key
+    }
+
+    pub fn may(&self, what: ForCustomer) -> bool {
+        self.role.may(what.needs())
+    }
+}
+
+/// What the owner of an app has written down about a key of theirs, the app and one other organization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomerRow {
+    /// Whether the key is good for named apps alone, and this is one of them.
+    pub names_app: bool,
+    /// How the app is open to that organization. None when it is not, whether there is such an organization or
+    /// not, and for an app that is not theirs.
+    pub opening: Option<CustomerOpening>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomerOpening {
+    /// Whether the organization was made for this app, and has kept it open since.
+    pub made_for_app: bool,
+    pub app_disabled_at: Option<OffsetDateTime>,
+}
+
+/// Why a key of an app does nothing at an organization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotForCustomer {
+    #[error(transparent)]
+    Key(#[from] KeyRefused),
+    /// It says nothing of the organization: that is looked at only for the key of an app.
+    #[error(
+        "This key is not one for this app alone. Use a key that names the app, which an admin makes with \"hallkeep key create\"."
+    )]
+    NotOfApp,
+    /// The same whether there is no such organization, it was not made for this app, or it has closed the app.
+    #[error(
+        "The app has no such customer. A key of an app reaches only organizations that were made for it, while they keep the app open."
+    )]
+    NoCustomer,
+    /// Told only about a customer of the app.
+    #[error("The app is turned off, so its keys do nothing for its customers. Turn it on first.")]
+    AppOff,
+}
+
+impl NotForCustomer {
+    /// A name for programs, which never changes.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Key(why) => why.code(),
+            Self::NotOfApp => "key_not_of_app",
+            Self::NoCustomer => "customer_not_found",
+            Self::AppOff => "customer_app_off",
+        }
+    }
+}
+
+/// Whether the key with this hash may do something for an app at a customer of it. The fourth of the doors,
+/// beside [`decide_access`](crate::decide_access), [`decide_inside`](crate::decide_inside) and [`decide_key`],
+/// and the only one that leads into an organization that whoever comes does not belong to.
+pub async fn decide_for_customer<S: Customers>(
+    storage: &S,
+    key: [u8; 32],
+    app: AppId,
+    customer: OrganizationId,
+    now: OffsetDateTime,
+) -> Result<Result<ActingForApp, NotForCustomer>, S::Error> {
+    let by = match decide_key(storage, key, now).await? {
+        Ok(by) => by,
+        Err(refused) => return Ok(Err(refused.into())),
+    };
+    let (Actor::Agent(agent), Through::Key(key)) = (by.actor(), by.through()) else {
+        return Ok(Err(KeyRefused::Unknown.into()));
+    };
+    let row = storage
+        .customer_row(by.organization(), key, app, customer)
+        .await?;
+    Ok(judge_customer(row).map(|()| ActingForApp {
+        app,
+        owner: by.organization(),
+        customer,
+        agent,
+        key,
+        role: by.role(),
+    }))
+}
+
+fn judge_customer(row: CustomerRow) -> Result<(), NotForCustomer> {
+    if !row.names_app {
+        return Err(NotForCustomer::NotOfApp);
+    }
+    let made = row.opening.filter(|opening| opening.made_for_app);
+    let opening = made.ok_or(NotForCustomer::NoCustomer)?;
+    if opening.app_disabled_at.is_some() {
+        return Err(NotForCustomer::AppOff);
+    }
+    Ok(())
+}
+
+impl Rules {
+    /// How the people of a new customer sign in until its owner says otherwise: with a passkey or a code by mail,
+    /// and no second step. They are lighter than an organization's usual ones, and open nothing elsewhere.
+    pub fn of_new_customer() -> Self {
+        Self {
+            methods: BTreeSet::from([Method::Passkey, Method::EmailCode]),
+            second_step: false,
+            ..Self::default()
+        }
+    }
+}
+
+/// An organization to make for an app, with a link for its first owner.
+#[derive(Clone)]
+pub struct NewCustomer {
+    /// Made by whoever calls, because the letter names it.
+    pub id: OrganizationId,
+    pub app: AppId,
+    pub title: String,
+    pub owner: String,
+    pub link: NewLink,
+}
+
+/// Somebody who signs up to an app.
+#[derive(Clone)]
+pub struct SignsUp<'a> {
+    pub app: AppId,
+    pub to: SignsUpTo,
+    /// Of somebody new, whoever calls has seen a code come back that went there by the installation's own mail
+    /// server. Of somebody whom Hallkeep knows it has to count as theirs already.
+    pub address: String,
+    pub name: String,
+    pub parts: NameParts,
+    pub who: WhoSignsUp<'a>,
+}
+
+/// Where whoever signs up belongs from then on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignsUpTo {
+    /// One that was made for the app and has kept it open. They are a plain member there.
+    Customer(OrganizationId),
+    /// One that is made in the same step and has this title. They are its owner.
+    New(String),
+}
+
+#[derive(Clone)]
+pub enum WhoSignsUp<'a> {
+    /// Nobody whom Hallkeep knows. Without means of their own they sign in by a code to their address.
+    New {
+        person: PersonId,
+        means: Option<NewMeans>,
+    },
+    /// Somebody who is signed in. They are asked what is theirs as when they accept an invitation.
+    Known {
+        by: &'a FullySignedIn,
+        keeps: &'a Keeps,
+        passkey: Option<&'a NewPasskey>,
+    },
+}
+
+/// What came of signing up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedUp {
+    Joined(OrganizationId),
+    /// The app takes nobody in there: it is off or gone, or the organization was not made for it or has closed it.
+    NotOpen,
+    /// The address does not count as theirs.
+    NotTheirAddress,
+    /// They belonged there and do not any more. An admin invites them, or they stay out.
+    HasLeft,
+    /// They stay out for one of the reasons for which nobody accepts an invitation. Nothing was changed.
+    Not(Accepted),
+}
+
+/// What the store does for customers.
+pub trait Customers: KeyStorage<Error: Into<Failure>> {
+    fn customer_row(
+        &self,
+        owner: OrganizationId,
+        key: KeyId,
+        app: AppId,
+        customer: OrganizationId,
+    ) -> impl Future<Output = Result<CustomerRow, Self::Error>> + Send;
+
+    /// Makes an organization with its roles, opens the app to it and invites its first owner, all in one step. For
+    /// whoever manages the apps of the organization that the app belongs to. An agent that is handed the link could
+    /// be that owner, so it waits for a person's word, and a key for named apps is refused it.
+    fn make_customer(
+        &self,
+        by: &Acting,
+        new: &NewCustomer,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<InvitationId, Self::Error>> + Send;
+
+    /// What somebody who is signed in is asked before they sign up, or why they cannot. Nothing is changed.
+    fn asked_at_sign_up(
+        &self,
+        by: &FullySignedIn,
+        app: AppId,
+        to: &SignsUpTo,
+        address: &str,
+    ) -> impl Future<Output = Result<Result<ToJoin, SignedUp>, Self::Error>> + Send;
+
+    /// Has somebody belong to a customer and gives them access to the app, all in one step.
+    fn sign_up(
+        &self,
+        new: &SignsUp<'_>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<SignedUp, Self::Error>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_acts_only_at_a_customer_made_for_its_app() {
+        let now = OffsetDateTime::now_utc();
+        let good = CustomerRow {
+            names_app: true,
+            opening: Some(CustomerOpening {
+                made_for_app: true,
+                app_disabled_at: None,
+            }),
+        };
+        let opened = |made_for_app, app_disabled_at| CustomerRow {
+            opening: Some(CustomerOpening {
+                made_for_app,
+                app_disabled_at,
+            }),
+            ..good
+        };
+        let nowhere = CustomerRow {
+            opening: None,
+            ..good
+        };
+        let not_named = |row| CustomerRow {
+            names_app: false,
+            ..row
+        };
+        for (row, answer) in [
+            (good, Ok(())),
+            (nowhere, Err(NotForCustomer::NoCustomer)),
+            (opened(false, None), Err(NotForCustomer::NoCustomer)),
+            // Whoever may not know of an organization is not told that the app is off there either.
+            (opened(false, Some(now)), Err(NotForCustomer::NoCustomer)),
+            (opened(true, Some(now)), Err(NotForCustomer::AppOff)),
+            // The key is looked at first, and says nothing of the organization.
+            (not_named(good), Err(NotForCustomer::NotOfApp)),
+            (not_named(nowhere), Err(NotForCustomer::NotOfApp)),
+            (
+                not_named(opened(false, None)),
+                Err(NotForCustomer::NotOfApp),
+            ),
+        ] {
+            assert_eq!(judge_customer(row), answer, "{row:?}");
+        }
+    }
+
+    /// This is what the owner decided (ticket 40, choice 5). More of it is theirs to decide.
+    #[test]
+    fn an_app_does_no_more_at_a_customer_than_this() {
+        let may = |role: Role| ForCustomer::ALL.map(|what| role.may(what.needs()));
+        assert_eq!(may(Role::Owner), [true; 4]);
+        assert_eq!(may(Role::Admin), [true; 4]);
+        assert_eq!(may(Role::Auditor), [true, true, false, false]);
+        assert_eq!(may(Role::Member), [false; 4]);
+    }
+
+    #[test]
+    fn each_refusal_has_a_code_that_stays() {
+        let all = [
+            NotForCustomer::Key(KeyRefused::Unknown),
+            NotForCustomer::NotOfApp,
+            NotForCustomer::NoCustomer,
+            NotForCustomer::AppOff,
+        ];
+        assert_eq!(
+            all.map(NotForCustomer::code),
+            [
+                "key_unknown",
+                "key_not_of_app",
+                "customer_not_found",
+                "customer_app_off"
+            ]
+        );
+    }
+}
