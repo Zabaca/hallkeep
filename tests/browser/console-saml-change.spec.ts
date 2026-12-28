@@ -269,7 +269,7 @@ test("the page says who was last sent there, and never that they got in", async 
   device: _,
   page,
 }) => {
-  const { home } = await northwind(hallkeep, page);
+  const { home, people } = await northwind(hallkeep, page);
   await ask(page, hallkeep, "DELETE", "/apps/wiki");
   const wiki = await SamlApp.add(hallkeep);
   const app = await ask(page, hallkeep, "GET", "/apps/wiki");
@@ -289,6 +289,27 @@ test("the page says who was last sent there, and never that they got in", async 
   await page.goto(`${home}/apps?open=app.${app.id}`);
   await expect(beside(page)).toContainText("You were the last who was sent to Wiki, today at");
   await expect(beside(page)).toContainText("Only Wiki knows whether it let them in.");
+
+  // Robin's address is what Wiki calls Ana now, and there are two ways on.
+  const { saml } = await ask<Shown>(page, hallkeep, "GET", "/apps/wiki");
+  const db = hallkeep.database;
+  const ana = people.get("Ana Duarte") ?? "";
+  await db`DELETE FROM saml_names WHERE app_id = ${app.id}::uuid`;
+  await db`INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+    SELECT m.organization_id, ${app.id}::uuid, ${saml.id},
+      saml_name(${app.id}::uuid, ${saml.id}, 'robin@example.com'), 1, m.person_id
+    FROM memberships m WHERE m.id = ${ana}::uuid`;
+  await page.goto(wiki.address);
+  await page.goto(`${home}/apps?open=app.${app.id}`);
+  await expect(beside(page)).toContainText("The last sign-in to Wiki stopped here, today at");
+  await expect(beside(page)).toContainText("is what it calls Ana Duarte");
+  await expect(beside(page)).toContainText("give them that name, with the command below");
+  await expect(beside(page)).toContainText("make an id for Robin Vega in Wiki that nobody had");
+  const command = beside(page).locator("code", { hasText: "hallkeep saml give-id wiki --person" });
+  await expect(command.filter({ hasText: "--was" })).toContainText(`--id-there ID --was ${ana}`);
+  await db`DELETE FROM saml_names WHERE app_id = ${app.id}::uuid`;
+  await page.goto(wiki.address);
+  await expect.poll(() => wiki.answers).toBe(2);
 
   // What anybody can send in its name says nothing against it.
   const { sign_in_address } = await ask<{ sign_in_address: string }>(

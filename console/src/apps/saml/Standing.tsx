@@ -35,8 +35,15 @@ export const Standing = ({ app }: { app: AppInFull }) => {
   );
 };
 
+type Kind =
+  | "app_opened"
+  | "app_refused"
+  | "saml_name_refused"
+  | "saml_answer_too_long"
+  | "app_request_refused";
+
 /** The last of its kind in the log, if there is one. Nothing while that is not known. */
-const useLast = (app: string, kind: "app_opened" | "app_refused" | "app_request_refused") => {
+const useLast = (app: string, kind: Kind) => {
   const { load } = useRead("/audit-log", {}, { about: [app], kind, limit: 1 });
   return load.state === "ready" ? (load.value.items[0] ?? null) : undefined;
 };
@@ -47,9 +54,17 @@ const newer = (one: AuditEntry | null, than: AuditEntry | null): boolean =>
 const Last = ({ app }: { app: AppInFull }) => {
   const { caller } = useOrganization();
   const sent = useLast(app.id, "app_opened");
-  const refused = useLast(app.id, "app_refused");
+  const theirs = [
+    useLast(app.id, "app_refused"),
+    useLast(app.id, "saml_name_refused"),
+    useLast(app.id, "saml_answer_too_long"),
+  ];
   const request = useLast(app.id, "app_request_refused");
-  if (sent === undefined || refused === undefined || request === undefined) return null;
+  if (sent === undefined || request === undefined || theirs.includes(undefined)) return null;
+  const refused = theirs.reduce<AuditEntry | null>(
+    (last, one) => (newer(one ?? null, last) ? (one ?? null) : last),
+    null,
+  );
   // Anybody can send a request in the app's name. Once somebody was sent there, that says nothing against it.
   const asked = newer(request, sent) ? request : null;
   const stopped = newer(refused, sent) ? refused : sent === null ? asked : null;

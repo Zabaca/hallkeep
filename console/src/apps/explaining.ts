@@ -57,3 +57,14 @@ export const forPeople = (detail: string, then?: string): string => {
   if (then !== undefined) return [...sentences.slice(0, at), then].join(" ");
   return sentences.filter((one) => !forPrograms.test(one)).join(" ");
 };
+
+/** The command that says whose a name at an app with SAML is. The console has no form for that. */
+export const commandOf = (requests: readonly Request[]): string | undefined => {
+  const [only] = requests;
+  const app = only?.path.match(/\/apps\/([^/]+)\/saml\/people$/)?.[1];
+  if (only?.method !== "POST" || app === undefined) return undefined;
+  const { person, was = [] } = (only.body ?? {}) as { person?: unknown; was?: unknown };
+  if (typeof person !== "string" || !isStrings(was)) return undefined;
+  const had = was.map((one) => ` --was ${one}`).join("");
+  return `hallkeep saml give-id ${app} --person ${person} --id-there ID${had}`;
+};

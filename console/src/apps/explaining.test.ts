@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { forPeople, safeOf } from "./explaining.ts";
+import { commandOf, forPeople, safeOf } from "./explaining.ts";
 
 const at = "/api/v1/organizations/1";
 const request = (method: string, path: string, body: Record<string, unknown> | null) => ({
@@ -62,4 +62,16 @@ describe("the words of a fix", () => {
       forPeople(`If Sam should be here, look. Invite them with "POST ${at}/invitations".`),
     ).toBe("If Sam should be here, look.");
   });
+});
+
+test("whose a name is, is said by a command", () => {
+  const people = (body: Record<string, unknown>) =>
+    commandOf([request("POST", "/apps/wiki/saml/people", body)]);
+  expect(people({ person: "0193", id_there: "{id}", was: ["0194", "0195"] })).toBe(
+    "hallkeep saml give-id wiki --person 0193 --id-there ID --was 0194 --was 0195",
+  );
+  expect(people({ person: "0193", id_there: "{id}" })).toBe(
+    "hallkeep saml give-id wiki --person 0193 --id-there ID",
+  );
+  expect(commandOf([request("POST", "/access", { app: "wiki", person: "0193" })])).toBeUndefined();
 });
