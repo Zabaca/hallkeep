@@ -366,7 +366,7 @@ Built 2026-12-28, on 32e-3. Migration 0034.
 
 Built 2026-12-28, on part one. No migration.
 
-- **`[apps.NAME.saml]`** in a file has all that the API has, by the same names. With it a new app is made, off if the file says so; in one that is there, only what differs is changed, in the one entry of the plan that the app has. What does not go with it (OpenID Connect, a template, a front check) is told at its own line, and a private key is refused before anything is sent.
+- **`[apps.NAME.saml]`** in a file has all that the API has, by the same names. With it a new app is made, off if the file says so; in one that is there, only what differs is changed, in the one entry of the plan that the app has. What does not go with it (OpenID Connect, a template, a front check) is told by its name, six of the settings of OpenID Connect at the line of the app's table as before, and a private key is refused before anything is sent.
 - **An export** writes all of it, so the same organization comes out of its file again, also where the app was removed. A word of two accounts and ids that people have there are in comments.
 - **A plan says what `saml/check` says,** app by app and with what to write into the file: whose id it shares, a word of two accounts that ends, who is called something else. How many people that is, is counted when the plan is made and again when it is applied, since it changes with everybody who signs in; a plan is not outdated by it.
 - **What does not fit is told with its line,** everything at once: an id or address that is missing, no certificate for requests that are to be checked, an id that is fixed, an address that another app has before the plan or after it, and each value that the API would refuse.
@@ -382,7 +382,7 @@ Built 2026-12-28, on part one. No migration.
 
 **Tried:** the model of `config` with files by chance that have apps with SAML (`any_file`), against Postgres (`saml::in_a_plan`), and through the API from export to export (`api::parts::plans`).
 
-**Not checked:** a real app from a file (32h). The mutants.
+**Not checked:** a real app from a file (32h). The mutants. Of the store's suite only what is about SAML, approvals and plans ran here.
 
 **Left:** that a plan is told one note for each app, however many it adds with one id.
 
