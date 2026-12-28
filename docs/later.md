@@ -299,3 +299,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | When an app asks by SAML for a way to sign in that does not exist here, the log of an app's other organization says "a stronger way than Kim had used" | Say that there is no such way | PR 192 |
 | "My apps" can show two lines for one app that somebody asked for at two organizations, without saying which is which | The organization's name in the line, with 42f | PR 186 |
 | No test holds that somebody who asked at two organizations gets a letter for each yes (tried by hand: one from each) | hk-b22's store test, with 42c | PR 186 |
+| The line that says whose sign-in it is has the app's title in the middle, and somebody who hears the page is told no edge of it | The owner before the app ("an app of Southwind, called Notes"), so that a title comes last; with 54's words | PR 190 |
