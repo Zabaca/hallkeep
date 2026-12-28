@@ -1,6 +1,7 @@
 export const words = {
   kind: "App",
   title: "Add an app",
+  another: "Choose another app",
   form: "The new app",
   name: "What is it called?",
   address: "Its address",

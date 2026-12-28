@@ -20,16 +20,16 @@ After a compaction, or in a new session, **before you answer or send anybody, al
 | `docs/later.md` | What was found, does not block and is not mended | At each merge |
 | `docs/tickets/NN-slug.md` | The spec, then the result and what was left | You write the spec, the builder adds the result |
 
-These commits go straight to `main`. They name no person, company or host.
+These commits go straight to `main`. They name no person, company or host. A hole that is not mended yet stands in them only as what the mend does ("a limit for unfinished requests"): how it is used, and its figures, go by message until the mend is on `main`, since everybody can read this repository.
 
 ## A wave
 
-1. Check the disk (`df -h /`): keep 15 GiB clear. Never clear another project's files.
+1. Check the disk (`df -h /`): keep 80 GiB clear. When a slice is merged or a review ends, its worktree and `target` go in the same step; about six `target` folders stand at once. Never clear another project's files.
 2. Land the contract on `main`: migrations, shared types, the route table, new dependencies. One builder does it, alone.
 3. Send up to four builders on tickets that own different files. Each ticket names the files it owns.
 4. Each builder opens a pull request. When it reports, send a reviewer who has not seen the builder's reasoning. Sign-in, keys, organization walls and SAML get two reviewers, who do not see each other's findings.
 5. Only a **blocking** finding goes back to the builder, by message, so that it keeps its context. Two rounds at most. If it still blocks, hold it, list it in `docs/now.md` for the owner, and move on.
-6. Merge with green CI (`gh pr merge --merge`), then remove the worktree. Before its branch goes, `gh pr list --base <branch>`: a pull request that stands on it closes by itself, so give it `main` as its base first. **No pull request waits for mutants:** a run for a large one took a night of machines that all of the owner's repositories share. They run each night on `main`, over what came in since the last time, and what survives gets a test or a line in `docs/later.md`. For sign-in, keys, walls and approvals the builder judges the lines that decide who gets in on their own machine before the review, and names them in the report.
+6. Merge with green CI (`gh pr merge --merge`), then remove the worktree. Before its branch goes, `gh pr list --base <branch>`: a pull request that stands on it closes by itself, so give it `main` as its base first; that starts no checks by itself, so join `main` into it then. **No pull request waits for mutants:** a run for a large one took a night of machines that all of the owner's repositories share. They run each night on `main`, over what came in since the last time, and what survives gets a test or a line in `docs/later.md`. For sign-in, keys, walls and approvals the builder judges the lines that decide who gets in on their own machine before the review, and names them in the report.
 7. When the wave is in, run the whole thing and look at it as a stranger would. Tests that pass side by side can be wrong together.
 
 ## A finding: now or later

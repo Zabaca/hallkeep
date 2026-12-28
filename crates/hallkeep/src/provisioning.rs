@@ -6,19 +6,19 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use hallkeep_core::provisioning::{
     Everybody, Found, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped, ToSettle,
 };
 use hallkeep_core::{
-    AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile,
+    AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile, Work,
 };
 use hallkeep_keys::{KeyRing, Place, Purpose, Sealed};
 use hallkeep_scim::{
-    AccountId, App, AppAccount, Closing, ExternalIds, Fault, List, Listing, Person, Profile, Sends,
-    Should, Step, Token, Unclear, Waits,
+    AccountId, Answer, App, AppAccount, Closing, ExternalIds, Fault, List, Listing, Method,
+    NotSent, Person, Profile, Request, Sends, Should, Step, Token, Unclear, Waits,
 };
 use hallkeep_store::Store;
 use time::OffsetDateTime;
@@ -373,7 +373,10 @@ impl<S: Sends> Accounts<'_, S> {
     /// What comes of a fault. The answer is no when it is to be looked at anew.
     async fn met(&self, job: &Job, to: &ToSettle, fault: Fault) -> Result<bool, NotDone> {
         if let Some(later) = later(fault) {
-            if now() < job.created_at + GIVEN_UP_AFTER {
+            // Whoever left or came back since the job was taken has a day from then.
+            let closes = matches!(job.work, Work::CloseAccount { .. });
+            let is_as_taken = closes == matches!(to.should, ShouldBe::HaveNone);
+            if !is_as_taken || now() < job.created_at + GIVEN_UP_AFTER {
                 return Err(later);
             }
             let settled = Settled {
@@ -526,22 +529,23 @@ impl<S: Sends> Accounts<'_, S> {
         if is_waiting(&step) && !is_agreed {
             return settled(step.account(), Some(Waits::Step(step.clone())));
         }
-        if let (Step::Make(_) | Step::Change { .. }, Should::Have(profile)) =
-            (&step, &person.should)
-        {
-            let leaves_no_trace = matches!(step, Step::Make(_))
-                && to.with.connection.ways.external_ids == ExternalIds::NotKept;
-            let noted = self.store.note_address_told(
-                self.owner,
-                self.app,
-                &to.with,
-                person.id,
-                &profile.address,
-                leaves_no_trace,
-            );
-            noted.await.map_err(NotDone::silence)?;
+        let tells = match (&step, &person.should) {
+            (Step::Make(_) | Step::Change { .. }, Should::Have(profile)) => {
+                Some(profile.address.as_str())
+            }
+            _ => None,
+        };
+        let sends = AsRead {
+            accounts: self,
+            to,
+            tells,
+            stopped: OnceLock::new(),
+        };
+        let taken = app.take(&sends, &person, &step, now()).await;
+        if let Some(stopped) = sends.stopped.into_inner() {
+            return Err(stopped);
         }
-        let taken = match app.take(self.sends, &person, &step, now()).await {
+        let taken = match taken {
             Err(Fault::Different) if is_agreed => return Err(Stop::NotAsAgreed),
             taken => taken?,
         };
@@ -566,8 +570,9 @@ impl<S: Sends> Accounts<'_, S> {
         settled(taken.account.as_ref(), None)
     }
 
-    /// For somebody who should have none, and of whom none is known. When one was to be made and nobody heard
-    /// whether it was, it is looked for by the address that the app was told then.
+    /// For somebody who should have none, and of whom none was found. When one was to be made and nobody heard
+    /// whether it was, it can still come. Where no id of ours would say that it is theirs, it is looked for by the
+    /// address that the app was told then.
     async fn may_be_there(
         &self,
         app: &App,
@@ -575,9 +580,31 @@ impl<S: Sends> Accounts<'_, S> {
         to: &ToSettle,
         among: &Everybody,
     ) -> Result<Option<Waits>, Stop> {
-        if !to.is_unsure {
+        if to.unsure_since.is_none() {
             return Ok(None);
         }
+        if to.with.connection.ways.external_ids == ExternalIds::NotKept
+            && let Some(waits) = self.has_their_address(app, person, among).await?
+        {
+            return Ok(Some(waits));
+        }
+        if to.can_come_late() {
+            return Err(Stop::NotDone(NotDone::doubt(
+                "The app did not say whether it made an account, and can still make it. It is looked for once more.",
+            )));
+        }
+        let noted = self.store.was_not_made(self.owner, self.app, to).await;
+        noted.map_err(NotDone::silence)?;
+        Ok(None)
+    }
+
+    /// What was found by the address that the app was told last. None when nothing was.
+    async fn has_their_address(
+        &self,
+        app: &App,
+        person: &Person,
+        among: &Everybody,
+    ) -> Result<Option<Waits>, Stop> {
         let Some(address) = person.known_as.last() else {
             return Ok(Some(Waits::MayBeThere(None)));
         };
@@ -591,13 +618,55 @@ impl<S: Sends> Accounts<'_, S> {
             ..person.clone()
         };
         match app.look_up(self.sends, &looked_for, among, now()).await? {
-            Step::Make(_) | Step::Unclear(Unclear::NoFullName) => {
-                let noted = self.store.was_not_made(self.owner, self.app, to).await;
-                noted.map_err(NotDone::silence)?;
-                Ok(None)
-            }
+            Step::Make(_) | Step::Unclear(Unclear::NoFullName) => Ok(None),
             step => Ok(Some(Waits::MayBeThere(step.account().cloned()))),
         }
+    }
+}
+
+/// The way to an app for one step. Many questions can lie between what was read here and the moment when something is
+/// written there, each of half a minute, and what is deleted does not come back. So it is read once more right before
+/// each request that is more than a question. Only then it is noted what the app is told, and that it is to make an
+/// account.
+struct AsRead<'a, S> {
+    accounts: &'a Accounts<'a, S>,
+    to: &'a ToSettle,
+    /// The address that it is told.
+    tells: Option<&'a str>,
+    /// Why nothing was sent.
+    stopped: OnceLock<Stop>,
+}
+
+impl<S: Sends> AsRead<'_, S> {
+    async fn may_write(&self, method: Method) -> Result<(), Stop> {
+        let Accounts {
+            store, owner, app, ..
+        } = *self.accounts;
+        let member = self.to.known.member;
+        let now = store.to_settle(owner, app, member).await;
+        let now = now.map_err(NotDone::silence)?;
+        if !now.is_some_and(|now| self.to.is_still(&now)) {
+            return Err(Stop::Again);
+        }
+        if let Some(address) = self.tells {
+            let makes = method == Method::Post;
+            let noted = store.note_address_told(owner, app, &self.to.with, member, address, makes);
+            noted.await.map_err(NotDone::silence)?;
+        }
+        Ok(())
+    }
+}
+
+impl<S: Sends> Sends for AsRead<'_, S> {
+    async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+        if request.method != Method::Get
+            && let Err(stopped) = self.may_write(request.method).await
+        {
+            // Whoever takes the step looks here before anything that is made of the answer.
+            _ = self.stopped.set(stopped);
+            return Err(NotSent::Address);
+        }
+        self.accounts.sends.send(request).await
     }
 }
 

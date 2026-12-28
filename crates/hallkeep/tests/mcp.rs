@@ -405,6 +405,134 @@ async fn a_role_is_given_by_itself_and_a_plan_says_that_it_will_wait() {
     assert_eq!(place.server.database.value(marks).await, marks_before);
 }
 
+/// One app of one template, added all four ways: as the console asks the API, by the command, by an
+/// agent's tool and by a file of settings.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_template_makes_the_same_app_however_it_is_asked() {
+    let place = Place::new().await;
+    let key = place.key("ops", Role::Owner).await;
+    let http = reqwest::Client::new();
+    let organization = format!(
+        "{}/api/v1/organizations/{}",
+        place.server.base, place.a.organization
+    );
+    let blanks = json!({ "app_url": "grafana.example.com" });
+
+    let asked = http.post(format!("{organization}/apps")).bearer_auth(&key);
+    let body = json!({ "name": "one", "template": "grafana", "blanks": blanks });
+    let said = asked.json(&body).send().await.unwrap();
+    assert_eq!(said.status().as_u16(), 201);
+
+    let command = |arguments: &[&str]| {
+        let done = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+            .args(arguments)
+            .env_clear()
+            .env("HALLKEEP_SERVER", &place.server.base)
+            .env("HALLKEEP_KEY", &key)
+            .output()
+            .unwrap();
+        let text = |all: Vec<u8>| String::from_utf8(all).unwrap();
+        (done.status.success(), text(done.stdout), text(done.stderr))
+    };
+    let blank = "app_url=grafana.example.com";
+    let (ok, words, wrong) = command(&[
+        "app",
+        "add",
+        "two",
+        "--template",
+        "grafana",
+        "--blank",
+        blank,
+    ]);
+    assert!(ok, "{wrong}");
+    for part in [
+        "Put these into Grafana.",
+        "root_url",
+        "https://grafana.example.com",
+        "client_secret",
+        "hk_app_",
+        "Tried with Grafana 13.4.1.",
+        "Nobody",
+    ] {
+        assert!(words.contains(part), "{part}: {words}");
+    }
+    let bare = ["app", "add", "bare", "--template", "grafana", "--blank"];
+    let (ok, words, wrong) = command(&[&bare[..], &[blank, "--public"]].concat());
+    assert!(ok, "{wrong}");
+    assert!(
+        words.contains("(none: this app has no secret)") && !words.contains("not shown again"),
+        "{words}"
+    );
+    let (ok, listed, wrong) = command(&["app", "templates"]);
+    assert!(ok, "{wrong}");
+    assert!(
+        listed.contains("asks for app_url") && listed.contains("not yet:"),
+        "{listed}"
+    );
+    let http_only = "app_url=http://grafana.example.com";
+    let (ok, _, wrong) = command(&["app", "add", "--template", "grafana", "--blank", http_only]);
+    assert!(!ok && wrong.contains("--blank app_url="), "{wrong}");
+
+    let mut agent = place.agent(&key);
+    let all = agent.does("what_is_here", json!({ "what": "templates" }));
+    let grafana = all["templates"].as_array().unwrap().iter();
+    let grafana = grafana.clone().find(|one| one["name"] == "grafana");
+    assert_eq!(grafana.unwrap()["blanks"][0]["name"], "app_url");
+    let added = agent.does(
+        "add_app",
+        json!({ "name": "three", "template": "grafana", "blanks": blanks }),
+    );
+    let enter = &added["enter_in_the_app"];
+    let value = |field: &str| {
+        let mut all = enter["settings"].as_array().unwrap().iter();
+        let one = all.find(|one| one["field"] == field);
+        one.unwrap_or_else(|| panic!("{field}: {added}"))["value"].clone()
+    };
+    assert_eq!(value("root_url"), theirs("https://grafana.example.com"));
+    assert!(
+        value("client_secret")
+            .as_str()
+            .unwrap()
+            .starts_with("hk_app_")
+    );
+    let neither = agent.fails("add_app", json!({ "name": "five" }));
+    assert_eq!(neither["code"], "arguments_wrong", "{neither}");
+    let why = agent.fails("add_app", json!({ "template": "slack" }));
+    assert!(why.to_string().contains("SAML"), "{why}");
+
+    let file =
+        "[apps.four]\ntemplate = \"grafana\"\nblanks = { app_url = \"grafana.example.com\" }\n";
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    assert_eq!(applied["done"], true, "{applied}");
+
+    let mut made = Vec::new();
+    for name in ["one", "two", "three", "four"] {
+        let asked = http.get(format!("{organization}/apps/{name}"));
+        let said = asked.bearer_auth(&key).send().await.unwrap();
+        let mut app: Value = said.json().await.unwrap();
+        assert_eq!(app["grants"], 0, "nobody is let in by adding it: {app}");
+        let app = app.as_object_mut().unwrap();
+        // What is each one's own.
+        for own in [
+            "id",
+            "name",
+            "settings",
+            "version",
+            "created_at",
+            "set_by_file",
+        ] {
+            app.remove(own);
+        }
+        app.remove("notes");
+        app["oidc"].as_object_mut().unwrap().remove("client_id");
+        made.push(app.clone());
+    }
+    for other in &made[1..] {
+        assert_eq!(other, &made[0]);
+    }
+}
+
 /// Whatever stands outside of what is marked, with where it stands. The name of a field is outside too.
 fn outside(is: &Value, at: &str, all: &mut Vec<(String, String)>) {
     match is {
@@ -1193,7 +1321,9 @@ fn about_a_person(
         // It counts people by what they have set up.
         ("post", "/rules/touches") => [["passkey"], ["password"]]
             .map(|methods| (None, json!({ "methods": methods })))
-            .into(),
+            .into_iter()
+            .chain([(None, json!({ "second_step": true }))])
+            .collect(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
@@ -1300,6 +1430,12 @@ async fn no_tool_and_no_route_tells_whether_an_address_that_was_written_is_their
             $$ BEGIN NEW.next_at := now() + interval '1 day'; RETURN NEW; END $$;
         CREATE TRIGGER later BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION later()";
     place.server.database.run(later).await;
+    let (org, who) = (place.a.organization, place.a.shared.person.as_uuid());
+    let password_alone = format!("SET session_replication_role = replica;
+        UPDATE organizations SET rules = rules || '{{\"second_step\": false}}' WHERE id = '{org}';
+        DELETE FROM second_steps WHERE person_id = '{who}'; DELETE FROM passkeys WHERE person_id = '{who}';
+        DELETE FROM person_emails WHERE person_id = '{who}'");
+    place.server.database.run(password_alone).await;
     let key = place.key("ops", Role::Admin).await;
     for said_here in [false, true] {
         let has = all_that_is_told(&place, &key, true, said_here).await;

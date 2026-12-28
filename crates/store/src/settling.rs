@@ -9,7 +9,8 @@
 //! the smaller membership.
 
 use hallkeep_core::provisioning::{
-    Found, KnownAccount, OwnConnection, ProvisioningFailure, Settled, ShouldBe, State, ToSettle,
+    Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled, ShouldBe, State,
+    ToSettle,
 };
 use hallkeep_core::{AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, PersonId};
 use serde_json::{Value, json};
@@ -246,8 +247,9 @@ impl Store {
                     $2, jsonb_build_object('member', d.id), concat_ws(' ', 'settle_account', $2, d.id), d.id
                 FROM counted JOIN differ d ON d.id = counted.membership_id WHERE d.is_queued
                 ON CONFLICT (organization_id, person_id, key) WHERE done_at IS NULL
-                    -- One that is under way is held for longer again in a moment.
-                    DO UPDATE SET kind = excluded.kind,
+                    -- One that is under way is held for longer again in a moment. What was tried for a day was the
+                    -- other thing, and this one has a day of its own.
+                    DO UPDATE SET kind = excluded.kind, created_at = now(),
                         next_at = least(j.next_at, now() + interval '2 minutes')
                     WHERE j.kind <> excluded.kind",
             )
@@ -284,7 +286,7 @@ impl Store {
         self.in_organization(owner, |mut tx| async move {
             // What happens after this is counted, so it is read first.
             let row = sqlx::query(
-                "SELECT wanted, account_id, known_as, other_id, unsure_since IS NOT NULL AS is_unsure,
+                "SELECT wanted, account_id, known_as, other_id, unsure_since,
                     waits::text, clock_timestamp() AS read_at
                 FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
@@ -325,7 +327,7 @@ impl Store {
                 with,
                 should,
                 known: known_account(&row, member)?,
-                is_unsure: row.try_get("is_unsure")?,
+                unsure_since: row.try_get("unsure_since")?,
                 waits: row.try_get("waits")?,
                 wanted: row.try_get("wanted")?,
                 read_at: row.try_get("read_at")?,
@@ -487,7 +489,8 @@ impl Store {
         .await
     }
 
-    /// Notes that an account which may have been made was seen not to be there.
+    /// Notes that an account which may have been made was seen not to be there, by a look that began [`MADE_LATE`]
+    /// after it was to be made.
     pub async fn was_not_made(
         &self,
         owner: OrganizationId,
@@ -504,7 +507,7 @@ impl Store {
             .bind(tx.organization())
             .bind(app.as_uuid())
             .bind(was.known.member.as_uuid())
-            .bind(was.read_at)
+            .bind(was.read_at - MADE_LATE)
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))

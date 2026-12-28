@@ -727,3 +727,41 @@ async fn a_second_try_does_not_go_by_a_list_from_before() {
     accounts.settle(&second, member, false).await.unwrap();
     assert_eq!(peer.all().await.len(), before);
 }
+
+/// Refusal R40. A yes to deleting becomes a question again while the app is asked. Nothing is deleted by it.
+#[tokio::test]
+async fn a_yes_that_is_taken_back_meanwhile_deletes_nothing() {
+    for at in 0.. {
+        let peer = StandIn::new(STRICT);
+        let world = robin_would_be_deleted(&peer).await;
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        world.agrees(preview, Part::Deletions).await;
+        world.does_kind(&peer, "find_accounts").await;
+        let is_asked = AtomicBool::new(false);
+        let is_taken_back = AtomicBool::new(false);
+        let way = Way::new(&peer, async |asked, method| {
+            if method == Method::Delete {
+                is_asked.store(true, Ordering::Relaxed);
+            }
+            if asked == at && !is_asked.load(Ordering::Relaxed) {
+                is_taken_back.store(true, Ordering::Relaxed);
+                let back = "UPDATE app_accounts
+                    SET waits = jsonb_build_object('step', waits #> '{agreed,step}')
+                    WHERE waits ? 'agreed'";
+                world.run(back).await;
+            }
+            None
+        });
+        world.does_kind(&way, "close_account").await;
+        if !is_taken_back.load(Ordering::Relaxed) {
+            assert!(at > 1);
+            break;
+        }
+        assert!(is_there(&peer, "member-a@example.com").await, "{at}");
+        let waits = world.waits_with("member").await;
+        let Some(Waits::Step(Step::Close { .. })) = waits else {
+            panic!("{at}: {waits:?}")
+        };
+    }
+}

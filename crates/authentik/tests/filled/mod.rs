@@ -443,6 +443,25 @@ impl Authentik {
         assert!(said.lines().any(|line| line == "GIVEN"), "{said}");
     }
 
+    pub async fn give_password(&self, person: i64, password: &str) {
+        let path = format!("core/users/{person}/set_password/");
+        let request = self
+            .request(Method::POST, &path)
+            .json(&json!({ "password": password }));
+        let status = request.send().await.unwrap().status();
+        assert!(status.is_success(), "{path}: {status}");
+    }
+
+    /// Whether authentik takes these digits of an app now.
+    pub fn takes_digits(&self, login: &str, digits: &str) -> bool {
+        let said = inside(&format!(
+            "from authentik.stages.authenticator_totp.models import TOTPDevice\n\
+            device = TOTPDevice.objects.get(user__username='{login}', confirmed=True)\n\
+            print('TAKEN' if device.verify_token('{digits}') else 'REFUSED')"
+        ));
+        said.lines().any(|line| line == "TAKEN")
+    }
+
     async fn add(&self, app: &App, groups: &BTreeMap<&str, Value>, people: &[Person], ids: &[i64]) {
         let connection = self.connect(app).await;
         let body = json!({
