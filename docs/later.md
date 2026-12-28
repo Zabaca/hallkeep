@@ -296,3 +296,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Trying a connection says "What mends it: hallkeep explain" and does not mention the organization that the app named | Name it in the command | PR 186 |
 | Somebody with 200 groups or fewer that an app is told under 50 attributes gets a 500 in place of the page that says it is too much: so few are never measured | Measure by letters and not by groups | PR 192 |
 | When a key for SAML goes over, an app that is turned off is among those to "open once"; and "Nothing left to do here" stands also when the same request has a second fault | Leave it out; say "the next try tells" | PR 192 |
+| An app that shows what a refusal by SAML says (mod_auth_mellon) has no reference to show: our status has no `StatusMessage` | The number that somebody can quote, in `StatusMessage` | PR 193 |
