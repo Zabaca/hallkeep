@@ -16,8 +16,10 @@ examine_globs = [
     "crates/saml/**",
     "crates/saml-sign-in/**",
     "crates/scim/**",
+    "crates/sign-up/**",
     "crates/signin/**",
     "crates/store/**",
+    "crates/visits/**",
 ]
 
 # What the fuzz targets call is itself a test, so nothing tests it.
@@ -36,6 +38,8 @@ exclude_re = [
     'replace Tx<InOrganization>::forget_departures -> Result<u64> with Ok\(1\)',
     # The library's default is what this names, so that a new version of it changes nothing here.
     'replace argon2 -> Argon2.* with Default::default\(\)',
+    # It is found from wherever the search begins, only not as fast.
+    'replace / with % in is_shipped',
     # The value that JSON begins with is `null`, which is what this gives.
     'replace <impl Visitor<.de> for Level>::visit_unit -> Result<Value, E> with Ok\(Default::default\(\)\)',
 ]

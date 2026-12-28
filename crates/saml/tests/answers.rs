@@ -8,8 +8,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::*;
 use hallkeep_saml::{
-    Answer, App, Attribute, CLOCKS_APART, COUNTS_FOR, Ids, NameFormat, NewKey, NoAnswer, Posted,
-    Refusal, Requests, Signed, Signer, WhyNot,
+    Answer, App, Attribute, CLOCKS_APART, COUNTS_FOR, Comparison, Ids, NameFormat, NewKey,
+    NoAnswer, Posted, Refusal, Requests, Signed, Signer, UNSPECIFIED, WantedWay, Way, WhyNot,
 };
 use proptest::prelude::*;
 use time::Duration;
@@ -122,6 +122,65 @@ fn a_person_is_called_what_the_app_was_told_to_expect() {
         one(values(document, "SPNameQualifier")),
         "https://slack.com"
     );
+}
+
+const PASSWORD: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:Password";
+const PROTECTED: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport";
+const MFA: &str = "https://refeds.org/profile/mfa";
+
+/// What the app asked for is in the answer or there is none. Refusal R48.
+#[test]
+fn an_answer_names_the_way_that_was_asked_for_or_there_is_none() {
+    use Comparison::{Better, Exact, Maximum, Minimum};
+    let app = wiki();
+    for (classes, comparison, proven, expected) in [
+        (
+            vec![PROTECTED],
+            Exact,
+            vec![PROTECTED, MFA],
+            Some(PROTECTED),
+        ),
+        (vec![PROTECTED], Exact, vec![MFA], None),
+        (vec![MFA], Exact, vec![PROTECTED], None),
+        (vec![MFA], Exact, vec![PROTECTED, MFA], Some(MFA)),
+        // The app's order, since it may take the first as the better one.
+        (vec![MFA, PROTECTED], Exact, vec![PROTECTED, MFA], Some(MFA)),
+        (
+            vec![MFA, PROTECTED],
+            Exact,
+            vec![PROTECTED],
+            Some(PROTECTED),
+        ),
+        (vec![PROTECTED], Minimum, vec![PROTECTED], Some(PROTECTED)),
+        (vec![MFA], Minimum, vec![PROTECTED], None),
+        (vec![PROTECTED], Maximum, vec![PROTECTED], Some(PROTECTED)),
+        (vec![PROTECTED], Better, vec![PROTECTED, MFA], None),
+        (vec![UNSPECIFIED], Exact, vec![], Some(UNSPECIFIED)),
+        (vec![UNSPECIFIED], Better, vec![PROTECTED], None),
+        (vec![PASSWORD], Exact, vec![], None),
+        (vec!["urn:x"], Exact, vec![PROTECTED, MFA], None),
+        // Named in the other form of the standard.
+        (vec![], Exact, vec![PROTECTED, MFA], None),
+    ] {
+        let asked = WantedWay {
+            classes: classes.iter().map(|&class| class.to_owned()).collect(),
+            comparison,
+        };
+        let mut answer = answer(app.first_address().unwrap(), "zoë");
+        answer.way = Way {
+            asked: Some(&asked),
+            proven: &proven,
+        };
+        let named = sign(&answer).map(|posted| {
+            let class = "saml2:AuthnContextClassRef";
+            one(inside(posted.document(), class))
+        });
+        let expected = expected.map(str::to_owned).ok_or(Refusal::AnotherWay);
+        assert_eq!(named, expected, "{asked:?} {proven:?}");
+    }
+    let posted = sign(&answer(app.first_address().unwrap(), "zoë")).unwrap();
+    let named = inside(posted.document(), "saml2:AuthnContextClassRef");
+    assert_eq!(named, [UNSPECIFIED]);
 }
 
 /// How many signatures there are, and that none is empty.

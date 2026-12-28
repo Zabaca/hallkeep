@@ -26,8 +26,10 @@ hallkeep-outside = { path = "crates/outside" }
 hallkeep-saml = { path = "crates/saml" }
 hallkeep-saml-sign-in = { path = "crates/saml-sign-in" }
 hallkeep-scim = { path = "crates/scim" }
+hallkeep-sign-up = { path = "crates/sign-up" }
 hallkeep-signin = { path = "crates/signin" }
 hallkeep-store = { path = "crates/store" }
+hallkeep-visits = { path = "crates/visits" }
 
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 askama = "0.16.1"

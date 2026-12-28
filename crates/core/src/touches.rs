@@ -18,6 +18,10 @@ pub struct Touches {
     pub people: u64,
     /// Of them, who joined or came back within [`JOINED_LATELY`]. They are in none of the counts below.
     pub joined_lately: u64,
+    /// Of the others, who have not said here that their address is theirs: somebody else wrote it. They are
+    /// in none of the counts below. What they can sign in with goes by whether they have shown an address
+    /// elsewhere, and so would tell whether it is that one (refusal R43).
+    pub address_not_said: u64,
     /// By the rules as they are.
     pub now: GetIn,
     /// By the rules as they would be.
@@ -111,11 +115,18 @@ pub struct Weighing<'a> {
 }
 
 impl<'a> Weighing<'a> {
-    /// So many joined within [`JOINED_LATELY`], of whom nothing else is asked.
-    pub fn new(was: &'a Rules, becomes: &'a Rules, joined_lately: u64) -> Self {
+    /// So many joined within [`JOINED_LATELY`], and so many of the others have not said that their address
+    /// is theirs. Of neither is anything else asked.
+    pub fn new(
+        was: &'a Rules,
+        becomes: &'a Rules,
+        joined_lately: u64,
+        address_not_said: u64,
+    ) -> Self {
         let touches = Touches {
-            people: joined_lately,
+            people: joined_lately + address_not_said,
             joined_lately,
+            address_not_said,
             ..Touches::default()
         };
         Self {
@@ -238,7 +249,7 @@ mod tests {
             rules(&[Passkey, Password], false),
             rules(&[Passkey, Password], true),
         );
-        let mut weighing = Weighing::new(&was, &becomes, 32);
+        let mut weighing = Weighing::new(&was, &becomes, 32, 64);
         let all = with_step(Has {
             passkeys: 2,
             ..password()
@@ -253,8 +264,9 @@ mod tests {
             weighing.add_people(&has, people);
         }
         let touches = weighing.touches();
-        // Those who joined lately are in no other count.
-        assert_eq!((touches.people, touches.joined_lately), (63, 32));
+        // Those who are counted apart are in no other count.
+        let apart = (touches.joined_lately, touches.address_not_said);
+        assert_eq!((touches.people, apart), (127, (32, 64)));
         let now = GetIn {
             ready: 15,
             no_way: 16,

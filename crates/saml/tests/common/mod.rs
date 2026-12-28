@@ -13,7 +13,7 @@ use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use hallkeep_saml::{
     Address, Answer, App, Attribute, Called, Certificate, Ids, NameFormat, NewKey, Registered,
-    Requests, Signed, Signer,
+    Requests, Signed, Signer, Way,
 };
 use time::OffsetDateTime;
 
@@ -123,6 +123,10 @@ pub fn answer<'a>(to: Registered<'a>, name: &'a str) -> Answer<'a> {
         },
         now: NOW,
         signed_in_at: NOW,
+        way: Way {
+            asked: None,
+            proven: &[],
+        },
         until: None,
         person: Called {
             name,

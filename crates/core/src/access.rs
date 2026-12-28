@@ -133,6 +133,7 @@ pub struct Granted {
     session: Option<SessionId>,
     place: Place,
     tells: SignInTells,
+    taken: Vec<Proven>,
 }
 
 /// What the decision has for an app to be told. Nobody gets in with it: that takes a [`Granted`].
@@ -301,6 +302,13 @@ impl Granted {
     /// [`decide_again`] holds them against the rules later.
     pub fn auth_time(&self) -> OffsetDateTime {
         self.tells.auth_time
+    }
+
+    /// What of [`Granted::proofs`] the organization's rules take, with every second step. A code by email is
+    /// among the proofs also where it opens nothing, so whoever says to an app that somebody signed in as it
+    /// asked goes by these.
+    pub fn taken(&self) -> &[Proven] {
+        &self.taken
     }
 
     /// What was proven, as far as it counts for the organization. An outside login of another one is
@@ -555,6 +563,7 @@ impl Live {
             session,
             place,
             tells,
+            taken: proofs.taken,
         }
     }
 }

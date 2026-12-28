@@ -17,8 +17,8 @@ use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
     CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MayTry, Means,
     NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, PendingRequest, PersonId, RequestId,
-    SamlApps, Sessions, SignInRefusal, SignIns, StepId, Tokens, Tries, Try, Visitor, Waiting,
-    Whose, Work,
+    SamlApps, SamlLogins, Sessions, SignInRefusal, SignIns, StepId, Tokens, Tries, Try, Visitor,
+    Waiting, Whose, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -75,6 +75,16 @@ const SAML_APP: Ask = |store, known| {
         let found = store.saml_apps_called(known.owner, &id).await;
         assert_eq!(found, Ok(Vec::new()));
     })
+};
+const SAML_APP_TO_OPEN: Ask = |store, known| {
+    Box::pin(async move {
+        let found = store.saml_app_to_open(known.owner, AppId::new()).await;
+        assert_eq!(found, Ok(None));
+    })
+};
+const SAML_KEYS: Ask = |store, _| {
+    let organization = hallkeep_core::OrganizationId::new();
+    Box::pin(async move { assert_eq!(store.saml_signing(organization).await, Ok(None)) })
 };
 const ORIGIN: Ask = |store, _| {
     let origin = format!("https://{}.example.com", Uuid::now_v7());
@@ -354,6 +364,12 @@ const HELD: &[(&str, Held)] = &[
     ("oidc::connected_apps", Together(&[APP])),
     ("oidc::origins", Together(&[ORIGIN])),
     ("saml::saml_apps", Together(&[SAML_APP])),
+    ("saml::saml_apps_by_id", Together(&[SAML_APP_TO_OPEN])),
+    (
+        "saml::owners_of_saml_apps",
+        Not("somebody's own page of apps"),
+    ),
+    ("saml_keys::keys_of", Together(&[SAML_KEYS])),
     ("saml::open_by_saml", Not("someone who was let in, in turn")),
     ("oidc::codes", Together(&[CODE, CODE_OF])),
     ("oidc::take_code", Together(&[CODE])),

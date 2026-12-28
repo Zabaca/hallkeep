@@ -204,6 +204,15 @@ pub fn may_invite(by: Role, role: Role) -> Result<(), NotAllowed> {
     Ok(())
 }
 
+/// What there is at a link that leads somewhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OfLink {
+    /// What the invitation says that it is the link of.
+    Says(Box<Invited>),
+    /// Nothing yet: an agent asked for the invitation, and nobody has said yes to it.
+    Waits,
+}
+
 /// What a link that works says to whoever has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invited {
@@ -574,6 +583,15 @@ pub trait Invitations: Storage {
         link: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<Invited>, Self::Error>> + Send;
+
+    /// What there is at a link. None when it does not work. One call for both answers: asked one after
+    /// the other, a yes that falls between would make a link that is about to work look like one that is
+    /// over.
+    fn of_link(
+        &self,
+        link: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<OfLink>, Self::Error>> + Send;
 
     /// What an invitation is for someone who is signed in. What they have just shown is not asked about, and
     /// without `by` nothing is known of that.

@@ -136,6 +136,8 @@ pub enum Event {
         /// is told of it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         with: Vec<Proven>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        not_kept: Vec<NotKept>,
     },
     /// The decision said no, in the logs of the organizations that it is about. An app that is turned
     /// off, or closed to whoever came, is its owner's business as well, who is not told who it was.
@@ -487,6 +489,9 @@ pub enum Event {
     ApprovalAnswered {
         approval: ApprovalId,
         approved: bool,
+        /// Apart, or every event would be as large as this one.
+        #[serde(default, flatten)]
+        of: Box<Answered>,
     },
     /// Its keys ended with it.
     AgentEnded {
@@ -556,6 +561,11 @@ pub enum Event {
         /// It was somebody's of another organization too, whom nobody here can see.
         elsewhere: bool,
     },
+    /// Somebody could not open an app that uses SAML, because it would be told more of them than an app takes.
+    /// Only their groups and roles can be so many. In the same log.
+    SamlAnswerTooLong {
+        app: Mention<AppId>,
+    },
     /// An app was added or changed that can be taken for others: see [`SamlAppBefore`]. It says how it is set up
     /// now, since an entry that an app was added does not.
     SamlIdShared {
@@ -567,6 +577,16 @@ pub enum Event {
         attributes: Vec<String>,
         others: Vec<SamlAppBefore>,
     },
+}
+
+/// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotKept {
+    /// On how long the answer counts, or for whom (`Conditions`). It has our own.
+    Limits,
+    /// Which of the sets of attributes that its metadata has. It gets those that are set up here.
+    AttributeSet,
 }
 
 /// What an app was told of somebody's address, as far as the log says it.
@@ -655,6 +675,21 @@ pub enum RequestFault {
     SignOutAddress,
     /// The ID token that says who signs out is not one of ours, or another app's.
     SignOutHint,
+}
+
+/// What a yes or no was to, as [`Event::ApprovalAsked`] says it, since the request itself is removed with
+/// time, and what was said with a no. An entry of an older version has none of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<Named<AgentId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+    #[serde(default, flatten)]
+    pub about: Gravest,
+    /// Why they said no, in their own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The gravest part of what an agent asked for. Which of these are there depends on what it is.
@@ -792,6 +827,7 @@ impl Event {
             | Self::SamlPersonIdChanged { .. }
             // 32d
             | Self::SamlNameRefused { .. }
+            | Self::SamlAnswerTooLong { .. }
             | Self::SamlIdShared { .. } => false,
         }
     }
@@ -889,6 +925,7 @@ impl Event {
         // 32c
         "saml_person_id_changed",
         "saml_name_refused",
+        "saml_answer_too_long",
         "saml_id_shared",
     ];
 }
@@ -1044,6 +1081,7 @@ mod tests {
                     email: Some(EmailTold::NotShown),
                     sign_in: None,
                     with: Vec::new(),
+                    not_kept: Vec::new(),
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": ["openid"],
                     "email": "not_shown" }),
@@ -1055,9 +1093,11 @@ mod tests {
                     email: None,
                     sign_in: Some(id),
                     with: vec![totp],
+                    not_kept: vec![NotKept::Limits, NotKept::AttributeSet],
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": [],
-                    "sign_in": id, "with": [{ "second_step": "totp" }] }),
+                    "sign_in": id, "with": [{ "second_step": "totp" }],
+                    "not_kept": ["limits", "attribute_set"] }),
             ),
             (
                 Event::AppRefused {
@@ -1519,9 +1559,29 @@ mod tests {
                 Event::ApprovalAnswered {
                     approval,
                     approved: false,
+                    of: Box::default(),
                 },
                 json!({ "kind": "approval_answered", "approval": id,
 "approved": false }),
+            ),
+            (
+                Event::ApprovalAnswered {
+                    approval,
+                    approved: false,
+                    of: Box::new(Answered {
+                        asked_by: Some(agent.clone()),
+                        what: Some("makes_admin".to_owned()),
+                        about: Gravest {
+                            member: Some(member.clone()),
+                            role: Some(Role::Admin),
+                            ..Gravest::default()
+                        },
+                        reason: Some("Not before May.".to_owned()),
+                    }),
+                },
+                json!({ "kind": "approval_answered", "approval": id, "approved": false,
+"asked_by": ops, "what": "makes_admin", "member": robin, "role": "admin",
+"reason": "Not before May." }),
             ),
             (
                 Event::AgentEnded {
@@ -1614,6 +1674,10 @@ mod tests {
                 json!({ "kind": "saml_name_refused", "app": wiki, "elsewhere": true }),
             ),
             (
+                Event::SamlAnswerTooLong { app: app.clone() },
+                json!({ "kind": "saml_answer_too_long", "app": wiki }),
+            ),
+            (
                 Event::SamlIdShared {
                     app: app.clone(),
                     saml_id: "https://wiki.example.com".to_owned(),
@@ -1655,6 +1719,7 @@ mod tests {
                 "app_signed_out",
                 "refresh_replayed",
                 "sign_out_not_told",
+                "saml_answer_too_long",
                 "saml_name_refused",
             ];
             if stored["kind"]

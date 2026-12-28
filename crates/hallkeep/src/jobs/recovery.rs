@@ -8,11 +8,11 @@ use time::OffsetDateTime;
 
 use crate::jobs::beat::Sent;
 use crate::jobs::{NotDone, With};
-use crate::mail::{NotSent, Trial};
+use crate::mail::NotSent;
 
-pub async fn send(with: &With, job: &Job, started: Option<StartedBy>, trial: Trial) -> Sent {
+pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Sent {
     let mut link = None;
-    let done = write_and_send(with, job, started, trial, &mut link).await;
+    let done = write_and_send(with, job, started, &mut link).await;
     Sent { link, done }
 }
 
@@ -21,7 +21,6 @@ async fn write_and_send(
     with: &With,
     job: &Job,
     started: Option<StartedBy>,
-    trial: Trial,
     may_have: &mut Option<[u8; 32]>,
 ) -> Result<(), NotDone> {
     let address = match started {
@@ -56,9 +55,9 @@ async fn write_and_send(
         let written = with.store.add_no_link(job.id).await;
         written.map_err(NotDone::silence)?;
         return if has_somebody {
-            Ok(with.mailer.send_by_clock(&no_link(&to), trial).await?)
+            Ok(with.mailer.send(&no_link(&to)).await?)
         } else {
-            Ok(with.mailer.write_for_nobody(&mail, trial).await?)
+            Ok(with.mailer.write_for_nobody(&mail)?)
         };
     }
     // Before the letter, which can be read as soon as the mail server has it.
@@ -68,7 +67,7 @@ async fn write_and_send(
     if !kept.await.map_err(NotDone::silence)? {
         return Ok(());
     }
-    let sent = with.mailer.send_by_clock(&mail, trial).await;
+    let sent = with.mailer.send(&mail).await;
     // When nobody said whether it was taken, they may have it.
     if matches!(sent, Ok(()) | Err(NotSent::NotConfirmed)) {
         *may_have = Some(hash);

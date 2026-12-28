@@ -85,3 +85,9 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 - Keycloak counts `max_age` in whole seconds: whoever signed in there within the same second is not asked again. `auth_time` says so truly.
 - That GitHub says who somebody is in an ID token too is not in its pages, and is not used.
 - Signing out there when somebody signs out here, or the other way round, is not part of this.
+
+## From the reading of 40-1 (hk-r16-1, 2026-12-28)
+
+- **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.
+- Turning off, changing or removing the only login can shut out an organization that takes nothing else, its owners too. R19 looks at the rules when they change, and not at this.
+- `judge_opening` always assumes an outside login, also where none is on, so the explainer can say that somebody would get in who cannot.

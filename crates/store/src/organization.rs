@@ -270,6 +270,8 @@ impl Organizations for Store {
             let app = tx.app_here(app).await?;
             let shown = tx.as_shown().await?;
             let mut found = Found::new(filter, page.limit);
+            // The people are read in the order of their organization and their ids, which one index has.
+            tx.follow_indexes().await?;
             let mut after = page.after;
             while !found.is_full() {
                 let rows = tx.people_and_grants(app.name.id, filter, after).await?;
@@ -1178,14 +1180,14 @@ impl Tx<InOrganization> {
         let looked = Looked::for_words(filter.search.as_ref());
         let rows = sqlx::query(concat!(
             "SELECT m.id, m.name::text, m.ended_at FROM memberships m
-            WHERE m.organization_id = $1 AND ($2::uuid IS NULL OR m.id > $2)
+            WHERE m.organization_id = ANY (ARRAY[$1]) AND m.id > $2
                 AND ($3 OR m.ended_at IS NULL) AND ($7::uuid IS NULL OR m.id = $7) AND ",
             is_called!("$4", "$5"),
             "
-            ORDER BY m.id LIMIT $6"
+            ORDER BY m.organization_id, m.id LIMIT $6"
         ))
         .bind(self.organization())
-        .bind(after.map(MembershipId::as_uuid))
+        .bind(after.map_or(Uuid::nil(), MembershipId::as_uuid))
         .bind(filter.ended)
         .bind(looked.typed)
         .bind(&looked.plain)
@@ -1256,26 +1258,47 @@ impl Tx<InOrganization> {
         people: &[Uuid],
         apps: &[Uuid],
     ) -> Result<HashMap<(Uuid, Uuid), Vec<Given>>> {
-        let rows = sqlx::query(
+        let sql = [
             "SELECT g.*, r.key::text AS role FROM (
                 SELECT a.membership_id AS person, a.app_id, a.id, a.role_id, NULL::uuid AS group_id,
                     NULL AS group_name, NULL AS group_title
                 FROM access a WHERE a.organization_id = $1 AND a.membership_id = ANY ($2)
                     AND a.app_id = ANY ($3)
                 UNION ALL
-                SELECT i.membership_id, a.app_id, a.id, a.role_id, h.id, h.name::text, h.title::text
+                ",
+            // The same either way: from the person to their groups, or from what the apps were given to.
+            // For many people the first reads all the groups of each. The OFFSETs keep the order in which
+            // it is written, and the ORDER BY leaves one index for the group, once a caller has said to
+            // follow them.
+            if people.len() == 1 {
+                "SELECT i.membership_id, a.app_id, a.id, a.role_id, h.id, h.name::text, h.title::text
                 FROM group_members i
                 JOIN access a ON a.organization_id = $1 AND a.group_id = i.group_id
                     AND a.app_id = ANY ($3)
                 JOIN groups h ON h.organization_id = $1 AND h.id = i.group_id
-                WHERE i.organization_id = $1 AND i.membership_id = ANY ($2)
+                WHERE i.organization_id = $1 AND i.membership_id = ANY ($2)"
+            } else {
+                "SELECT i.membership_id, a.app_id, a.id, a.role_id, a.group_id, a.name, a.title
+                FROM (SELECT a.app_id, a.id, a.role_id, a.group_id, h.name, h.title
+                    FROM access a CROSS JOIN LATERAL (SELECT name::text, title::text FROM groups
+                        WHERE organization_id = $1 AND id = a.group_id OFFSET 0) h
+                    WHERE a.organization_id = $1 AND a.app_id = ANY ($3) AND a.membership_id IS NULL
+                    OFFSET 0) a
+                CROSS JOIN LATERAL (SELECT membership_id FROM group_members
+                    WHERE organization_id = $1 AND group_id = ANY (ARRAY[a.group_id])
+                        AND membership_id = ANY ($2)
+                    ORDER BY group_id, membership_id OFFSET 0) i"
+            },
+            "
             ) g LEFT JOIN roles r ON r.id = g.role_id ORDER BY g.id",
-        )
-        .bind(self.organization())
-        .bind(people)
-        .bind(apps)
-        .fetch_all(self.connection())
-        .await?;
+        ]
+        .concat();
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(people)
+            .bind(apps)
+            .fetch_all(self.connection())
+            .await?;
         let mut grants: HashMap<_, Vec<Given>> = HashMap::new();
         for row in &rows {
             let group: Option<Uuid> = row.try_get("group_id")?;
@@ -2645,10 +2668,11 @@ pub(crate) mod tests {
             };
             store.change_group(&by, group, version, &change).await
         };
-        let changed = change(&group, Some(1), None).await.unwrap();
-        assert_eq!((changed.version, changed.external_id), (2, None));
-        let late = change(&group, Some(1), Some("x")).await;
-        assert_eq!(late.err(), old(2));
+        let first = store.group(&by, &group).await.unwrap().version;
+        let changed = change(&group, Some(first), None).await.unwrap();
+        assert_eq!((changed.version, changed.external_id), (first + 1, None));
+        let late = change(&group, Some(first), Some("x")).await;
+        assert_eq!(late.err(), old(first + 1));
         // What B calls a group is no concern of A's, and twice in A is.
         let theirs = change(&Ref::Id(b.group), None, None).await;
         assert_eq!(theirs, Err(missing(Thing::Group)));
@@ -2664,18 +2688,71 @@ pub(crate) mod tests {
         assert_eq!(twice, Err(refused));
 
         let (app, role) = (Ref::Id(a.app), Ref::Name("editor".to_owned()));
+        let first = store.app_role(&by, &app, &role).await.unwrap().version;
         let titled = async |title: &str| {
             let change = AppRoleChange {
                 title: Some(title.to_owned()),
                 ..AppRoleChange::default()
             };
-            let changed = store.change_app_role(&by, &app, &role, Some(1), &change);
+            let changed = store.change_app_role(&by, &app, &role, Some(first), &change);
             changed.await
         };
-        assert_eq!(titled("Editor").await.unwrap().version, 2);
-        assert_eq!(titled("Other").await.err(), old(2));
-        let late = store.remove_app_role(&by, &app, &role, Some(1)).await;
-        assert_eq!(late.err(), old(2));
+        assert_eq!(titled("Editor").await.unwrap().version, first + 1);
+        assert_eq!(titled("Other").await.err(), old(first + 1));
+        let late = store.remove_app_role(&by, &app, &role, Some(first)).await;
+        assert_eq!(late.err(), old(first + 1));
+    }
+
+    /// Somebody else removed it meanwhile and made another one by the same name. Whoever read the first
+    /// has never seen the second.
+    #[tokio::test]
+    async fn a_change_is_not_for_another_one_that_was_made_under_the_same_name() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let old = |now| Some(Error::from(Failure::VersionOld(now)));
+
+        let (app, reviewer) = (Ref::Id(a.app), Ref::Name("reviewer".to_owned()));
+        let mut versions = Vec::new();
+        for _ in 0..2 {
+            let new = role_named("reviewer");
+            let made = store.add_app_role(&by, &app, &new, None, now()).await;
+            versions.push(made.unwrap().into_inner().version);
+            if versions.len() == 1 {
+                let gone = store.remove_app_role(&by, &app, &reviewer, None).await;
+                gone.unwrap();
+            }
+        }
+        let (read, is) = (Some(versions[0]), versions[1]);
+        let change = AppRoleChange {
+            title: Some("Other".to_owned()),
+            ..AppRoleChange::default()
+        };
+        let late = store.change_app_role(&by, &app, &reviewer, read, &change);
+        assert_eq!(late.await.err(), old(is));
+        let late = store.remove_app_role(&by, &app, &reviewer, read).await;
+        assert_eq!(late.err(), old(is));
+
+        let group = Ref::Name("sales".to_owned());
+        let mut versions = Vec::new();
+        for _ in 0..2 {
+            let new = hallkeep_core::NewGroup {
+                name: "sales".to_owned(),
+                title: "Sales".to_owned(),
+                external_id: None,
+            };
+            let made = store.add_group(&by, &new, None, now()).await;
+            versions.push(made.unwrap().into_inner().version);
+            if versions.len() == 1 {
+                store.remove_group(&by, &group).await.unwrap();
+            }
+        }
+        let change = GroupChange {
+            title: Some("Other".to_owned()),
+            ..GroupChange::default()
+        };
+        let late = store.change_group(&by, &group, Some(versions[0]), &change);
+        assert_eq!(late.await.err(), old(versions[1]));
     }
 
     /// What was written since the fixture was made, as "organization kind actor title-of-app".
@@ -3469,7 +3546,9 @@ pub(crate) mod tests {
                     };
                     let who = all(limit, |one| one.what.id.as_uuid(), list).await;
                     for one in who {
-                        table.insert((one.what.id, app), one.opens);
+                        let mut grants = one.grants;
+                        grants.sort_by_key(|given| given.id);
+                        table.insert((one.what.id, app), (one.opens, grants));
                     }
                 }
                 for line in sessions.lines() {
@@ -3502,7 +3581,11 @@ pub(crate) mod tests {
                             Ok(_) => opened += 1,
                             Err(reason) => *refused.entry(reason.code()).or_insert(0) += 1,
                         }
-                        assert_eq!(table.remove(&(member, app)), Some(decided.clone()));
+                        // The two lists ask in two ways for what was given.
+                        let mut grants = one.grants.clone();
+                        grants.sort_by_key(|given| given.id);
+                        let in_table = table.remove(&(member, app));
+                        assert_eq!(in_table, Some((decided.clone(), grants)));
                         assert_eq!(one.opens, decided, "{member} {app}");
                         // The grants are those that let them in.
                         if let Ok(roles) = decided {
@@ -3519,6 +3602,73 @@ pub(crate) mod tests {
         // Each reason that an organization can be told of came up.
         for reason in ["app_off", "not_a_member", "membership_ended", "no_access"] {
             assert!(refused.get(reason).copied() > Some(20), "{refused:?}");
+        }
+    }
+
+    /// Everybody is in twelve groups, and one of these was given the app: the other eleven are not read,
+    /// whatever Postgres has counted, and nobody is read twice for the parts that come after.
+    #[tokio::test]
+    async fn who_cannot_open_an_app_is_told_without_the_other_groups_of_each() {
+        const PEOPLE: usize = 3000;
+        const TIMES: usize = 8;
+        for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+            let mut fixture = Fixture::create().await;
+            let fill = format!(
+                "INSERT INTO people (id, name)
+                    SELECT gen_random_uuid(), 'Many ' || n FROM generate_series(1, {PEOPLE}) n;
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    SELECT gen_random_uuid(), '{0}', id, name,
+                        replace(lower(name), ' ', '-') || '@example.com'
+                    FROM people WHERE name LIKE 'Many %';
+                INSERT INTO groups (id, organization_id, name, title)
+                    SELECT gen_random_uuid(), '{0}', 'many-' || n, 'Many ' || n
+                    FROM generate_series(1, 12) n;
+                INSERT INTO group_members (organization_id, group_id, membership_id)
+                    SELECT '{0}', g.id, m.id FROM groups g, memberships m
+                    WHERE g.organization_id = '{0}' AND g.name LIKE 'many-%'
+                        AND m.organization_id = '{0}' AND m.name LIKE 'Many %';
+                INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT gen_random_uuid(), '{0}', (SELECT id FROM issuers LIMIT 1), 'many', 'Many';
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    SELECT '{0}', id, '{0}' FROM apps WHERE name = 'many';
+                INSERT INTO access (id, organization_id, app_id, group_id)
+                    SELECT gen_random_uuid(), '{0}', p.id, g.id FROM apps p, groups g
+                    WHERE p.name = 'many' AND g.name = 'many-1' AND g.organization_id = '{0}'",
+                fixture.a.organization
+            );
+            fixture.database.run(fill).await;
+            fixture.count_as(rows, pages, of_indexes).await;
+            let by = Acting::operator(fixture.a.organization);
+            let cannot = OpeningFilter {
+                opens: Some(false),
+                search: Some(hallkeep_core::Words(vec!["many".to_owned()])),
+                ..OpeningFilter::default()
+            };
+            let app = Ref::Name("many".to_owned());
+            let tables = ["memberships", "group_members", "access", "groups"];
+            let mut before = Vec::new();
+            for table in tables {
+                before.push(fixture.all_read_of(table).await);
+            }
+            for _ in 0..TIMES {
+                let who = fixture
+                    .store
+                    .who_can_open(&by, &app, &cannot, page(), now())
+                    .await;
+                assert_eq!(who.unwrap().items.len(), 0);
+            }
+            for (table, before) in tables.into_iter().zip(before) {
+                let read = fixture.all_read_of(table).await - before;
+                println!("{table}, {rows} rows on {pages} pages: {}", read / TIMES);
+                let most = match table {
+                    "memberships" | "group_members" => PEOPLE + PEOPLE / 2,
+                    _ => 200,
+                };
+                assert!(
+                    read < most * TIMES,
+                    "{table}, {rows} rows on {pages} pages: {read}"
+                );
+            }
         }
     }
 

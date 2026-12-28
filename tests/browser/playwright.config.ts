@@ -7,12 +7,14 @@ const containers = process.env.CONTAINERS !== undefined;
 
 export default defineConfig({
   testDir: ".",
-  // The journeys have a config of their own, for three browsers: journeys.config.ts. apps/ is run one
-  // app at a time by scripts/try-app, which names the app.
+  // The journeys have a config of their own, for three browsers: journeys.config.ts. So does the
+  // library of packages/js: library.config.ts. apps/ is run one app at a time by scripts/try-app,
+  // which names the app.
   testIgnore: containers
-    ? ["journeys/**", ...(process.env.APP ? [] : ["apps/**"])]
+    ? ["journeys/**", "library/**", ...(process.env.APP ? [] : ["apps/**"])]
     : [
         "journeys/**",
+        "library/**",
         "apps/**",
         "grafana.spec.ts",
         "front-check.spec.ts",

@@ -1599,7 +1599,7 @@ impl hallkeep_oidc::Pages for NoPages {
         StatusCode::IM_A_TEAPOT.into_response()
     }
 
-    fn choose(&self, _: hallkeep_oidc::Choosing) -> Response {
+    fn choose(&self, _: hallkeep_visits::Choosing) -> Response {
         StatusCode::IM_A_TEAPOT.into_response()
     }
 

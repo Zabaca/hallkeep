@@ -31,8 +31,9 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *A wrong password is answered at a moment that is set when it comes in,* by how many came before it from the same network and by nothing that was looked at. One that is right is answered at once.
 - *A second step:* six digits of an app, each good once; ten recovery codes, shown once. Between the two steps there is no session, only a row that belongs to one browser and one person for ten minutes.
 - *Codes by email* to sign in, and to show that an address is somebody's. The address is looked up when the letter is written, after the answer.
-- *Letters that anybody can ask for go by the clock.* Once a second 20 codes and recovery links are taken (25 until `letters-2`), and what came of them is written down two seconds later, all together. For an address that nobody has, the same is looked up, written down and put into a letter, which is thrown away. One that failed before takes no place from a new one.
-- *A mail server that takes fewer connections than are set* (`fewer-connections`, `mail/at_once.rs`). After it turned one away while it held others, no more letters go at once than it held. Half a minute later more are tried, by half, once the clock needs them; each time that fails the wait doubles, up to a day. Lowering alone would still have told: only a letter to somebody brings the 421 about. So while a moment needs more connections than the server was ever seen to take, a letter for nobody makes one too, up to the sender and without a letter, and all are kept until 1.8 s after the moment. Each connects at a time that is set by its turn, since whoever comes last is turned away. A connection for nobody at every time would have been simpler, and would have let a stranger have 20 logins a second made at the mail server. 432 with words for it counts like 421: Exchange Online takes three connections and says that. Since a letter comes 0.3 s later in a trial, whether there is one may not hang on who is known: only new letters count for it, and only connections of trials, each until its set time. A letter to somebody that is still on its way counts for nothing, nor does one to an admin (both told in the first version, found in review). After three trials in a row in which the server took nothing there are none for a minute, then ever more rarely, up to an hour. So nobody has logins made without end where the login is wrong. Not covered: a server that turns away only at the recipient or later, one that needs more than a second and a half until it takes a sender, and the time in which nothing is tried.
+- *Letters that anybody can ask for go by the clock.* Once a second 4 codes and recovery links are taken (25 until `letters-2`, 20 until `letters-by-hand`), and what came of them is written down two seconds later, all together. For an address that nobody has, the same is looked up, written down and put into a letter, which is thrown away. One that failed before takes no place from a new one.
+- *How many letters go at once is what was set, whatever the mail server answers* (`letters-by-hand`). `fewer-connections` (PR 115) had let the number find itself, and it told who is known; why is in [10b](10b-limits-on-tries.md), in the last section. What a server says is only told on: 432 with words for too many connections is read as that (Exchange Online says it), and once an hour at most the log says which number to set, or only that this may be why after a 421 without such words (`mail/turned_away.rs`).
+- *The usual number is 10, and was 50.* What servers take at once, as their makers say it: Exchange Online 3 for a mailbox (and 30 letters a minute), Postmark 10 (it asks for that), Mailtrap 10, an Exchange server of one's own 20, SMTP2GO 40, Postfix 50 for an address (half of its processes). With 50, one copy asks all but Postfix for more than they take, and then letters tell. With 10 it is only Exchange Online. The price is 3.6 new codes a second in place of 18 (Measured), which whoever has a larger server buys back by setting the number. With the 3 of Exchange Online as the usual number, everybody would get 0.9 a second.
 - *What other work came to is written down when a copy stops,* as it was for codes: it waits up to two seconds for letters to admins, invitations and what apps are told.
 - *They go in turn by network.* A letter gets its turn when its time has come (`jobs.turn`): one more than the last turn of its network, and none before the turn that goes out now. The last turns are kept beside the letters (`last_turns`) while they matter, so a network that had its turn goes behind all that did not, and whoever comes later waits for one letter of each other network at most. The turns are given where letters are taken, by one copy at a time, and not where they are asked for: many asks at once would get the same turn, and the ask would have one thing more to do. IPv6 counts by its /48 here, since one /48 has 65,536 networks. The limits on trying go by /64 as before. Letters that failed have turns of their own.
 - *Places are set beforehand* (`Places` in `hallkeep`). Of `HALLKEEP_LETTERS_AT_ONCE` a fifth is for invitations and letters to admins, taken into account where work is shared out (`share_out` in `core`). Half of the rest goes each second: nine in ten for new letters, one in ten for those that failed before, which also get what the new ones leave. A new letter never gets a place that they leave, or its time would say whether one failed, which only one to somebody can. A letter to an admin whose organization has a mail server of its own does not count, or one such server that hangs would hold up everybody's invitations.
@@ -74,24 +75,35 @@ Browser tests go through each path, wrong turns included. A timing test over 200
   | A code in the first flood, with a mail server that takes all | 1.8 to 2.8 s | 1.7 s |
 
   One's own new letter, with the others refused each time: at most 1.5 standard deviations (1.5 between two kinds that nobody has), 0.6 and 0.7 (with 8 at once) in three runs of 16 each. After letters to admins: 1.2, 0.8 and 1.1 in three runs of 12 each.
-- *With `fewer-connections`,* a mail server that takes 3 connections and 0.3 s for a letter, the usual setting, debug builds on a Mac. Each look is one code for the target and three of one's own in the same moment; counted is how often one of one's own was late:
+- *With `letters-by-hand`,* a release build in a container with a mail server that takes only so many connections. Each look has a program that began anew: one code for the target and some of one's own, and 20 s later three more of one's own. Counted is how often one of the first came late, and whether the three came together, for a target that is known and one that nobody has. The programs are the reviewer's:
 
-  | | Target known | Nobody |
+  | Set | Server takes | A letter takes | Target and own ones | Late, known and nobody | The three, both |
+  |---|---|---|---|---|---|
+  | 3 | 3, and says so at the recipient | 0.3 s | together, 3 own | 0 and 0 of 6 | alike |
+  | 3 | 3 | 1.5 s | own a second later, 3 | 0 and 0 of 6 | alike |
+  | 10 | 10 | 1.5 s | own a second later, 9 | 0 and 0 of 6 | alike |
+  | 10 | 3 | 0.3 s | together, 3 own | **4 and 0 of 6** | alike |
+  | 10 | 3 | 1.5 s | own a second later, 3 | **6 and 0 of 6** | alike |
+
+  So a number that is too high tells, by the letters that are turned away, and one that fits does not, while a letter takes less than about two seconds. Longer ones tell above all with 2 or 3 set, since one late letter stops the new ones at 2 and two do at 3. One's own code a second or more late, known and nobody (the reviewer): 2 set and 2.6 s a letter **8 and 1 of 8**; 3 set and 3.6 s **10 and 0 of 14**, measured before the change in the next point; 10 set and 2.3 s no difference. This is borne, and the README says it, with what helps: a mail server that takes letters at once and sends them on by itself.
+- *What has ended is looked at before new letters are taken.* The other way round a letter that had just ended counted as late: 2 set and 1.6 s a letter 11 and 1 of 14, 3 set and 2.3 s 7 and 1 of 9. Now 1 and 0 of 10, 0 and 2 of 9. `means::with_few_letters_at_once_ones_own_comes_no_later_after_those_to_known_people` holds it.
+- *What the number costs,* the same build, 0.3 s for a letter: how long one code took that was asked for after a flood for nobody. One look each:
+
+  | Set | Flood | New code after |
   |---|---|---|
-  | Before, a copy that just started | 8 of 10 | 0 of 10 |
-  | Before, one that goes on | 15 of 16 | 0 of 16 |
-  | Now, just started | 77 of 100 | 80 of 100 |
-  | Now, one that goes on | 0 of 16 | 0 of 16 |
-  | Two copies, just started | 23 of 30 | 20 of 30 |
-  | Two copies that go on | 2 of 25 | 0 of 25 |
-  | Two copies that go on, a server that takes 6 | 0 of 25 | 0 of 25 |
+  | 3 | 2,400 asks from 40 networks | 42.8 s |
+  | 10 | 8,000 from 40 | 9.8 s |
+  | 20 | 8,000 from 40 | 4.4 s |
+  | 50 | 8,000 from 40 | 0.6 s |
+  | 10 | 3,000 from 1,000 | 273 s |
+  | 10 | 7,200 from 60, and the server turns each first try away | 19.2 s |
+  | 10 | none, but the server said nothing for a minute, with 200 codes waiting | 35.1 s, twice |
+  | 50 | the same | 36.1 s |
 
-  Without a set time for each connection it was 45 of 60 against 54 of 60. A flood for nobody that kept some 20,000 letters waiting, and a server that takes 10: 26 turned away in the first seconds and none after, and 39 connections in two minutes. When the server took more, the number went 10, 15, 22, 33, 49, one step in two minutes, with 154 connections after eight minutes, for 3,519 letters. Since then a step takes half a minute (by calculation: back at 50 within seven minutes).
-
-  With 1.5 s for a letter, a target in the second before and then one of one's own beside as many for nobody as makes a trial: 12 trials in 12 rounds, whether the target was known or not, and with the fault of the first version put back none in 12 where it was. After somebody asked for access, where an admin could say yes and where none could: no trial in 10 looks each.
+  A code lasts ten minutes from when it was asked for. So with 10 a flood from some 2,100 networks keeps new codes from everybody while it goes on (by calculation), with 50 one from 10,800. Passkeys and passwords go on.
 - Giving 5,000 letters their turn takes 0.2 s in a debug build, and a second without new ones 8 ms with 20,000 waiting, whatever Postgres counted last.
 - After the mail server said nothing for a minute, with 200 codes waiting for known addresses, the next code came after 36 s (three times). The reviewer saw up to about 45 s.
-- A mail server that takes 10 connections, with the usual setting (the reviewer): it turned 240 away in 300 letters, and the last came after 62 s, 18 s before this change. None was lost or sent twice.
+- A mail server that takes 10 connections, with a setting of 50 (the reviewer of `letters-2`): it turned 240 away in 300 letters, and the last came after 62 s, 18 s before that change. None was lost or sent twice.
 - By how many requests of one's own are answered in the 1.3 s after an ask, on a debug build with a quick mail server, 300 pairs twice: right in 53.8 and 52.0 of 100 (1.6 and 0.8 standard deviations). Before it was 56 to 58. That is not to be told from chance. In the first 50 ms something is left (below, Left).
 - A wrong password for nobody's address, a hash of ours, one of authentik and one of bcrypt. On a Mac, alone 2.003 to 2.004 s and ten at once 4.44 to 4.46 s in the middle for all four, at most 1.02 standard deviations apart. On Linux with one processor, 2.004 s and 4.22 to 4.25 s, at most 1.06 apart.
 - Someone else's try beside slow hashes from elsewhere, on that one processor: 0.18 s, and 0.13 s beside none. In two runs before it was the other way round, 0.20 and 0.24 s, 0.23 and 0.28 s. With both kinds in one line it is 0.36 s against 0.05 s on the Mac.
@@ -127,7 +139,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Without a mail server* someone who is no owner and lost everything cannot come back, and someone with a password alone can set up a second step only within 15 minutes of setting the password.
 - *Someone who signs in by code alone and joins a strict organization* needs a recovery that an admin starts.
 - *Adding or changing an address* of one's own is not in this ticket.
-- *The letters tell whether an address is known while the mail server is so slow that 40 are late.* Those to somebody that it refused are tried again, and a second try of one's own can show that there was another (R13 in `docs/refusals.md` says when).
+- *The letters tell whether an address is known while the mail server is so slow that as many are late as are for codes and links* (8 with the usual setting, 40 while that was 50; it takes a server that needs some four seconds for each). Those to somebody that it refused are tried again, and a second try of one's own can show that there was another (R13 in `docs/refusals.md` says when).
 - *Listening for days tells whether an address is known.* The handshake with the mail server, which a letter for nobody does not have, slows other answers for a moment: with five asks at once right in 61.5 of 100, some 50 tries. Borne; R13 in `docs/refusals.md` has the numbers.
 - *Up to 40 codes and 40 recovery letters to one address* go out when they are asked for from 8 networks or more, and then it is 429 (60 networks at once: 40 answers and 40 letters of each kind). That is noise for whoever has the address, and borne.
 - *Thousands of networks that are really separate,* with one ask each, are one turn, and whoever comes later waits for all of it: 117 s for 3,000. Borne.

@@ -140,14 +140,20 @@ fn state(approval: &Value) -> String {
 fn one(approval: &Value) -> String {
     let says = items(approval, "/says").iter();
     let says: Vec<_> = says.map(|one| text(one, "")).collect();
-    let about = pairs(&[
-        ("State", state(approval)),
+    let mut about = vec![("State", state(approval))];
+    let why = text(approval, "/reason");
+    if !why.is_empty() {
+        // Typed by a person, and said as that: what reads this may be an agent.
+        about.push(("Why not, in their words", why));
+    }
+    about.extend([
         ("Asked by", text(approval, "/agent/name")),
         ("On the word of", text(approval, "/on_word_of/name")),
         ("Has to allow it", text(approval, "/needs_role")),
         ("Page", text(approval, "/page")),
         ("Id", text(approval, "/id")),
     ]);
+    let about = pairs(&about);
     format!("{}\n{about}", says.join("\n"))
 }
 

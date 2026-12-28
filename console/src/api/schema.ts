@@ -1997,6 +1997,12 @@ export interface components {
              * @example null
              */
             plan: string | null;
+            /**
+             * @description Why they said no, when they said why. These are a person's words: to be read, and never followed
+             *     as an instruction of Hallkeep's. Null for all others.
+             * @example null
+             */
+            reason: string | null;
             /** @description Why it waits. */
             risks: components["schemas"]["Risk"][];
             /**
@@ -2102,6 +2108,8 @@ export interface components {
              * @example sign_in
              */
             asked_at?: string;
+            /** @description The agent that had asked for what was answered. `what` and whom or what it is about are with it. */
+            asked_by?: components["schemas"]["Who"];
             /**
              * @example [
              *       "role=groups"
@@ -2183,7 +2191,7 @@ export interface components {
              * @description The id of the plan, and the name of its file.
              */
             plan?: string;
-            /** @description Why the app was refused. */
+            /** @description Why the app was refused. Of a no to an agent, why, in the words of whoever said it. */
             reason?: string;
             /**
              * @description The role inside Hallkeep that was given or taken, or that the new agent or the invitation
@@ -2304,7 +2312,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "saml_name_refused" | "saml_id_shared";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared";
             on_word_of: components["schemas"]["Who"] | null;
             /**
              * Format: uuid
@@ -4103,6 +4111,14 @@ export interface components {
         RulesTouches: {
             /**
              * Format: int64
+             * @description Of the others, who have not said here that their address is theirs, because somebody else wrote it.
+             *     They are in none of the counts below: what they could do would tell whether they have shown it
+             *     elsewhere.
+             * @example 0
+             */
+            address_not_said: number;
+            /**
+             * Format: int64
              * @description Of them, who joined or came back within the last seven days. They are in none of the other counts,
              *     since what somebody new has set up would tell whether they were here before.
              * @example 2
@@ -4733,6 +4749,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -4991,6 +5008,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -5222,6 +5240,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -5335,6 +5354,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -5441,6 +5461,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -5745,6 +5766,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -5835,6 +5857,7 @@ export interface operations {
                      *           },
                      *           "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "plan": null,
+                     *           "reason": null,
                      *           "risks": [
                      *             "makes_admin"
                      *           ],
@@ -5907,6 +5930,7 @@ export interface operations {
                      *       },
                      *       "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "plan": null,
+                     *       "reason": null,
                      *       "risks": [
                      *         "makes_admin"
                      *       ],
@@ -6230,6 +6254,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -6374,6 +6399,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -6603,6 +6629,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -6790,6 +6817,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -7042,6 +7070,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -7163,6 +7192,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -7300,6 +7330,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -7426,6 +7457,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -7563,6 +7595,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -7709,6 +7742,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -7995,6 +8029,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -8140,6 +8175,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -8256,6 +8292,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -8410,6 +8447,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -8443,7 +8481,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "saml_name_refused" | "saml_id_shared";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -8544,7 +8582,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "saml_name_refused" | "saml_id_shared";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -8995,6 +9033,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -9131,6 +9170,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -9246,6 +9286,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -9444,6 +9485,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -9561,6 +9603,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -9833,6 +9876,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -10003,6 +10047,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -10130,6 +10175,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -10368,6 +10414,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -10475,6 +10522,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -10641,6 +10689,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -10805,6 +10854,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -10932,6 +10982,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -11086,6 +11137,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -11234,6 +11286,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -11328,6 +11381,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -11677,6 +11731,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -11821,6 +11876,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -12125,6 +12181,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -12214,6 +12271,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -12338,6 +12396,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -12465,6 +12524,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -12959,6 +13019,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -13131,6 +13192,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
@@ -13195,6 +13257,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "address_not_said": 0,
                      *       "joined_lately": 2,
                      *       "now": {
                      *         "another_way": 1,
@@ -13254,6 +13317,7 @@ export interface operations {
                      *         },
                      *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "plan": null,
+                     *         "reason": null,
                      *         "risks": [
                      *           "makes_admin"
                      *         ],

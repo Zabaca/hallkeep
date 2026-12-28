@@ -8,13 +8,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{AppSessionId, ConnectedApp, PersonId, Profile, decide_again};
 use hallkeep_keys::TokenType;
+use hallkeep_visits::Failed;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::claims::tell;
 use crate::parameters::Parameters;
-use crate::problem::{AppProblem, Failed};
+use crate::problem::AppProblem;
 use crate::{App, Pages, Storage};
 
 /// What an access token of ours says, beside whom it is for.

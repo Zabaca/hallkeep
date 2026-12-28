@@ -80,6 +80,14 @@ impl Place {
         Self::start(turn).await.and_a_password().await
     }
 
+    /// Starts the program again with another number than the usual one.
+    fn with_letters_at_once(&mut self, letters: u16) {
+        self.server.stop();
+        self.server.letters_at_once = Some(letters);
+        self.server.start_again();
+        self.browser.base = self.server.base.clone();
+    }
+
     async fn and_a_password(mut self) -> Self {
         // They have lost something before. So whatever is shown here without the number that was read
         // with it signs nobody in.
@@ -120,12 +128,13 @@ impl Place {
 
     /// Waits until all work is done, so that what was not sent will not be.
     async fn all_sent(&self) {
+        self.none_left("done_at IS NULL").await;
+    }
+
+    async fn none_left(&self, which: &str) {
+        let left = format!("SELECT count(*) FROM jobs WHERE {which}");
         for _ in 0..1000 {
-            if self
-                .value("SELECT count(*) FROM jobs WHERE done_at IS NULL")
-                .await
-                == "0"
-            {
+            if self.value(&left).await == "0" {
                 return;
             }
             sleep(Duration::from_millis(20)).await;
@@ -2576,7 +2585,9 @@ fn drawn(seed: &mut u64) -> [usize; 3] {
 #[tokio::test]
 async fn no_clock_tells_a_known_address_from_an_unknown_one() {
     const EACH: usize = 100;
-    let place = Place::alone().await;
+    let mut place = Place::alone().await;
+    // Or most of the time would go by waiting for the letters.
+    place.with_letters_at_once(50);
     place.rules(ONE_STEP).await;
     // People enough that nobody is tried twice, which would be counted. They belong here, or they would
     // get the short letter that says that they need an invitation.
@@ -3218,7 +3229,9 @@ async fn waits_for_ones_own(place: &Place, others: usize, takes: u64) -> [Vec<f6
 
 #[tokio::test]
 async fn ones_own_letter_tells_nothing_of_anothers() {
-    let place = Place::alone().await;
+    let mut place = Place::alone().await;
+    // So that the others all go in one moment, and are on their way in the next.
+    place.with_letters_at_once(50);
     place.rules(ONE_STEP).await;
     known_people(&place, 3000).await;
     // More than were under way at once before, of a mail server that takes longer than all else.
@@ -3322,10 +3335,7 @@ async fn ones_own_letter_tells_nothing_of_whoever_could_say_yes() {
 async fn letters_to_admins_leave_room_for_codes() {
     const ADMINS: usize = 6;
     let mut place = Place::new().await;
-    place.server.stop();
-    place.server.letters_at_once = Some(5);
-    place.server.start_again();
-    place.browser.base = place.server.base.clone();
+    place.with_letters_at_once(5);
     known_people(&place, ADMINS).await;
     place.mail.answer(Answers {
         takes: Duration::from_millis(300),
@@ -3344,99 +3354,103 @@ async fn letters_to_admins_leave_room_for_codes() {
     assert_eq!(place.mail.most_open(), 1);
 }
 
-/// Refusal R13: a mail server that takes three connections, and the usual setting. Whoever asks for a code for
-/// somebody and for three of their own at once has one turned away, whether that somebody is known or not. From
-/// then on no more go at once than it takes, and a letter for nobody makes no connection.
+/// Refusal R13: only letters to somebody meet the mail server, so a number that followed what it answers would
+/// say who is known. Whoever wants Hallkeep to find it out by itself: that was built twice and told both times
+/// (ticket 10b).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_mail_server_that_takes_few_connections_tells_nothing() {
+async fn how_many_letters_go_at_once_never_follows_from_what_the_mail_server_says() {
+    let usual = Answers {
+        takes: Duration::from_millis(900),
+        ..Answers::default()
+    };
     let mut place = Place::alone().await;
     place.rules(ONE_STEP).await;
-    known_people(&place, 20).await;
-    place.mail.answer(Answers {
-        at_once: 3,
-        ..Answers::default()
-    });
-    let mut own = 0;
-    for target in ["known20@example.com", "nobody@example.com"] {
-        // It begins with what is set, and knows nothing of the server.
-        place.server.stop();
-        place.server.start_again();
-        for (round, turned_away) in [(0, 1), (1, 0)] {
-            place.run("DELETE FROM tries; DELETE FROM jobs").await;
-            let before = (place.mail.turned_away(), place.mail.connections());
-            let mut asked = vec![target.to_owned()];
-            asked.extend((1..=3).map(|n| format!("known{}@example.com", own + n)));
-            own += 3;
-            let mut pages = Vec::new();
-            for address in asked {
-                let mut browser = place.server.browser();
-                pages.push(tokio::spawn(async move {
-                    browser
-                        .fill_in("/sign-in/code", &[("address", &address)])
-                        .await
-                }));
-            }
-            for page in pages {
-                assert_eq!(page.await.unwrap().status, 303);
-            }
-            place.all_sent().await;
-            let away = place.mail.turned_away() - before.0;
-            assert_eq!(away, turned_away, "{target}, {round}");
-            let made = place.mail.connections() - before.1;
-            let to_somebody = if target.starts_with("known") { 4 } else { 3 };
-            if round == 1 {
-                assert_eq!(made, to_somebody, "{target}");
-            }
-        }
+    known_people(&place, 12).await;
+    // Of ten, eight are for codes and links, and four of those go each second. One of the four is now and then
+    // kept for a letter that failed, so there are enough here for three seconds.
+    place.with_letters_at_once(10);
+    let known = || {
+        (1..=12)
+            .map(|n| format!("known{n}@example.com"))
+            .collect::<Vec<_>>()
+    };
+    for answers in [
+        Answers {
+            at_once: 3,
+            ..usual
+        },
+        Answers {
+            at_once: 0,
+            ..usual
+        },
+        Answers {
+            recipient: "432 4.3.2 Concurrent connections limit exceeded.",
+            ..usual
+        },
+        Answers {
+            letter: "421 4.3.2 closing",
+            ..usual
+        },
+    ] {
+        place.run("DELETE FROM tries; DELETE FROM jobs").await;
+        place.mail.answer(answers);
+        ask(&place, known()).await;
+        // Until it is known here what the server said to each.
+        place
+            .none_left("done_at IS NULL AND last_error IS NULL")
+            .await;
+        place.run("DELETE FROM tries; DELETE FROM jobs").await;
+        place.mail.answer(usual);
+        place.mail.forget_most_open();
+        let before = place.mail.connections();
+        ask(&place, known()).await;
+        // After them, so that it takes no place from one of them.
+        ask(&place, vec!["nobody@example.com".to_owned()]).await;
+        place.all_sent().await;
+        let most = place.mail.most_open();
+        assert!((4..=8).contains(&most), "{most} after {answers:?}");
+        let made = place.mail.connections() - before;
+        assert_eq!(made, 12, "a letter for nobody made one, after {answers:?}");
     }
+    // Whoever runs it is told, and not once for each letter.
+    let advice = "Set HALLKEEP_LETTERS_AT_ONCE to ";
+    let log = place.server.logged().await;
+    let said = log.lines().filter(|line| line.contains(advice)).count();
+    assert_eq!(said, 1, "{log}");
 }
 
-/// Refusal R13: a letter that takes a second and a half is still on its way when the next ones go, and only one
-/// to somebody is. That makes no trial, and no end of one.
+/// Refusal R13: a letter that has ended is not late. If it were, one's own would come later after letters to
+/// people who are known, which take a moment to send, than after as many to nobody.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_slow_mail_server_does_not_tell_who_is_known() {
-    let mut place = Place::alone().await;
+async fn with_few_letters_at_once_ones_own_comes_no_later_after_those_to_known_people() {
+    const BEFORE: usize = 10;
+    let mut place = Place::with_a_password().await;
     place.rules(ONE_STEP).await;
-    known_people(&place, 20).await;
+    known_people(&place, BEFORE).await;
+    // One goes each second.
+    place.with_letters_at_once(2);
     place.mail.answer(Answers {
         takes: Duration::from_millis(1500),
         ..Answers::default()
     });
-    let mut own = 0;
-    let mut made = Vec::new();
-    for target in ["known20@example.com", "nobody@example.com"] {
-        place.server.stop();
-        place.server.start_again();
+    let mut took = [0.0; 2];
+    for (took, who) in took.iter_mut().zip(["known", "nobody"]) {
         place.run("DELETE FROM tries; DELETE FROM jobs").await;
-        // One of one's own, so that the server was seen to take one.
-        own += 1;
-        ask(&place, vec![format!("known{own}@example.com")]).await;
-        place.all_sent().await;
-        sleep(Duration::from_secs(4)).await;
-        // The target, and in the next second one for nobody.
-        ask(&place, vec![target.to_owned()]).await;
-        sleep(Duration::from_secs(1)).await;
-        ask(&place, vec!["none1@example.com".to_owned()]).await;
-        place.all_sent().await;
-        sleep(Duration::from_secs(4)).await;
-        // One of one's own beside another for nobody: only in a trial does that one make a connection.
-        let before = place.mail.connections();
-        own += 1;
-        ask(
-            &place,
-            vec![
-                format!("known{own}@example.com"),
-                "none2@example.com".to_owned(),
-            ],
-        )
-        .await;
-        place.all_sent().await;
-        made.push(place.mail.connections() - before);
+        let others = (1..=BEFORE).map(|n| format!("{who}{n}@example.com"));
+        ask(&place, others.collect()).await;
+        let began = Instant::now();
+        let before = place
+            .mail
+            .letters()
+            .iter()
+            .filter(|one| one.to == ROBIN)
+            .count();
+        ask(&place, vec![ROBIN.to_owned()]).await;
+        place.letter(ROBIN, before).await;
+        *took = began.elapsed().as_secs_f64();
     }
-    assert_eq!(
-        made[0], made[1],
-        "a trial or none, by whether the target is known"
-    );
+    println!("{took:.1?} seconds");
+    assert!((took[0] - took[1]).abs() < 3.0, "{took:?}");
 }
 
 async fn ask(place: &Place, addresses: Vec<String>) {

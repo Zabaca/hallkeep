@@ -24,6 +24,10 @@ pub const PART: Part = Part {
                 "was": [{ "id": "{id}", "name": "Sam Lind" }], "elsewhere": false }"#,
         ),
         (
+            "saml_answer_too_long",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
+        ),
+        (
             "saml_id_shared",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
                 "saml_id": "https://wiki.example.com",

@@ -45,3 +45,23 @@ Every row of the first table but one. What was chosen where the ticket left it o
 - **An address in the headline** of a request is kept whole on each side of its @, and breaks inside only where no line could hold that side. A question of more than 60 letters is set smaller.
 
 **Left for `26c-approvals`:** "Robin Vega refused what an agent asked for" names neither. The entry of an answer holds only the approval's id and the answer, also with 17b, and the request itself is removed a week later, so the agent and what it asked have to be written into the entry. The journey's no with its reason comes there too.
+
+## Result of `26c-approvals` (2026-12-27)
+
+Every row of the second table. What was chosen where the ticket left it open:
+
+- **The reason of a no** is behind "Say why, if you say no", closed and never asked for, with the warning to put no secret in it. One that cannot be kept (over 500 letters, or with a mark that nobody sees) answers nothing and stays typed. The page of the answered request shows it too. It is in the entry of the answer as long as the log is kept, while the request goes after a week.
+- **The entry of an answer** names the agent and what it asked, for a yes as for a no: "Robin Vega said no to the agent deploy, which asked to change how everyone signs in". An entry from before says what it said.
+- **A change of the rules** is compared with the rules of the moment at which the page is read, not of when it was asked. Whoever may not change the rules is told nothing of whom it touches.
+- **The link that waits** is known by the hash of its secret on the request (migration 0041). Only the holder of the link gets that answer, and it lasts as long as the request does.
+- **Who has not said here that their address is theirs** is counted apart by every count of whom a change touches, the console's too. What they can sign in with goes by whether they have shown an address elsewhere, so a count of it told an admin who wrote an address whether it is theirs.
+- **An address that did not come from the person** is said on the page to be one that "nothing here shows" to be theirs: they may have shown it elsewhere.
+- **Also, from the review of typed-stays:** that somebody could not be let in to an app, or put in a group, stays told under the field, with their name, until it is put away or the same is tried again, also when their line goes with the next letter typed.
+
+## The fourth look (2026-12-27, main at 1c42dbf)
+
+Somebody new walked the agent's question once more, with an invitation that waits for a yes: all five goals reached, one wrong turn, in the search of the log. Now and then side by side, ending a leaked key at once, and the log in whole sentences with the reason were better than they had expected.
+
+**Mended now, `asked-again` (hk-b22):** an agent that asks again for what was refused gets a new page that says nothing of the no, and hears "nothing is wrong with the request". It could ask until somebody tired says yes. The page and the agent are told of the no, when, and why.
+
+The rest is in [later](../later.md). That the newcomer had no app is right: "Everyone at the practice" is a group that somebody made, and nobody put them into it.
