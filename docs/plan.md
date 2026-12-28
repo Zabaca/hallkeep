@@ -52,20 +52,20 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4, what is left of it | 27, 30 | merged 0738443 |
 | 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
-| 32 | SAML sign-in, checked by outside judges (32a to 32e and 32h are in, then 32f and 32g) | 32a | doing |
+| 32 | SAML sign-in, checked by outside judges (32a to 32e, 32h and the first half of 32f are in, then trying and 32g) | 32a | doing |
 | 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | merged fe6ca66 |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31, 33a | doing |
 | 34 | Offboarding with its report | 33 | todo |
 | 35a | The data of the templates, ahead of 35, ten of them tried with the real app | 22 | merged b6a3bbf |
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | merged 58ca771 |
 | 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | merged d0fdfaa |
-| 35 | Templates: 25 apps and two general ones, picked and tried (those of OpenID Connect first) | 35a, then 32 | doing |
+| 35 | Templates: 25 apps and two general ones, picked and tried (those of OpenID Connect first) | 35a, then 32 | merged 1dc49a9 |
 | 36a | Reading an authentik, ahead of 31 | 16 | merged 2b698a6 |
 | 36 | Importer from authentik | 31, 36a | doing |
 | | **5. App login** | | |
 | 40a | The large database, ahead of 40 | 17 | merged 7de643f |
 | 40b | The wall on apps, written so that it reads only what is asked for | 40a | merged ff4ae82 |
-| 40c | The rest of what is slow in a large organization, or fails there | 40a | doing |
+| 40c | The rest of what is slow in a large organization, or fails there | 40a | merged cb30be2 |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | merged 06019c3 |
 | 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), in three parts | 40b | doing |
 | 41a | Throwaway domains, ahead of 40 (a sum for the browser was measured and left out) | 11 | merged a215cc0 |
@@ -75,7 +75,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 41 | Open sign-up, protection from fake sign-ups | 40 | doing |
 | 42 | Customer organizations | 40 | doing |
 | 43 | Look for each organization and app | 40 | doing |
-| 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | todo |
+| 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | doing |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | todo |
 | 46 | TypeScript library and example app | 41 | todo |
 | | **6. Hardening** | | |

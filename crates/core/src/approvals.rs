@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SessionRow, Sorted, Words, origin_of,
+    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -46,7 +46,7 @@ pub enum Risk {
     MakesKey,
     /// Everybody signs in by other rules, or an app that asks for more than those is not held to it any more.
     ChangesSignInRules,
-    /// An app of the organization is opened to another one, or is on again there.
+    /// An app of the organization is opened to another one, or is on again there, or anybody can sign up to it.
     OpensToOthers,
     /// An app of another organization is opened to the people of this one. Its owner learns who they are.
     TakesInApp,
@@ -233,7 +233,8 @@ impl Event {
             Self::AppOffered { .. }
             | Self::OrganizationMade {
                 for_app: Some(_), ..
-            } => Some(Risk::OpensToOthers),
+            }
+            | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -296,6 +297,7 @@ impl Event {
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
+            | Self::SignUpTurnedOff { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -397,14 +399,16 @@ impl Event {
         matches!(self, Self::AppChanged { changes, .. } if changes.iter().any(less))
     }
 
-    /// Whether somebody can open at an app what was somebody's: by the id that this one had there, or since it is
-    /// another app that takes the place of the one they had. It waits for a person also where agents do
-    /// everything else at once: whose it was is all that says whether it is right.
-    pub fn takes_over(&self) -> bool {
+    /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
+    /// was somebody's: by the id that this one had there, or since it is another app that takes the place of the
+    /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on.
+    pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
-            Self::SamlIdShared { .. } | Self::AccountsAgreed { .. } => true,
+            Self::SamlIdShared { .. }
+            | Self::AccountsAgreed { .. }
+            | Self::SignUpTurnedOn { .. } => true,
             _ => false,
         }
     }
@@ -420,6 +424,9 @@ impl Event {
             }
             // People come to the app until it goes, and the yes is to what it takes along.
             Self::AppRemoved { for_good, .. } => *for_good = for_good.kinds(),
+            Self::SamlKeyActivated {
+                given: Some(given), ..
+            } => given.more = 0,
             _ => {}
         }
         if let Self::AppChanged { changes, .. } = &mut same {
@@ -612,6 +619,8 @@ impl Event {
             | Self::SamlIdShared { app, .. }
             | Self::AccountsAgreed { app, .. }
             | Self::SignedUp { app, .. }
+            | Self::SignUpTurnedOn { app, .. }
+            | Self::SignUpTurnedOff { app }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
@@ -662,8 +671,6 @@ pub struct Did {
     pub lately: usize,
     /// Who has the apps that it is about.
     pub reach: BTreeMap<AppId, Reach>,
-    /// Whether somebody was ever given an app that uses SAML. None when nobody looked.
-    pub saml_given: Option<bool>,
     /// What whoever it invites is to be called, where that was given. The log does not have it.
     pub names_given: Vec<String>,
 }
@@ -687,7 +694,8 @@ impl Did {
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let risk = event.risk()?;
         // Nobody signs in with a key while nobody has an app that knows it.
-        if matches!(event, Event::SamlKeyActivated { .. }) && self.saml_given == Some(false) {
+        let nobody = SamlGiven::default();
+        if matches!(event, Event::SamlKeyActivated { given: Some(given), .. } if *given == nobody) {
             return None;
         }
         // Whether anybody had the others is not known of those that are gone, and this one is often new.
@@ -920,6 +928,12 @@ impl Asked {
         }
     }
 
+    /// Whether what else opens an app to others in the same change only comes with it, as the organization does
+    /// that is made for those who sign up. This is told first.
+    pub fn is_told_first(event: &Event) -> bool {
+        matches!(event, Event::SignUpTurnedOn { .. })
+    }
+
     /// Why somebody is asked for this one, when it is one of those.
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let has = |risk: &Risk| self.risks.contains(risk);
@@ -936,9 +950,11 @@ impl Asked {
 
     /// The gravest part of it, when one part is, and how many more things there are to tell.
     pub fn gravest(&self) -> (Option<&Event>, usize) {
-        let mut risky = self.events.iter();
+        let risky = self.events.iter();
         let gravest = self.risks.first();
-        let event = risky.find(|event| self.risk_of(event).as_ref() == gravest);
+        let event = risky
+            .filter(|event| self.risk_of(event).as_ref() == gravest)
+            .min_by_key(|event| !Self::is_told_first(event));
         let Some(event) = event.filter(|_| gravest.is_some()) else {
             return (None, 0);
         };
@@ -1704,6 +1720,7 @@ mod tests {
                     expires_at: OffsetDateTime::UNIX_EPOCH,
                     back: false,
                     since: OffsetDateTime::UNIX_EPOCH,
+                    given: None,
                 },
                 Some(Risk::StopsSignIn),
                 admin,
@@ -1948,22 +1965,27 @@ mod tests {
         for did in [given(0, false), given(1, false), Did::default()] {
             assert_eq!(did.risk_of(&shared(0)), who);
         }
-        assert!(shared(0).takes_over());
+        assert!(shared(0).always_waits());
         assert_eq!(shared(7).without_counts(), shared(0));
 
-        let over = Event::SamlKeyActivated {
+        let over = |given| Event::SamlKeyActivated {
             key: crate::SamlKeyId::new(),
             fingerprint: "AB:CD".to_owned(),
             expires_at: OffsetDateTime::UNIX_EPOCH,
             back: false,
             since: OffsetDateTime::UNIX_EPOCH,
+            given,
         };
-        for (saml_given, risk) in [(None, stops), (Some(true), stops), (Some(false), None)] {
-            let did = Did {
-                saml_given,
-                ..Did::default()
-            };
-            assert_eq!(did.risk_of(&over), risk);
+        let one = SamlGiven {
+            apps: vec![app.clone()],
+            more: 0,
+        };
+        for (given, risk) in [
+            (None, stops),
+            (Some(one), stops),
+            (Some(SamlGiven::default()), None),
+        ] {
+            assert_eq!(Did::default().risk_of(&over(given)), risk);
         }
     }
 
@@ -2023,7 +2045,7 @@ mod tests {
             ..Did::default()
         };
         assert_eq!(new.risks(), waits.into_iter().collect());
-        assert!(agreed.takes_over());
+        assert!(agreed.always_waits());
         // None hides behind another.
         let both = of(vec![
             change("launch_address", "", there),
@@ -2055,10 +2077,10 @@ mod tests {
         };
         let nobodys = given(Vec::new());
         assert_eq!(nobodys.changes_people(), [member.id]);
-        assert!(!nobodys.takes_over());
+        assert!(!nobodys.always_waits());
         let theirs = given(vec![sam.clone(), kim.clone()]);
         assert_eq!(theirs.changes_people(), [sam.id, kim.id, member.id]);
-        assert!(theirs.takes_over());
+        assert!(theirs.always_waits());
         let names = theirs.names().into_iter();
         let people = names.filter(|(kind, ..)| *kind == KnownKind::Person);
         assert_eq!(people.count(), 3);

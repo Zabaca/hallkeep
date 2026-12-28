@@ -72,7 +72,7 @@ rmcp = { version = "3.17.0", default-features = false, features = [
     "transport-io",
     "transport-streamable-http-server",
 ] }
-rustix = { version = "1.1.7", features = ["process"] }
+rustix = { version = "1.1.7", features = ["event", "net", "process"] }
 rustls-platform-verifier = "0.7.1"
 # Exactly this one, with SHA-1 and what an app needs left out (ADR 0009). Somebody reads its changelog and
 # its closed issues before another.
@@ -146,6 +146,13 @@ opt-level = 3
 [profile.dev.package.blowfish]
 opt-level = 3
 [profile.dev.package.aws-lc-sys]
+opt-level = 3
+# So does signing for apps with SAML: slow, it holds up all else that a test does on the same thread.
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.samael-crypto]
 opt-level = 3
 
 # Unwinding is what keeps one bad request from ending the program. `main.rs` refuses to compile

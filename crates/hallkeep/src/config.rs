@@ -17,6 +17,9 @@ use crate::proxies::{Proxies, ProxySettings};
 
 /// Far more than any Postgres is well with.
 const MOST_CONNECTIONS: u32 = 1000;
+/// Open connections of browsers, apps and agents.
+const FEWEST_OPEN: u32 = 100;
+const MOST_OPEN: u32 = 100_000;
 
 #[derive(Args)]
 pub struct DatabaseSetting {
@@ -66,6 +69,13 @@ pub struct ServeSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_DATABASE_CONNECTIONS_FILE", value_name = "FILE")]
     database_connections_file: Option<PathBuf>,
+    /// How many browsers, apps and agents can be connected at once at most. When there are more, those that
+    /// keep Hallkeep waiting make room. [default: as many as there is memory for, up to 4000]
+    #[arg(long, env = "HALLKEEP_OPEN_CONNECTIONS", value_name = "NUMBER")]
+    open_connections: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_OPEN_CONNECTIONS_FILE", value_name = "FILE")]
+    open_connections_file: Option<PathBuf>,
     /// The file that `hallkeep key-ring new` wrote. HALLKEEP_KEY_RING takes its content instead.
     #[arg(long, env = KeyRing::FILE_VARIABLE, hide_env_values = true, value_name = "FILE")]
     key_ring_file: Option<PathBuf>,
@@ -103,6 +113,7 @@ pub struct ServeConfig {
     pub mailer: Mailer,
     pub letters_a_day: i64,
     pub letters_at_once: usize,
+    pub open_connections: Option<u32>,
     pub outgoing: Outgoing,
 }
 
@@ -264,6 +275,7 @@ impl ServeSettings {
         let letters_a_day = self.mail.letters_a_day(&mut faults);
         let letters_at_once = self.mail.letters_at_once(&mut faults);
         let outgoing = self.outgoing.read(&mut faults);
+        let open_connections = self.open_connections(&mut faults);
         if let (
             Some(database_url),
             Some(connections),
@@ -275,6 +287,7 @@ impl ServeSettings {
             Some(letters_a_day),
             Some(letters_at_once),
             Some(outgoing),
+            Some(open_connections),
         ) = (
             database_url,
             connections,
@@ -286,6 +299,7 @@ impl ServeSettings {
             letters_a_day,
             letters_at_once,
             outgoing,
+            open_connections,
         ) {
             let name = address.domain().to_owned();
             let mailer = Mailer::new(mail, &outgoing, name);
@@ -300,6 +314,7 @@ impl ServeSettings {
                 mailer,
                 letters_a_day,
                 letters_at_once,
+                open_connections,
                 outgoing,
             })
         } else {
@@ -330,6 +345,35 @@ impl ServeSettings {
             faults.add(format!("HALLKEEP_DATABASE_CONNECTIONS cannot be used. Give a number from {FEWEST_CONNECTIONS} to {MOST_CONNECTIONS}, or leave it out for {USUAL_CONNECTIONS}. [database_connections_wrong]"));
         }
         connections
+    }
+
+    /// None in it when that is left to Hallkeep.
+    #[expect(
+        clippy::option_option,
+        reason = "the outer one is None when it is wrong"
+    )]
+    fn open_connections(&self, faults: &mut Faults) -> Option<Option<u32>> {
+        let setting = Setting {
+            name: "The number of open connections",
+            variable: "HALLKEEP_OPEN_CONNECTIONS",
+            example: "",
+            given: self.open_connections.as_deref(),
+            file: self.open_connections_file.as_deref(),
+        };
+        let text = match setting.read() {
+            Ok(Some(text)) => text,
+            Ok(None) => return Some(None),
+            Err(fault) => {
+                faults.add(fault);
+                return None;
+            }
+        };
+        let number = text.parse().ok();
+        let number = number.filter(|number| (FEWEST_OPEN..=MOST_OPEN).contains(number));
+        if number.is_none() {
+            faults.add(format!("HALLKEEP_OPEN_CONNECTIONS cannot be used. Give a number from {FEWEST_OPEN} to {MOST_OPEN}, or leave it out for as many as there is memory for. [open_connections_wrong]"));
+        }
+        number.map(Some)
     }
 }
 

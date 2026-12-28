@@ -392,6 +392,14 @@ mod tests {
             Ok(MayTry::After(WAIT))
         }
 
+        async fn may_try_all(
+            &self,
+            _: &[Attempt<'_>],
+            _: OffsetDateTime,
+        ) -> io::Result<Result<(), (usize, Duration)>> {
+            Ok(Err((0, WAIT)))
+        }
+
         async fn it_worked(&self, _: Attempt<'_>) {}
     }
 
