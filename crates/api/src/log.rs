@@ -8,9 +8,9 @@ use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
-    Event, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed,
-    NotKept, OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SamlAccount,
-    SecondStep, SignInRefusal, Thing, Through, ToldApp, decide_inside,
+    Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
+    NotAllowed, NotKept, OrganizationId, Page, Permission, PlanId, Proven, RequestFault,
+    SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -25,7 +25,7 @@ use crate::approvals::words;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
-use crate::plans::words::{count, quoted};
+use crate::plans::words::{count, listed, quoted};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -356,6 +356,23 @@ pub struct Details {
     /// addresses. This app itself is among them when it got another id than the one that it had people under.
     #[schema(nullable = false)]
     others: Option<Vec<AppBefore>>,
+    /// What went with an app that was removed and that nobody can make again. Absent when there was nothing.
+    #[schema(nullable = false)]
+    for_good: Option<GoneForGood>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct GoneForGood {
+    /// How many people it knew by an id of their own.
+    #[schema(example = 37)]
+    ids: usize,
+    /// Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
+    /// that nobody had come to so, and that knew nobody by an id of their own.
+    saml: bool,
+    /// Of how many people an account there was known, or an address by which there can be one.
+    #[schema(example = 0)]
+    accounts: usize,
 }
 
 #[derive(ToSchema)]
@@ -596,6 +613,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             Some(format!("take in {app} from another organization"))
         }
         ("shortens_log", ..) => Some("remove old entries of the audit log".to_owned()),
+        ("loses_for_good", _, _, Some(app)) => {
+            Some(format!("remove {app}, with what nobody can make again"))
+        }
         ("takes_from_many", ..) => about.count.map(|people| {
             let who = count(people, "person", "people");
             format!("take access from {who}")
@@ -626,6 +646,29 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         format!(", and {more}")
     });
     format!("asked to {asked}{}", more.unwrap_or_default())
+}
+
+/// What went with an app and cannot be made again.
+fn lost(for_good: &ForGood) -> String {
+    let ForGood {
+        ids,
+        saml,
+        accounts,
+    } = *for_good;
+    let ids = (ids > 0).then(|| {
+        let people = count(ids, "person", "people");
+        format!("the ids of their own by which it knew {people}")
+    });
+    let saml = saml.then(|| "what was set up for SAML".to_owned());
+    let accounts = (accounts > 0).then(|| {
+        let people = count(accounts, "person", "people");
+        format!("what was known of the accounts of {people} in it")
+    });
+    let lost: Vec<_> = ids.into_iter().chain(saml).chain(accounts).collect();
+    if lost.is_empty() {
+        return String::new();
+    }
+    format!(", with {}", listed(&lost))
 }
 
 /// What a person answered an agent, with what it had asked for.
@@ -769,7 +812,13 @@ pub fn did(event: &Event) -> String {
             }
             _ => format!("changed {} of {}", fields(changes), app(one)),
         },
-        Event::AppRemoved { app: one } => format!("removed {} and all access to it", app(one)),
+        Event::AppRemoved { app: one, for_good } => {
+            format!(
+                "removed {} and all access to it{}",
+                app(one),
+                lost(for_good)
+            )
+        }
         Event::AppSecretMade { app: one } => {
             format!(
                 "made a new secret for {}, in place of the one before",
