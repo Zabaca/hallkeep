@@ -1609,6 +1609,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hallkeep-scim"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "hallkeep-core",
+ "proptest",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "time",
+ "tokio",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "hallkeep-signin"
 version = "0.0.0"
 dependencies = [
