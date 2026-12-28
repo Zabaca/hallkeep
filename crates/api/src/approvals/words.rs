@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::log;
 use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
 use crate::saml::STAY_IN;
+use crate::saml_keys::these;
 use crate::settings;
 
 /// How much of a name stands in a title. The sentences below have all of it.
@@ -1045,6 +1046,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             expires_at,
             back,
             since,
+            given,
             ..
         } => {
             let (since, ends) = (minute(*since), day(*expires_at));
@@ -1057,8 +1059,12 @@ fn will(event: &Event, known: &[Known]) -> String {
                     "Sign in to every app that uses SAML with the next certificate, which was made on {since}."
                 )
             };
+            let apps = given.as_ref().filter(|given| !given.apps.is_empty());
+            let apps = apps.map_or_else(String::new, |given| {
+                format!(" The apps that need it: {}.", these(given, of))
+            });
             format!(
-                "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is."
+                "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is.{apps}"
             )
         }
         Event::SamlPersonIdChanged {
@@ -1262,7 +1268,7 @@ pub fn ends(agent: &Agent) -> String {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::provisioning::Kind;
-    use hallkeep_core::{KeyId, without_marks};
+    use hallkeep_core::{KeyId, SamlGiven, without_marks};
     use time::macros::datetime;
 
     use super::*;
@@ -1539,32 +1545,50 @@ mod tests {
 
     #[test]
     fn another_key_for_saml_is_told_by_what_stops() {
-        let of = |back| {
+        let of = |back, given| {
             asked(vec![Event::SamlKeyActivated {
                 key: hallkeep_core::SamlKeyId::new(),
                 fingerprint: "AB:CD".to_owned(),
                 expires_at: datetime!(2032-01-09 12:00 UTC),
                 back,
                 since: datetime!(2027-01-10 01:05 +2),
+                given,
             }])
         };
-        assert_eq!(title(&of(false)), "Change the certificate for SAML");
+        assert_eq!(title(&of(false, None)), "Change the certificate for SAML");
         assert_eq!(
-            says(&of(false), &ops()),
+            says(&of(false, None), &ops()),
             [
                 "Sign in to every app that uses SAML with the next certificate, which was made on 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
             ]
         );
         assert_eq!(
-            title(&of(true)),
+            title(&of(true, None)),
             "Go back to the certificate for SAML from before"
         );
         assert_eq!(
-            says(&of(true), &ops()),
+            says(&of(true, None), &ops()),
             [
                 "Go back to the certificate that signed people in to every app that uses SAML until 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
             ]
         );
+        let app = |title: &str| Mention {
+            id: AppId::new(),
+            name: title.to_lowercase(),
+            title: title.to_owned(),
+        };
+        for (apps, more, says_it) in [
+            (vec![], 0, "lets nobody in until it is."),
+            (
+                vec![app("Notes"), app("Wiki")],
+                0,
+                " The apps that need it: \"Notes\" (notes), \"Wiki\" (wiki).",
+            ),
+            (vec![app("Wiki")], 3, ": \"Wiki\" (wiki) and 3 more."),
+        ] {
+            let said = says(&of(false, Some(SamlGiven { apps, more })), &ops());
+            assert!(said[0].ends_with(says_it), "{said:?}");
+        }
     }
 
     #[test]

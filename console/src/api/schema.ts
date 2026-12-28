@@ -2400,6 +2400,16 @@ export interface components {
          * @enum {string}
          */
         ApprovalState: "waits" | "approved" | "refused" | "expired" | "outdated" | "agent_gone";
+        /** @description Apps that somebody has, or ever had. */
+        AppsGiven: {
+            /** @description By title, and no more than ten. */
+            apps: components["schemas"]["Short"][];
+            /**
+             * @description How many there are beside them.
+             * @example 0
+             */
+            more: number;
+        };
         /** @description Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address. */
         Asker: {
             /**
@@ -2515,6 +2525,8 @@ export interface components {
             for_good?: components["schemas"]["GoneForGood"];
             /** @description Who lost the role or the access. */
             from?: components["schemas"]["Holding"];
+            /** @description The apps that let nobody in from then on without the certificate of the key that signs. */
+            given?: components["schemas"]["AppsGiven"];
             group?: components["schemas"]["Short"];
             groups?: components["schemas"]["Short"][];
             handed?: boolean;
@@ -2576,6 +2588,12 @@ export interface components {
             role?: string;
             /** @description Those that the member had until then. */
             roles?: components["schemas"]["Role"][];
+            /**
+             * @description Of a request by SAML, which refusal it was, more closely than `why`. The explanation of the sign-in says
+             *     what mends it.
+             * @example not_signed
+             */
+            saml?: string;
             /**
              * @description What an app calls itself that can be taken for another, where it has people sent after signing in, and
              *     what it is told of them, as `name=source`.
@@ -2881,6 +2899,12 @@ export interface components {
              * @example 7F3K-20QX
              */
             reference: string | null;
+            /**
+             * @description Of a request by SAML that was refused: which refusal it was, more closely than `code`. It never changes
+             *     either. Null for everything else, and when the app is another organization's.
+             * @example null
+             */
+            saml: string | null;
             /** @description What happened, in the order in which it did. */
             steps: components["schemas"]["SignInStep"][];
             stopped_at: components["schemas"]["StepName"] | null;
@@ -11017,6 +11041,7 @@ export interface operations {
                      *         "name": "Robin Vega"
                      *       },
                      *       "reference": "7F3K-20QX",
+                     *       "saml": null,
                      *       "steps": [
                      *         {
                      *           "detail": "They signed in with a passkey.",
