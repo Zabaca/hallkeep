@@ -317,3 +317,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The letter to somebody disabled who signs up says "sign in as you always do" | Words that fit everybody and promise nothing | PR 195 |
 | Two people turn open sign-up on at the same moment: the second may read that a letter goes to an owner who was not invited (by reading) | Say who the owner is, from what is there | PR 195 |
 | Whoever was ended in a company can sign up as somebody new to an app of that company that anybody may sign up to, and only the customers' log says so | The report on leaving (34) names such apps: an app that goes by the address gives them their old account | PR 195 |
+| Adding an app with SAML by clicking: an address's `number` is not shown, and no test is red without the look for a key before one is made, "Look at the addresses", the words on two keys or a closed one, "Left empty, it is" | With 32g-1 | PR 196 |
