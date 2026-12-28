@@ -943,6 +943,44 @@ async fn whoever_asks_again_for_what_was_refused_is_told_of_the_no_and_so_is_who
         .await;
     assert_eq!(before(&someone_else), Value::Null, "{}", someone_else.body);
 
+    // To be handed the link is to ask for more, or for less, than to have it sent.
+    let handed = json!({ "address": "new@example.com", "role": "admin", "hand_me_the_link": true });
+    let asked = place.post("/invitations", handed.clone(), &agent).await;
+    assert_eq!(before(&asked), Value::Null, "{}", asked.body);
+    refuse(&mut admin, &asked.page(), "No").await;
+    let again = place.post("/invitations", handed, &other_key).await;
+    assert_eq!(before(&again)["times"], 1, "{}", again.body);
+    let asked = place
+        .post("/invitations", invite("new@example.com"), &agent)
+        .await;
+    assert_eq!(before(&asked)["times"], 1, "{}", asked.body);
+
+    // A file that was corrected asks for something else, also where its risky parts are the same.
+    let admin_too = place.a.admin.membership;
+    let file = |title: &str| {
+        let text = format!(
+            "[roles]\nadmin = [\"{admin_too}\", \"{member}\"]\n\
+             [apps.lamp]\ntitle = \"{title}\"\nredirect_addresses = [\"https://lamp.example.com/back\"]\n"
+        );
+        json!({ "file": "hallkeep.toml", "text": text })
+    };
+    let apply = async |title: &str, key: &str| {
+        let plan = place.post("/plans", file(title), key).await;
+        let id = plan.body["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{}", plan.body));
+        place
+            .post(&format!("/plans/{id}/apply"), json!({}), key)
+            .await
+    };
+    let asked = apply("Lamq", &agent).await;
+    assert_eq!(before(&asked), Value::Null, "{}", asked.body);
+    refuse(&mut admin, &asked.page(), "Misspelled").await;
+    let corrected = apply("Lamp", &agent).await;
+    assert_eq!(before(&corrected), Value::Null, "{}", corrected.body);
+    let asked = apply("Lamq", &other_key).await;
+    assert_eq!(before(&asked)["reason"], "Misspelled", "{}", asked.body);
+
     // Nothing is refused by it: a yes is as good as ever, and what is answered says no more of it.
     assert_eq!(answers(&mut admin, &third.page(), "yes").await.status, 303);
     let one = format!(

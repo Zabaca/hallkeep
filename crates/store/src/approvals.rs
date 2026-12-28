@@ -1381,6 +1381,9 @@ const MOST_REFUSED_READ: i64 = 200;
 /// What a change asks for, as it reads when the same is asked for again: the act, what it is done to and the
 /// values. Without what was there before, what things that are there are called by now, and the ids of what
 /// would be made, which are others each time. None for one that cannot be read, which is the same as nothing.
+///
+/// Of a plan only the risky parts are kept in words, and a corrected one can have the same. So a plan is the same
+/// only when all that it does is, by the hash that a yes is for.
 fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
     fn as_asked(value: &mut serde_json::Value, made: &HashMap<String, usize>) {
         match value {
@@ -1391,8 +1394,8 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
                     fields.remove("name");
                     fields.remove("title");
                 }
-                // What was there before, and how a link is given: neither is what is asked for.
-                for other in ["roles", "was", "others", "by_hand", "handed"] {
+                // What was there before is not asked for. Who gets a link, and how, is.
+                for other in ["roles", "was", "others"] {
                     fields.remove(other);
                 }
                 let changes = fields.get_mut("changes").and_then(|all| all.as_array_mut());
@@ -1416,6 +1419,9 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
     if asked.events.is_empty() {
         return Ok(None);
     }
+    if asked.plan.is_some() {
+        return Ok(Some(serde_json::json!(["plan", asked.seen])));
+    }
     let events = || asked.events.iter().chain(&asked.elsewhere);
     let mut made = HashMap::new();
     for id in events().filter_map(Event::made) {
@@ -1435,11 +1441,7 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
         as_asked(&mut details, &made);
         all.push(serde_json::json!([kind, details]));
     }
-    Ok(Some(serde_json::json!([
-        asked.plan.is_some(),
-        asked.all,
-        all
-    ])))
+    Ok(Some(serde_json::json!(["change", all])))
 }
 
 /// All that a change does as text, which is the same when the same is done again. What it makes gets
