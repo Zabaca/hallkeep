@@ -173,7 +173,7 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 | | What | About |
 |---|---|---|
 | 1 | The schema, the eleven files and their reading: `naming`, attributes with their sources, what is said before (`first`), a blank's usual value (Notion) and several addresses in one (AWS), `{saml_certificate_base64}`. A test makes of each ready one the connection that the API would be given. Nothing is offered yet. | 600, and the files |
-| 2 | Adding by the command, the API and the agents' tool: `template` and `blanks` make `saml`. A new `GET .../templates/{template}` says what to put where before the app is there, and `hallkeep app templates NAME` prints it. No migration, no refusal number. | 900 |
+| 2 | Adding by the command, the API and the agents' tool: `template` and `blanks` make `saml`. A new `GET .../templates/{template}` says what to put where before the app is there, and `hallkeep app templates NAME` prints it. No migration. | 900 |
 | 3 | The console's picker: ours first, the certificate made where there is none, theirs, then the last step; their metadata read into the fields. | 700 |
 | 4 | Files, on 32e-4's second part: a template counts when the app is made and never after. | 200 |
 
@@ -193,6 +193,15 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 - `Template::saml_app` in `crates/config` makes the connection and `FilledSaml::told` the settings. **Nothing calls them yet:** adding from these templates answers as before.
 - **The addresses:** a blank in a host is one label and one in a path one step, by its pattern. The finished address is then read again (`astray` in `templates.rs`), for OpenID Connect too, whose templates had the patterns and no second reading.
 - Each ready one is held, from its examples, to the same `fits` as an app that is typed. **All stay `read`:** nothing was tried with any app.
+
+### Result, part 2 (2026-12-28): adding
+
+- `template` with `blanks` makes an app with SAML by the API, `hallkeep app add` and the agents' `add_app`. It is the request that somebody would type: the same permissions, the same waiting for a person (a second Slack workspace waits, since every one has the one id), nobody chosen. What is sent beside it counts.
+- `GET .../templates/{template}` (`hallkeep app templates NAME`; `what_is_here` with `what=templates` and `search`) says what to put where before the app is there: what has to be so first, our addresses and the certificate that signs now. **It only reads:** where there is no key it says so and how one is made, and the value is empty. While a key is being replaced it says that too.
+- The list of templates says `connects_with` (`oidc`, `saml` or nothing). A blank says a `usual` value and whether it takes `several`.
+- A blank that would send sign-ins elsewhere is refused (R56). So is `oidc` sent with a template that uses SAML.
+- **After the first part's reading:** Slack's blank takes `NAME.enterprise` too, by which an Enterprise organization's addresses are made. `saml_app` asks the check of any app with SAML itself, and what it refuses is told at the blank; a comma or a semicolon between two addresses is refused. Zoom, Slack, Atlassian and Notion say more of what comes before, what comes last and who gets back in.
+- **Not yet:** the console lists them and says the command (part 3), and a file of settings that names one is refused with the command to use instead (part 4).
 
 ## Build
 

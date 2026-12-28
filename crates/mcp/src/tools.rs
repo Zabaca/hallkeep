@@ -73,7 +73,8 @@ enum What {
     Waiting,
     /// The setup as a configuration file, to change and give to plan_changes. With search only a part of it.
     File,
-    /// The apps that Hallkeep knows how to connect, with what each asks for: add_app takes one by name.
+    /// The apps that Hallkeep knows how to connect, with what each asks for: add_app takes one by name. With
+    /// search and a name, what to do in that one app before it is added.
     Templates,
 }
 
@@ -329,7 +330,7 @@ impl Job {
                 "Shows what happened and who did it, the newest first: changes, sign-ins, refusals. Changes nothing."
             }
             Self::AddApp => {
-                "Adds one app that people sign in to with OpenID Connect, and answers with what to enter in the app's own settings, its secret among it. For an app that Hallkeep knows, such as Grafana, give template and blanks, and the answer is in the words of that app (what_is_here with what=templates lists them). Nobody can open it until give_access. Not for an app that has no sign-in of its own and stands behind a proxy: plan_changes adds that, with [apps.NAME.front_check], and a person then types \"hallkeep front-check new-key NAME\", which shows the key for the proxy to them alone."
+                "Adds one app that people sign in to with OpenID Connect, and answers with what to enter in the app's own settings, its secret among it. For an app that Hallkeep knows, such as Grafana, give template and blanks, and the answer is in the words of that app (what_is_here with what=templates lists them). Some of those, such as Slack, are connected with SAML, which has no secret; what_is_here with what=templates and search=NAME says what to enter there before it is added. Nobody can open it until give_access. Not for an app that has no sign-in of its own and stands behind a proxy: plan_changes adds that, with [apps.NAME.front_check], and a person then types \"hallkeep front-check new-key NAME\", which shows the key for the proxy to them alone."
             }
             Self::GiveAccess => {
                 "Lets one group or one person open an app. Doing it twice changes nothing."
@@ -884,6 +885,21 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             });
             with_more(&mut answer, &all);
         }
+        What::Templates if sent.search.is_some() => {
+            let name = sent.search.as_deref().unwrap_or_default();
+            let one = ask(asks, Ask::get(["templates", name])).await?;
+            answer = json!({ "template": template_of(&one), "notes": notes(&one) });
+            if one.get("cannot").is_none_or(Value::is_null) {
+                let next = "add_app takes it as template, with its blanks.";
+                put(&mut answer, "next", next.into());
+            }
+            if let Some(told) = one.get("in_the_app").filter(|told| !told.is_null()) {
+                put(&mut answer, "enter_in_the_app", in_the_app(told));
+            } else {
+                let first = one.get("first").cloned().unwrap_or_default();
+                put(&mut answer, "before_you_start", first);
+            }
+        }
         What::Templates => {
             let all = ask(asks, Ask::get(["templates"])).await?;
             answer = json!({
@@ -1339,7 +1355,11 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
             put(&mut oidc, name, true.into());
         }
     }
-    let mut body = json!({ "oidc": oidc });
+    // A template says which way the app is connected, so none is named that nothing was given of.
+    let mut body = json!({});
+    if sent.template.is_none() || oidc.as_object().is_some_and(|oidc| !oidc.is_empty()) {
+        put(&mut body, "oidc", oidc);
+    }
     for (name, given) in [
         ("template", sent.template),
         ("name", sent.name),
@@ -1358,12 +1378,21 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
         warning,
     } = change(asks, Ask::post(["apps"], body)).await?;
     if let Some(told) = made.get("in_the_app") {
+        let by_saml = made.get("saml").is_some_and(|saml| !saml.is_null());
+        let next = if by_saml {
+            "Enter these in the app's own settings, where \"where\" says. Then let people in with give_access: nobody can open it yet."
+        } else {
+            "Enter these in the app's own settings, where \"where\" says. A secret is shown only now: put it there and nowhere else. Then let people in with give_access: nobody can open it yet."
+        };
         let mut answer = json!({
             "done": true,
             "app": app(&made),
             "enter_in_the_app": in_the_app(told),
-            "next": "Enter these in the app's own settings, where \"where\" says. A secret is shown only now: put it there and nowhere else. Then let people in with give_access: nobody can open it yet.",
+            "next": next,
         });
+        if by_saml {
+            put(&mut answer, "notes", notes(&made));
+        }
         let issuer = text(&made, "/settings/issuer");
         if let Some(there) = in_a_container(issuer) {
             put(&mut answer, "if_the_app_runs_in_a_container", there.into());
@@ -1414,9 +1443,15 @@ fn in_the_app(told: &Value) -> Value {
     let settings = shown(told, "/settings", |one| {
         let value = text(one, "/value");
         let secret = one.get("secret") == Some(&Value::Bool(true));
+        // The certificate for SAML is not there while there is no key.
+        let missing = !secret && one.get("value").is_some_and(Value::is_null);
         let mut setting = json!({
             "field": text(one, "/field"),
-            "value": if secret { Value::from(value) } else { file(value) },
+            "value": match (missing, secret) {
+                (true, _) => Value::Null,
+                (false, true) => Value::from(value),
+                (false, false) => file(value),
+            },
         });
         if one.get("optional") == Some(&Value::Bool(true)) {
             put(&mut setting, "optional", true.into());
@@ -1427,6 +1462,7 @@ fn in_the_app(told: &Value) -> Value {
         setting
     });
     let mut entered = json!({
+        "before_you_start": told.get("first"),
         "where": text(told, "/where/text"),
         "settings": settings,
         "notes": told.get("notes"),
@@ -1445,10 +1481,18 @@ fn template_of(one: &Value) -> Value {
     match one.get("cannot").and_then(Value::as_str) {
         Some(why) => put(&mut template, "cannot", why.into()),
         None => {
-            let blanks = shown(
-                one,
-                "/blanks",
-                |blank| json!({ "name": text(blank, "/name"), "find": text(blank, "/find") }),
+            let blanks = shown(one, "/blanks", |blank| {
+                let mut asked =
+                    json!({ "name": text(blank, "/name"), "find": text(blank, "/find") });
+                if let Some(usual) = blank.get("usual").and_then(Value::as_str) {
+                    put(&mut asked, "without_it", usual.into());
+                }
+                asked
+            });
+            put(
+                &mut template,
+                "connects_with",
+                text(one, "/connects_with").into(),
             );
             put(&mut template, "blanks", blanks);
         }

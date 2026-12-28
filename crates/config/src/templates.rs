@@ -325,6 +325,12 @@ impl Blank {
         if !self.several {
             return self.one(sent, public);
         }
+        // An address may have a comma in it, so two with one between them would be taken as one.
+        if sent.contains([',', ';']) {
+            return Err(self.wrong(
+                "There is a comma or a semicolon in this. Put a space or a new line between two addresses.",
+            ));
+        }
         if sent.split_whitespace().count() > values::MOST_ADDRESSES {
             let most = values::MOST_ADDRESSES;
             return Err(self.wrong(format!("These are more than {most} addresses.")));
@@ -391,21 +397,44 @@ impl Template {
         })
     }
 
-    /// The way it is connected today, or why there is none.
+    /// The way it is connected with OpenID Connect, or why there is none.
     pub fn connect(&self) -> Result<&Oidc, String> {
         match self.oidc() {
             Some(oidc) => oidc.cannot().map_or(Ok(oidc), |why| Err(why.to_owned())),
             None => {
-                let never = self.saml().filter(|one| one.hallkeep == "no");
-                Err(never.and_then(Saml::cannot).map_or_else(
+                Err(self.saml().and_then(Saml::cannot).map_or_else(
                     || format!(
-                        "{} signs people in by SAML alone. Hallkeep can do that, and has no template to pick for it yet: such an app is added with \"hallkeep saml add\", in a file under [apps.NAME.saml], or by the API with \"saml\" in the place of \"oidc\".",
-                        self.title
+                        "{} signs people in by SAML: it is added with \"hallkeep app add --template {}\".",
+                        self.title, self.name
                     ),
                     str::to_owned,
                 ))
             }
         }
+    }
+
+    /// Whether it is connected with SAML: that way is ready, and none with OpenID Connect is.
+    pub fn is_by_saml(&self) -> bool {
+        self.connect().is_err() && self.saml().is_some_and(|one| one.cannot().is_none())
+    }
+
+    /// Why Hallkeep cannot connect it, by one way or the other. None when it can.
+    pub fn cannot(&self) -> Option<String> {
+        self.connect().err().filter(|_| !self.is_by_saml())
+    }
+
+    /// What somebody reads before the first setting: what it costs in the app, and what else has to be so
+    /// there.
+    pub fn first(&self) -> Vec<String> {
+        let needs = self.plan.needs.as_deref();
+        let costs = match &*self.plan.single_sign_on {
+            "paid" => needs.map(|needs| format!("Single sign-on there is paid for: {needs}")),
+            "free" => None,
+            _ => needs.map(str::to_owned),
+        };
+        let saml = self.saml().filter(|_| self.is_by_saml());
+        let so = saml.into_iter().flat_map(|one| one.first.iter().cloned());
+        costs.into_iter().chain(so).collect()
     }
 
     /// Whether it stands for one product, and not for any app of a kind.
