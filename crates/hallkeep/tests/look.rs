@@ -1,0 +1,300 @@
+//! Refusal R59: what an organization, and each of its apps, shows of itself on the pages of the way in
+//! (ticket 43).
+
+mod support;
+
+use hallkeep_core::{AppId, Mention};
+use reqwest::Method;
+use serde_json::{Value, json};
+use support::{Browser, Page, Server, field, pending, run};
+
+const LOOK: &str = "/api/v1/organizations/northwind-dental/look";
+const HELP: &str = "https://help.example.com/sign-in";
+const TERMS: &str = "https://example.com/terms?v=2#people";
+const PRIVACY: &str = "https://example.com/privacy";
+
+async fn app(owner: &mut Browser, name: &str) -> Mention<AppId> {
+    let short = name.to_lowercase();
+    let body = json!({
+        "name": short,
+        "title": name,
+        "oidc": { "redirect_addresses": ["https://wiki.example.com/callback"] },
+    });
+    let made = owner
+        .post("/api/v1/organizations/northwind-dental/apps", &body)
+        .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    Mention {
+        id: made.json()["id"].as_str().unwrap().parse().unwrap(),
+        name: short,
+        title: name.to_owned(),
+    }
+}
+
+/// Whoever set up asks through their own browser, a moment after they signed in.
+async fn set(owner: &mut Browser, path: &str, look: Value) {
+    let said = owner.patch(path, &look).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+}
+
+/// A page of the way in in its two halves: the question, and the answer.
+fn halves(page: &Page) -> (&str, &str) {
+    let (question, answer) = page.body.split_once("<div class=\"answer").unwrap();
+    (question, answer)
+}
+
+fn shows_nothing(page: &Page, of: &str) {
+    for part in ["/look/", HELP, "example.com/terms", PRIVACY, "class=\"small links\""] {
+        assert!(!page.body.contains(part), "{of}: {part}: {}", page.body);
+    }
+}
+
+#[tokio::test]
+async fn a_colour_that_cannot_be_read_and_a_link_that_is_not_safe_are_refused() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let long = format!("https://example.com/{}", "a".repeat(2000));
+    for (part, sent) in [
+        ("colour", "teal"),
+        ("colour", "#12345"),
+        ("colour", "#1a7f6480"),
+        ("colour", "url(https://example.com/a.png)"),
+        ("colour", "#fff;}body{display:none"),
+        ("colour", ""),
+        ("help_address", "http://example.com/help"),
+        ("help_address", "HTTPS://example.com/help"),
+        ("help_address", "javascript:alert(1)"),
+        ("help_address", "data:text/html,hello"),
+        ("terms_address", "//example.com/terms"),
+        ("terms_address", "/terms"),
+        ("terms_address", "https://"),
+        ("terms_address", "https:///terms"),
+        ("terms_address", "https://sam@example.com/terms"),
+        ("privacy_address", "https://sam:secret@example.com/privacy"),
+        ("privacy_address", "https://example.com/a b"),
+        ("privacy_address", "https://example.com/\u{202e}txt"),
+        ("privacy_address", "https://example.com\\@elsewhere.example.net/"),
+        ("privacy_address", &long),
+    ] {
+        let said = owner.patch(LOOK, &json!({ part: sent })).await;
+        assert_eq!(said.status, 422, "{part} {sent}: {}", said.body);
+        assert_eq!(said.json()["field"], part, "{sent}");
+    }
+    let is = owner.get(LOOK).await.json();
+    for part in ["colour", "help_address", "terms_address", "privacy_address"] {
+        assert_eq!(is["set"][part], Value::Null, "{part}");
+    }
+}
+
+#[tokio::test]
+async fn nothing_of_a_look_but_the_colour_is_on_the_answer_side() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let wiki = app(&mut owner, "Wiki").await;
+    let organization = json!({ "colour": "#1A7F64", "help_address": HELP, "terms_address": TERMS });
+    set(&mut owner, LOOK, organization).await;
+    // The app's own stands over its organization's, part by part.
+    let of_the_app = "/api/v1/organizations/northwind-dental/apps/wiki/look";
+    set(&mut owner, of_the_app, json!({ "privacy_address": PRIVACY })).await;
+    let is = owner.get(of_the_app).await.json();
+    assert_eq!(is["set"]["colour"], Value::Null);
+    assert_eq!(is["shown"]["colour"], "#1a7f64");
+    assert_eq!(is["shown"]["terms_address"], TERMS);
+
+    let mut browser = server.browser();
+    let id = pending(&server, &mut browser, Some(wiki.clone())).await;
+    for path in [
+        format!("/sign-in?request={id}"),
+        format!("/sign-in/password?request={id}"),
+    ] {
+        let page = browser.get(&path).await;
+        assert_eq!(page.status, 200, "{path}");
+        let (question, answer) = halves(&page);
+        assert!(question.contains("/look/1a7f64.css"), "{path}: {question}");
+        for link in [HELP, "https://example.com/terms?v=2#people", PRIVACY] {
+            let link = format!("href=\"{}\" rel=\"noreferrer\"", link.replace('&', "&#38;"));
+            assert!(question.contains(&link), "{path}: {link}: {question}");
+        }
+        for part in [HELP, "example.com/terms", PRIVACY, "/look/", "<img"] {
+            assert!(!answer.contains(part), "{path}: {part}: {answer}");
+        }
+    }
+    // A sign-in for no app looks as the only organization does, without the app's own part.
+    let page = browser.get("/sign-in").await;
+    let (question, _) = halves(&page);
+    assert!(question.contains("/look/1a7f64.css"), "{question}");
+    assert!(question.contains(HELP) && !question.contains(PRIVACY));
+
+    // The sheet says the accent and nothing else, and no other name is a sheet.
+    let start = page.body.find("/assets/").unwrap() + "/assets/".len();
+    let version = page.body[start..].split('/').next().unwrap();
+    let sheet = browser
+        .get(&format!("/assets/{version}/look/1a7f64.css"))
+        .await;
+    assert_eq!(sheet.status, 200);
+    assert_eq!(sheet.header("content-type"), "text/css; charset=utf-8");
+    let said: Vec<_> = sheet
+        .body
+        .trim()
+        .strip_prefix(":root{")
+        .and_then(|sheet| sheet.strip_suffix('}'))
+        .unwrap()
+        .split(';')
+        .map(|one| one.split_once(':').unwrap().0)
+        .collect();
+    let accent = [
+        "--accent",
+        "--accent-hover",
+        "--on-accent",
+        "--on-accent-soft",
+        "--in-accent",
+    ];
+    assert_eq!(said, accent);
+    for other in [
+        "look/1A7F64.css",
+        "look/1a7f6.css",
+        "look/1a7f644.css",
+        "look/red.css",
+        "look/1a7f64.js",
+        "styles/1a7f64.css",
+        "look/..%2f1a7f64.css",
+    ] {
+        let said = browser.get(&format!("/assets/{version}/{other}")).await;
+        assert_eq!(said.status, 404, "{other}");
+    }
+}
+
+/// A page that decides about Hallkeep itself, and a page that says that something is wrong, is never
+/// framed by what an organization chose.
+#[tokio::test]
+async fn an_error_page_and_a_page_about_hallkeep_itself_show_no_look() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let all = json!({
+        "colour": "#1a7f64",
+        "help_address": HELP,
+        "terms_address": TERMS,
+        "privacy_address": PRIVACY,
+    });
+    set(&mut owner, LOOK, all).await;
+    for path in ["/approvals", "/invitation/nothing", "/nowhere", "/setup/nothing"] {
+        let page = owner.get(path).await;
+        shows_nothing(&page, path);
+    }
+    let mut guest = server.browser();
+    for path in ["/recover", "/recover/asked", "/invitation/nothing"] {
+        let page = guest.get(path).await;
+        shows_nothing(&page, path);
+    }
+    // A form that does not carry what it has to is answered by an error.
+    let refused = guest.submit("/sign-in", "form=nothing".to_owned()).await;
+    assert!(refused.status >= 400, "{}", refused.status);
+    shows_nothing(&refused, "a refused form");
+}
+
+/// Two organizations: neither's look is shown for the other, and a sign-in that is for no app looks as
+/// none does.
+#[tokio::test]
+async fn another_organizations_look_is_not_shown() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let wiki = app(&mut owner, "Wiki").await;
+    set(&mut owner, LOOK, json!({ "help_address": HELP })).await;
+    let create = [
+        "organization",
+        "create",
+        "Southwind",
+        "--owner",
+        "sam@example.com",
+    ];
+    run(&server.database, &create);
+    // Their customer, to whom the app is open, has a look of its own.
+    server
+        .database
+        .run(format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE a.id = '{}' AND o.name = 'southwind';
+            INSERT INTO looks (organization_id, colour, terms_address)
+            SELECT id, '#990000', 'https://southwind.example.net/terms' FROM organizations
+            WHERE name = 'southwind'",
+            wiki.id
+        ))
+        .await;
+    let mut browser = server.browser();
+    let id = pending(&server, &mut browser, Some(wiki)).await;
+    let page = browser.get(&format!("/sign-in?request={id}")).await;
+    assert!(page.body.contains(HELP), "{}", page.body);
+    for theirs in ["southwind.example.net", "990000"] {
+        assert!(!page.body.contains(theirs), "{}", page.body);
+    }
+    let page = browser.get("/sign-in").await;
+    assert_eq!(page.status, 200);
+    for one in [HELP, "southwind.example.net", "/look/"] {
+        assert!(!page.body.contains(one), "{one}: {}", page.body);
+    }
+    // Nor is it read or changed by the owner of the first.
+    let theirs = "/api/v1/organizations/southwind/look";
+    assert_eq!(owner.get(theirs).await.status, 404);
+    let said = owner.patch(theirs, &json!({ "colour": "#000000" })).await;
+    assert_eq!(said.status, 404, "{}", said.body);
+}
+
+/// A link on the page where people sign in leads them somewhere, so a person has to say yes to it. A
+/// colour leads nowhere, and neither does a link that is taken away.
+#[tokio::test]
+async fn an_agent_changes_where_a_sign_in_page_links_only_with_a_persons_yes() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let key = json!({ "agent": "helper-agent", "role": "admin", "expires_in_days": 5 });
+    let keys = "/api/v1/organizations/northwind-dental/keys";
+    let made = owner.post(keys, &key).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let key = made.json()["secret"].as_str().unwrap().to_owned();
+    let http = reqwest::Client::new();
+    let asks = |look: Value| {
+        let request = http
+            .request(Method::PATCH, format!("{}{LOOK}", server.base))
+            .bearer_auth(&key)
+            .json(&look);
+        async move {
+            let answer = request.send().await.unwrap();
+            let status = answer.status().as_u16();
+            (status, answer.json::<Value>().await.unwrap())
+        }
+    };
+
+    let (status, said) = asks(json!({ "colour": "#1a7f64" })).await;
+    assert_eq!(status, 200, "{said}");
+    let (status, said) = asks(json!({ "terms_address": TERMS })).await;
+    assert_eq!(status, 202, "{said}");
+    assert_eq!(said["code"], "waits_for_approval");
+    assert_eq!(said["approval"]["risks"], json!(["changes_sign_in_page"]));
+    let mut guest = server.browser();
+    let page = guest.get("/sign-in").await;
+    assert!(!page.body.contains("example.com/terms"), "{}", page.body);
+
+    let path = said["approval"]["page"].as_str().unwrap();
+    let path = path.strip_prefix(support::ISSUER).unwrap();
+    let page = owner.get(path).await;
+    // The whole address, so that whoever says yes sees where it leads.
+    let whole = "The link to the terms leads to &#34;https://example.com/terms?v=2#people&#34;.";
+    assert!(page.body.contains(whole), "{}", page.body);
+    shows_nothing_of_a_sheet(&page);
+    let seen = field(&page.body, "seen");
+    let yes = format!("form={}&seen={seen}&answer=yes", page.form_token());
+    let done = owner.submit(path, yes).await;
+    assert_eq!(done.status, 303, "{}", done.body);
+    let page = guest.get("/sign-in").await;
+    assert!(page.body.contains("example.com/terms"), "{}", page.body);
+
+    let (status, said) = asks(json!({ "terms_address": null })).await;
+    assert_eq!(status, 200, "{said}");
+    let page = guest.get("/sign-in").await;
+    assert!(!page.body.contains("example.com/terms"), "{}", page.body);
+}
+
+fn shows_nothing_of_a_sheet(page: &Page) {
+    assert!(!page.body.contains("/look/"), "{}", page.body);
+    assert!(!page.body.contains("class=\"small links\""), "{}", page.body);
+}
