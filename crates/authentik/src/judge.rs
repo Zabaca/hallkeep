@@ -275,6 +275,7 @@ impl<'a> Judge<'a> {
                 }),
                 address,
                 changes_address: changes.of(user),
+                password_set_at: user.password_change_date,
                 known_as: KnownAs {
                     hashed: user.uid.clone(),
                     number: id,
