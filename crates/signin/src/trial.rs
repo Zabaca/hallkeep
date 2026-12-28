@@ -5,8 +5,7 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use hallkeep_core::{
-    Compared, Missing, Reason, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSigned, SamlSource,
-    SamlStop,
+    Compared, Missing, Reason, SamlNameFrom, SamlNaming, SamlSigned, SamlSource, SamlStop,
 };
 
 use crate::assets;
@@ -99,7 +98,6 @@ pub struct ByRequest {
 pub enum KeptOut {
     /// They did not sign in as the app asks. It says what would do.
     Way(String),
-    TooMuchToSay,
     Stop(SamlStop),
 }
 
@@ -133,11 +131,7 @@ impl InAnswer {
 
     /// As the standard calls it.
     fn kind(&self) -> &'static str {
-        match self.naming.format {
-            SamlNameFormat::Unspecified => "unspecified",
-            SamlNameFormat::Email => "emailAddress",
-            SamlNameFormat::Persistent => "persistent",
-        }
+        self.naming.format.in_the_standard()
     }
 
     fn is_without_address(&self) -> bool {
@@ -193,7 +187,7 @@ impl TrialPage {
         let app = &self.app;
         Some(match self.kept_out()? {
             KeptOut::Way(what) => what.clone(),
-            KeptOut::TooMuchToSay => format!(
+            KeptOut::Stop(SamlStop::ToldTooMuch) => format!(
                 "With all your groups and roles, what {app} is told of you is longer than an app takes. Whoever manages {app} can have it told of fewer."
             ),
             KeptOut::Stop(SamlStop::AddressNeeded) => format!(
@@ -434,7 +428,11 @@ mod tests {
                 "Use a passkey.",
                 false,
             ),
-            (KeptOut::TooMuchToSay, "longer than an app takes", false),
+            (
+                KeptOut::Stop(SamlStop::ToldTooMuch),
+                "longer than an app takes",
+                true,
+            ),
             (
                 KeptOut::Stop(SamlStop::AddressNeeded),
                 "has none of yours",
@@ -453,7 +451,10 @@ mod tests {
             assert!(said.contains("once you get in") && !said.contains("and you get in"));
             assert_eq!(said.contains("hallkeep explain --person"), is_explained);
         }
-        let both = by_saml(Some(KeptOut::TooMuchToSay), Some(Reason::NoAccess));
+        let both = by_saml(
+            Some(KeptOut::Stop(SamlStop::ToldTooMuch)),
+            Some(Reason::NoAccess),
+        );
         assert!(both.contains("were not given access") && both.contains("longer than an app"));
     }
 }

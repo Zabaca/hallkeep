@@ -33,19 +33,7 @@ export APP_HOST HALLKEEP_PORT PROXY_PORT TRIES
 export ROOT="$PWD"
 
 # Certificates of a few days, by an authority of this run alone, which the apps are told to trust.
-mkdir "$TRIES/certs"
-(
-  cd "$TRIES/certs"
-  key=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes)
-  openssl req -x509 "${key[@]}" -days 3 -subj "/CN=hk35 authority" \
-    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
-    -keyout ca.key -out ca.crt 2>/dev/null
-  openssl req "${key[@]}" -subj /CN=login.example.com -keyout leaf.key -out leaf.csr 2>/dev/null
-  printf 'subjectAltName=DNS:login.example.com,DNS:%s\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\n' "$APP_HOST" >leaf.ext
-  openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3 \
-    -extfile leaf.ext -out leaf.crt 2>/dev/null
-  chmod 644 ca.crt leaf.crt leaf.key
-)
+scripts/try-certificates "$TRIES/certs" login.example.com "$APP_HOST"
 
 files=(-f compose.yaml -f tests/browser/apps/compose.yaml -f "tests/browser/apps/$app.yaml")
 

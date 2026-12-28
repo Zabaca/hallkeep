@@ -360,7 +360,7 @@ async fn explain_sign_in<S: Storage>(mut call: Call<S>) -> Result<Answer, Proble
         }
     };
     let asked = call.query.done(asked)?;
-    let (found, by_reference) = match &asked {
+    let (mut found, by_reference) = match &asked {
         Asked::Reference(sent) => {
             let found = call.storage.sign_in_by_reference(&call.by, sent, call.now);
             let found = found.await.map_err(failed)?;
@@ -379,8 +379,10 @@ async fn explain_sign_in<S: Storage>(mut call: Call<S>) -> Result<Answer, Proble
             (found, false)
         }
     };
+    let is_measured = saml::is_measured(&call.storage, &*call.saml, &call.by, &mut found).await;
     let teller = Teller {
         found: &found,
+        is_measured,
         by: &call.by,
         organization: &organization,
         issuer: &call.issuer,
@@ -406,6 +408,8 @@ fn no_such_sign_in() -> Problem {
 /// Puts what was found into words.
 struct Teller<'a> {
     found: &'a SignInFound,
+    /// Whether it is known that an app with SAML is not told too much.
+    is_measured: bool,
     by: &'a Acting,
     /// As the caller wrote it.
     organization: &'a str,
@@ -909,16 +913,13 @@ impl<'a> Teller<'a> {
                 | RequestFault::SignOutHint => false,
             },
             // Asked of the app as it is now. Of another organization's that cannot be.
-            Cause::NameOfSomeoneElse => {
+            Cause::NameOfSomeoneElse | Cause::ToldTooMuch => {
                 self.has_saml()
+                    && !self.is_open_unsure(cause)
                     && matches!(self.found.opens, Some(Ok(_)))
                     && self.found.stops.is_none()
             }
-            Cause::Replayed
-            | Cause::Opened
-            | Cause::NotFetched
-            | Cause::AddressNeeded
-            | Cause::ToldTooMuch => false,
+            Cause::Replayed | Cause::Opened | Cause::NotFetched | Cause::AddressNeeded => false,
         }
     }
 
@@ -1932,6 +1933,12 @@ impl<'a> Teller<'a> {
                     self.the_app(),
                     when(last)
                 ));
+            }
+            let answered = self.is_answered();
+            if let Some(answered) =
+                answered.filter(|_| !saml::fault(Some(attempt)).is_some_and(Self::is_said))
+            {
+                detail.push_str(&format!(" {answered}."));
             }
             notes.push(Note::new(
                 "sender_not_known",

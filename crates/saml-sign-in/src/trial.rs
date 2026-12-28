@@ -76,7 +76,6 @@ pub struct TrialFault {
 pub enum KeptOut {
     /// They did not sign in as the app asks. This says what would do.
     Way(String),
-    TooMuchToSay,
     Stop(SamlStop),
 }
 
@@ -331,9 +330,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let Some(would) = would.map_err(Failed::stored::<S>)? else {
             return Ok(None);
         };
-        let stop = is_too_much.then_some(KeptOut::TooMuchToSay);
-        let stop = stop.or(would.stop.map(KeptOut::Stop));
-        trial.kept_out = trial.kept_out.or(stop);
+        let stop = is_too_much.then_some(SamlStop::ToldTooMuch).or(would.stop);
+        trial.kept_out = trial.kept_out.or(stop.map(KeptOut::Stop));
         let set_up = crate::app(connection).map_err(Failed::new)?;
         let to = request.to(&set_up).map_err(Failed::new)?;
         let attributes = decided.attributes(connection, &would.profile);

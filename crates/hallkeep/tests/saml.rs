@@ -53,12 +53,10 @@ async fn connect(server: &Server, name: &str, change: impl FnOnce(&mut SamlConne
     let (by, now) = (Acting::operator(organization), OffsetDateTime::now_utc());
     let key = new_key(&server.key_ring(), organization, now).unwrap();
     let short = name.to_lowercase();
-    let id = format!("https://{short}.example.com/metadata");
-    let address = format!("https://{short}.example.com/acs?a=1&b=2");
     let mut connection = SamlConnection {
-        id: id.clone(),
+        id: format!("https://{short}.example.com/metadata"),
         addresses: vec![SamlAddress {
-            address: address.clone(),
+            address: format!("https://{short}.example.com/acs?a=1&b=2"),
             number: Some(0),
         }],
         // Any will do for an app's own.
@@ -75,6 +73,8 @@ async fn connect(server: &Server, name: &str, change: impl FnOnce(&mut SamlConne
         answers_anyway: false,
     };
     change(&mut connection);
+    let id = connection.id.clone();
+    let address = connection.addresses[0].address.clone();
     let new = NewSamlApp {
         name: short,
         title: name.to_owned(),
@@ -865,6 +865,63 @@ async fn an_app_reads_the_first_and_the_last_name_that_are_there() {
     }
 }
 
+/// Nobody here has a GitHub Enterprise, so what its pages ask of an answer is asked here, of what our template has
+/// it told. The first page is for the cloud, whose organizations the template is for; the second, for a server of
+/// one's own, asks the same and has two attributes more.
+///
+/// - <https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/iam-configuration-reference/saml-configuration-reference>
+/// - <https://docs.github.com/en/enterprise-server@latest/admin/managing-iam/iam-configuration-reference/saml-configuration-reference>
+#[tokio::test]
+async fn github_is_told_what_its_pages_ask_for() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    server.database.run(IS_THEIRS).await;
+    let template = hallkeep_config::templates::find("github").unwrap();
+    let given = [("organization".to_owned(), "example-org".to_owned())];
+    // That it fits is held for every template in `templates.rs`.
+    let filled = template.saml_app(&given.into(), |_| Ok(())).unwrap();
+    let app = connect(&server, "GitHub", |connection| {
+        *connection = filled.connection;
+    })
+    .await;
+    let first = app.answer(&browser.get(&app.asking("", "")).await).said;
+
+    // "SAML metadata": what an organization calls itself, and where it takes answers.
+    let organization = "https://github.com/orgs/example-org";
+    let consume = format!("{organization}/saml/consume");
+    assert_eq!((&*app.id, &*app.address), (organization, &*consume));
+
+    // "SAML response requirements", one after the other. That both signatures hold as well is for the judges
+    // (`scripts/test-saml`).
+    let (_, root) = first.split_once("<saml2p:Response").unwrap();
+    let (root, inside) = root.split_once('>').unwrap();
+    assert_eq!(attribute(root, "Destination"), Some(&*consume));
+    let restriction = within(inside, "<saml2:AudienceRestriction").unwrap();
+    assert_eq!(restriction, format!("<saml2:Audience>{organization}"));
+    assert_eq!(inside.matches("<saml2:Assertion ").count(), 1);
+    assert_eq!(inside.matches("<ds:SignatureValue").count(), 2, "{first}");
+    let (_, subject) = inside.split_once("<saml2:Subject ").unwrap();
+    let (subject, _) = subject.split_once("</saml2:Subject>").unwrap();
+    assert_eq!(attribute(subject, "Recipient"), Some(&*consume));
+
+    // "SAML attributes": the name is of a kind that lasts, and the same the next time.
+    let persistent = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
+    assert_eq!(attribute(subject, "Format"), Some(persistent));
+    let again = app.answer(&browser.get(&app.asking("", "")).await);
+    assert_eq!(within(subject, "NameID"), Some(again.name()));
+    // A server of one's own makes an admin of whoever has `administrator` with "true", and takes that from whoever
+    // has another value. `public_keys` and `gpg_keys` let somebody in without signing in. None of them is told
+    // without somebody saying so.
+    let told: Vec<_> = inside.split("<saml2:Attribute ").skip(1).collect();
+    assert_eq!(told.len(), 1, "{first}");
+    assert_eq!(attribute(told[0], "Name"), Some("emails"));
+    let emails = within(told[0], "<saml2:AttributeValue");
+    assert_eq!(emails, Some("robin@example.com"));
+    // With this GitHub has somebody come back by then, and advises four hours at least. Without it that is after a
+    // day, or a week on a server of one's own.
+    assert!(!inside.contains("SessionNotOnOrAfter"), "{first}");
+}
+
 /// What somebody is called at another organization is never told to an app, also where the one that they came
 /// through has nothing to say.
 #[tokio::test]
@@ -1470,21 +1527,21 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
             "1.1:nameid-format:emailAddress",
             [
                 "names that are emailAddress",
-                "\"saml.naming.from\": \"address\"",
+                "\"saml.naming.from\": \"address\" in \"PATCH",
             ],
         ),
         (
             "2.0:nameid-format:transient",
             [
                 "new at each sign-in (transient)",
-                "Have the app ask for emailAddress or persistent",
+                "have it ask for emailAddress or persistent",
             ],
         ),
         (
             "1.1:nameid-format:X509SubjectName",
             [
                 "of a kind that is not made here",
-                "Have the app ask for emailAddress or persistent",
+                "have it ask for emailAddress or persistent",
             ],
         ),
     ] {
@@ -1496,10 +1553,7 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
         for words in words {
             assert!(said.contains(words), "{words}: {told}");
         }
-        assert!(
-            said.contains("is set up") && said.contains("to get persistent"),
-            "{told}"
-        );
+        assert!(said.contains("was set up here to get persistent"), "{told}");
         assert!(said.contains(anyway), "{told}");
         assert!(!said.contains("X509"), "{told}");
         assert!(told["why"].as_str().unwrap().contains(words[0]), "{told}");

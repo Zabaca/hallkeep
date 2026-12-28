@@ -23,6 +23,8 @@ pub struct ToSettle {
     pub known: KnownAccount,
     /// Since when an account was to be made for them of which nobody has heard whether it was.
     pub unsure_since: Option<OffsetDateTime>,
+    /// What a person has to do first, or has said yes to: [`Settled::waits`] of the last time.
+    pub waits: Option<String>,
     /// How many things have happened that the account may have to follow. When it is another number in the end,
     /// what was read here is not how it is any more.
     pub wanted: i64,
@@ -35,11 +37,14 @@ pub struct ToSettle {
 pub const MADE_LATE: Duration = Duration::minutes(10);
 
 impl ToSettle {
-    /// Whether what is about to be done is still the thing to do, when this is read once more right before it.
-    /// Addresses that the app was told meanwhile were told by whoever asks.
+    /// Whether what is about to be done is still the thing to do, when this is read once more right before it. A yes counts
+    /// only while it is kept. Addresses that the app was told meanwhile were told by whoever asks.
     pub fn is_still(&self, now: &Self) -> bool {
         let known = |of: &Self| (of.known.id.clone(), of.known.other_id.clone());
-        self.with == now.with && self.should == now.should && known(self) == known(now)
+        self.with == now.with
+            && self.should == now.should
+            && self.waits == now.waits
+            && known(self) == known(now)
     }
 
     /// Whether an account that was to be made for them can still come, though none was there when it was looked.
@@ -92,6 +97,8 @@ pub enum Found<'a> {
     Made(&'a str),
     /// It was there. When it is known as somebody else's, it stays theirs.
     There(&'a str),
+    /// The same, and a person has said that it is theirs, with these addresses and names in it as they saw it.
+    Agreed(&'a str, &'a [String]),
     /// It is there no more.
     Gone,
 }

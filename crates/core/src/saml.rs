@@ -13,9 +13,9 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AppId, Change, Granted, Listed, MembershipId, Mention, Named, NewSamlKey, NotKept,
-    Once, OrganizationId, Page, PersonId, Profile, REQUEST_LASTS, Ref, RequestId, SamlDoes,
-    SamlStop, SessionId, Storage, manage::Setter, shown_fingerprint,
+    Acting, AppId, Change, Event, Granted, Listed, MembershipId, Mention, Named, NewSamlKey,
+    NotKept, Once, OrganizationId, Page, PersonId, Profile, REQUEST_LASTS, Ref, RequestId,
+    SamlDoes, SamlStop, SessionId, Storage, manage::Setter, shown_fingerprint,
 };
 
 /// How long the id of a request is remembered once it was answered. Somebody can have sent the same request
@@ -79,6 +79,17 @@ words!(
         Other = "other",
     }
 );
+
+impl SamlNameFormat {
+    /// How apps and their documentation call it, as the end of a long name.
+    pub fn in_the_standard(self) -> &'static str {
+        match self {
+            Self::Unspecified => "unspecified",
+            Self::Email => "emailAddress",
+            Self::Persistent => "persistent",
+        }
+    }
+}
 
 impl SamlNameAsked {
     /// Whether an app that asks for this is content with what it is set up to get.
@@ -414,6 +425,27 @@ impl SamlConnection {
         (becomes, changes)
     }
 
+    /// That an app which is connected so can be taken for `others`.
+    pub fn shares_id(
+        &self,
+        app: Mention<AppId>,
+        others: Vec<SamlAppBefore>,
+        set_up: Option<SamlSetUp>,
+    ) -> Event {
+        Event::SamlIdShared {
+            app,
+            saml_id: self.id.clone(),
+            answers_to: self
+                .addresses
+                .iter()
+                .map(|one| one.address.clone())
+                .collect(),
+            attributes: self.attributes.iter().map(SamlAttribute::shown).collect(),
+            others,
+            set_up: set_up.map(Box::new),
+        }
+    }
+
     /// Whether the app has this address, as the text it is.
     pub fn has_address(&self, address: &str) -> bool {
         self.addresses.iter().any(|one| one.address == address)
@@ -454,6 +486,72 @@ pub struct SamlApp {
     /// Counts the changes to the app and its connection.
     pub version: i64,
     pub connection: SamlConnection,
+}
+
+/// What an app was set up as when it was added, beside what [`Event::SamlIdShared`] says by itself. Whoever is
+/// asked to allow it reads all of this, and their yes is to no other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlSetUp {
+    pub launch_address: Option<String>,
+    pub needs_full_name: bool,
+    /// Of the addresses, in their order.
+    pub numbers: Vec<Option<u16>>,
+    /// The fingerprints of the certificates that it signs its requests with.
+    pub certificates: Vec<String>,
+    pub checks_requests: bool,
+    pub name_format: String,
+    pub name_from: String,
+    pub name_within: Option<String>,
+    pub name_meant_for: Option<String>,
+    pub signed: String,
+    pub answers_anyway: bool,
+}
+
+impl SamlSetUp {
+    pub fn of(new: &NewSamlApp) -> Self {
+        // Each by its name, so that a setting which comes later cannot be left out here unseen. The ones
+        // that are not taken stand in the event itself, or in the entry that the app was added.
+        let NewSamlApp {
+            name: _,
+            title: _,
+            launch_address,
+            needs_full_name,
+            connection,
+            another_account: _,
+        } = new;
+        let SamlConnection {
+            id: _,
+            addresses,
+            certificates,
+            checks_requests,
+            naming,
+            attributes: _,
+            signed,
+            answers_anyway,
+        } = connection;
+        let SamlNaming {
+            format,
+            from,
+            within,
+            meant_for,
+        } = naming;
+        let certificates = certificates.iter();
+        Self {
+            launch_address: launch_address.clone(),
+            needs_full_name: *needs_full_name,
+            numbers: addresses.iter().map(|one| one.number).collect(),
+            certificates: certificates
+                .map(|one| shown_fingerprint(&one.fingerprint))
+                .collect(),
+            checks_requests: *checks_requests,
+            name_format: format.as_str().to_owned(),
+            name_from: from.as_str().to_owned(),
+            name_within: within.clone(),
+            name_meant_for: meant_for.clone(),
+            signed: signed.as_str().to_owned(),
+            answers_anyway: *answers_anyway,
+        }
+    }
 }
 
 /// One to add.

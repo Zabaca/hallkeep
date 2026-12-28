@@ -1,8 +1,10 @@
 //! What an app is told of somebody who was let in, from how it is set up and what there is to tell.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
-    Granted, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat, SamlSigned,
-    SamlSource, SignInTells, Tried,
+    Granted, Named, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat,
+    SamlSigned, SamlSource, SignInTells, Tried,
 };
 use hallkeep_saml::{
     Answer, App, Attribute, Called, Ids, NameFormat, Posted, Refusal, Signed, Signer, WantedFormat,
@@ -43,6 +45,25 @@ impl Decided {
             tells: tried.tells.clone(),
             taken: tried.taken.clone(),
             anyway: connection.answers_anyway,
+        }
+    }
+
+    /// Somebody with these groups and roles, of whom nothing else is known. There is an answer about them only
+    /// to be measured.
+    pub fn of_anybody(app: &SamlApp, groups: &BTreeSet<String>, roles: &BTreeSet<String>) -> Self {
+        Self {
+            tells: SignInTells {
+                organization: Named {
+                    id: app.owner,
+                    name: String::new(),
+                },
+                roles: roles.clone(),
+                groups: Some(groups.clone()),
+                auth_time: OffsetDateTime::UNIX_EPOCH,
+                proofs: Vec::new(),
+            },
+            taken: Vec::new(),
+            anyway: app.connection.answers_anyway,
         }
     }
 
@@ -91,6 +112,13 @@ impl Decided {
         attributes.collect()
     }
 
+    pub fn can_be_too_much(&self, connection: &SamlConnection) -> bool {
+        let groups = self.tells.groups.as_ref().map_or(0, |all| all.len());
+        let is_told = |from| matches!(from, SamlSource::Groups | SamlSource::Roles);
+        groups.max(self.tells.roles.len()) > SURELY_FIT
+            && connection.attributes.iter().any(|one| is_told(one.from))
+    }
+
     /// Whether the app would take it all. The person is anybody here, whose name is as long as any can be.
     pub fn is_too_much(
         &self,
@@ -99,11 +127,7 @@ impl Decided {
         signer: &Signer,
         now: OffsetDateTime,
     ) -> Result<bool, Refusal> {
-        let mut attributes = saved.connection.attributes.iter();
-        let groups = self.tells.groups.as_ref().map_or(0, |all| all.len());
-        let many = groups.max(self.tells.roles.len()) > SURELY_FIT;
-        let is_told = |from| matches!(from, SamlSource::Groups | SamlSource::Roles);
-        if !(many && attributes.any(|one| is_told(one.from))) {
+        if !self.can_be_too_much(&saved.connection) {
             return Ok(false);
         }
         // The letter that takes the most room where it is written.

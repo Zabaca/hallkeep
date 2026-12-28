@@ -153,6 +153,7 @@ async fn a_test_sign_in_finds_what_an_app_with_saml_sends_wrongly() {
             if fault == SamlFault::SignedInside {
                 continue;
             }
+            world.is_set_for(fault).await;
             let sent = world.sends(fault).await;
             world.browser.get(&sent).await;
             let entry = logged(&world.server, "app_request_refused").await;

@@ -139,6 +139,11 @@ pub struct SignInFound {
     /// them in. It is asked of what a sign-in asks, and nothing is written down. None where that is not
     /// looked at, too.
     pub stops: Option<SamlStop>,
+    /// The groups that such an app is told of. Whether that is too much is measured where it can be signed.
+    pub groups: BTreeSet<String>,
+    /// When somebody was last sent with an answer to an app of the organization's own that uses SAML, as it is
+    /// set now. Whether the app took it is not known here. Nobody would be sent with a request that is wrong.
+    pub answered: Option<Works>,
 }
 
 /// That an app gets people in as it is set now, as its owner is told.
@@ -339,6 +344,7 @@ impl From<&SamlStop> for Cause {
         match stop {
             SamlStop::AddressNeeded => Self::AddressNeeded,
             SamlStop::NameOfSomeoneElse { .. } => Self::NameOfSomeoneElse,
+            SamlStop::ToldTooMuch => Self::ToldTooMuch,
         }
     }
 }

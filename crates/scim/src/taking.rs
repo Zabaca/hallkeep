@@ -224,7 +224,8 @@ impl App {
         }
         // When this gets no answer either, the next try begins by looking.
         let or_first = |why| fault.unwrap_or(why);
-        let step = self.look_up_alone(sends, &named, now).await;
+        // What was read before cannot say what came of it.
+        let step = self.without_list().look_up_alone(sends, &named, now).await;
         match step.map_err(or_first)? {
             Step::Matched { account, by, .. } | Step::Change { account, by, .. }
                 if self.is_made(&named, &account, by, is_new) =>

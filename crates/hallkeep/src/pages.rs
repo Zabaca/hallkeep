@@ -132,7 +132,6 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
         });
         let kept_out = trial.kept_out.map(|found| match found {
             Found::Way(what) => KeptOut::Way(what),
-            Found::TooMuchToSay => KeptOut::TooMuchToSay,
             Found::Stop(stop) => KeptOut::Stop(stop),
         });
         let naming = trial.told.as_ref().map(|told| &told.naming);

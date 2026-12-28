@@ -273,7 +273,11 @@ pub enum AppCommand {
     /// List the apps.
     List,
     /// List the apps that Hallkeep knows how to connect, with what each asks for.
-    Templates,
+    Templates {
+        /// One of them, to see what to do in it before it is added. An app with SAML mostly wants
+        /// Hallkeep's values first and shows its own after
+        name: Option<String>,
+    },
     /// Show one app, with what its own settings page asks for, but for the secret.
     Show {
         /// Its short name or its id

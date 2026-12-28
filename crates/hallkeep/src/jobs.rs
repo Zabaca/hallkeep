@@ -15,7 +15,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hallkeep_core::provisioning::Stopped;
+use hallkeep_core::provisioning::{OwnConnection, State, Stopped};
 use hallkeep_core::{Doing, Job, Jobs, Met, PassesOn, SessionId, Whose, Work};
 use hallkeep_keys::{KeyRing, Keys, KeysNow};
 use hallkeep_store::Store;
@@ -397,6 +397,7 @@ async fn look_after(with: &With, job: &Job) -> Result<(), NotDone> {
             Work::FindAccounts { changed } => accounts.find(job, changed).await,
             Work::SettleAccount { member } => accounts.settle(job, *member, true).await,
             Work::CloseAccount { member } => accounts.settle(job, *member, false).await,
+            Work::ReadAccounts { asked_by } => accounts.read(job, *asked_by).await,
             _ => Err(NotDone::silence("It is about no account.")),
         }
     };
@@ -404,7 +405,11 @@ async fn look_after(with: &With, job: &Job) -> Result<(), NotDone> {
         Ok(done) => done,
         Err(LetGo::Lost) => Err(ended::too_late()),
         Err(LetGo::TooLong) => {
-            if let Some(asked_with) = asked_with {
+            // One that is looked after does not need its whole list for each account.
+            let is_list = |with: &OwnConnection| {
+                with.state == State::On && matches!(job.work, Work::ReadAccounts { .. })
+            };
+            if let Some(asked_with) = asked_with.filter(|with| !is_list(with)) {
                 accounts.stop(&asked_with, Stopped::TooSlow).await?;
             }
             Err(NotDone::silence(
@@ -449,7 +454,10 @@ async fn hold<T>(
 async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
     if matches!(
         job.work,
-        Work::FindAccounts { .. } | Work::SettleAccount { .. } | Work::CloseAccount { .. }
+        Work::FindAccounts { .. }
+            | Work::SettleAccount { .. }
+            | Work::CloseAccount { .. }
+            | Work::ReadAccounts { .. }
     ) {
         return look_after(with, job).await;
     }
@@ -490,7 +498,10 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
                 Err(NotDone::silence("It is taken by the clock."))
             }
             (
-                Work::FindAccounts { .. } | Work::SettleAccount { .. } | Work::CloseAccount { .. },
+                Work::FindAccounts { .. }
+                | Work::SettleAccount { .. }
+                | Work::CloseAccount { .. }
+                | Work::ReadAccounts { .. },
                 _,
             ) => Err(NotDone::silence("It is held on to.")),
             (Work::SendMail, _) => letters::send(with, job).await,
@@ -576,6 +587,7 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
             ("An account in an app could not be brought up to date", None)
         }
         Work::CloseAccount { .. } => ("An account in an app could not be closed", None),
+        Work::ReadAccounts { .. } => ("The list of accounts in an app could not be read", None),
         Work::SendMail | Work::SendOwnMail => ("A letter could not be sent", None),
     }
 }
