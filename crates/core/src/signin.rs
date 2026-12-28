@@ -81,7 +81,7 @@ pub struct ToShow {
 pub struct HomeApp {
     pub id: AppId,
     pub title: String,
-    /// Where it is opened. Without one it is not on the page, once that has links (ticket 14).
+    /// Where it is opened: its own address, or one of ours for an app with SAML that has none.
     pub launch_address: Option<String>,
 }
 

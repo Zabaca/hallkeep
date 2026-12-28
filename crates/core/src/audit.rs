@@ -136,6 +136,8 @@ pub enum Event {
         /// is told of it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         with: Vec<Proven>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        not_kept: Vec<NotKept>,
     },
     /// The decision said no, in the logs of the organizations that it is about. An app that is turned
     /// off, or closed to whoever came, is its owner's business as well, who is not told who it was.
@@ -559,6 +561,11 @@ pub enum Event {
         /// It was somebody's of another organization too, whom nobody here can see.
         elsewhere: bool,
     },
+    /// Somebody could not open an app that uses SAML, because it would be told more of them than an app takes.
+    /// Only their groups and roles can be so many. In the same log.
+    SamlAnswerTooLong {
+        app: Mention<AppId>,
+    },
     /// An app was added or changed that can be taken for others: see [`SamlAppBefore`]. It says how it is set up
     /// now, since an entry that an app was added does not.
     SamlIdShared {
@@ -570,6 +577,16 @@ pub enum Event {
         attributes: Vec<String>,
         others: Vec<SamlAppBefore>,
     },
+}
+
+/// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotKept {
+    /// On how long the answer counts, or for whom (`Conditions`). It has our own.
+    Limits,
+    /// Which of the sets of attributes that its metadata has. It gets those that are set up here.
+    AttributeSet,
 }
 
 /// What an app was told of somebody's address, as far as the log says it.
@@ -810,6 +827,7 @@ impl Event {
             | Self::SamlPersonIdChanged { .. }
             // 32d
             | Self::SamlNameRefused { .. }
+            | Self::SamlAnswerTooLong { .. }
             | Self::SamlIdShared { .. } => false,
         }
     }
@@ -907,6 +925,7 @@ impl Event {
         // 32c
         "saml_person_id_changed",
         "saml_name_refused",
+        "saml_answer_too_long",
         "saml_id_shared",
     ];
 }
@@ -1059,6 +1078,7 @@ mod tests {
                     email: Some(EmailTold::NotShown),
                     sign_in: None,
                     with: Vec::new(),
+                    not_kept: Vec::new(),
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": ["openid"],
                     "email": "not_shown" }),
@@ -1070,9 +1090,11 @@ mod tests {
                     email: None,
                     sign_in: Some(id),
                     with: vec![totp],
+                    not_kept: vec![NotKept::Limits, NotKept::AttributeSet],
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": [],
-                    "sign_in": id, "with": [{ "second_step": "totp" }] }),
+                    "sign_in": id, "with": [{ "second_step": "totp" }],
+                    "not_kept": ["limits", "attribute_set"] }),
             ),
             (
                 Event::AppRefused {
@@ -1649,6 +1671,10 @@ mod tests {
                 json!({ "kind": "saml_name_refused", "app": wiki, "elsewhere": true }),
             ),
             (
+                Event::SamlAnswerTooLong { app: app.clone() },
+                json!({ "kind": "saml_answer_too_long", "app": wiki }),
+            ),
+            (
                 Event::SamlIdShared {
                     app: app.clone(),
                     saml_id: "https://wiki.example.com".to_owned(),
@@ -1690,6 +1716,7 @@ mod tests {
                 "app_signed_out",
                 "refresh_replayed",
                 "sign_out_not_told",
+                "saml_answer_too_long",
                 "saml_name_refused",
             ];
             if stored["kind"]

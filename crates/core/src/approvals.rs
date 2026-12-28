@@ -261,7 +261,8 @@ impl Event {
             | Self::SamlKeyAdded { .. }
             | Self::SamlKeyEnded { .. }
             // It says what was not done.
-            | Self::SamlNameRefused { .. } => None,
+            | Self::SamlNameRefused { .. }
+            | Self::SamlAnswerTooLong { .. } => None,
         }
     }
 
@@ -485,6 +486,7 @@ impl Event {
             | Self::AccessDeclined { app, .. }
             | Self::SamlPersonIdChanged { app, .. }
             | Self::SamlNameRefused { app, .. }
+            | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
