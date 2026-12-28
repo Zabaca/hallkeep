@@ -821,9 +821,12 @@ impl Tries for Store {
         let Some((at, until)) = self.count_all(&all, now).await? else {
             return Ok(Ok(()));
         };
-        let wait = match self.memory.refuse(&attempts[at], until - now) {
-            MayTry::After(wait) => wait,
-            MayTry::Now => Duration::ZERO,
+        let refused = attempts
+            .get(at)
+            .map(|attempt| self.memory.refuse(attempt, until - now));
+        let wait = match refused {
+            Some(MayTry::After(wait)) => wait,
+            _ => until - now,
         };
         Ok(Err((at, wait)))
     }

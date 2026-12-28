@@ -736,6 +736,51 @@ mod tests {
         assert_eq!(open.who_is_in().await, "");
     }
 
+    /// Whoever had the address before says that it is not theirs. Digits that somebody has typed since show whose it
+    /// is now, and only those that are still on their way are over.
+    #[tokio::test]
+    async fn an_address_taken_back_leaves_whoever_has_shown_it_since() {
+        let open = Open::create().await;
+        let store = &open.fixture.store;
+        let on_its_way = open.asks(ROBIN).await;
+        let code = shown(store, open.fixture.a.app, ROBIN).await;
+        let before = format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{}', '{ROBIN}', now())",
+            open.fixture.b.member.person.as_uuid()
+        );
+        open.run(&before).await;
+        let had = store.take_back_address(ROBIN, now()).await.unwrap();
+        assert!(had.is_some());
+        assert_eq!(open.right(on_its_way).await, None);
+        assert_eq!(open.signs_up(code).await, SignedUp::Joined(open.into));
+    }
+
+    /// Nothing writes such a row. If something ever did, strangers would be in an ordinary organization, and no
+    /// wall and no key of the database asks for what the app was opened: these statements alone do.
+    #[tokio::test]
+    async fn nobody_signs_up_into_an_organization_that_was_not_made_for_the_app() {
+        let open = Open::create().await;
+        let (store, a, b) = (&open.fixture.store, &open.fixture.a, &open.fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let code = shown(store, a.app, ROBIN).await;
+        open.fixture
+            .open_app(a.app, a.organization, b.organization)
+            .await;
+        open.run(&format!(
+            "UPDATE sign_ups SET into_organization_id = '{}' WHERE app_id = '{{app}}'",
+            b.organization
+        ))
+        .await;
+        assert_eq!(store.takes_people(a.app).await, Ok(None));
+        assert_eq!(open.may(code).await, MaySignUp::NotOpen);
+        let set = store.sign_up_set(&by, &Ref::Id(a.app)).await.unwrap();
+        assert_eq!((set.on_since, set.into), (None, None));
+        // Past the page, by the name of the organization itself.
+        let to = SignsUpTo::Customer(b.organization);
+        assert_eq!(with(store, a.app, &to, code).await, SignedUp::NotOpen);
+    }
+
     #[tokio::test]
     async fn whoever_manages_the_app_lets_people_sign_up_and_nobody_else() {
         let fixture = Fixture::create().await;
@@ -831,6 +876,19 @@ mod tests {
         );
         assert!(asked.risks.contains(&Risk::OpensToOthers));
         assert_eq!(count().await, before);
+
+        // Said no to, and asked for once more: by another id, and all the same it says so.
+        let first = store.ask(&agent, &to_ask(asked.clone()), now()).await;
+        let first = first.unwrap();
+        assert!(first.said_no_before.is_none());
+        store.refuse(&by, first.id, None, now()).await.unwrap();
+        for (owner, is_same) in [(1, true), (2, false)] {
+            let again = customer(a.app, owner);
+            let asked = store.let_people_sign_up(&agent, &app, Some(&again), now());
+            let asks = to_ask(waits(asked.await));
+            let asks = store.ask(&agent, &asks, now()).await.unwrap();
+            assert_eq!(asks.said_no_before.is_some(), is_same, "{owner}");
+        }
 
         // Whoever says yes says it to this, and what is made then has another id. To another owner it is no yes.
         let id = store

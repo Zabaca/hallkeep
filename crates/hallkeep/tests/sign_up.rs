@@ -471,8 +471,8 @@ async fn so_many_letters_go_to_one_address_and_then_it_says_when_the_next_can() 
 /// script that reads its own mail types every code. Whoever is held up by others is told that it is not them.
 #[tokio::test]
 async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
-    let place = Place::open().await;
-    let left = async |kind: &str| {
+    let mut place = Place::open().await;
+    let left = async |place: &Place, kind: &str| {
         let sql = format!(
             "SELECT string_agg(held_until::text, ' ' ORDER BY held_until) FROM tries
             WHERE kind = '{kind}' AND held_until > '-infinity'"
@@ -485,12 +485,12 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
     let digits = place.digits(KIM, 0).await;
     let mut sent = Vec::new();
     for kind in kinds {
-        sent.push(left(kind).await);
+        sent.push(left(&place, kind).await);
     }
     browser.fill_in(&to, &[("code", &digits)]).await.onward();
     let is_kept = [true, false, false];
     for ((kind, before), kept) in kinds.into_iter().zip(sent).zip(is_kept) {
-        assert_eq!(left(kind).await == before, kept, "{kind}");
+        assert_eq!(left(&place, kind).await == before, kept, "{kind}");
     }
 
     let used_up = [
@@ -510,6 +510,11 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         assert!(page.body.contains(title), "{}", page.body);
         assert!(page.body.contains("in 10 minutes"), "{}", page.body);
         assert!(page.body.contains("Nothing is wrong with your address"));
+        // Where several hold it back it says one of them, so only the next one does after this.
+        place
+            .run(&all.replace(" + interval '9 minutes 30 seconds'", ""))
+            .await;
+        place.server.start_again();
     }
     let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
     assert_eq!(place.value(letters).await, "1");
@@ -705,10 +710,15 @@ async fn an_agent_lets_people_sign_up_only_with_a_persons_yes() {
     let page = page.strip_prefix(ISSUER).unwrap().to_owned();
     let shown = place.owner.get(&page).await;
     for said in [
+        "asks to let anybody sign up to",
         "Let anybody who has an email address sign up to the app",
         "Customers of Notes",
+        "people whose membership here you ended",
     ] {
         assert!(shown.body.contains(said), "{said}: {}", shown.body);
+    }
+    for other in ["to a new customer", "decides who of its people"] {
+        assert!(!shown.body.contains(other), "{other}: {}", shown.body);
     }
     // What is made then has another id than what was shown, and is the same for all that.
     let seen = field(&shown.body, "seen");

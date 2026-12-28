@@ -186,7 +186,7 @@ Somebody new signs up to an app that takes people: "New to Notes? Sign up" on th
 - **The page for whoever is invited is the page of the name,** with one sentence more and another button.
 - **A file does not say whether people can sign up** (part 5), and an export does not mention it.
 
-**Two walls each:** that the organization is the one the app names, and that it was made for the app, are asked in the statement and held by row security and by the key to `app_organizations` as well. Taking either out of the statement turned no test red. The same for the purpose of the digits, which the table's own checks hold.
+**Two walls:** that the organization is the one the app names is asked in the statement and held by row security as well, so taking it out of the statement turned no test red. The same for the purpose of the digits, which the table's own checks hold. **One wall:** that the organization was made for the app is asked by the statements alone. The key to `app_organizations` asks only whether the app is open there. Nothing writes a row that names another one, and `sign_ups::nobody_signs_up_into_an_organization_that_was_not_made_for_the_app` writes it by hand.
 
 **Not checked:** how the pages are with 100,000 people behind them (the questions are held to what they read, `strangers.rs`, and the lock was measured in PR 187); a mail server that is slow; the app's limit used up by many networks against a real mail server.
 

@@ -916,6 +916,12 @@ impl Asked {
         }
     }
 
+    /// Whether what else opens an app to others in the same change only comes with it, as the organization does
+    /// that is made for those who sign up. This is told first.
+    pub fn is_told_first(event: &Event) -> bool {
+        matches!(event, Event::SignUpTurnedOn { .. })
+    }
+
     /// Why somebody is asked for this one, when it is one of those.
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let has = |risk: &Risk| self.risks.contains(risk);
@@ -932,9 +938,11 @@ impl Asked {
 
     /// The gravest part of it, when one part is, and how many more things there are to tell.
     pub fn gravest(&self) -> (Option<&Event>, usize) {
-        let mut risky = self.events.iter();
+        let risky = self.events.iter();
         let gravest = self.risks.first();
-        let event = risky.find(|event| self.risk_of(event).as_ref() == gravest);
+        let event = risky
+            .filter(|event| self.risk_of(event).as_ref() == gravest)
+            .min_by_key(|event| !Self::is_told_first(event));
         let Some(event) = event.filter(|_| gravest.is_some()) else {
             return (None, 0);
         };
