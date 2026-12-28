@@ -1,6 +1,6 @@
 //! An organization's outside logins as an admin sets them up and tries them (ticket 44, part 1).
 //!
-//! None can be turned on yet. Whoever tries one is signed in already, and coming back by it makes no session,
+//! Nothing here turns one on. Whoever tries one is signed in already, and coming back by it makes no session,
 //! connects nobody and lets nobody join: [`BegunTry`] names who tried, and there is no way from it to a sign-in.
 
 use std::fmt;
@@ -306,13 +306,6 @@ pub trait OutsideLogins: Storage {
         begun: &BegunTry,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
-
-    /// Takes out what was begun with this state, so that it counts once, whatever comes of it.
-    fn take_outside_try(
-        &self,
-        state: [u8; 32],
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<BegunTry>, Self::Error>> + Send;
 
     /// Writes down that a try went well. False when the login was changed on the way: then it was another one
     /// that was tried.

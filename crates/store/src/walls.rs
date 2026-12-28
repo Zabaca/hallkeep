@@ -74,8 +74,9 @@ offers_taken_back | sid  |      |      |      |
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_begun     | i    |      |      |      | sign_in sd
-outside_editions  | sid  | s    |      |      |
+outside_editions  | sid  | s    |      |      | sign_in s
 outside_logins    | siud |      |      |      |
+outside_people    |      | siu  | s    |      | find_person s
 outside_secrets   | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s

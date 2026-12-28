@@ -650,6 +650,16 @@ pub enum Event {
     OutsideLoginRemoved {
         login: Named<OutsideLoginId>,
     },
+    /// Whoever did this signs in by it from now on, with the account there that they came with.
+    OutsideLoginConnected {
+        login: Named<OutsideLoginId>,
+    },
+    /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
+    OutsideLoginFailed {
+        login: Named<OutsideLoginId>,
+        /// The name of the fault in the crate for outside logins.
+        why: String,
+    },
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -919,10 +929,12 @@ impl Event {
             | Self::SamlIdShared { .. }
             // 33. They can open the app as before.
             | Self::AccountsAgreed { .. }
-            // 44. Nobody came in by it yet.
+            // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
-            | Self::OutsideLoginTried { .. } => false,
+            | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginFailed { .. } => false,
         }
     }
 
@@ -1034,6 +1046,8 @@ impl Event {
         "outside_login_changed",
         "outside_login_tried",
         "outside_login_removed",
+        "outside_login_connected",
+        "outside_login_failed",
     ];
 }
 
@@ -1923,8 +1937,25 @@ mod tests {
                 json!({ "kind": "outside_login_tried", "login": named_google }),
             ),
             (
-                Event::OutsideLoginRemoved { login: google },
+                Event::OutsideLoginRemoved {
+                    login: google.clone(),
+                },
                 json!({ "kind": "outside_login_removed", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginConnected {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_connected", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginFailed {
+                    login: google,
+                    why: "client_refused".to_owned(),
+                },
+                json!({
+                    "kind": "outside_login_failed", "login": named_google, "why": "client_refused",
+                }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

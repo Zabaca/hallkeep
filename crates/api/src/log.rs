@@ -1060,6 +1060,14 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginRemoved { login } => {
             format!("removed the outside login {}", login.name)
         }
+        Event::OutsideLoginConnected { login } => {
+            format!("connected an account of theirs at {}", login.name)
+        }
+        Event::OutsideLoginFailed { login, why } => format!(
+            "could not come in by the outside login {}. {}",
+            login.name,
+            hallkeep_outside::Fault::named(why).map_or(why.clone(), |fault| fault.to_string())
+        ),
         // 32c
         Event::SamlPersonIdChanged {
             app, member, was, ..

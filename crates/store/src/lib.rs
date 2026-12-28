@@ -46,6 +46,7 @@ mod oidc;
 mod organization;
 #[cfg(test)]
 mod outside_logins;
+mod outside_people;
 mod outside_settings;
 mod people;
 mod plans;
@@ -165,6 +166,7 @@ struct Pages {
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
     /// The titles of the organizations that apps belong to.
     app_owners: Together<hallkeep_core::AppId, String>,
+    outside_buttons: Together<hallkeep_core::WhoseLogins, Vec<hallkeep_core::OutsideButton>>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
     /// By their links.

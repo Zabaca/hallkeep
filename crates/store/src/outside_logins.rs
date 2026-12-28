@@ -55,13 +55,17 @@ fn by(login: OutsideLogin) -> Proven {
     Proven::SignIn(SignedInBy::OutsideLogin(login))
 }
 
-/// Does this to a login as its organization, whose wall lets through nothing else.
+/// Does this to a login as its organization, whose wall lets through nothing else. Only somebody who runs the
+/// database can turn one on yet (0062).
 async fn does(fixture: &Fixture, login: OutsideLogin, what: &str) {
     let organization = login.organization();
     let sql = what
         .replace("ID", &login.id.to_string())
         .replace("OWNER", &organization.to_string())
         .replace("EDITION", &login.edition.to_string());
+    if what.contains("disabled_at = NULL") || what.contains("INSERT INTO outside_logins") {
+        return fixture.database.run(sql).await;
+    }
     let sql = &sql;
     let done = fixture
         .store

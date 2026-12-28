@@ -358,6 +358,9 @@ impl Event {
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginRemoved { .. }
+            // Of somebody's own, who has shown who they are, and what did not happen.
+            | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginFailed { .. }
             // It says what was not done.
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. } => None,

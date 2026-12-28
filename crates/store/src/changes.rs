@@ -380,6 +380,25 @@ async fn whatever_an_app_has_to_be_told_of_is_looked_for() {
     assert_eq!(followed, known, "the ones that an app is told of");
 }
 
+/// Refusal R60: in this version only somebody who runs the database turns an outside login on. No change does, by
+/// whichever way it is made: a page, the API, a plan, a yes to an agent or people who are brought.
+#[tokio::test]
+async fn no_change_turns_an_outside_login_on() {
+    for share in SHARES {
+        let fixture = Fixture::create().await;
+        let off = "UPDATE outside_logins SET disabled_at = now()";
+        fixture.database.run(off).await;
+        let by = inside(&fixture.store, &fixture.a, &fixture.a.admin).await;
+        let mut walk = Walk::begin(&fixture, &by).await;
+        share(&mut walk).await;
+        for change in &walk.done {
+            assert_eq!(change.result, Ok(()), "{}", change.name);
+        }
+        let on = "SELECT count(*) FROM outside_logins WHERE disabled_at IS NULL";
+        assert_eq!(fixture.database.value(on).await, "0");
+    }
+}
+
 /// Nothing is changed in an organization that its own log does not tell of, with who did it.
 #[tokio::test]
 async fn every_change_is_in_the_log_of_its_organization() {

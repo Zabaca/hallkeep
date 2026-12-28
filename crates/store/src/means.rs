@@ -36,7 +36,7 @@ use crate::tries::{person as of_person, site};
 const CAN_BE_UNDER_WAY: Duration = Duration::days(2);
 
 /// Has nobody's id, for work that is done for someone who is not there.
-fn nobody() -> PersonId {
+pub(crate) fn nobody() -> PersonId {
     PersonId::from_uuid(Uuid::nil())
 }
 
