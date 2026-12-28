@@ -167,43 +167,46 @@ impl Store {
                     .bind(ids)
                     .fetch_all(tx.connection())
                     .await?;
-            let mut of_one = BTreeMap::<Uuid, Vec<Uuid>>::new();
-            for (organization, app) in owned {
-                of_one.entry(organization).or_default().push(app);
+            let mut of_one = BTreeMap::<Uuid, Vec<String>>::new();
+            for (organization, app) in &owned {
+                of_one
+                    .entry(*organization)
+                    .or_default()
+                    .push(app.to_string());
             }
-            let (mut tx, mut found) = (tx.anywhere(), HashMap::new());
-            for (organization, apps) in of_one {
-                let organization = OrganizationId::from_uuid(organization);
-                let mut inside = tx.in_organization(organization).await?;
-                let title: Called =
-                    sqlx::query_scalar("SELECT title::text FROM organizations WHERE id = $1")
-                        .bind(organization.as_uuid())
-                        .fetch_one(inside.connection())
-                        .await?;
-                let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-                    "SELECT app_id, {COLUMNS} FROM looks
-                    WHERE organization_id = $1 AND (app_id IS NULL OR app_id = ANY($2))"
-                )))
-                .bind(organization.as_uuid())
-                .bind(&apps)
-                .fetch_all(inside.connection())
-                .await?;
-                let mut looks = HashMap::new();
-                for row in &rows {
-                    let app: Option<Uuid> = row.try_get("app_id")?;
-                    looks.insert(app, look_of(row)?);
-                }
-                let own = looks.get(&None).cloned().unwrap_or_default();
-                for app in apps {
-                    let look = looks.get(&Some(app)).cloned().unwrap_or_default();
-                    let of_app = OfApp {
-                        owner: title.0.clone(),
-                        look: look.over(own.clone()),
-                    };
-                    found.insert(AppId::from_uuid(app), of_app);
-                }
-                tx = inside.anywhere();
+            // An organization is seen from inside it alone, so each is asked in its own scope: all in one
+            // trip, or whoever asks would wait longer the more organizations there are. Its title comes
+            // with its own look, and once more with each look of an app that was asked for.
+            let question = |id: Uuid| {
+                let apps = of_one
+                    .get(&id)
+                    .map(|apps| apps.join(","))
+                    .unwrap_or_default();
+                format!(
+                    "SELECT o.id, o.title::text AS title, l.app_id, {COLUMNS}
+                    FROM organizations o LEFT JOIN looks l ON l.organization_id = o.id
+                        AND (l.app_id IS NULL OR l.app_id = ANY('{{{apps}}}'))
+                    WHERE o.id = '{id}'"
+                )
+            };
+            let organizations = of_one.keys().copied().collect();
+            let (mut titles, mut looks) = (HashMap::new(), HashMap::new());
+            for row in tx.of_each_organization(&organizations, question).await? {
+                let organization: Uuid = row.try_get("id")?;
+                let Called(title) = row.try_get("title")?;
+                titles.insert(organization, title);
+                let app: Option<Uuid> = row.try_get("app_id")?;
+                looks.insert((organization, app), look_of(&row)?);
             }
+            let look = |key| looks.get(&key).cloned().unwrap_or_default();
+            let found = owned.into_iter().filter_map(|(organization, app)| {
+                let of_app = OfApp {
+                    owner: titles.get(&organization)?.clone(),
+                    look: look((organization, Some(app))).over(look((organization, None))),
+                };
+                Some((AppId::from_uuid(app), of_app))
+            });
+            let found = found.collect();
             Ok((tx, found))
         })
         .await

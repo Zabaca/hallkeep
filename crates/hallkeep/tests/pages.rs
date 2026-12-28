@@ -976,9 +976,11 @@ async fn the_line_of_a_sign_in_page_is_made_of_what_is_stored() {
             wiki.id
         ))
         .await;
-    let named = "<bdi>Wiki</bdi> asked for this sign-in. It is <bdi>Southwind</bdi>'s, \
-        at <bdi>login.example.com</bdi>.";
-    let unnamed = "This is the sign-in at <bdi>login.example.com</bdi>.";
+    // Hallkeep's words and the address first, before anything that somebody else wrote.
+    let named = "<p class=\"soft small line\">This is the sign-in at <bdi>login.example.com</bdi>. It is \
+        for <bdi>Wiki</bdi>, an app of <bdi>Southwind</bdi>.</p>";
+    let unnamed =
+        "<p class=\"soft small line\">This is the sign-in at <bdi>login.example.com</bdi>.</p>";
 
     let mut browser = server.browser();
     let id = pending(&server, &mut browser, Some(wiki.clone())).await;
