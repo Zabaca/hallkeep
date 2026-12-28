@@ -1470,21 +1470,21 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
             "1.1:nameid-format:emailAddress",
             [
                 "names that are emailAddress",
-                "\"saml.naming.from\": \"address\"",
+                "\"saml.naming.from\": \"address\" in \"PATCH",
             ],
         ),
         (
             "2.0:nameid-format:transient",
             [
                 "new at each sign-in (transient)",
-                "Have the app ask for emailAddress or persistent",
+                "have it ask for emailAddress or persistent",
             ],
         ),
         (
             "1.1:nameid-format:X509SubjectName",
             [
                 "of a kind that is not made here",
-                "Have the app ask for emailAddress or persistent",
+                "have it ask for emailAddress or persistent",
             ],
         ),
     ] {
@@ -1496,10 +1496,7 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
         for words in words {
             assert!(said.contains(words), "{words}: {told}");
         }
-        assert!(
-            said.contains("is set up") && said.contains("to get persistent"),
-            "{told}"
-        );
+        assert!(said.contains("was set up here to get persistent"), "{told}");
         assert!(said.contains(anyway), "{told}");
         assert!(!said.contains("X509"), "{told}");
         assert!(told["why"].as_str().unwrap().contains(words[0]), "{told}");

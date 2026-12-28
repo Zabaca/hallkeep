@@ -97,6 +97,7 @@ crates/cli/src/problem.rs: hallkeep offer make {app}
 crates/cli/src/problem.rs: hallkeep person departure {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
+crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep access list --app {}
 crates/cli/src/run.rs: hallkeep app change {name}

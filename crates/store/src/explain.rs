@@ -10,8 +10,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use hallkeep_core::{
     Acting, AgainstTheApp, App, AppFound, AppId, AppSignIns, AppStanding, AppState, AskedAt,
     Attempted, EndedBy, Event, Explains, Failure, Fetched, Member, MembershipId, Mention, Named,
-    NotKnown, OrganizationId, Proven, Reason, Ref, RequestFault, SignInFound, SignInStep, Thing,
-    Works, is_by_saml,
+    NotKnown, OrganizationId, Proven, Reason, Ref, RequestFault, SamlSource, SignInFound,
+    SignInStep, Thing, Works, is_by_saml,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -411,6 +411,14 @@ fn by_saml(app: &AppFound) -> Option<AppId> {
     }
 }
 
+fn is_told_groups(app: &AppFound) -> bool {
+    let AppState::Own(own) = &app.state else {
+        return false;
+    };
+    let mut told = own.saml().into_iter().flat_map(|saml| &saml.attributes);
+    told.any(|one| one.from == SamlSource::Groups)
+}
+
 fn mention(app: &App) -> Mention<AppId> {
     Mention {
         id: app.id,
@@ -587,9 +595,17 @@ impl Tx<InOrganization> {
             (Some(app), Some(person), Some(Ok(_))) => by_saml(app).zip(Some(person.id)),
             _ => None,
         };
+        let groups = match (&to_open, app.as_ref().is_some_and(is_told_groups)) {
+            (Some((_, person)), true) => self.groups_of(*person).await?,
+            _ => BTreeSet::new(),
+        };
         let (tx, stops) = match to_open {
             Some((app, person)) => self.stops_at_saml(app, person).await?,
             None => (self, None),
+        };
+        let (tx, answered) = match app.as_ref().and_then(by_saml) {
+            Some(app) => tx.last_answered(app).await?,
+            None => (tx, None),
         };
         let found = SignInFound {
             attempt,
@@ -604,8 +620,51 @@ impl Tx<InOrganization> {
             got_in,
             rules,
             stops,
+            groups,
+            answered,
         };
         Ok((tx, found))
+    }
+
+    async fn groups_of(&mut self, person: MembershipId) -> Result<BTreeSet<String>> {
+        let groups: Vec<String> = sqlx::query_scalar(
+            "SELECT g.name::text FROM group_members i
+            JOIN groups g ON g.organization_id = i.organization_id AND g.id = i.group_id
+            WHERE i.organization_id = $1 AND i.membership_id = $2",
+        )
+        .bind(self.organization())
+        .bind(person.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        Ok(groups.into_iter().collect())
+    }
+
+    /// When somebody was last sent with an answer to one of the organization's own apps, since it was last set
+    /// in another way. Of its own people the log says when. That it was somebody of another organization is
+    /// told without a time, as with `works`.
+    async fn last_answered(mut self, app: AppId) -> Result<(Self, Option<Works>)> {
+        let organization = OrganizationId::from_uuid(self.organization());
+        let sql = format!("SELECT {SET_AT} FROM apps a WHERE a.organization_id = $1 AND a.id = $2");
+        let set_at: OffsetDateTime = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(organization.as_uuid())
+            .bind(app.as_uuid())
+            .fetch_one(self.connection())
+            .await?;
+        let own = self.last_about(app, "l.kind = 'app_opened'").await?;
+        if let Some(own) = own.filter(|own| own.at > set_at) {
+            return Ok((self, Some(Works::At(own.at))));
+        }
+        let mut everywhere = self.enter(System::FindToken).await?;
+        let is_answered: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM app_sessions
+                WHERE app_id = $1 AND created_at > $2 AND ended_at IS NULL)",
+        )
+        .bind(app.as_uuid())
+        .bind(set_at)
+        .fetch_one(everywhere.connection())
+        .await?;
+        let tx = everywhere.in_organization(organization).await?;
+        Ok((tx, is_answered.then_some(Works::ForOthers)))
     }
 
     async fn opens_now(

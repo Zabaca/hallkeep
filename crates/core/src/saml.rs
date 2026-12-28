@@ -80,6 +80,17 @@ words!(
     }
 );
 
+impl SamlNameFormat {
+    /// How apps and their documentation call it, as the end of a long name.
+    pub fn in_the_standard(self) -> &'static str {
+        match self {
+            Self::Unspecified => "unspecified",
+            Self::Email => "emailAddress",
+            Self::Persistent => "persistent",
+        }
+    }
+}
+
 impl SamlNameAsked {
     /// Whether an app that asks for this is content with what it is set up to get.
     pub fn is_met_by(self, format: SamlNameFormat) -> bool {

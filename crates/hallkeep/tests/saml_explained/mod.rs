@@ -1,6 +1,8 @@
 //! What somebody who helps reads when a sign-in by SAML went wrong, and that it mends it (ticket 32f). What an
 //! explanation says is done, by typing it where it is a command, and then the same person gets in.
 
+use std::path::Path;
+
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeyPair;
 use aws_lc_rs::signature::RSA_PKCS1_SHA256;
@@ -96,6 +98,28 @@ impl World {
         .await;
     }
 
+    async fn names(&self, from: &str, format: &str) {
+        self.run(IS_THEIRS).await;
+        self.run(&format!(
+            "UPDATE saml_connections SET name_from = '{from}', name_format = '{format}',
+                name_meant_for = NULL, answers_anyway = false"
+        ))
+        .await;
+    }
+
+    /// The names of an app at which this can go wrong.
+    async fn is_set_for(&self, fault: SamlFault) {
+        match fault {
+            SamlFault::PersistentNames => self.names("address", "email").await,
+            _ => self.names("permanent_id", "persistent").await,
+        }
+    }
+
+    /// From now on nobody was sent to it as it is set.
+    async fn is_set_anew(&self) {
+        self.run("UPDATE apps SET set_at = clock_timestamp()").await;
+    }
+
     fn sign_in_address(&self) -> String {
         format!("{ISSUER}{}/sign-in", self.wiki.path())
     }
@@ -180,7 +204,11 @@ impl World {
                 "",
                 "<a:Subject><a:NameID>evil@example.com</a:NameID></a:Subject>",
             ),
-            SamlFault::NameKind => wiki.asking("", &kind("1.1:nameid-format:emailAddress", "")),
+            SamlFault::EmailNames => wiki.asking("", &kind("1.1:nameid-format:emailAddress", "")),
+            SamlFault::PersistentNames => {
+                wiki.asking("", &kind("2.0:nameid-format:persistent", ""))
+            }
+            SamlFault::OtherNames => wiki.asking("", &kind("2.0:nameid-format:transient", "")),
             SamlFault::NameMeantFor => wiki.asking(
                 "",
                 &kind(
@@ -258,20 +286,13 @@ impl World {
                 let post = "ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\"";
                 self.browser.get(&self.wiki.asking(post, "")).await
             }
-            SamlFault::NameKind => {
+            SamlFault::EmailNames | SamlFault::OtherNames => {
                 let asks = kind("2.0:nameid-format:persistent", "");
                 self.browser.get(&self.wiki.asking("", &asks)).await
             }
-            SamlFault::NameMeantFor => {
-                self.run(
-                    "UPDATE saml_connections SET name_meant_for = 'https://group.example.com'",
-                )
-                .await;
-                let page = self.does(fault).await;
-                self.wiki.answer(&page);
-                self.run("UPDATE saml_connections SET name_meant_for = NULL")
-                    .await;
-                self.browser.get(&self.wiki.asking("", "")).await
+            SamlFault::PersistentNames => {
+                let asks = kind("1.1:nameid-format:emailAddress", "");
+                self.browser.get(&self.wiki.asking("", &asks)).await
             }
             SamlFault::WayNotMet => {
                 self.proven("passkey").await;
@@ -279,20 +300,12 @@ impl World {
                     .get(&self.wiki.asking("IsPassive=\"true\"", &wants(&[SEVERAL])))
                     .await
             }
-            SamlFault::WayNotThere => {
-                self.run("UPDATE saml_connections SET answers_anyway = true")
-                    .await;
-                let page = self.does(fault).await;
-                self.wiki.answer(&page);
-                self.run("UPDATE saml_connections SET answers_anyway = false")
-                    .await;
-                self.browser.get(&self.wiki.asking("", "")).await
-            }
             _ => self.browser.get(&self.wiki.asking("", "")).await,
         };
         self.wiki.answer(&page);
         // Not the start of the next.
         self.checks(false).await;
+        self.names("permanent_id", "persistent").await;
         self.run("DELETE FROM apps WHERE name = 'notes'").await;
     }
 
@@ -388,8 +401,9 @@ fn expected(fault: SamlFault) -> (&'static str, bool, &'static [&'static str]) {
             false,
             &[
                 "somebody else may be sending requests in the name of Wiki",
-                "fingerprint",
-                "hallkeep saml read",
+                "take the certificate out of its own settings, never out of a message",
+                "\"hallkeep app show wiki\" shows the fingerprints",
+                "\"hallkeep saml change wiki --certificate FILE\"",
             ],
         ),
         SamlFault::UnfitSignature => (keeper, false, &["RSA and SHA-256"]),
@@ -404,16 +418,53 @@ fn expected(fault: SamlFault) -> (&'static str, bool, &'static [&'static str]) {
         SamlFault::AnotherVersion => (keeper, false, &["SAML 2.0"]),
         SamlFault::AnotherBinding => (keeper, false, &["HTTP-POST"]),
         SamlFault::AsksForSomeone => (keeper, false, &["Subject"]),
-        SamlFault::NameKind => (
+        SamlFault::EmailNames => (
             keeper,
             false,
-            &["ask for persistent", "--name-from address"],
+            &["names that are emailAddress", "ask for persistent"],
         ),
-        SamlFault::NameMeantFor => (keeper, false, &["SPNameQualifier", "--name-for"]),
+        SamlFault::PersistentNames => (
+            keeper,
+            false,
+            &["names that are persistent", "ask for emailAddress"],
+        ),
+        SamlFault::OtherNames => (keeper, false, &["No such name is made here"]),
+        SamlFault::NameMeantFor => (keeper, false, &["SPNameQualifier", "open Wiki again"]),
         SamlFault::WayNotMet => (keeper, false, &["A passkey"]),
-        SamlFault::WayNotThere => (keeper, false, &["--answers-anyway true"]),
+        SamlFault::WayNotThere => (keeper, false, &["there is not here"]),
     }
 }
+
+/// The commands that an explanation has in a sentence, since whoever types one decides something, and whether
+/// it shows here that this mended it.
+fn in_words(fault: SamlFault) -> &'static [(&'static str, bool)] {
+    const ANYWAY: (&str, bool) = ("hallkeep saml change wiki --answers-anyway true", true);
+    match fault {
+        SamlFault::EmailNames => &[
+            ("hallkeep saml change wiki --name-from address", true),
+            ANYWAY,
+        ],
+        SamlFault::PersistentNames => &[
+            ("hallkeep saml change wiki --name-from permanent_id", true),
+            ANYWAY,
+        ],
+        SamlFault::NameMeantFor => &[
+            ("hallkeep saml change wiki --name-for QUALIFIER", false),
+            ANYWAY,
+        ],
+        SamlFault::OtherNames | SamlFault::WayNotMet | SamlFault::WayNotThere => &[ANYWAY],
+        _ => &[],
+    }
+}
+
+/// What an explanation says of how an app is set up, or was once that has changed.
+const OF_THAT_TIME: [&str; 5] = [
+    "is set up here to get",
+    "it is set up to get",
+    "it has none here",
+    "it does not have here",
+    "Several apps here have",
+];
 
 /// None of them is an app with OpenID Connect.
 fn says_nothing_of_oidc(told: &Told) {
@@ -439,6 +490,7 @@ async fn each_is_mended(faults: &[SamlFault]) {
     for &fault in faults {
         println!("== {fault:?}");
         let (who, is_typed, says) = expected(fault);
+        world.is_set_for(fault).await;
         let page = world.does(fault).await;
         let entry = logged(&world.server, "app_request_refused").await;
         assert_eq!(
@@ -459,12 +511,46 @@ async fn each_is_mended(faults: &[SamlFault]) {
         assert!(!told.said.contains("evil"), "{}", told.said);
         assert_eq!(told.json["mended"], false);
         assert_eq!(!told.commands().is_empty(), is_typed, "{}", told.said);
+        let is_of_now = |later: &Told| {
+            for words in OF_THAT_TIME {
+                assert!(!later.said.contains(words), "{words}: {}", later.said);
+            }
+        };
+        let still = |later: &Told, is_mended: bool| {
+            assert_eq!(later.json["mended"], is_mended, "{}", later.said);
+            is_of_now(later);
+        };
+        still(&told, false);
         if is_typed {
             world.helper.mends(&told);
+            still(&world.helper.explain(reference), true);
+        }
+        for &(line, is_mended) in in_words(fault) {
+            assert!(told.said.contains(&format!("\"{line}\"")), "{}", told.said);
+            let line = line.replace("QUALIFIER", "https://group.example.com");
+            world.helper.good(&line);
+            // What was refused, once more.
+            let page = world.does(fault).await;
+            world.wiki.answer(&page);
             let later = world.helper.explain(reference);
-            assert_eq!(later.json["mended"], true, "{}", later.said);
+            still(&later, is_mended);
+            // Nobody is sent the other way any more, which would stop it.
+            assert!(!later.said.contains("--name-"), "{}", later.said);
+            world.is_set_for(fault).await;
+            still(&world.helper.explain(reference), false);
         }
         world.does_it_right(fault).await;
+        let later = world.helper.explain(reference);
+        is_of_now(&later);
+        // By now no signature is looked at any more.
+        let is_of_a_signature =
+            matches!(fault, SamlFault::WrongSignature | SamlFault::UnfitSignature);
+        assert!(
+            !is_of_a_signature || later.json["mended"] == true,
+            "{}",
+            later.said
+        );
+        world.is_set_anew().await;
     }
 }
 
@@ -522,8 +608,21 @@ async fn an_address_from_elsewhere_is_in_no_command() {
     let told = world
         .helper
         .explain(&world.last("app_request_refused").await);
-    told.has(&["its address number 7", "AssertionConsumerServiceURL"]);
+    told.has(&[
+        "its address number 7, and it had none here",
+        "AssertionConsumerServiceURL",
+    ]);
     assert_eq!(told.commands(), [""; 0]);
+    assert_eq!(told.json["mended"], false);
+    world
+        .run("UPDATE saml_addresses SET number = 7 WHERE place = 1")
+        .await;
+    let page = world.browser.get(&numbered).await;
+    world.wiki.answer(&page);
+    let later = world
+        .helper
+        .explain(told.json["reference"].as_str().unwrap());
+    assert_eq!(later.json["mended"], true, "{}", later.said);
 }
 
 /// An entry from before the log said which refusal it was.
@@ -749,6 +848,14 @@ async fn an_admin_of_another_organization_reads_no_more_than_the_page_said() {
     assert_eq!(told.json["now"], Value::Null);
     assert!(!told.said.contains("As things are now"), "{}", told.said);
     secrets(&told);
+    // Whoever has the app learns that somebody is sent to it, and neither who nor when.
+    let evil = answer_to("https://wiki.example.com/private/~evil");
+    world.browser.get(&world.wiki.asking(&evil, "")).await;
+    let its = world.last("app_request_refused").await;
+    let told = world.helper.explain(&its);
+    assert_eq!(told.commands(), [""; 0], "{}", told.said);
+    told.has(&["People are sent to Wiki with an answer as it is set now, and the address"]);
+    assert!(!told.said.contains("Kim"), "{}", told.said);
     // What the app asked for that they do not do.
     let asks = kind(
         "2.0:nameid-format:persistent",
@@ -784,11 +891,23 @@ async fn too_many_groups_are_explained() {
     world.run(&many).await;
     // As the database does by itself a moment later.
     world.run("ANALYZE").await;
+    // Asked before anybody tried it, without a trace.
+    let before = world.traces().await;
+    let asked = world.helper.explain(ROBIN);
+    assert_eq!(world.traces().await, before);
+    assert_eq!(
+        (asked.code(), &asked.json["now"]["opens"]),
+        ("told_too_much", &json!(false)),
+        "{}",
+        asked.said
+    );
+    asked.has(&["is longer than an app takes"]);
     let page = world.browser.get(&world.wiki.asking("", "")).await;
     assert_eq!(page.status, 403, "{}", page.body);
     let reference = world.last("saml_answer_too_long").await;
     assert!(page.body.contains(&reference), "{}", page.body);
     let told = world.helper.explain(&reference);
+    assert_eq!(told.json["mended"], false, "{}", told.said);
     assert_eq!((told.code(), told.who_mends()), ("told_too_much", "admin"));
     told.has(&[
         "longer than an app takes",
@@ -799,8 +918,135 @@ async fn too_many_groups_are_explained() {
     world
         .run("UPDATE saml_connections SET attributes = '{}', sources = '{}'")
         .await;
+    let later = world.helper.explain(&reference);
+    assert_eq!(later.json["mended"], true, "{}", later.said);
+    assert_eq!(later.json["now"]["opens"], true, "{}", later.said);
     let page = world.browser.get(&world.wiki.asking("", "")).await;
     world.wiki.answer(&page);
+}
+
+/// A signature that is none of the app's is mended with the certificate that the app has now, and what is said
+/// to look at first shows which that is.
+#[tokio::test]
+async fn another_certificate_is_given_with_the_command_that_is_printed() {
+    let mut world = World::new().await;
+    world.checks(true).await;
+    let new = Key::new();
+    let signed = new.signs(&world.to_be_signed(), RSA_SHA256);
+    assert_eq!(world.browser.get(&signed).await.status, 400);
+    let reference = world.last("app_request_refused").await;
+    let told = world.helper.explain(&reference);
+    assert_eq!(told.json["saml"], "wrong_signature");
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wiki-new-certificate.pem");
+    let pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        STANDARD.encode(&new.certificate)
+    );
+    std::fs::write(&file, pem).unwrap();
+    let line = "hallkeep saml change wiki --certificate FILE";
+    told.has(&[&format!("\"{line}\""), "takes the place of all"]);
+    let line = line.replace("FILE", &format!("'{}'", file.display()));
+    world.helper.good(&line);
+    std::fs::remove_file(&file).unwrap();
+    let signed = new.signs(&world.to_be_signed(), RSA_SHA256);
+    let page = world.browser.get(&signed).await;
+    world.wiki.answer(&page);
+}
+
+/// Refusal R17. What a stranger's page asks for in the name of an app is no reason to make it less strict, or
+/// to answer it anywhere else, while people are sent to it as it is set. By reference and by person alike.
+#[tokio::test]
+async fn nothing_is_to_be_changed_about_an_app_that_was_answered_as_it_is_set() {
+    let mut world = World::with(|connection| {
+        connection.addresses[0].address = "https://wiki.example.com/acs".to_owned();
+    })
+    .await;
+    world.wiki.address = "https://wiki.example.com/acs".to_owned();
+    let evil = world
+        .wiki
+        .asking(&answer_to("https://wiki.example.com/~evil/acs"), "");
+    for fault in [
+        SamlFault::NotSigned,
+        SamlFault::SignedInside,
+        SamlFault::Address,
+        SamlFault::EmailNames,
+        SamlFault::OtherNames,
+        SamlFault::NameMeantFor,
+        SamlFault::WayNotThere,
+    ] {
+        println!("== {fault:?}");
+        world.checks(false).await;
+        world.is_set_anew().await;
+        let asks = async |world: &mut World| {
+            if fault == SamlFault::Address {
+                world.browser.get(&evil).await;
+            } else {
+                world.does(fault).await;
+            }
+            world.last("app_request_refused").await
+        };
+        let changes = |told: &Told| {
+            let words = [
+                "--checks-requests",
+                "--answers-anyway",
+                "--name-",
+                "--address 0",
+            ];
+            !told.commands().is_empty() || words.iter().any(|one| told.said.contains(one))
+        };
+        // Never answered as it is set: as before, with its warnings.
+        let first = asks(&mut world).await;
+        for asked in [first.as_str(), ROBIN] {
+            let told = world.helper.explain(asked);
+            assert!(changes(&told), "{}", told.said);
+        }
+        let is_checked = matches!(fault, SamlFault::NotSigned | SamlFault::SignedInside);
+        world.checks(is_checked).await;
+        let good = world.key.signs(&world.to_be_signed(), RSA_SHA256);
+        let page = world.browser.get(&good).await;
+        world.wiki.answer(&page);
+        let again = asks(&mut world).await;
+        for asked in [first.as_str(), again.as_str(), ROBIN] {
+            let told = world.helper.explain(asked);
+            assert!(!changes(&told), "{}", told.said);
+            told.has(&[
+                "People are sent to Wiki with an answer as it is set now, last at",
+                "A link on any page can ask for this in the name of Wiki",
+                "itself was changed",
+            ]);
+            if fault == SamlFault::Address {
+                // Whoever did change it there finds how.
+                told.has(&[
+                    "ACS URL",
+                    "whoever wrote the request may not have been Wiki",
+                    "together with every one that is there now",
+                ]);
+            }
+        }
+    }
+    // Set in another way since, nobody was sent to it so.
+    world
+        .helper
+        .good("hallkeep saml change wiki --signed answer");
+    world.browser.get(&evil).await;
+    let told = world.helper.explain(ROBIN);
+    told.has(&[
+        "--address 0=https://wiki.example.com/acs --address 'https://wiki.example.com/~evil/acs'",
+    ]);
+    // What anybody is called or shown as is no such change.
+    world.browser.get(&world.wiki.asking("", "")).await;
+    world
+        .helper
+        .good("hallkeep app change wiki --title 'Our wiki'");
+    world.browser.get(&evil).await;
+    assert_eq!(world.helper.explain(ROBIN).commands(), [""; 0]);
+    // Nor does it come back when the log and their sign-in are gone, one after the other.
+    world
+        .run("SET session_replication_role = replica; DELETE FROM audit_log WHERE kind = 'app_opened'")
+        .await;
+    let told = world.helper.explain(ROBIN);
+    assert_eq!(told.commands(), [""; 0], "{}", told.said);
+    told.has(&["with an answer as it is set now, and the address"]);
 }
 
 /// Whoever goes over to another key reads which apps let nobody in without its certificate, before and after.

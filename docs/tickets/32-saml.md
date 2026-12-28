@@ -409,7 +409,7 @@ Written 2026-12-28, before anything was built.
 | `saml` | What is said to do | Who |
 |---|---|---|
 | `not_signed` | Have the app sign its requests, or stop checking them (`hallkeep saml change APP --checks-requests false`) | the app's keeper, or an admin |
-| `wrong_signature` | The app has another certificate than Hallkeep has of it: read its metadata again | an admin |
+| `wrong_signature` | Look first whether the certificate in the app's own settings is another one than Hallkeep has. Only then give it that one (`hallkeep saml change APP --certificate FILE`) | an admin |
 | `unfit_signature` | Have the app sign with RSA and SHA-256, the one way that is taken | the app's keeper |
 | `signed_inside` | Only a request by redirect is checked: send it so, or stop checking | the app's keeper, or an admin |
 | `too_old`, `not_yet` | Open the app again. If it goes on, a clock is wrong: the time here is said beside it | the app's keeper |
@@ -418,7 +418,7 @@ Written 2026-12-28, before anything was built.
 | `another_binding` | Have the app ask for its answer by POST | the app's keeper |
 | `asks_for_someone` | Have the app leave the person out of its request (`Subject`) | the app's keeper |
 | `no_issuer`, `unfit_id`, `another_version`, `too_long`, `unreadable` | What the app or its library sends wrong, one sentence each | the app's keeper |
-| `name_kind`, `name_meant_for`, `way_not_met`, `way_not_there` | What `Wrong::not_as_asked` says already | as there |
+| `email_names`, `persistent_names`, `other_names`, `name_meant_for`, `way_not_met`, `way_not_there` | What was asked for and not got then, and what to do as the app is set up now | the app's keeper |
 
 - **To stop checking** is offered with what it means: from then on anybody can begin a sign-in in the app's name. The answer still goes only to the app's own addresses.
 - **An address that the app does not have** is told beside the nearest one, as for OpenID Connect and by the same functions (`compare`). A command is there only for the same host, port and scheme, and only when the log has the address whole. It names all addresses, since they take the place of those that are there. Beside it stands that anybody can have sent this.
@@ -426,7 +426,7 @@ Written 2026-12-28, before anything was built.
   - `name_of_someone_else`: whose name it was, as far as the entry says it. Two ways out, with their commands: it is the same person (`hallkeep saml give-id` with `--was`), or it is not, and they need another id there. Whose it was in another organization is not said, only that nobody here can give it.
   - `told_too_much`: send fewer groups or roles.
 - **Asked by person and app,** the store also looks up what they would be called there, by the function that a sign-in uses, and writes nothing. Somebody else's name is said as above. For an address that is missing it says only the condition: "Wiki knows people by their address. Whoever has not shown one, or does not want it told, does not get in." Which of the two it is stays with the person (ADR 0002).
-- **"Got into"** becomes "was last sent to Wiki with an answer", with "whether Wiki let them in is not known here". An app with SAML never counts as working, so no command is held back for that reason, and each has its warning.
+- **"Got into"** becomes "was last sent to Wiki with an answer", with "whether Wiki let them in is not known here". Refusal R17 holds for such an app as well: once somebody was sent to it with an answer as it is set now, no command makes it less strict or gives it another address (decided by the lead after the first review).
 - **Going over to another key** names the apps that somebody was given: in the command's answer, the API's and the question to the person who says yes. Ten by name and the rest as a number.
 - **`is_too_much`** measures with letters that take the most room in XML (`docs/later.md`, from PR 148). Otherwise `told_too_much` is a page 500 without an entry in just the case that it is for.
 
@@ -459,10 +459,12 @@ Written 2026-12-28, before anything was built.
 
 Built 2026-12-28, on 32e-4. No migration: 0035 stays empty.
 
-- **Each of the 21 refusals of a request has a code** in the log (`saml` in `app_request_refused`), and `hallkeep explain` says for each what is wrong, who mends it and how, with a command where one does it. An entry from before says that the app is to be opened again, for a new one.
-- **To stop checking requests** is the last way, for `not_signed` and `signed_inside`, with what it means. For `wrong_signature` it says that somebody else may be sending requests in the app's name.
+- **Each of the 23 refusals of a request has a code** in the log (`saml` in `app_request_refused`), and `hallkeep explain` says for each what is wrong, who mends it and how, with a command where one does it. An entry from before says that the app is to be opened again, for a new one.
+- **To stop checking requests** is the last way, for `not_signed` and `signed_inside`, with what it means. For `wrong_signature` it says that somebody else may be sending requests in the app's name, how to see that the certificate is the app's, and the command that gives it.
 - **An address that the app does not have** is told beside the nearest one. The command with it is there only for the same place, and names every address that the app has.
-- **Three new causes:** `name_of_someone_else`, with both ways out as commands; `address_needed`, which says the condition alone; `told_too_much`. The first two are also found when somebody asks by person and app, without anything being written.
+- **Anybody can write a link that asks for something in an app's name.** So as soon as somebody was sent to an app with an answer as it is set now, an explanation by person or by reference has no command that makes it less strict, calls people something else there or adds an address. It says that people are sent there as it is set, that a link can cause this, and where to look if the app itself was changed. `set_at` of the app is moved by each change of how it is connected, so what was before that does not count. When it was somebody of the organization's own is said with the time, and of another organization without.
+- **What an explanation says of a setting is of now.** The log has what was asked for and what the app was set up to get then, and nothing of what to do. An old reference says that it is mended once the kind of name, the address or its number, or the setting fits. For whom names are meant (`name_meant_for`) is not written down, so there it says to open the app again if that was changed.
+- **Three new causes:** `name_of_someone_else`, with both ways out as commands; `address_needed`, which says the condition alone; `told_too_much`. All three are also found when somebody asks by person and app, without anything being written. For the last an answer about nobody, dated 1970, is signed, measured and thrown away (`SamlSetup::is_too_much`), and only for somebody with more than 200 groups or roles at an app that is told of them.
 - **"Was last sent to Wiki with an answer"** stands where it said that somebody got in, since the app says nothing back.
 - **Going over to another key** names the first ten apps that need the certificate, and how many more there are: in the answer and in the question to whoever says yes.
 - **`is_too_much`** measures the longest id with the letter that takes the most room, so such an answer is refused before the app counts as opened, and has its entry.
@@ -470,10 +472,10 @@ Built 2026-12-28, on 32e-4. No migration: 0035 stays empty.
 
 **Decided here**
 
-- **Whether the way is open now is left open** (`now` is null) where it cannot be known: what another organization's app would call somebody, and whether an answer is still too long.
+- **Whether the way is open now is left open** (`now` is null) where it cannot be known: what another organization's app would call somebody, and whether an answer is too long where the key does not open.
 - **An agent that gives somebody a name that was somebody else's waits for a person,** as before. The explanation prints the command all the same.
 
-**Tried:** for each code the app sends that request to the running program, the explanation is asked for by the reference on the page, what it says is done, and the same person gets in (`saml::saml_explained`). Eleven lines that decide what is said to whom were broken one at a time, and each was caught.
+**Tried:** for each code the app sends that request to the running program, the explanation is asked for by the reference on the page, what it says is done, and the same person gets in (`saml::saml_explained`). What there is to change here is typed, what was refused is sent once more and gets in, and the same reference is read again. Twenty-two lines that decide what is said to whom were broken one at a time, and each was caught.
 
 **Not checked:** a real app (32h). The console, which shows none of it yet (32g). The mutants.
 

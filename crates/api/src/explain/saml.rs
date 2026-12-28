@@ -5,13 +5,65 @@
 
 use hallkeep_config::values::MOST_ANSWER_ADDRESSES;
 use hallkeep_core::{
-    Attempted, Cause, Compared, Differs, Event, LEFT_OUT, Permission, RequestFault, SamlConnection,
-    SamlFault, SamlIdHolder, SamlNameFrom, SamlStop,
+    Acting, Attempted, Cause, Compared, Differs, Event, LEFT_OUT, Permission, RequestFault,
+    SAML_ADDRESS_NUMBER, SamlApp, SamlConnection, SamlFault, SamlIdHolder, SamlNameAsked,
+    SamlNameFormat, SamlNameFrom, SamlSetup, SamlStop, SignInFound,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{FillIn, Fix, RequestShown, Teller, WhoFixes, at, either, elsewhere, listed, sent};
+use super::{
+    AppState, FillIn, Fix, RequestShown, Teller, WhoFixes, at, either, elsewhere, listed, sent,
+    when,
+};
+use crate::Storage;
 use crate::plans::words::named;
+
+/// Finds what only shows where an answer can be signed: that an app of the organization's own would be told
+/// more of the person than it takes. A sign-in looks at that before anything else that the decision leaves
+/// open. False when it cannot be told.
+pub async fn is_measured(
+    storage: &impl Storage,
+    setup: &dyn SamlSetup,
+    by: &Acting,
+    found: &mut SignInFound,
+) -> bool {
+    let (Some(app), Some(Ok(roles))) = (&found.app, &found.opens) else {
+        return true;
+    };
+    let AppState::Own(own) = &app.state else {
+        return true;
+    };
+    let Some(connection) = own.saml() else {
+        return true;
+    };
+    let app = SamlApp {
+        app: app.name.clone(),
+        owner: by.organization(),
+        version: own.version,
+        connection: connection.clone(),
+    };
+    let measured = match storage.saml_keys(by).await {
+        Ok(Some(keys)) => setup.is_too_much(&keys, &app, &found.groups, roles),
+        Ok(None) => Err("There is no key.".to_owned()),
+        Err(error) => Err(error.to_string()),
+    };
+    match measured {
+        Ok(is_too_much) => {
+            if is_too_much {
+                found.stops = Some(SamlStop::ToldTooMuch);
+            }
+            true
+        }
+        Err(error) => {
+            tracing::warn!(
+                code = "saml_answer_not_measured",
+                error,
+                "How long an answer for an app with SAML would be is not known, so an explanation goes without it."
+            );
+            false
+        }
+    }
+}
 
 /// Which refusal it was, when it was one of a request by SAML and this organization may know.
 pub fn fault(attempt: Option<&Attempted>) -> Option<SamlFault> {
@@ -49,17 +101,31 @@ impl Teller<'_> {
     /// Whether what was wrong with the request is no more, as far as that shows here.
     pub(super) fn is_saml_mended(&self, fault: SamlFault, sent: Option<&str>) -> bool {
         self.own_saml().is_some_and(|saml| match fault {
-            SamlFault::Address => sent.is_some_and(|sent| saml.has_address(sent)),
-            SamlFault::NotSigned | SamlFault::SignedInside => !saml.checks_requests,
-            SamlFault::WayNotMet
-            | SamlFault::WayNotThere
-            | SamlFault::NameKind
-            | SamlFault::NameMeantFor => saml.answers_anyway,
+            SamlFault::Address => {
+                sent.is_some_and(|sent| match sent.strip_prefix(SAML_ADDRESS_NUMBER) {
+                    Some(number) => {
+                        let mut has = saml.addresses.iter().filter_map(|one| one.number);
+                        has.any(|one| one.to_string() == number)
+                    }
+                    None => saml.has_address(sent),
+                })
+            }
+            // Then nobody looks at a signature.
+            SamlFault::NotSigned
+            | SamlFault::SignedInside
+            | SamlFault::WrongSignature
+            | SamlFault::UnfitSignature => !saml.checks_requests,
+            SamlFault::EmailNames | SamlFault::PersistentNames | SamlFault::OtherNames => {
+                let asked = fault.asked_name();
+                saml.answers_anyway || asked.is_some_and(|one| one.is_met_by(saml.naming.format))
+            }
+            // For whom the names are that it asked for is not written down.
+            SamlFault::NameMeantFor | SamlFault::WayNotMet | SamlFault::WayNotThere => {
+                saml.answers_anyway
+            }
             // What the app sends next is not known.
             SamlFault::NoApp
             | SamlFault::SeveralApps
-            | SamlFault::WrongSignature
-            | SamlFault::UnfitSignature
             | SamlFault::TooLong
             | SamlFault::Unreadable
             | SamlFault::NoIssuer
@@ -79,10 +145,10 @@ impl Teller<'_> {
         let sent = sent?;
         match why {
             RequestFault::RedirectAddress if !is_address(sent) => Some(format!(
-                "{the_app} asked to be answered at {sent}, and it has none here."
+                "{the_app} asked to be answered at {sent}, and it had none here."
             )),
             RequestFault::RedirectAddress => Some(format!(
-                "{the_app} asked to be answered at an address that it does not have here."
+                "{the_app} asked to be answered at an address that it did not have here."
             )),
             RequestFault::AppNotProven => Some(format!(
                 "{the_app} sent {sent}. So Hallkeep could not know that it was {app}, and answered nothing."
@@ -96,16 +162,8 @@ impl Teller<'_> {
 
     /// What mends a request by SAML.
     pub(super) fn fix_saml(&self, fault: SamlFault, attempt: Option<&Attempted>) -> Fix {
-        let (app, the_app) = (self.app(), self.the_app());
+        let app = self.app();
         let keeper = |detail: String| elsewhere(WhoFixes::AppKeeper, detail);
-        // What is wrong between what it asks for and what it is set up to get is said where that was found.
-        if let Some(Event::AppRequestRefused {
-            told_app: Some(told),
-            ..
-        }) = attempt.map(|attempt| &attempt.event)
-        {
-            return keeper(told.detail.clone());
-        }
         let library = format!("This is set in {app} itself, or in the library it signs in with.");
         match fault {
             SamlFault::NoApp => keeper(format!(
@@ -114,7 +172,7 @@ impl Teller<'_> {
             )),
             SamlFault::Address => self.fix_saml_address(attempt),
             SamlFault::SeveralApps => keeper(format!(
-                "Several apps here have the same id, as with a service at which you have two accounts. Have the app name the address that it wants the answer at (AssertionConsumerServiceURL), which says which of them it is. {library}"
+                "Several apps here had the same id when this came, as with a service at which you have two accounts. Have the app name the address that it wants the answer at (AssertionConsumerServiceURL), which says which of them it is. {library}"
             )),
             SamlFault::NotSigned => self.fix_unchecked(format!(
                 "Have {app} sign its requests, with the certificate that Hallkeep has of it."
@@ -125,9 +183,10 @@ impl Teller<'_> {
             SamlFault::WrongSignature => elsewhere(
                 WhoFixes::Admin,
                 format!(
-                    "Look before you change anything: somebody else may be sending requests in the name of {app}. Compare the fingerprint of the certificate in the settings of {app} with those that \"GET {}/apps/{}\" shows. Only if {app} has a new one, give that one to Hallkeep: \"hallkeep saml read\" takes it out of its metadata.",
+                    "Look before you change anything: somebody else may be sending requests in the name of {app}. Sign in to {app} as whoever looks after it, and take the certificate out of its own settings, never out of a message or a request. \"GET {}/apps/{}\" shows the fingerprints of those that Hallkeep has. Only if the one in {app} is another one, give it to Hallkeep with {}. What is given takes the place of all that are there, so name each that is to stay as well, by its fingerprint.",
                     self.at(),
-                    self.app_name()
+                    self.app_name(),
+                    self.set("certificates", &json!(["CERTIFICATE"]))
                 ),
             ),
             SamlFault::UnfitSignature => keeper(format!(
@@ -167,21 +226,138 @@ impl Teller<'_> {
             SamlFault::AsksForSomeone => keeper(format!(
                 "Have {app} leave out whom it wants to come (Subject): Hallkeep says who somebody is, and is not told. {library}"
             )),
-            // These have their words from where they were found.
-            SamlFault::NameKind
+            SamlFault::EmailNames
+            | SamlFault::PersistentNames
+            | SamlFault::OtherNames
             | SamlFault::NameMeantFor
             | SamlFault::WayNotMet
-            | SamlFault::WayNotThere => keeper(format!(
-                "{the_app} asks for something else than it is set up to get. \"GET {}/apps/{}\" shows what that is.",
-                self.at(),
-                self.app_name()
-            )),
+            | SamlFault::WayNotThere => keeper(self.fix_what_it_asks_for(fault, attempt)),
+        }
+    }
+
+    /// A setting of the app here beside the request that changes it. The command makes one of its own out of it.
+    fn set(&self, field: &str, value: &Value) -> String {
+        format!(
+            "\"saml.{field}\": {value} in \"PATCH {}/apps/{}\"",
+            self.at(),
+            self.app_name()
+        )
+    }
+
+    /// What is known of an app that people are sent to with an answer as it is set now. Then nothing here is
+    /// to be made less strict for a request that anybody can have written (refusal R17).
+    pub(super) fn is_answered(&self) -> Option<String> {
+        let last = self.found.answered?;
+        Some(format!(
+            "People are sent to {} with an answer as it is set now{}",
+            self.app(),
+            when(last)
+        ))
+    }
+
+    /// Whether the fix says that by itself.
+    pub(super) fn is_said(fault: SamlFault) -> bool {
+        matches!(
+            fault,
+            SamlFault::Address
+                | SamlFault::NotSigned
+                | SamlFault::SignedInside
+                | SamlFault::EmailNames
+                | SamlFault::PersistentNames
+                | SamlFault::OtherNames
+                | SamlFault::NameMeantFor
+                | SamlFault::WayNotThere
+        )
+    }
+
+    /// The same where it is all that there is to say first.
+    fn nothing_to_change(&self) -> Option<String> {
+        let answered = self.is_answered()?;
+        Some(format!(
+            "There is nothing to change here. {answered}, and not with this request. A link on any page can ask for this in the name of {}.",
+            self.app()
+        ))
+    }
+
+    /// What it asked for and did not get is in the log, as it was then. What there is to do goes by how the
+    /// app is set up now.
+    fn fix_what_it_asks_for(&self, fault: SamlFault, attempt: Option<&Attempted>) -> String {
+        let app = self.app();
+        let was = match attempt.map(|attempt| &attempt.event) {
+            Some(Event::AppRequestRefused {
+                told_app: Some(told),
+                ..
+            }) => told.detail.as_str(),
+            _ => "The app asked for something else than it was set up to get.",
+        };
+        let anyway = format!(
+            "If {app} cannot be told to ask for something else, {} lets people in all the same.",
+            self.set("answers_anyway", &json!(true))
+        );
+        let Some(saml) = self.own_saml() else {
+            return was.to_owned();
+        };
+        let gets = saml.naming.format.in_the_standard();
+        let its_own = match fault {
+            SamlFault::NameMeantFor => match &saml.naming.meant_for {
+                Some(_) => format!(
+                    "have it ask for names that are for what \"GET {}/apps/{}\" shows (SPNameQualifier)",
+                    self.at(),
+                    self.app_name()
+                ),
+                None => "have it ask for names without a SPNameQualifier".to_owned(),
+            },
+            SamlFault::WayNotMet | SamlFault::WayNotThere => {
+                "have it ask for no way to sign in (RequestedAuthnContext)".to_owned()
+            }
+            _ => format!("have it ask for {gets} (NameIDFormat)"),
+        };
+        if let Some(nothing) = self.nothing_to_change() {
+            return match fault {
+                // Whoever signs in in another way gets in.
+                SamlFault::WayNotMet => was.to_owned(),
+                _ => format!("{was} {nothing} If {app} itself was changed, {its_own}."),
+            };
+        }
+        const SOMEBODY_ELSE: &str = "Whoever is called something else is somebody else to the app.";
+        let naming = |field: &str, value: &str| self.set(&format!("naming.{field}"), &json!(value));
+        // Where they come from decides the kind, unless somebody set both.
+        let kind = |from: SamlNameFrom, format: SamlNameFormat| {
+            if saml.naming.from == from {
+                naming("format", format.as_str())
+            } else {
+                naming("from", from.as_str())
+            }
+        };
+        let set = match fault.asked_name() {
+            Some(SamlNameAsked::Email) => Some(kind(SamlNameFrom::Address, SamlNameFormat::Email)),
+            Some(SamlNameAsked::Persistent) => {
+                Some(kind(SamlNameFrom::PermanentId, SamlNameFormat::Persistent))
+            }
+            _ => None,
+        };
+        match (fault, set) {
+            (_, Some(set)) => format!(
+                "{was} In {app}, {its_own}, or give it what it asks for with {set}. {SOMEBODY_ELSE} {anyway}"
+            ),
+            (SamlFault::OtherNames, None) => format!(
+                "{was} No such name is made here. In {app}, have it ask for emailAddress or persistent (NameIDFormat). {anyway}"
+            ),
+            (SamlFault::NameMeantFor, None) => format!(
+                "{was} Give Hallkeep what {app} has there, with {}. What was asked for is not written down, so if that was changed since, open {app} again. {anyway}",
+                naming("meant_for", "QUALIFIER")
+            ),
+            _ => format!("{was} {anyway}"),
         }
     }
 
     /// To check no more whether requests are signed comes last, with what that means.
     fn fix_unchecked(&self, first: String) -> Fix {
         let app = self.app();
+        if let Some(nothing) = self.nothing_to_change() {
+            let detail = format!("{nothing} Only if {app} itself was changed, do this. {first}");
+            return elsewhere(WhoFixes::AppKeeper, detail);
+        }
         self.admin(
             Permission::ManageApps,
             format!(
@@ -209,7 +385,13 @@ impl Teller<'_> {
                     "Set the address in {app} that it wants the answer at to one that it has here."
                 )
             };
-            return elsewhere(WhoFixes::AppKeeper, format!("{what}{has}"));
+            let detail = match self.nothing_to_change() {
+                Some(nothing) => {
+                    format!("{nothing} Only if {app} itself was changed, do this. {what}{has}")
+                }
+                None => format!("{what}{has}"),
+            };
+            return elsewhere(WhoFixes::AppKeeper, detail);
         };
         let first = format!(
             "Set the address in {app} that it wants the answer at to {}, letter for letter.",
@@ -223,6 +405,15 @@ impl Teller<'_> {
             at = self.at(),
             name = self.app_name()
         );
+        if let Some(answered) = self.is_answered() {
+            return elsewhere(
+                WhoFixes::AppKeeper,
+                format!(
+                    "{answered}, and the address that was sent is not one of those that it has here. A link on any page can ask for this in the name of {app}. Only if {app} itself was changed: its own settings show where it wants the answer (assertion consumer service, or ACS URL), and that has to be {}, letter for letter. If it is to be answered at the one that was sent as well, look at that one twice: {warning} Then {add}",
+                    named(&compared.registered)
+                ),
+            );
+        }
         let own = self.own_saml().filter(|saml| {
             compared.is_at_the_same_place() && saml.addresses.len() < MOST_ANSWER_ADDRESSES
         });
@@ -270,10 +461,10 @@ impl Teller<'_> {
     }
 
     /// Whether the decision's yes is not all there is to it, and the rest is not known here: what another
-    /// organization's app would call them, and whether it is still told too much.
+    /// organization's app would call them, and whether it would be told too much.
     pub(super) fn is_open_unsure(&self, cause: &Cause) -> bool {
         match cause {
-            Cause::ToldTooMuch => true,
+            Cause::ToldTooMuch => self.is_anothers() || !self.is_measured,
             Cause::NameOfSomeoneElse => self.is_anothers(),
             _ => false,
         }
@@ -287,7 +478,8 @@ impl Teller<'_> {
                 "{the_app} knows people by their address. Whoever has not shown that one is theirs, or does not want it told, does not get in."
             ),
             Cause::ToldTooMuch => format!(
-                "With all the groups and roles of {them}, what {app} is told of them is longer than an app takes."
+                "With all the groups and roles of {them}, what {app} is told of them {} longer than an app takes.",
+                if attempt.is_some() { "was" } else { "is" }
             ),
             _ => {
                 let (was, elsewhere) = self.whose_name(attempt);

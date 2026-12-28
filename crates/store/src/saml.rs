@@ -517,6 +517,7 @@ impl Tx<InOrganization> {
         if !changes.is_empty() {
             self.may_become(id, &was.connection, &becomes).await?;
             over = self.save_saml_connection(id, &becomes).await?;
+            self.is_set_anew(id).await?;
             let app = was.app.clone();
             self.record(by.actor(), &Event::AppChanged { app, changes })
                 .await?;
@@ -538,6 +539,19 @@ impl Tx<InOrganization> {
             another_account: change.another_account,
         };
         Ok((self.saml_app(&Ref::Id(id)).await?, Some(shares)))
+    }
+
+    /// Whether people were sent to the app before says nothing of it as it is from now on. An app with OpenID
+    /// Connect has this beside its connection, and this one holds the app itself already.
+    async fn is_set_anew(&mut self, app: AppId) -> Result<()> {
+        sqlx::query(
+            "UPDATE apps SET set_at = clock_timestamp() WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// What a change would bring with it: see [`SamlApps::saml_would`]. Those in `apart` say in the same plan

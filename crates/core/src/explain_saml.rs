@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::SamlIdHolder;
+use crate::{SamlIdHolder, SamlNameAsked};
 
 /// What was wrong with a request by SAML, more closely than [`RequestFault`] says it. That one is what
 /// programs go by for every app, and this is what somebody has to mend. The log keeps the names, so none of
@@ -41,8 +41,12 @@ pub enum SamlFault {
     AnotherBinding,
     /// It names the person who is to come.
     AsksForSomeone,
-    /// For another kind of name than the app is set up to get.
-    NameKind,
+    /// For names that are addresses, and the app was set up to get others.
+    EmailNames,
+    /// For names that never change, and it was set up to get others.
+    PersistentNames,
+    /// For names of a kind that is not made here.
+    OtherNames,
     /// For names that are for somebody else than it is set up to get.
     NameMeantFor,
     /// For a way to sign in that this person did not use.
@@ -53,7 +57,7 @@ pub enum SamlFault {
 
 impl SamlFault {
     /// Every one there is.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::NoApp,
         Self::SeveralApps,
         Self::Address,
@@ -71,12 +75,28 @@ impl SamlFault {
         Self::AnotherVersion,
         Self::AnotherBinding,
         Self::AsksForSomeone,
-        Self::NameKind,
+        Self::EmailNames,
+        Self::PersistentNames,
+        Self::OtherNames,
         Self::NameMeantFor,
         Self::WayNotMet,
         Self::WayNotThere,
     ];
+
+    /// The kind of name that was asked for, where the app is set up to get another one. Whether it still is
+    /// shows in how it is set up now.
+    pub fn asked_name(self) -> Option<SamlNameAsked> {
+        match self {
+            Self::EmailNames => Some(SamlNameAsked::Email),
+            Self::PersistentNames => Some(SamlNameAsked::Persistent),
+            Self::OtherNames => Some(SamlNameAsked::Other),
+            _ => None,
+        }
+    }
 }
+
+/// How the log writes it down that an app named one of its addresses by a number, which stands after this.
+pub const SAML_ADDRESS_NUMBER: &str = "its address number ";
 
 /// What keeps somebody out of an app with SAML whom the decision lets in, as things are now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,4 +110,6 @@ pub enum SamlStop {
         /// Somebody of another organization, too.
         elsewhere: bool,
     },
+    /// With all their groups and roles, it would be told more than an app takes.
+    ToldTooMuch,
 }
