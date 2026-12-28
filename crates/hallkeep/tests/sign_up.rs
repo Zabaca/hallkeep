@@ -515,6 +515,71 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
     assert_eq!(place.value(letters).await, "1");
 }
 
+/// Everybody who signs up to one organization waits in one line of 100. A network that sends more than its share
+/// is told so at once, takes no place there, and somebody from elsewhere finds one.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_network_fills_the_line_of_those_who_sign_up() {
+    const SENT: usize = 120;
+    let place = Place::open().await;
+    let mut browser = place.server.browser();
+    let to = place.to_the_name(&mut browser, KIM, 0).await;
+    let form = browser.get(&to).await.form_token();
+    // Digits of this browser that are good, for as many mailboxes.
+    let more = format!(
+        "INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, app_id, shown_until, expires_at)
+            SELECT md5('code' || n)::uuid, browser_hash, 'new' || n || '@example.com', purpose, sealed, app_id,
+                shown_until, expires_at
+            FROM email_codes, generate_series(1, {SENT}) n"
+    );
+    place.run(&more).await;
+    let (_, request) = to.split_once('?').unwrap();
+    let mut codes = Vec::new();
+    for n in 1..=SENT {
+        let code = place.value(&format!("SELECT md5('code{n}')::uuid")).await;
+        codes.push(format!("/sign-up/{code}/name?{request}"));
+    }
+    let holds = "BEGIN;
+        SELECT FROM organizations WHERE title = 'Customers of Notes' FOR UPDATE;
+        SELECT pg_sleep(6);
+        COMMIT";
+    let begun = "SELECT count(*) FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event = 'PgSleep'";
+    let sends = async {
+        while place.value(begun).await == "0" {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let mut all = tokio::task::JoinSet::new();
+        for code in codes {
+            let (mut browser, form) = (browser.clone(), form.clone());
+            all.spawn(async move { browser.send_in(&code, &form, &[("name", "Robin")]).await });
+        }
+        all.join_all().await
+    };
+    let ((), pages) = tokio::join!(place.server.database.run(holds), sends);
+    let held = pages.iter().filter(|page| page.status == 429);
+    // One more each half second, and they may come over some.
+    let held = held.inspect(|page| assert!(page.body.contains("from where you are")));
+    let held = held.count();
+    assert!((SENT - 65..=SENT - 50).contains(&held), "{held}");
+
+    // Whoever waited in vain is not in, is not told that they are, and has their digits still.
+    let waited: Vec<_> = pages.iter().filter(|page| page.status == 503).collect();
+    assert_eq!(waited.len() + held, SENT, "nobody could get in");
+    for page in waited {
+        assert!(!page.body.contains("signed up"), "{}", page.body);
+    }
+    assert_eq!(place.value(THERE).await, "");
+    let good = "SELECT count(*) FROM email_codes WHERE used_at IS NULL AND shown_until > now()";
+    assert_eq!(place.value(good).await, (SENT + 1).to_string());
+    assert!(!browser.cookies.contains_key(SESSION));
+    place.run("DELETE FROM tries WHERE kind = 'sign_up'").await;
+    // What this copy of the program remembers of a refusal.
+    sleep(Duration::from_secs(11)).await;
+    let on = browser.send_in(&to, &form, &[("name", "Kim")]).await;
+    assert!(on.body.contains("Going on to Notes"), "{}", on.body);
+    assert_eq!(place.value(THERE).await, "kim@example.com true");
+}
+
 #[tokio::test]
 async fn without_a_mail_server_nobody_can_sign_up() {
     let mut place = Place::open().await;

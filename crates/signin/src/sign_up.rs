@@ -364,6 +364,14 @@ async fn join<S: Storage>(
         };
         return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
     };
+    // Before the line in which all wait who sign up there, and nothing gives it back: whoever has one code that is
+    // good could otherwise fill that line with it, and everybody else would be told to try again.
+    let attempt = here.attempt_of_nobody(Try::SignUp, None);
+    let may = app.storage.may_try(attempt, now()).await;
+    if let MayTry::After(wait) = may.map_err(Problem::stored::<S>)? {
+        let by = Held::Network;
+        return Err(Problem::SignUpHeld { by, wait });
+    }
     let person = PersonId::new();
     let signs_up = SignsUp {
         app: page.takes.app.id,

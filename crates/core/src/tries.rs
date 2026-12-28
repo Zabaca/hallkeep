@@ -69,6 +69,9 @@ pub enum Try {
     SignUpFrom,
     /// For this app. Digits that were right give it back.
     SignUpOfApp,
+    /// The last button, from this network and whatever becomes of it. All who sign up to one organization wait in
+    /// one line, so this is counted before they do.
+    SignUp,
 }
 
 impl Try {
@@ -94,6 +97,7 @@ impl Try {
             Self::SignUpLetter => "sign_up_letter",
             Self::SignUpFrom => "sign_up_from",
             Self::SignUpOfApp => "sign_up_of_app",
+            Self::SignUp => "sign_up",
         }
     }
 }
@@ -224,6 +228,9 @@ impl Try {
                 of_person: Some(rate(1000, Duration::seconds(90))),
                 ..network(500, Duration::seconds(5))
             },
+            // Half of the line that they wait in, which is done with two in a tenth of a second: no network fills
+            // it, and none keeps up with it. A hall of 300 is through in two minutes.
+            Self::SignUp => network(50, Duration::milliseconds(500)),
             // As many for whoever changes theirs as for whoever guesses it.
             Self::PasswordSet => guessed,
         }
@@ -320,6 +327,7 @@ mod tests {
             Try::SignUpLetter,
             Try::SignUpFrom,
             Try::SignUpOfApp,
+            Try::SignUp,
         ];
         let mut names = all.map(Try::as_str);
         names.sort_unstable();
@@ -375,6 +383,16 @@ mod tests {
                 every: Duration::seconds(90)
             })
         );
+        // Fewer than the 100 that wait for one organization at most.
+        let last = Try::SignUp.limits();
+        assert_eq!(
+            last.of_network,
+            Rate {
+                at_once: 50,
+                every: Duration::milliseconds(500)
+            }
+        );
+        assert_eq!((last.of_one, last.of_person), (None, None));
         // Neither is held back by the network before what is meant to hold it back.
         for what in [letter, app] {
             assert!(what.of_network.at_once > from.of_network.at_once);

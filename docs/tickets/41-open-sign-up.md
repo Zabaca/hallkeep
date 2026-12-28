@@ -182,6 +182,7 @@ Somebody new signs up to an app that takes people: "New to Notes? Sign up" on th
 - **The row outlives turning it off,** and turned on again it goes on with the same organization. When that closes the app the row goes, and the next time makes another.
 - **A yes holds although the customer that waits has another id by then.** An agent that asks again would otherwise ask for something else each time. What the yes is compared by leaves out the id and the short name of the customer to be made.
 - **Whoever is known is signed in by the digits.** Until part 2 they cannot sign up with what they have: where the app does not open for them, its page says that it takes people who are new, and that for them an admin opens it.
+- **The last button is counted for each network before the line of 100** in which everybody waits who signs up there: 50 at once, two more each second, and nothing gives them back. Before that, whoever had good digits could have kept the line full. It is done in the pages' time (3 s), so whoever waits in vain hears it soon, and their digits are still good.
 - **The page for whoever is invited is the page of the name,** with one sentence more and another button.
 - **A file does not say whether people can sign up** (part 5), and an export does not mention it.
 
