@@ -20,7 +20,7 @@
     {
       "type": "saml",
       "hallkeep": "not_yet",
-      "why": "Zoom takes SAML only here, and Hallkeep does not sign in by SAML yet.",
+      "why": "Zoom takes SAML only here, and Hallkeep does not set that up from a template yet.",
       "app": {
         "metadata_address": "https://{vanity}.zoom.us/saml/metadata/sp"
       },

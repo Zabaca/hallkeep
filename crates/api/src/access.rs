@@ -78,7 +78,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<Access>(),
             remove,
         )
-        .more("Someone who was also given access in another way, such as through a group, keeps that. The answer is what was taken away."),
+        .more("Someone who was also given access in another way, such as through a group, keeps that. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. The answer is what was taken away."),
     ]
 }
 

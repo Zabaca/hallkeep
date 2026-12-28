@@ -286,7 +286,7 @@ fn of_others<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<ServedShown>(),
             close,
         )
-        .more("The access that was given there is gone, and whoever is signed in to the app from there is signed out of it. The answer is how it was."),
+        .more("The access that was given there is gone, and whoever is signed in to the app from there is signed out of it. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. The answer is how it was."),
         Route::inside(
             Method::GET,
             "/offers",
@@ -336,7 +336,7 @@ fn of_others<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OpenedShown>(),
             give_up,
         )
-        .more("The access that was given to it here is gone, and whoever is signed in to it from here is signed out of it. To have it again, the other organization has to offer it again. The answer is how it was."),
+        .more("The access that was given to it here is gone, and whoever is signed in to it from here is signed out of it. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. To have it again, the other organization has to offer it again. The answer is how it was."),
     ]
 }
 

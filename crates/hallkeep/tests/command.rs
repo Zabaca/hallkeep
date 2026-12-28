@@ -305,6 +305,34 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
     assert!(!log.contains("hk_proxy_"), "{log}");
 }
 
+/// Refusal R37 on the way: the key that signs is not ended.
+#[tokio::test]
+async fn the_key_for_saml_is_changed_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let said = owner.types("saml show").good();
+    assert!(
+        said.contains("/sign-in") && said.contains("hallkeep saml new-key"),
+        "{said}"
+    );
+    let first = owner.types("saml new-key").good();
+    assert!(first.contains("(signs)"), "{first}");
+    assert!(first.contains("\n-----BEGIN CERTIFICATE-----\n"), "{first}");
+    let both = owner.types("saml new-key --json").json();
+    let id = |at: usize| both["keys"][at]["id"].as_str().unwrap().to_owned();
+    assert_eq!(both["keys"][1]["state"], "next");
+    owner.types("saml new-key").bad(6, "saml_key_exists");
+    owner
+        .types(&format!("saml end-key {}", id(0)))
+        .bad(6, "saml_key_signs");
+    let over = owner.types(&format!("saml sign-with {}", id(1))).good();
+    assert!(over.contains(&format!("Key {} (signs)", id(1))), "{over}");
+    assert!(over.contains(&format!("Key {} (signed before)", id(0))));
+    let ended = owner.types(&format!("saml end-key {}", id(0))).good();
+    assert!(!ended.contains(&id(0)), "{ended}");
+}
+
 /// Where nobody is asked, the command itself says what goes for good with an app, and removes it only when that was
 /// said too.
 #[tokio::test]

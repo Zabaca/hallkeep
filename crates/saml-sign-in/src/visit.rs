@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     AppId, AskedAt, CameAs, CameFrom, Decision, Event, Granted, Mention, Missing, NotKept,
     OrganizationId, PendingRequest, Reason, Refused, SamlApp, SamlKeys, SamlOpened, SamlOpening,
-    Session, decide_access,
+    Session, decide_access, saml_signs_in_at,
 };
 use hallkeep_keys::{Cookies, TokenKind, new_answer_id, new_reference};
 use hallkeep_saml::{AnswerAt, Asked, Ids, NoAnswer, Posted, Refusal, Sent, Signer, WhyNot};
@@ -65,7 +65,7 @@ pub async fn describe<S: Storage, P: Pages>(
 
 /// Where apps send people, as the metadata says it.
 fn sign_in_at(keys: &SamlKeys) -> String {
-    format!("{}/sign-in", keys.id())
+    saml_signs_in_at(keys.id())
 }
 
 pub async fn by_redirect<S: Storage, P: Pages>(
