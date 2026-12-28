@@ -151,7 +151,7 @@ Lines are without tests and are guesses.
 |---|---|---|---|---|
 | **36b Looking** | `look` and `check`. A file for each app in place of one for all, so the 1 MiB holds for each by itself. Who has which second step. `preview_user`. `users/me` once more at the end of `read`. First half of `docs/moving` | **can begin now** | one | 900 |
 | **36c Its database** | Hashes and second steps of both releases, read by that login. A layout that it does not know is refused. No hash in an error, a log or `Debug`. Nothing uses it yet | **can begin now,** beside 36b | two | 500 |
-| **36d Bringing** | `people` with its page, the ids by which apps know people, the longer link, a later run | 31, 36b, 36c | two | 1,500 |
+| **36d Bringing** | `people` with its page, the ids by which apps know people, a later run. Cut into four: "36d, before any code" | 31, 36b, 36c | two | 3,500 |
 | **36e Over and back** | The ten apps of `scripts/try-app`, from a real authentik to Hallkeep and back, by the guide alone. "Done when". The guide finished | 36d | one, who has only the guide | 600 |
 
 SAML apps come after 32e, by the ids that 32c keeps.
@@ -270,3 +270,110 @@ By hand, a Postgres with TLS: read with its authority in `PGSSLROOTCERT`, refuse
 - The address of somebody who left here is not taken, also when somebody new has it by now, and two ids at one app that differ only in capitals are both left out until one is changed there. The page says both, with what to do (an invitation; a change at the source).
 - The log says `member_brought` again on each run for whoever has not come yet, so 36d does not count people by those entries. `brought_password_ended` is the one for a password that nobody used in time.
 - Pairs of ids that differ only in capitals are found and named before the yes (authentik's login names can), not after it.
+
+## 36d, before any code
+
+Written 2026-12-28 on top of 36c (PR 149) and 31-rest (PR 148), both still being read. What authentik does is read in the source of 2026.11.1 and 2026.8.7, and nothing here was run. What differs from what stood here before, or asks for more than 148 has, is under "For the lead".
+
+### In which order it goes
+
+| | What | Why there |
+|---|---|---|
+| 1 | `look`, and mend in authentik what it names | Nothing comes while two people have one address |
+| 2 | `people`: prints a link, and brings nobody | It reads authentik and its database, and keeps what an owner is to see, for a day |
+| 3 | An owner reads the page and says yes | See below |
+| 4 | `people --move ID`: brings the people | It reads both once more, since a hash is kept nowhere between |
+| 5 | `plan` and `apply`: the groups, then the apps | A file gives access only to members |
+| 6 | `people --move ID` once more: keeps the ids by which those apps know people | They are kept for an app that is here, and before anybody opened it here. By the same yes, while its day lasts |
+| 7 | `login-remove.sql`, and the end of the token | On the same day |
+| 8 | `check`, and one app after the other | As in 36b |
+
+`people` runs at Hallkeep's own machine, with its database and its key ring, since it seals the keys of digits. The password of authentik's database comes in `AUTHENTIK_DATABASE_PASSWORD` and never by a flag. **Without that database nothing is refused:** everybody comes without a password, and the page says that all of them need a letter.
+
+An app that comes after the day needs another look and another yes. Until its ids are kept, `check` says of it that it takes everybody for somebody new.
+
+### What the page shows before the yes
+
+One page, for owners alone, by its link. What can go wrong for good stands first and is never folded. Everything has its number, and each number its names.
+
+1. **The question.** "Bring 187 people from authentik.example.com to Northwind Dental?" When it was read, and until when a yes counts.
+2. **What you say with a yes.** "Each of them signs in here with the address below, and you say that it is theirs." All of them with name and address, as they stand here afterwards. No app is told an address before they say themselves that it is theirs (R43).
+3. **Look at these first.** Only what is there:
+   - Whoever changed their own details in authentik lately, with the day, the name, the address and what they sign in as there. authentik does not say what of it they changed.
+   - Whoever is a member here already, and by which address. Nothing of theirs is replaced.
+   - An app that would take two people for one, by ids that differ only in capitals. No id is kept for it until one is changed there.
+   - What everybody may do in authentik's database (`everybody_may`), and a login that has no end (`has_no_end`).
+4. **How they get in.** Three numbers: with their password; with their password and the digits of their app; **by a letter that an admin has to start.** Of the last the reasons: no password there, one that Hallkeep cannot check, or something beside it that cannot come. When no mail server is set: "They do not get in until there is one." And after how many days a password ends that nobody used.
+5. **Who stays behind,** by name, with what to do: disabled there, locked there, without an address, or able to write their own address there. "Do not invite them by hand: an app would take them for somebody new. Mend it there and run this again."
+6. **What people had to pass there and do not here:** each flow that `--let-past` named, with the apps behind it. The yes is to each by its name.
+7. **The apps.** Of each: how many can open it there and here, whether its ids are kept, and whether it is told what people signed in as there. "Nobody gets an app by this yes. Each comes with its own file."
+8. **What cannot be taken back.** The id by which an app knows somebody never changes here. Everything else can be: a person can be ended, and authentik is not touched.
+
+Then the yes, with a sign-in from the last 15 minutes. **There is no button for a no:** without an answer nothing happens and it is over after a day. A list of more than 200 names is folded, and one of more than 500 has pages of its own, so that nobody says yes to names that they cannot read. The page has no hash, no key and nothing worked out from one.
+
+**On a later run** the same page begins with what is new since the last one: who comes for the first time, who has another password there and has not come here yet, and whose ids are new. All the rest is folded.
+
+### What it says afterwards, and to whom
+
+| Who | What |
+|---|---|
+| Whoever runs `people` | Each who was not brought, with the reason and what to do (`MoveRefused` has the words). For each app whether its ids are kept, and which app is not here yet. The next command. At last the reminder below |
+| The owner, at the same link | Who said yes and when. What came of it is in the log and in the list of who has not come |
+| Admins, in the console | Who has not come yet, always, in the list of people. **From day 60 on** also at the console's home, with how many days are left |
+| The people who come | Nothing. **Nobody is written to unasked.** The guide has the sentences to send them |
+| Whoever needs a letter | One, when an admin starts it. It lasts seven days, and an hour for whoever has a role inside Hallkeep by then |
+| Whoever comes after their password has ended | At the sign-in page the same as everybody. They ask for a letter there, as with a password they forgot (to try: it is read, not seen) |
+| The apps | Nothing |
+
+**The reminder of the second file.** Each run that read the database ends with it, also one that failed on the way, since the login is there until somebody removes it:
+
+> The login hallkeep_import can still read every hash in authentik's database. Once the ids of your apps are kept, remove it today with docs/moving/login-remove.sql. End the token in authentik too.
+
+Where `everybody_may` is not empty: "Until then, whoever has its password can do in that database whatever authentik can." The number of days is `--unused-days`, 90 by default; the page shows it and the yes is to it.
+
+### Who is brought, and who is not
+
+- **Whoever can write their own address there stays behind** until that is turned off, for them or for all. Otherwise somebody writes Kim's address before the look, and the owner vouches for it. Turning it off is one setting (System, Settings) or one attribute of a group, and the refusal names both.
+- **Having been able to is told.** authentik keeps an event `user_write` when somebody changes their own details on its page, for 365 days unless somebody set another time. It has all that was saved, and not what of it is new. The page names those of the last 90 days, and says so when authentik keeps less. *To try against a real one:* that both releases write it, and that what an admin changes there does not look like it.
+- **What somebody signs in as there counts only where an app knows people by it,** or is told it. There, being able to write it (`default_user_change_username`, or the attribute) keeps the ids of that app from being kept, and the page says why. The same goes for an app that knows people by address.
+- **Whoever is disabled or locked there stays behind.** In 2026.11 the API says it too (`password_locked`), so the look has it without the database.
+- **Which hash comes:** `pbkdf2_sha256` with 1 to 1,500,000 rounds, which is what `keys` checks. 0 and everything above count as one that cannot come, and that is found before anything is kept, not when somebody signs in.
+
+### What the yes is to
+
+- **The print** is SHA-256 over a list, one line for each person (id, name, address, what they signed in as, how they get in, the form and the moment of their password), one for each app and person (the id), each flow, and the days. Sorted, with the length of each piece before it, so that no two lists read the same. The list is what `moves.shown` keeps, and the page is made of it. So the page and the print cannot say different things.
+- **Who is brought comes out of that list and nowhere else.** `people --move ID` takes the list, works the print out anew, reads authentik, and brings whoever still is as their line says.
+- **Somebody whose password is another one since the yes** is brought without it, and named. In a large company somebody changes theirs every hour, and otherwise no yes would ever hold for all. The next yes brings it.
+- **Whoever differs in anything else is not brought,** and named. An app of whose ids one differs keeps none.
+- Somebody who is new there since then waits for the next yes.
+
+### The three errors that name a wrong cause
+
+| What happened | It says now | It ends as |
+|---|---|---|
+| `PGSSLROOTCERT` names a file that is not there, or that has no certificate in it | "No database answers there", or "not safe" | Read before anybody is called. `authentik_database_certificate_unreadable`: "The certificate that PGSSLROOTCERT names cannot be read." / "Give the path of a file that this login can read, with a certificate in it (PEM)." |
+| `PGSSLCERT` without `PGSSLKEY`, or the other way round | "The database failed", "Its own log says why" | Seen before anybody is called. `authentik_database_half_a_certificate`: "PGSSLCERT and PGSSLKEY only work together, and one of them is not set." / "Set both, or neither if the database asks for a password alone." |
+| A password with `/`, `?` or `#` in the address | "This is not the address of a database" | `authentik_database_password_in_address`, as with any other. When the address is not taken and there is a `:` between `//` and the last `@`, it had one |
+
+None of them repeats the path, the address or the password. The third matters most: today that password stays in the shell's history and nobody says so.
+
+### In parts
+
+The guess was 1,500 lines. With the page, the list, who has not come and the letters it is about 2,900 without tests, and 3,500 with 36d-4, so it is cut. Each part can be merged by itself, and until 36d-2 is in nobody can be brought.
+
+| Part | What | Needs | Reviewers | Lines |
+|---|---|---|---|---|
+| **36d-1 The yes** | `people` as far as the link: who comes and who stays, the list and its print, who saved their own details, the page. The three errors | 148, 149 | two | 1,100 |
+| **36d-2 Bringing** | `people --move`: people, passwords, digits, the ids of apps; what it says afterwards; `check` without its warning where ids are kept; the second half of the guide. A real authentik of both releases into a real Hallkeep, and the "Done when" of 36 for who can open what | 36d-1 | two | 1,000 |
+| **36d-3 Who has not come** | The list in the console, its home from day 60 on, letters to several at once | 36d-2 | two, for the letters | 800 |
+| **36d-4 Brought and turned off** | For whoever is locked or disabled there: a member who does not get in until an admin says so | 36d-2 | two | 600, a migration |
+
+**To measure in 36d-2:** the ids of 10,000 people, which held up their new sign-ins for some 20 s. The command compares all ids with each other first and then keeps them 500 at a time. Those that are kept already are passed over, so a run that broke off goes on where it was.
+
+### For the lead
+
+1. **Whoever can write their own address there is not brought at all** until that is turned off. That is how I read "nobody is brought by address alone". It costs whoever moves one switch in authentik.
+2. **The yes counts for each person by themselves,** and not all or nothing. "When authentik has changed since, it is asked anew" holds for whoever changed. Without it, one changed password voids the yes for a whole company.
+3. **36d-4 can wait.** `people.disabled_at` is for the whole installation, nothing sets it but SQL, and no admin is told of it. So "an admin turns them on" needs a mark on the membership, which every place that asks who gets in has to read. Until then they stay behind, and a later run brings them with their ids once it is settled in authentik. Only when authentik is turned off for good are the ids lost of those who are still locked.
+4. **What 148 does not have:** the machine reads a move with its list (`move_shown` is for an owner alone). A small function beside `who_came`, which 36d-1 can bring.
+5. **Not in the first version:** the clock of a phone that is off (`drift`). Whoever's digits do not work asks for a letter.
