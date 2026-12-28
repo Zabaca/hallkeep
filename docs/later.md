@@ -344,3 +344,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `people --move`, cut between its two openings of the database, says that "it may or may not have been done", though nobody was being brought yet; the same command is right there too | One sentence | PR 180 |
 | The owner's page of a move does not say that old recovery codes do not work here; the guide does | One sentence | PR 180 |
 | The owner's page of a move: on a phone a link from beside the yes leads far up and only Back leads down; with 17 links on a wide screen the button is below the edge of its panel | A way back at each list, and the button stays in sight | PR 180 |
+| A file or link for SAML that names no kind of name: the page says to change the app's settings and read it again, and many apps have no such setting | "Go on. If nobody gets in, have X ask for emailAddress or persistent."; and `answers_anyway` can be set on the console | PR 196 |
+| "It is another account", with its button, is kept in the tab alone: in another tab the console says it nowhere | On the app's page, from what is stored | PR 196 |
+| Zoom's last act begins "Save it there", though step 1 had them save already | Words | PR 196 |
