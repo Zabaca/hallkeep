@@ -111,6 +111,7 @@ fn member(address: &str) -> Meets {
     Meets::Here {
         already: HereAlready::Member,
         address: address.to_owned(),
+        login: None,
     }
 }
 
@@ -229,7 +230,10 @@ fn a_password_comes_only_with_all_that_stood_beside_it() {
         let proofs = reading.proofs.as_mut().unwrap();
         proofs.digits.insert(TheirPerson(number), digits);
     };
-    let key = || Digits::Come(DigitsKey::read(&"ab".repeat(20)).unwrap());
+    let key = || Digits::Come {
+        app: 7,
+        key: DigitsKey::read(&"ab".repeat(20)).unwrap(),
+    };
     let codes = SecondStep::RecoveryCodes;
     give(
         &mut reading,
@@ -262,7 +266,13 @@ fn a_password_comes_only_with_all_that_stood_beside_it() {
     };
     for (number, comes_in) in [
         (1, ComesIn::Password(there_)),
-        (2, ComesIn::PasswordAndDigits(there_)),
+        (
+            2,
+            ComesIn::PasswordAndDigits {
+                password: there_,
+                app: 7,
+            },
+        ),
         (3, ComesIn::Letter(WhyLetter::Beside)),
         (4, ComesIn::Letter(WhyLetter::DigitsDiffer)),
         (5, ComesIn::Letter(WhyLetter::SeveralDigits)),
@@ -402,11 +412,14 @@ fn an_id_that_code_makes_out_of_what_somebody_writes_is_not_kept() {
 /// Refusal: to turn off that people write something gives nobody the id that they wrote before.
 #[test]
 fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
-    let wrote = |known_by, by_code: bool, wrote: Wrote| {
+    let kept = |known_by, by_code: bool, wrote: Wrote, signed_up: bool| {
         let mut reading = reading(3, known_by);
         // Everybody was made after its log began.
         reading.changed.since = Some(DAY - time::Duration::days(9));
         reading.changed.wrote.insert(TheirPerson(1), wrote);
+        if signed_up {
+            reading.changed.signed_up.insert(TheirPerson(1), DAY);
+        }
         for one in reading.moving.people.values_mut() {
             one.known_as.upn = Some(format!("{}@corp", one.known_as.login));
         }
@@ -416,27 +429,54 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
         }
         let list = listed(&reading);
         let app = &list.apps[0];
-        assert!(app.nobody_knows.is_empty(), "{app:?}");
-        let without: Vec<_> = app.without.keys().cloned().collect();
-        (
-            without,
-            list.changed.logins.iter().cloned().collect::<Vec<_>>(),
-        )
+        let one = there(1);
+        let kept = match (app.without.get(&one), app.nobody_knows.contains(&one)) {
+            (Some(WhyNoId::Written), false) => "no id",
+            (None, true) => "named",
+            (None, false) => "kept",
+            other => panic!("{other:?}"),
+        };
+        (kept, list.changed.logins.contains(&one))
     };
-    let (login, upn) = (true, true);
-    let name = Wrote::default();
-    let login = Wrote { login, ..name };
-    let upn = Wrote { upn, ..name };
-    let one = || vec![there(1)];
-    // Code can read all of it.
-    assert_eq!(wrote(KnownBy::Hashed, true, name), (one(), vec![]));
-    assert_eq!(wrote(KnownBy::Hashed, true, upn), (one(), vec![]));
-    assert_eq!(wrote(KnownBy::Login, false, login), (one(), one()));
-    assert_eq!(wrote(KnownBy::Upn, false, upn), (one(), vec![]));
-    // An id that is made of something else stays, and what they sign in as is named for the apps that are told it.
-    assert_eq!(wrote(KnownBy::Login, false, name), (vec![], vec![]));
-    assert_eq!(wrote(KnownBy::Upn, false, login), (vec![], one()));
-    assert_eq!(wrote(KnownBy::Hashed, false, login), (vec![], one()));
+    let wrote = |known_by, by_code, wrote| kept(known_by, by_code, wrote, false);
+    // Whoever signed themselves up on a page that has no upn did not write the one they have.
+    let none = Wrote::default();
+    assert_eq!(kept(KnownBy::Upn, false, none, true).0, "kept");
+    assert_eq!(kept(KnownBy::Login, false, none, true).0, "no id");
+    assert_eq!(kept(KnownBy::Address, false, none, true).0, "named");
+    assert_eq!(kept(KnownBy::Hashed, true, none, true).0, "no id");
+    for (by_log, is) in [
+        (ByLog::Changed, "no id"),
+        // It was saved, and what it was before is not known. An owner has to say.
+        (ByLog::NobodyKnows, "named"),
+        (ByLog::Same, "kept"),
+    ] {
+        let any = Wrote {
+            any: by_log,
+            ..Wrote::default()
+        };
+        let login = Wrote {
+            login: by_log,
+            ..any
+        };
+        let upn = Wrote { upn: by_log, ..any };
+        let told = by_log != ByLog::Same;
+        // Code can read all of it.
+        assert_eq!(wrote(KnownBy::Hashed, true, any), (is, false));
+        assert_eq!(wrote(KnownBy::Login, false, login), (is, told));
+        assert_eq!(wrote(KnownBy::Upn, false, upn), (is, false));
+        // An id that is made of something else stays, and what they sign in as is named for the apps that are told it.
+        assert_eq!(wrote(KnownBy::Login, false, any), ("kept", false));
+        assert_eq!(wrote(KnownBy::Upn, false, login), ("kept", told));
+        assert_eq!(wrote(KnownBy::Hashed, false, login), ("kept", told));
+        // An owner says of each address that it is theirs, so it is kept. Whoever wrote it is named at the app too.
+        let address = Wrote {
+            address: by_log,
+            ..any
+        };
+        let named = if told { "named" } else { "kept" };
+        assert_eq!(wrote(KnownBy::Address, false, address), (named, false));
+    }
 }
 
 /// Refusal: nobody's id is kept without a word when nobody can know whether they wrote it.
@@ -454,6 +494,17 @@ fn an_id_from_before_the_log_begins_is_kept_and_named() {
         let app = &list.apps[0];
         let kept = list.ids_of(app);
         assert!(app.nobody_knows.iter().all(|one| kept.contains_key(&**one)));
+        // An app that is told what they sign in as is told it of whoever nobody knows, whatever it knows them by.
+        assert_eq!(
+            list.changed.logins.contains(&there(1)),
+            !list.changed.before.is_empty()
+        );
+        assert!(
+            list.changed
+                .before
+                .iter()
+                .all(|one| list.changed.logins.contains(one))
+        );
         app.nobody_knows.clone()
     };
     let by_code = |reading: &mut Reading| {
@@ -474,7 +525,7 @@ fn an_id_from_before_the_log_begins_is_kept_and_named() {
     // Somebody of whom it is known is in no doubt.
     let known = named(KnownBy::Login, &|reading| {
         let login = Wrote {
-            login: true,
+            login: ByLog::Changed,
             ..Wrote::default()
         };
         reading.changed.wrote.insert(TheirPerson(1), login);
@@ -546,4 +597,45 @@ fn only_a_flow_that_somebody_said_yes_to_is_let_past() {
         (&*one.flow, &one.apps[..]),
         ("flow-true", &["Wiki".to_owned()][..])
     );
+}
+
+/// Refusal R41: an app that is told what people sign in as goes on being told the one with which somebody came. So
+/// whoever has another by now keeps no id there, and is named with the reason.
+#[test]
+fn whoever_came_with_another_login_keeps_no_id_where_the_app_is_told_it() {
+    for (tells, here, expected) in [
+        (true, "boss", Some(WhyNoId::CameWithAnotherLogin)),
+        (true, "person1", None),
+        (false, "boss", None),
+    ] {
+        let mut reading = reading(2, KnownBy::Hashed);
+        reading.changed.since = Some(DAY - time::Duration::days(9));
+        let told = reading.told.values_mut().next().unwrap().as_mut().unwrap();
+        told.login = Some(tells);
+        let login = of(&mut reading, 1).known_as.login.clone();
+        let here = if here == "person1" {
+            login
+        } else {
+            here.to_owned()
+        };
+        let met = Meets::Here {
+            already: HereAlready::Came,
+            address: "person1@example.com".to_owned(),
+            login: Some(here.clone()),
+        };
+        let met = BTreeMap::from([(there(1), met)]);
+        let list = reading.list("https://authentik.example.com", &met, 90);
+        let app = &list.apps[0];
+        assert_eq!(
+            app.without.get(&there(1)).copied(),
+            expected,
+            "{tells} {here}"
+        );
+        assert_eq!(
+            list.ids_of(app).contains_key(&*there(1)),
+            expected.is_none()
+        );
+        let shown = list.people[&there(1)].login_here.as_deref();
+        assert_eq!(shown, (here == "boss").then_some("boss"));
+    }
 }

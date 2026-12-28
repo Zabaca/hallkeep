@@ -360,6 +360,9 @@ pub async fn no_access<S: Storage>(
         let takes = app.storage.takes_people(wanted.id).await;
         takes.map_err(Problem::stored::<S>)?.is_some()
     };
+    // The app names the organization. That it is open to them through another is then neither a yes to say
+    // here nor a way on.
+    let said_yes = said_yes && !(is_not_given && asked.named().is_some());
     if is_not_given && said_yes {
         // It is open to them through another organization than the one that they came through.
         let onward = onward(&request.continue_at, id, None);

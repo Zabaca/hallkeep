@@ -72,6 +72,7 @@ impl Pages for Drawn {
             userinfo: trial.userinfo,
             is_without_address: trial.is_without_address,
             is_its_own: trial.is_its_own,
+            is_named: trial.is_named,
         };
         page.answer()
     }

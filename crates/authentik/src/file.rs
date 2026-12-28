@@ -222,11 +222,16 @@ impl Moving {
     }
 
     /// For the organization of this short name. The people have to be members of it before, by the addresses
-    /// that they have here: a file makes nobody. Whoever has no address of their own is in none.
+    /// that they have here: a file makes nobody. `people` are those that are named, such as [`Self::reached`].
     ///
     /// There is none when somebody could open an app here whom authentik itself turns away, so it takes its
     /// answer ([`crate::Authentik::says`]).
-    pub fn files(&self, organization: &str, said: &Said) -> Result<Files, NoFile> {
+    pub fn files<'a>(
+        &'a self,
+        organization: &str,
+        said: &Said,
+        people: BTreeMap<TheirPerson, &'a str>,
+    ) -> Result<Files, NoFile> {
         let gets_in = self.against(said).into_iter();
         let gets_in: Vec<_> = gets_in.filter(|one| one.is == Differs::GetsIn).collect();
         if !gets_in.is_empty() {
@@ -269,7 +274,7 @@ impl Moving {
                 self.version,
                 quoted(organization)
             ),
-            people: self.reached(),
+            people,
             groups,
             made,
         };

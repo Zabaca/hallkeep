@@ -235,7 +235,7 @@ async fn passwords_and_digits_are_read_of_whoever_comes() {
 
             let digits = read.digits.iter().map(|(id, all)| {
                 let all = all.iter().map(|one| match one {
-                    Digits::Come(key) => key.show() == b"12345678901234567890",
+                    Digits::Come { key, .. } => key.show() == b"12345678901234567890",
                     Digits::Differ => false,
                 });
                 (id.0, all.filter(|come| *come).count(), all_of(&read, *id))
@@ -634,7 +634,7 @@ async fn a_login_counts_as_what_it_came_in_as() {
                 GRANT SELECT (id, uuid) ON authentik_core_user TO hallkeep_import_small;
                 GRANT SELECT (user_id, password, password_change_date, locked_at)
                     ON authentik_stages_password_passworddevice TO hallkeep_import_small;
-                GRANT SELECT (user_id, key, step, t0, digits, confirmed)
+                GRANT SELECT (id, user_id, key, step, t0, digits, confirmed)
                     ON authentik_stages_authenticator_totp_totpdevice TO hallkeep_import_small",
             )
             .await;

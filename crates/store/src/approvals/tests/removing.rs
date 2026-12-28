@@ -454,7 +454,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 39] = [
+const SIDES: [(&str, Side); 40] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -475,6 +475,8 @@ const SIDES: [(&str, Side); 39] = [
     ("jobs", Side::Stay),
     ("key_apps", Side::Again),
     ("keys", Side::Stay),
+    // It puts nothing first once the app is gone.
+    ("last_chosen", Side::Stay),
     ("last_opened", Side::Stay),
     ("last_told", Side::Stay),
     ("not_told", Side::Stay),
