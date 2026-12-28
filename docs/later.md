@@ -300,3 +300,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No test is red when the apps of which it is not clear whether they are told sign-in names drop out of `told_logins()`; what it does is right | One test on the page with such an app | PR 180 |
 | When an app asks by SAML for a way to sign in that does not exist here, the log of an app's other organization says "a stronger way than Kim had used" | Say that there is no such way | PR 192 |
 | "My apps" can show two lines for one app that somebody asked for at two organizations, without saying which is which | The organization's name in the line, with 42f | PR 186 |
+| No test holds that somebody who asked at two organizations gets a letter for each yes (tried by hand: one from each) | hk-b22's store test, with 42c | PR 186 |
