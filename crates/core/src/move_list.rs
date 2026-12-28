@@ -42,6 +42,9 @@ pub struct PersonComes {
     pub address_here: Option<String>,
     /// What they sign in as there.
     pub login: String,
+    /// What they signed in as there when they came before, and it is another by now. It stays: an app that is told
+    /// what they signed in as is told this one.
+    pub login_here: Option<String>,
     /// What apps can know them by, by the kind of id. Only the kinds that some app uses.
     pub ids: BTreeMap<String, String>,
     pub comes_in: ComesIn,
@@ -60,7 +63,12 @@ pub struct OwnerWaits {
 #[serde(rename_all = "snake_case")]
 pub enum ComesIn {
     Password(PasswordThere),
-    PasswordAndDigits(PasswordThere),
+    PasswordAndDigits {
+        password: PasswordThere,
+        /// The number that authentik gave the app that shows the digits. Another app has another, also when somebody
+        /// put it in the place of this one.
+        app: i32,
+    },
     /// An admin has to start it.
     Letter(WhyLetter),
 }
@@ -146,7 +154,7 @@ impl ComesIn {
         };
         let (there, second_step) = match self {
             Self::Password(there) => (there, false),
-            Self::PasswordAndDigits(there) => (there, true),
+            Self::PasswordAndDigits { password, .. } => (password, true),
             Self::Letter(_) => return without,
         };
         let has = Has {
@@ -292,7 +300,7 @@ pub struct ChangedOwn {
 pub struct AppComes {
     /// Its short name there.
     pub app: String,
-    /// Its short name here, when a file brings it.
+    /// Its short name here, once it is here. A file brings it, but none brings one with SAML or a mere link.
     pub name: Option<String>,
     pub title: String,
     /// Of those who come, today.
@@ -346,6 +354,8 @@ pub enum WhyNoId {
     Invalid,
     /// It is made of something that they can write there, or wrote at some time. So it may be somebody else's.
     Written,
+    /// The app is told what they sign in as, and they came before with another. It would be told that one.
+    CameWithAnotherLogin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -410,7 +420,15 @@ pub struct LoginThere {
 impl MoveList {
     /// Which page an owner reads of this list. It is one more whenever the page names somebody or something that it
     /// did not before a yes: a yes to the one before brings nobody then.
-    pub const PAGE: u16 = 1;
+    pub const PAGE: u16 = 2;
+
+    /// Those that are told what people sign in as there, or of which that is not settled yet.
+    pub fn told_logins(&self) -> impl Iterator<Item = &AppComes> {
+        let unsettled = [WhyNoIds::LoginCanChange, WhyNoIds::LoginNotTold].map(IdsOf::Nobody);
+        self.apps
+            .iter()
+            .filter(move |app| app.tells_login || unsettled.contains(&app.ids))
+    }
 
     /// Who would find nothing any more in an app that they can open today.
     pub fn who_loses<'a>(
@@ -459,6 +477,8 @@ pub enum Meets {
         already: HereAlready,
         /// The address that this organization has of them.
         address: String,
+        /// What they signed in as there when they came before.
+        login: Option<String>,
     },
     Stays(WhyStays),
 }
@@ -475,7 +495,13 @@ mod tests {
             rounds: 1,
             set_at: OffsetDateTime::UNIX_EPOCH,
         };
-        let (alone, with_digits) = (ComesIn::Password(there), ComesIn::PasswordAndDigits(there));
+        let (alone, with_digits) = (
+            ComesIn::Password(there),
+            ComesIn::PasswordAndDigits {
+                password: there,
+                app: 1,
+            },
+        );
         let letter = ComesIn::Letter(WhyLetter::NoPassword);
         let rules = |methods: &[Method], second_step| Rules {
             methods: methods.iter().copied().collect(),

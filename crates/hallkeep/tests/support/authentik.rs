@@ -79,7 +79,14 @@ pub async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
                 json!({ "passing": who["groups"] == json!([clinic]) })
             }
             "providers/oauth2/1/preview_user" => {
-                json!({ "preview": { "sub": format!("hash-{asked}") } })
+                let mut all = people.as_array().unwrap().iter();
+                let who = all.find(|one| one["pk"].as_u64() == asked.parse().ok());
+                let who = who.unwrap();
+                let mut told = json!({ "sub": who["uid"] });
+                if who["is_told_by_login"] == true {
+                    told["preferred_username"] = who["username"].clone();
+                }
+                json!({ "preview": told })
             }
             "authenticators/admin/all" => {
                 let mut all = people.as_array().unwrap().iter();
@@ -181,11 +188,13 @@ impl ItsDatabase {
             .await;
     }
 
-    pub async fn digits(&self, person: u64) {
-        let key: String = Self::KEY.iter().map(|byte| format!("{byte:02x}")).collect();
+    /// An app that shows digits by this key, in the place of any that they had.
+    pub async fn digits(&self, person: u64, key: &[u8; 20]) {
+        let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         self.there
             .run(format!(
-                "INSERT INTO public.authentik_stages_authenticator_totp_totpdevice (user_id, key)
+                "DELETE FROM public.authentik_stages_authenticator_totp_totpdevice WHERE user_id = {person};
+                INSERT INTO public.authentik_stages_authenticator_totp_totpdevice (user_id, key)
                 VALUES ({person}, '{key}')"
             ))
             .await;
