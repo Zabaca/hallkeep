@@ -368,7 +368,8 @@ impl Tx<InOrganization> {
     /// What goes with each of these apps and cannot be made again.
     pub(crate) async fn lost_with(&mut self, ids: &[AppId]) -> Result<HashMap<AppId, ForGood>> {
         // Whoever an app was ever told of by SAML has a name there, so without one nobody came to it. An id is
-        // kept for somebody whom the app knows already.
+        // kept for somebody whom the app knows already. Each of those is looked up by itself: with old counts
+        // Postgres would read everybody here for each app.
         let rows: Vec<(Uuid, i64, bool, i64, bool)> = sqlx::query_as(
             "SELECT one.app, own.ids,
                 EXISTS (SELECT FROM saml_connections c
@@ -383,7 +384,8 @@ impl Tx<InOrganization> {
             FROM unnest($2::uuid[]) AS one (app)
             CROSS JOIN LATERAL (SELECT count(*) AS ids FROM (
                 SELECT m.person_id FROM saml_person_ids i
-                JOIN memberships m ON m.organization_id = $1 AND m.id = i.membership_id
+                JOIN LATERAL (SELECT * FROM memberships WHERE id = i.membership_id OFFSET 0) m
+                    ON m.organization_id = $1
                 WHERE i.organization_id = $1 AND i.app_id = one.app
                 UNION SELECT i.person_id FROM app_person_ids i
                 WHERE i.organization_id = $1 AND i.app_id = one.app) AS who) AS own",
