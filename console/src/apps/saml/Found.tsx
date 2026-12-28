@@ -13,9 +13,11 @@ import { isOurs } from "./to-send.ts";
 export const Found = ({
   ours,
   fill,
+  help = words.help,
 }: {
   ours: Omit<Ours, "certificate"> | undefined;
   fill: (said: Theirs) => void;
+  help?: string;
 }) => {
   const api = useApi();
   const [pasted, setPasted] = useState("");
@@ -39,7 +41,7 @@ export const Found = ({
       <Field
         name="theirs"
         label={words.field}
-        help={words.help}
+        help={help}
         value={pasted}
         onChange={setPasted}
         multiline

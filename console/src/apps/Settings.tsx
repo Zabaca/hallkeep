@@ -36,6 +36,7 @@ const OF_ANY = Object.keys({
   notes: true,
   launch_address: true,
   set_by_file: true,
+  same_saml_id: true,
   sign_ins: true,
   needs_full_name: true,
   // Shown with who can use it.
@@ -181,21 +182,28 @@ export const GeneralSettings = ({
   read,
   app,
   end,
+  more,
   children,
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
   end?: ReactNode;
+  /** Of the settings in `children`: how many, how many are not as usual, and what their draft is kept under. */
+  more: { count: number; unusual: number; draft: string };
   /** What else there is to know of how the app is connected. */
   children?: ReactNode;
 }) => {
   const may = useOrganization().may("manage_apps");
-  const open = useWasKept(`app.${app.id}`);
+  const open = useWasKept(`app.${app.id}`, more.draft);
   const { title, name, launch_address, needs_full_name } = words.labels;
   const labels = { title, name, launch_address, needs_full_name };
   const values = generalOf(app);
   return (
-    <Advanced count={Object.keys(labels).length} unusual={app.needs_full_name ? 1 : 0} open={open}>
+    <Advanced
+      count={Object.keys(labels).length + more.count}
+      unusual={(app.needs_full_name ? 1 : 0) + more.unusual}
+      open={open}
+    >
       {may ? (
         <GeneralForm read={read} app={app} labels={labels} />
       ) : (

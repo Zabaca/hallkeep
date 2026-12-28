@@ -12,7 +12,7 @@ const missing = (field: string, title: string) =>
 
 export type Naming = "address" | "permanent_id";
 
-export interface Fields {
+export type Fields = {
   id: string;
   addresses: readonly string[];
   /** What the app's metadata calls some of them by: `3 https://notes.example.com/saml`. */
@@ -25,7 +25,7 @@ export interface Fields {
   /** In PEM, one after the other. */
   certificates: string;
   anyway: boolean;
-}
+};
 
 /**
  * As usual an app is told somebody's address and name, too: some refuse an answer that says nothing more
@@ -55,6 +55,10 @@ export const numberOf = (numbers: readonly string[], address: string): number | 
   return found === undefined ? undefined : Number(found.slice(0, found.indexOf(" ")));
 };
 
+/** As they are kept. Most apps give none. */
+export const numbersOf = (all: readonly { address: string; number: number | null }[]): string[] =>
+  all.flatMap((one) => (one.number === null ? [] : [`${one.number} ${one.address}`]));
+
 /** Each with its first and its last line. What is something else goes along, so that the API says what it is. */
 export const certificatesOf = (pasted: string): string[] =>
   pasted
@@ -76,9 +80,7 @@ export const readFrom = (said: {
 }): Pick<Fields, "id" | "addresses" | "numbers" | "naming" | "certificates"> => ({
   id: said.id,
   addresses: said.addresses.length === 0 ? [""] : said.addresses.map((one) => one.address),
-  numbers: said.addresses.flatMap((one) =>
-    one.number === null ? [] : [`${one.number} ${one.address}`],
-  ),
+  numbers: numbersOf(said.addresses),
   naming: said.naming.from === "permanent_id" ? "permanent_id" : "address",
   certificates: said.certificates.map((one) => one.pem.trim()).join("\n"),
 });
