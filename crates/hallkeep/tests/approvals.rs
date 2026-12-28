@@ -3210,3 +3210,52 @@ async fn whom_a_change_of_the_rules_touches_does_not_tell_whether_a_written_addr
         }
     }
 }
+
+/// A second app of a template has the first one's id, and so it waits. Whoever says yes reads all that the
+/// yes then makes.
+#[tokio::test]
+async fn whoever_is_asked_about_a_new_app_reads_all_that_the_yes_makes() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let second =
+        |workspace: &str| json!({ "template": "slack", "blanks": { "workspace": workspace } });
+    let first = place.post("/apps", second("first"), &agent).await;
+    assert_eq!(first.status, 201, "{}", first.body);
+    let mut body = second("second");
+    for (name, value) in [
+        ("name", json!("chat")),
+        ("title", json!("Chat")),
+        ("launch_address", json!("https://other.example.net/slack")),
+        ("needs_full_name", json!(true)),
+        (
+            "saml",
+            json!({ "naming": { "format": "email", "from": "address" },
+                "signed": "assertion", "answers_anyway": true }),
+        ),
+    ] {
+        body[name] = value;
+    }
+    let asked = place.post("/apps", body, &agent).await;
+    let path = asked.page();
+
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&path).await;
+    for said in [
+        "https://other.example.net/slack",
+        "It knows people by their address, told to it as an email address.",
+        "What it is told is signed: what it says of the person.",
+        "people get in without that",
+        "A request to sign in to it does not have to be signed.",
+        "It needs a first and a last name of each person.",
+    ] {
+        assert!(page.body.contains(said), "{said}: {}", page.body);
+    }
+    let sent = sends(&page, "yes");
+    let yes = admin.submit(&path, sent).await;
+    assert_eq!(yes.status, 303, "{}", yes.body);
+    let made = place.get("/apps/chat", &agent).await;
+    assert_eq!(made["launch_address"], "https://other.example.net/slack");
+    assert_eq!(made["saml"]["naming"]["from"], "address");
+    assert_eq!(made["saml"]["signed"], "assertion");
+    assert_eq!(made["saml"]["answers_anyway"], true);
+}
