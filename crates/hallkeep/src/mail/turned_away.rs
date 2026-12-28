@@ -63,14 +63,19 @@ impl TurnedAway {
 
     /// `set` is how many letters may go at once.
     pub fn say(&self, set: usize, at: Instant) {
-        let Some(took) = self.to_be_said(at) else {
+        let Some((took, is_sure)) = self.to_be_said(at) else {
             return;
+        };
+        let why = if is_sure {
+            "because it had enough connections"
+        } else {
+            "with 421, which mostly means that it had enough connections"
         };
         if set <= FEWEST_LETTERS_AT_ONCE {
             tracing::warn!(
                 set,
                 took,
-                "The mail server turned letters away because it had enough connections, and fewer cannot be set. Have it allow more from Hallkeep. Until then, how long letters take can tell a stranger whether an address is known here."
+                "The mail server turned letters away {why}. Fewer cannot be set. Have it allow more from Hallkeep. Until then, how long letters take can tell a stranger whether an address is known here."
             );
             return;
         }
@@ -78,12 +83,12 @@ impl TurnedAway {
         tracing::warn!(
             set,
             took,
-            "The mail server turned letters away because it had enough connections. Set HALLKEEP_LETTERS_AT_ONCE to {good}, or to what your mail server allows, divided by the number of copies. Until then, how long letters take can tell a stranger whether an address is known here."
+            "The mail server turned letters away {why}. Set HALLKEEP_LETTERS_AT_ONCE to {good}, or to what your mail server allows, divided by the number of copies. Until then, how long letters take can tell a stranger whether an address is known here."
         );
     }
 
-    /// The most that it took on at once, when there is something to say.
-    fn to_be_said(&self, at: Instant) -> Option<usize> {
+    /// The most that it took on at once, when there is something to say, and whether the server said why.
+    fn to_be_said(&self, at: Instant) -> Option<(usize, bool)> {
         let mut now = self.now();
         let (first, is_sure) = now.first?;
         if at.duration_since(first) < SETTLED {
@@ -96,7 +101,7 @@ impl TurnedAway {
         }
         now.said = Some(at);
         let open = now.open;
-        Some(std::mem::replace(&mut now.most, open))
+        Some((std::mem::replace(&mut now.most, open), is_sure))
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
@@ -122,14 +127,14 @@ mod tests {
             "others are still on their way"
         );
         drop(open);
-        assert_eq!(away.to_be_said(at(2)), Some(3));
+        assert_eq!(away.to_be_said(at(2)), Some((3, true)));
         for seconds in 3..3600 {
             away.note(NotSent::TooMany(432), at(seconds));
             assert_eq!(away.to_be_said(at(seconds)), None, "{seconds}");
         }
         let _one = away.took_on();
         away.note(NotSent::TooMany(432), at(3602));
-        assert_eq!(away.to_be_said(at(3604)), Some(1));
+        assert_eq!(away.to_be_said(at(3604)), Some((1, true)));
     }
 
     #[test]
@@ -143,6 +148,6 @@ mod tests {
         assert_eq!(away.to_be_said(later), None);
         drop(away.took_on());
         away.note(NotSent::TurnedAway(421), start);
-        assert_eq!(away.to_be_said(later), Some(1));
+        assert_eq!(away.to_be_said(later), Some((1, false)));
     }
 }
