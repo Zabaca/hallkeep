@@ -331,3 +331,12 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Moving from authentik: a yes cannot be taken back (it ends after a day), and whoever was brought by mistake can only be ended, and is not brought again | Ticket 36, "36d-2c", "Take back the people", is the spec: some 350 lines | 36d-2c |
 | Other blanks in a file for an app with SAML that is there: the note does not say that they change nothing, as it does for OpenID Connect | The same sentence | PR 197 |
 | A plan leaves out a setting that a table puts back to its default beside a template (Slack with `from = "address"`) | One line | PR 197 |
+| Somebody asked for an app through two organizations, one of which has ended, and the other says no: they read "waits" for up to 30 days and get no letter | `access_requests` gets the wall for ended organizations (`person_reads`, 0029) | PR 178 |
+| A new name or address that was still on its way to an app when the organization ended does not go there after it is brought back, until the next change | `find_accounts` begins with `changed` | PR 178 |
+| A sign-in at the very moment when an organization ends can read a 500, and the log calls it a fault in Hallkeep (1 in 96). Nobody gets in | The refusal of an ended organization | PR 178 |
+| The links for help, terms and privacy: a screen reader hears "link, Help" and not whose, and by Tab they come before the passkey | Whose they are in the link's name; the order | PR 201 |
+| `look set` answers with values and not on which pages they show; with several organizations a sign-in for no app shows no look, and `look show` does not say so | One sentence each | PR 201 |
+| An app cannot do without a link that its organization has: `clear` brings the organization's back | A value for "none" | PR 201 |
+| A bad address for help is answered with an example for terms | The example goes by the field | PR 201 |
+| No test notices when "choose" or the answer by SAML loses its colour and links | A test each | PR 201 |
+| The log says that an agent "asked to open the app to another organization" where it asked for open sign-up; the page of the yes says it right | Words of its own in `crates/api/src/log.rs`; they are made when the log is read, so entries that are there are mended too | PR 195 |
