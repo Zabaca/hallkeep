@@ -298,6 +298,8 @@ impl Api {
             ("person", side.admin.membership.to_string()),
             ("access", access.to_string()),
             ("key", key.to_string()),
+            // One of those whose app is read with what the organization's login is to it.
+            ("template", "slack".to_owned()),
         ]);
         for sql in PARTS.iter().flat_map(|part| part.lacks) {
             let sql = sql.replace("{organization}", &ids["organization"]);
@@ -382,6 +384,7 @@ PATCH  /api/v1/organizations/{organization}/apps/{app}                    manage
 DELETE /api/v1/organizations/{organization}/apps/{app}                    manage_apps
 POST   /api/v1/organizations/{organization}/apps/{app}/secret             manage_apps
 GET    /api/v1/organizations/{organization}/templates                      read
+GET    /api/v1/organizations/{organization}/templates/{template}           read
 GET    /api/v1/organizations/{organization}/access                        read
 POST   /api/v1/organizations/{organization}/access                        manage_access
 DELETE /api/v1/organizations/{organization}/access/{access}               manage_access
@@ -714,9 +717,13 @@ async fn nobody_can_tell_whether_something_of_another_organization_exists() {
     let api = Api::start().await;
     let (a, b) = (&api.fixture.a, &api.fixture.b);
     let theirs = api.ids(a).await;
+    // A template is Hallkeep's, and nothing of an organization.
     let nowhere = theirs
-        .keys()
-        .map(|name| (*name, GroupId::new().to_string()))
+        .iter()
+        .map(|(name, id)| match *name {
+            "template" => (*name, id.clone()),
+            _ => (*name, GroupId::new().to_string()),
+        })
         .collect();
     for route in table::<Store>()
         .iter()
@@ -1842,14 +1849,236 @@ async fn an_app_of_a_template_is_made_of_what_the_template_asks_for() {
         (&grafana["cannot"], &grafana["blanks"][0]["name"]),
         (&Value::Null, &json!("app_url"))
     );
+    assert_eq!(grafana["connects_with"], "oidc");
     let slack = called("slack").unwrap();
-    let cannot = slack["cannot"].as_str().unwrap();
-    assert!(
-        cannot.contains("SAML alone. Hallkeep can do that"),
-        "{cannot}"
+    assert_eq!(
+        (&slack["cannot"], &slack["connects_with"], &slack["fills"]),
+        (&Value::Null, &json!("saml"), &Value::Null)
     );
-    assert_eq!(slack["blanks"], json!([]));
+    assert_eq!(slack["blanks"][0]["name"], "workspace");
+    let microsoft = called("microsoft-365").unwrap();
+    let cannot = microsoft["cannot"].as_str().unwrap();
+    assert!(cannot.contains("SHA-1"), "{cannot}");
+    assert_eq!(
+        (&microsoft["connects_with"], &microsoft["blanks"]),
+        (&Value::Null, &json!([]))
+    );
     assert!(called("any-oidc").is_none() && called("any-saml").is_none());
+}
+
+const SAML: &str = "/api/v1/organizations/org-a/saml";
+
+fn slack(workspace: &str) -> Value {
+    json!({ "template": "slack", "blanks": { "workspace": workspace } })
+}
+
+/// The value that is put into the setting of this name.
+fn entered(told: &Value, field: &str) -> Value {
+    let mut all = told["settings"].as_array().unwrap().iter();
+    let one = all.find(|one| one["field"] == field);
+    one.unwrap_or_else(|| panic!("{field}: {told}"))["value"].clone()
+}
+
+fn codes(notes: &Value) -> Vec<String> {
+    let notes = notes.as_array().unwrap().iter();
+    notes
+        .map(|note| note["code"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// An app with SAML mostly wants our values before it shows its own, so they are read before it is added.
+/// Reading them makes nothing.
+#[tokio::test]
+async fn what_to_put_into_an_app_with_saml_is_read_before_it_is_added() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let slack = "/api/v1/organizations/org-a/templates/slack";
+    let certificate = "x.509 Certificate";
+    api.fixture.database.run("DELETE FROM saml_keys").await;
+    let without = api.get(slack, &admin).await.good();
+    let told = &without["in_the_app"];
+    assert_eq!(codes(&without["notes"]), ["no_saml_key"]);
+    assert_eq!(entered(told, certificate), Value::Null);
+    let login = api.get(SAML, &admin).await.good();
+    assert_eq!(
+        entered(told, "SAML 2.0 Endpoint URL"),
+        login["sign_in_address"]
+    );
+    assert_eq!(entered(told, "Identity Provider Issuer URL"), login["id"]);
+    assert_eq!(login["keys"], json!([]));
+    // What it costs there, and what has to be so, come before the settings.
+    let first = told["first"].as_array().unwrap();
+    assert!(
+        first[0].as_str().unwrap().contains("Business+"),
+        "{first:?}"
+    );
+    assert_eq!(first.len(), 2);
+
+    let keys = format!("{SAML}/keys");
+    let login = api.post(&keys, json!({}), &admin).await.good();
+    let signs = &login["keys"][0]["certificate"]["pem"];
+    let with = api.get(slack, &admin).await.good();
+    assert_eq!(&entered(&with["in_the_app"], certificate), signs);
+    assert_eq!(codes(&with["notes"]), [""; 0]);
+
+    // While a key is being replaced, a new app gets the one that signs now, and it is said.
+    let login = api.post(&keys, json!({}), &admin).await.good();
+    let next = &login["keys"][1];
+    let both = api.get(slack, &admin).await.good();
+    assert_eq!(&entered(&both["in_the_app"], certificate), signs);
+    assert_eq!(codes(&both["notes"]), ["saml_two_keys"]);
+    let sign = format!("{keys}/{}/sign", next["id"].as_str().unwrap());
+    api.post(&sign, json!({}), &admin).await.good();
+    let after = api.get(slack, &admin).await.good();
+    assert_eq!(
+        entered(&after["in_the_app"], certificate),
+        next["certificate"]["pem"]
+    );
+    assert_eq!(codes(&after["notes"]), ["saml_two_keys"]);
+
+    // An app with no page that begins signing in says what was not checked of it.
+    let figma = "/api/v1/organizations/org-a/templates/figma";
+    let figma = api.get(figma, &admin).await.good();
+    let notes = figma["in_the_app"]["notes"].to_string();
+    assert!(notes.contains("was not checked"), "{notes}");
+    assert!(
+        !with["in_the_app"]["notes"]
+            .to_string()
+            .contains("not checked")
+    );
+    // Nothing to put anywhere before an app with OpenID Connect is there, and no template of another name.
+    let grafana = "/api/v1/organizations/org-a/templates/grafana";
+    assert_eq!(
+        api.get(grafana, &admin).await.good()["in_the_app"],
+        Value::Null
+    );
+    let none = "/api/v1/organizations/org-a/templates/nothing-of-ours";
+    assert_eq!(api.get(none, &admin).await.json()["field"], "template");
+}
+
+#[tokio::test]
+async fn an_app_with_saml_is_made_of_a_template_as_it_would_be_typed() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let said = api.post(APPS, slack("northwind-dental"), &admin).await;
+    assert_eq!(said.status, 201, "{}", said.text);
+    let app = said.good();
+    // Nobody is chosen beforehand.
+    assert_eq!((&app["name"], &app["grants"]), (&json!("slack"), &json!(0)));
+    assert_eq!(app["launch_address"], "https://northwind-dental.slack.com");
+    let saml = &app["saml"];
+    assert_eq!(
+        saml,
+        &json!({
+            "id": "https://slack.com",
+            "addresses": [{ "address": "https://northwind-dental.slack.com/sso/saml", "number": null }],
+            "certificates": [],
+            "checks_requests": false,
+            "naming": {
+                "format": "persistent",
+                "from": "permanent_id",
+                "within": "northwind-dental.slack.com",
+                "meant_for": "https://slack.com",
+            },
+            "attributes": [
+                { "name": "User.Email", "from": "address" },
+                { "name": "first_name", "from": "given_name" },
+                { "name": "last_name", "from": "family_name" },
+            ],
+            "signed": "both",
+            "answers_anyway": false,
+        })
+    );
+    // The first key came with the app, and its certificate is the one to enter.
+    let told = &app["in_the_app"];
+    let pem = &app["saml_settings"]["certificates"][0]["pem"];
+    assert_eq!(&entered(told, "x.509 Certificate"), pem);
+    assert_eq!(told["first"].as_array().unwrap().len(), 2);
+
+    // What waits for a person when it is typed waits from a template too: every workspace of Slack has
+    // the one id, so another one says who is who.
+    let mut second = slack("other");
+    second["name"] = json!("chat");
+    let said = api.post(APPS, second, &admin).await;
+    assert_eq!(said.json()["code"], "waits_for_approval", "{}", said.text);
+
+    // What is sent counts, and the template stands for the rest.
+    let own = json!({
+        "template": "github",
+        "blanks": { "organization": "northwind-dental" },
+        "saml": { "attributes": [{ "name": "email", "from": "address" }] },
+    });
+    let own = api.post(APPS, own, &admin).await.good();
+    assert_eq!(
+        own["saml"]["attributes"],
+        json!([{ "name": "email", "from": "address" }])
+    );
+    assert_eq!(
+        own["saml"]["addresses"][0]["address"],
+        "https://github.com/orgs/northwind-dental/saml/consume"
+    );
+}
+
+/// What goes into an address decides where people's sign-ins are sent (R56).
+#[tokio::test]
+async fn a_blank_sends_no_sign_in_to_another_host() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let before = api.get(APPS, &admin).await.good();
+    for workspace in [
+        "evil.example.net/",
+        "evil.example.net#",
+        "a.b",
+        "a@b",
+        "a:1",
+        "a%2eb",
+        "\u{430}cme",
+        "xn--a",
+    ] {
+        let said = api.post(APPS, slack(workspace), &admin).await;
+        assert_eq!(
+            (said.status, &said.json()["field"]),
+            (422, &json!("blanks.workspace")),
+            "{workspace}: {}",
+            said.text
+        );
+    }
+    for organization in ["a/b", "..", "a?b", "a#b"] {
+        let body = json!({ "template": "github", "blanks": { "organization": organization } });
+        let said = api.post(APPS, body, &admin).await;
+        assert_eq!(
+            said.json()["field"],
+            "blanks.organization",
+            "{organization}: {}",
+            said.text
+        );
+    }
+    let body = json!({ "template": "figma", "blanks": {
+        "entity_id": "https://app.example.com/saml",
+        "acs_address": "http://app.example.com/saml/acs",
+    } });
+    let said = api.post(APPS, body, &admin).await;
+    assert_eq!(said.json()["field"], "blanks.acs_address", "{}", said.text);
+    // What no app with SAML is saved with is refused of a template too, at the blank that it comes from.
+    let one = "https://app.example.com/saml/acs";
+    for addresses in [format!("{one} {one}"), format!("{one},{one}")] {
+        let body = json!({ "template": "aws-iam-identity-center", "blanks": {
+            "entity_id": "https://app.example.com/saml/aws",
+            "acs_addresses": addresses,
+        } });
+        let said = api.post(APPS, body, &admin).await;
+        assert_eq!(
+            said.json()["field"],
+            "blanks.acs_addresses",
+            "{addresses}: {}",
+            said.text
+        );
+    }
+    let mut both = slack("northwind-dental");
+    both["oidc"] = json!({ "redirect_addresses": ["https://example.com/back"] });
+    let said = api.post(APPS, both, &admin).await;
+    assert_eq!(said.json()["field"], "saml", "{}", said.text);
+    assert_eq!(api.get(APPS, &admin).await.good(), before);
 }
 
 /// A template is a way to say what an app is, and no way round what is checked of one.
@@ -1868,7 +2097,7 @@ async fn a_template_takes_nothing_past_the_checks_of_an_app() {
         (with(json!({ "template": "nothing-of-ours" })), "template"),
         (with(json!({ "template": 1 })), "template"),
         (
-            with(json!({ "template": "slack", "blanks": {} })),
+            with(json!({ "template": "microsoft-365", "blanks": {} })),
             "template",
         ),
         (with(json!({ "blanks": [] })), "blanks"),

@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{SamlNameFormat, SamlNameFrom, SamlSigned, SamlSource};
 
+use hallkeep_core::{SamlConnection, SamlUnfit};
+
 use super::*;
 
 fn given(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -269,6 +271,11 @@ const OWN_SAML: OwnSaml<'static> = OwnSaml {
     certificate: Some(PEM),
 };
 
+/// Takes any connection, for what is looked at here. The server's own check is asked in the server's tests.
+fn any(_: &SamlConnection) -> Result<(), SamlUnfit> {
+    Ok(())
+}
+
 fn saml_examples(template: &Template) -> BTreeMap<String, String> {
     let asks = template.saml_asks().into_iter();
     asks.map(|one| (one.name.clone(), one.example.clone()))
@@ -277,7 +284,7 @@ fn saml_examples(template: &Template) -> BTreeMap<String, String> {
 
 fn made(name: &str, sent: &[(&str, &str)]) -> FilledSaml<'static> {
     template(name)
-        .saml_app(&given(sent))
+        .saml_app(&given(sent), any)
         .unwrap_or_else(|why| panic!("{name}: {why:?}"))
 }
 
@@ -285,7 +292,7 @@ fn made(name: &str, sent: &[(&str, &str)]) -> FilledSaml<'static> {
 fn refused_of_saml(name: &str, blank: &str, value: &str) -> Vec<String> {
     let mut sent = saml_examples(template(name));
     sent.insert(blank.to_owned(), value.to_owned());
-    match template(name).saml_app(&sent) {
+    match template(name).saml_app(&sent, any) {
         Err(NotMade::Blanks(faults)) => faults.into_iter().map(|one| one.blank).collect(),
         other => panic!("{name} {blank} {value}: {other:?}"),
     }
@@ -302,7 +309,7 @@ fn every_app_with_saml_that_is_ready_is_made_of_its_examples() {
         }
         let name = &*template.name;
         ready.push(name);
-        let filled = template.saml_app(&saml_examples(template));
+        let filled = template.saml_app(&saml_examples(template), any);
         let filled = filled.unwrap_or_else(|why| panic!("{name}: {why:?}"));
         let connection = &filled.connection;
         assert!(connection.certificates.is_empty(), "{name}");
@@ -418,7 +425,7 @@ fn what_the_app_shows_is_taken_as_it_stands() {
 #[test]
 fn the_certificate_is_given_as_the_app_takes_it() {
     let zoom = template("zoom");
-    let filled = zoom.saml_app(&saml_examples(zoom)).unwrap();
+    let filled = zoom.saml_app(&saml_examples(zoom), any).unwrap();
     let value = |told: &Told<'_>, field: &str| {
         let one = told.settings.iter().find(|one| one.field == field);
         one.unwrap().value.clone()
@@ -461,6 +468,13 @@ fn what_would_send_a_sign_in_elsewhere_is_refused() {
         "\u{430}cme",
         "n\u{43e}rthwind",
         "xn--a.b",
+        // A label that no name in a host begins so: the finished address is not one.
+        "xn--a",
+        "a.enterprise.b",
+        "a.b.enterprise",
+        ".enterprise",
+        "enterprise.a",
+        "a.Enterprise",
         &long,
     ] {
         assert_eq!(
@@ -500,6 +514,14 @@ fn what_would_send_a_sign_in_elsewhere_is_refused() {
             "{value}"
         );
     }
+    for between in [",", ", ", ";"] {
+        let two = ["https://app.example.com/acs", "https://two.example.com/acs"].join(between);
+        assert_eq!(
+            refused_of_saml("aws-iam-identity-center", "acs_addresses", &two),
+            ["acs_addresses"],
+            "{two}"
+        );
+    }
     let many = "https://app.example.com/acs ".repeat(values::MOST_ADDRESSES + 1);
     assert_eq!(
         refused_of_saml("aws-iam-identity-center", "acs_addresses", &many),
@@ -507,6 +529,51 @@ fn what_would_send_a_sign_in_elsewhere_is_refused() {
     );
     assert_eq!(refused_of_saml("figma", "entity_id", "a b"), ["entity_id"]);
     assert_eq!(refused_of_saml("figma", "other", "x"), ["other"]);
+}
+
+/// Each pattern lets this through, and only the reading of the finished address refuses it.
+#[test]
+fn a_name_that_no_host_has_is_refused_when_the_address_is_made() {
+    assert_eq!(
+        refused_of_saml("slack", "workspace", "xn--a"),
+        ["workspace"]
+    );
+    assert_eq!(
+        refused("cloudflare-dashboard", &[("team_name", "xn--a")]),
+        ["team_name"]
+    );
+}
+
+#[test]
+fn slack_takes_the_address_of_an_enterprise_organization() {
+    let filled = made("slack", &[("workspace", "northwind-dental.enterprise")]);
+    let address = "https://northwind-dental.enterprise.slack.com/sso/saml";
+    assert_eq!(filled.connection.addresses[0].address, address);
+    assert_eq!(
+        filled.launch_address.as_deref(),
+        Some("https://northwind-dental.enterprise.slack.com")
+    );
+}
+
+#[test]
+fn what_no_app_is_saved_with_is_told_at_the_blank_that_it_comes_from() {
+    let at = |name: &str, field: &'static str| {
+        let template = template(name);
+        let refuses = |_: &SamlConnection| {
+            let detail = "Not so.".to_owned();
+            Err(SamlUnfit { field, detail })
+        };
+        match template.saml_app(&saml_examples(template), refuses) {
+            Err(NotMade::Blanks(faults)) => faults.into_iter().map(|one| one.blank).collect(),
+            Err(NotMade::Cannot(why)) => vec![why],
+            Ok(_) => Vec::new(),
+        }
+    };
+    let aws = "aws-iam-identity-center";
+    assert_eq!(at(aws, "addresses"), ["acs_addresses"]);
+    assert_eq!(at(aws, "id"), ["entity_id"]);
+    assert_eq!(at("slack", "naming"), ["workspace"]);
+    assert_eq!(at("slack", "attributes"), ["Not so."]);
 }
 
 /// The finished address is read again, so that a template whose pattern lets too much through sends nobody
@@ -555,7 +622,7 @@ fn microsoft_365_is_not_offered_and_says_why() {
         panic!("it is offered")
     };
     assert!(why.contains("SHA-1") && why.contains("SHA-256"), "{why}");
-    let filled = microsoft.saml_app(&given(&[("domain", "example.com")]));
+    let filled = microsoft.saml_app(&given(&[("domain", "example.com")]), any);
     assert!(matches!(filled, Err(NotMade::Cannot(said)) if said == why));
     assert_eq!(microsoft.opened_unchecked(), None);
 }

@@ -376,6 +376,7 @@ const WORDS: &[&str] = &[
     "offer_not_found",
     "offer_refused_lately",
     "offline_access",
+    "oidc",
     "oidc.groups_in_id_token",
     "oidc.logout_addresses",
     "oidc.offline_access",
