@@ -162,6 +162,8 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["rules"]) => shows("rules"),
         ("GET", ["approvals", ..]) => shows("waiting"),
         ("GET", ["access"]) => "who_can_use".to_owned(),
+        ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
+        ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("POST", ["apps"]) => "add_app".to_owned(),
         ("POST", ["access"]) => "give_access".to_owned(),

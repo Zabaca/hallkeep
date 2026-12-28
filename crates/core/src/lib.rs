@@ -117,6 +117,7 @@ mod roles;
 mod rules;
 mod saml;
 mod saml_keys;
+mod saml_setup;
 mod session;
 mod signin;
 mod title;
@@ -179,6 +180,7 @@ pub use organization::*;
 pub use plans::*;
 pub use saml::*;
 pub use saml_keys::*;
+pub use saml_setup::*;
 pub use title::{
     NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, name_part, name_part_shown, one_line,
     title, title_shown,

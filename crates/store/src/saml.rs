@@ -7,9 +7,9 @@ use hallkeep_core::{
     Acting, AppId, EmailTold, Event, Failure, Granted, Listed, Made, MembershipId, Mention, Named,
     NewSamlApp, NewSamlKey, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Profile,
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
-    SamlChange, SamlConnection, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom, SamlNaming,
-    SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource, SessionId, Thing,
-    highest,
+    SamlChange, SamlConnection, SamlFailure, SamlIdWas, SamlMove, SamlNameFormat, SamlNameFrom,
+    SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource,
+    SessionId, Thing, highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::name_in;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{before, each, id_and_name, listed, mention, missing, rows_of};
 use crate::organization::expected;
@@ -263,6 +264,9 @@ impl SamlApps for Store {
             };
             let address = new.launch_address.clone();
             tx.create_app_rows(&[(app.clone(), address)]).await?;
+            if new.needs_full_name {
+                tx.need_full_names(&[id]).await?;
+            }
             tx.save_saml_connection(id, &new.connection).await?;
             tx.record(by.actor(), &Event::AppAdded { app: app.clone() })
                 .await?;
@@ -319,6 +323,21 @@ impl SamlApps for Store {
         .await
     }
 
+    async fn saml_move(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        addresses: &[SamlAddress],
+    ) -> Result<SamlMove> {
+        self.read(by, |mut tx| async move {
+            let app = tx.saml_app(app).await?.app.id;
+            let addresses = each(addresses, |one| one.address.clone());
+            let does = tx.saml_move(app, &addresses).await?;
+            Ok((tx, does))
+        })
+        .await
+    }
+
     async fn saml_person_ids(
         &self,
         by: &Acting,
@@ -344,7 +363,7 @@ impl SamlApps for Store {
                 Ok(SamlPersonId {
                     member: Named {
                         id: MembershipId::from_uuid(row.try_get("id")?),
-                        name: row.try_get("name")?,
+                        name: name_in(row, "name")?,
                     },
                     id: row.try_get("called")?,
                 })
@@ -889,6 +908,7 @@ mod tests {
             name: name.to_owned(),
             title: name.to_uppercase(),
             launch_address: None,
+            needs_full_name: false,
             connection,
             another_account: false,
         }

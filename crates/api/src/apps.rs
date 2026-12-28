@@ -21,9 +21,9 @@ use crate::fields::flag;
 use crate::plans::words::named;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Route, SEARCH, page, search};
-use crate::saml::{STAY_IN, SamlShown};
+use crate::saml::{Basics, STAY_IN, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent};
 use crate::shown::{List, Note};
-use crate::{Storage, rules};
+use crate::{Storage, rules, saml};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -41,12 +41,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Method::POST,
             "/apps",
             "add_app",
-            "Adds an app that signs people in with OpenID Connect.",
+            "Adds an app that signs people in with OpenID Connect, or with SAML.",
             Permission::ManageApps,
             Shape::of::<AppInFull>(),
             add,
         )
-        .more("The answer has all that the app's own settings page asks for, and its secret, which is never shown again. Nobody can open the app until they are given access.")
+        .more("The answer has all that the app's own settings page asks for, and with OpenID Connect its secret, which is never shown again. Nobody can open the app until they are given access. With SAML, \"saml_settings\" is what the app has to be given, and the organization's first key for it is made if there is none.")
         .takes::<AppToAdd>()
         .creates()
         .tells_version(),
@@ -69,7 +69,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppToShow>(),
             change,
         )
-        .more("A list that is sent takes the place of the whole list that is there. Its id, its client id and whether it is public never change.")
+        .more("A list that is sent takes the place of the whole list that is there. Its id, its client id and whether it is public never change. Send \"saml\" without anything beside it; \"apps/{app}/saml/check\" shows before what it would do.")
         .takes::<AppToChange>()
         .versioned()
         .tells_version(),
@@ -351,6 +351,9 @@ pub struct AppInFull {
     /// Null for an app that uses SAML.
     #[schema(required = true)]
     settings: Option<Settings>,
+    /// The same for an app that uses SAML. Null for any other, and when it could not be read.
+    #[schema(required = true)]
+    saml_settings: Option<SamlSettings>,
     /// What is still to be done, or to be known.
     notes: Vec<Note>,
 }
@@ -413,7 +416,7 @@ pub struct Settings {
 }
 
 impl AppInFull {
-    fn of<S>(app: App, call: &Call<S>, secret: Option<&RandomToken>) -> Self {
+    async fn of<S: Storage>(app: App, call: &Call<S>, secret: Option<&RandomToken>) -> Self {
         let organization = call.organization();
         let oidc = app.oidc();
         let name = named(&app.name);
@@ -467,10 +470,29 @@ impl AppInFull {
                 ),
             ));
         }
+        let saml_settings = saml::settings(call, &app).await;
+        if app.saml().is_some_and(|one| one.checks_requests) {
+            notes.push(Note::new(
+                "saml_requests_checked",
+                "Each request of this app has to be signed, and has to come by redirect: one that is posted lets nobody in.",
+                "If the app posts its requests, change \"saml.checks_requests\" to false.",
+            ));
+        }
+        if saml_settings
+            .as_ref()
+            .is_some_and(|one| one.certificates.is_empty())
+        {
+            notes.push(Note::new(
+                "saml_key_closed",
+                "The organization has no key for SAML that opens, so nobody can sign in to this app.",
+                format!("Look at the keys: \"GET /api/v1/organizations/{organization}/saml\"."),
+            ));
+        }
         let settings = oidc.map(|oidc| Settings::of(oidc, call, secret));
         Self {
             app: app.into(),
             settings,
+            saml_settings,
             notes,
         }
     }
@@ -523,7 +545,12 @@ pub struct AppToAdd {
     /// Without this, false.
     #[schema(nullable = false)]
     needs_full_name: Option<bool>,
-    oidc: OidcToAdd,
+    /// For an app that uses OpenID Connect, and for one that gets a front check. Every app has this or `saml`.
+    #[schema(nullable = false)]
+    oidc: Option<OidcToAdd>,
+    /// For an app that uses SAML.
+    #[schema(nullable = false)]
+    saml: Option<SamlToAdd>,
 }
 
 /// How to connect it.
@@ -591,6 +618,9 @@ pub struct AppToChange {
     needs_full_name: Option<bool>,
     #[schema(nullable = false)]
     oidc: Option<OidcToChange>,
+    /// By itself: with something beside it, it is refused.
+    #[schema(nullable = false)]
+    saml: Option<SamlToChange>,
 }
 
 /// What to change of its connection.
@@ -631,18 +661,27 @@ async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>
     call.storage.set_by(&call.by, &what).await.map_err(failed)
 }
 
-async fn answer<S: Storage>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
+/// `note` is of what a change did beside what it was asked.
+async fn answer<S: Storage>(
+    app: App,
+    call: &Call<S>,
+    set_by_file: Option<String>,
+    note: Option<Note>,
+) -> Answer {
     let (id, version) = (app.id, app.version);
     let (lacking_names, lacking_names_not_looked_up) = if app.needs_full_name {
         lacking_names(call, id).await
     } else {
         (None, false)
     };
+    let sign_ins = sign_ins(call, &[id]).await.remove(&id);
+    let mut app = AppInFull::of(app, call, None).await;
+    app.notes.extend(note);
     let shown = AppToShow {
         lacking_names,
         lacking_names_not_looked_up,
-        sign_ins: sign_ins(call, &[id]).await.remove(&id),
-        app: AppInFull::of(app, call, None),
+        sign_ins,
+        app,
         set_by_file,
     };
     Answer::of(&shown).at_version(version)
@@ -668,7 +707,7 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
     let app = app.map_err(failed)?;
     let file = file_of(&app, &call).await?;
-    Ok(answer(app, &call, file).await)
+    Ok(answer(app, &call, file, None).await)
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -684,7 +723,25 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let needs_full_name = body.may("needs_full_name", flag).unwrap_or(false);
     let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
     let such_as = "{\"redirect_addresses\": [\"https://grafana.example.com/login/generic_oauth\"]}";
-    let oidc = body.need_part("oidc", such_as, |oidc| {
+    let by_saml = body.has("saml");
+    if by_saml && body.has("oidc") {
+        body.fault(
+            "saml",
+            "An app signs people in with OpenID Connect or with SAML, and both were sent.",
+            "Send the one that the app is to use. OpenID Connect is the better one where it takes both.",
+        );
+    } else if !by_saml {
+        body.has_to_be_there("oidc", such_as);
+    }
+    let saml = body.part("saml", |saml| {
+        if by_saml {
+            saml.has_to_be_there("id", "\"https://notes.example.com\"");
+            let address = "[{\"address\": \"https://notes.example.com/saml\"}]";
+            saml.has_to_be_there("addresses", address);
+        }
+        Sent::read(saml, &[], &*call.saml)
+    });
+    let oidc = body.part("oidc", |oidc| {
         let public = oidc.may("public", flag).unwrap_or(false);
         let redirect = oidc.may("redirect_addresses", |value| {
             rules::some_redirect_addresses(value, public)
@@ -715,6 +772,19 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             needs_full_name: false,
         })
     });
+    if by_saml {
+        let name = body.done(name)?;
+        let basics = Basics {
+            title: title.unwrap_or_else(|| name.clone()),
+            name,
+            launch_address,
+            needs_full_name,
+        };
+        let (app, before) = saml::add(&call, basics, saml).await?;
+        let version = app.version;
+        let app = AppInFull::of(app, &call, None).await;
+        return Ok(Answer::made(&app, before).at_version(version));
+    }
     let new = name.zip(oidc).map(|(name, oidc)| NewApp {
         title: title.unwrap_or_else(|| name.clone()),
         name,
@@ -731,7 +801,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let version = app.version;
     // The secret made just now is nobody's when the app was there before.
     let secret = Some(&secret).filter(|_| !before && app.oidc().is_some_and(|oidc| !oidc.public));
-    let app = AppInFull::of(app, &call, secret);
+    let app = AppInFull::of(app, &call, secret).await;
     Ok(Answer::made(&app, before).at_version(version))
 }
 
@@ -770,13 +840,22 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         change.outlasts_sign_out = oidc.may("outlasts_sign_out", flag);
         change.tell_sign_out_address = oidc.may_end("tell_sign_out_address", rules::web_address);
     });
+    let by_saml = body.has("saml");
+    let had = app.saml().map(|saml| saml.certificates.as_slice());
+    let saml = body.part("saml", |saml| {
+        Sent::read(saml, had.unwrap_or_default(), &*call.saml)
+    });
     body.done(Some(()))?;
+    if by_saml {
+        let (app, note) = saml::change(&call, app, &change, saml).await?;
+        return Ok(answer(app, &call, file, note).await);
+    }
     let id = Ref::Id(app.id);
     let app = call
         .storage
         .change_app(&call.by, &id, call.version, &change, call.now)
         .await;
-    Ok(answer(app.map_err(failed)?, &call, file).await)
+    Ok(answer(app.map_err(failed)?, &call, file, None).await)
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -795,6 +874,6 @@ async fn new_secret<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         .await;
     let app = app.map_err(failed)?;
     let version = app.version;
-    let app = AppInFull::of(app, &call, Some(&secret));
+    let app = AppInFull::of(app, &call, Some(&secret)).await;
     Ok(Answer::of(&app).at_version(version))
 }

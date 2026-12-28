@@ -1,0 +1,329 @@
+//! Apps with SAML by the API: what is refused of them, and what an app is told.
+
+use super::*;
+
+const SAML: &str = "/api/v1/organizations/org-a/saml";
+
+/// Without a key and an app, and as a person, since an agent often waits for one.
+async fn start() -> (Api, As) {
+    let api = Api::start().await;
+    let none = "DELETE FROM saml_connections; DELETE FROM saml_keys";
+    api.fixture.database.run(none).await;
+    let admin = api.console(api.fixture.a.admin.person).await;
+    (api, admin)
+}
+
+fn notes() -> Value {
+    json!({ "name": "notes", "title": "Notes", "saml": {
+        "id": "https://notes.example.com",
+        "addresses": [{ "address": "https://notes.example.com/saml" }],
+    } })
+}
+
+/// The fields and codes of what was wrong.
+fn faults(said: &Said) -> Vec<(String, String)> {
+    assert_eq!(said.status, 422, "{}", said.text);
+    said.problem();
+    let said = said.json();
+    let word = |fault: &Value, name: &str| fault[name].as_str().unwrap().to_owned();
+    let faults = said["faults"].as_array().unwrap().iter();
+    faults
+        .map(|fault| (word(fault, "field"), word(fault, "code")))
+        .collect()
+}
+
+/// Refusal R53.
+#[tokio::test]
+async fn an_app_with_saml_that_cannot_be_is_refused_and_makes_no_key() {
+    let (api, admin) = start().await;
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut new = notes();
+        change(&mut new);
+        new
+    };
+    for (new, field, code) in [
+        (
+            with(&|new| new["saml"] = json!({ "id": "https://notes.example.com" })),
+            "saml.addresses",
+            "field_missing",
+        ),
+        (
+            with(&|new| new["saml"] = json!({ "addresses": new["saml"]["addresses"] })),
+            "saml.id",
+            "field_missing",
+        ),
+        (
+            with(&|new| new["saml"]["addresses"][0]["address"] = json!("javascript:alert(1)")),
+            "saml.addresses",
+            "value_wrong",
+        ),
+        (
+            with(&|new| new["saml"]["addresses"][0]["number"] = json!(65536)),
+            "saml.addresses[0].number",
+            "value_wrong",
+        ),
+        (
+            with(&|new| new["saml"]["addresses"][0]["binding"] = json!("artifact")),
+            "saml.addresses[0].binding",
+            "field_unknown",
+        ),
+        (
+            with(&|new| new["saml"]["certificates"] = json!(["AB:CD"])),
+            "saml.certificates[0]",
+            "value_wrong",
+        ),
+        (
+            with(&|new| new["saml"]["checks_requests"] = json!(true)),
+            "saml.certificates",
+            "value_wrong",
+        ),
+        (
+            with(&|new| new["saml"]["naming"] = json!({ "from": "groups" })),
+            "saml.naming.from",
+            "value_wrong",
+        ),
+        (
+            with(&|new| new["saml"]["signed"] = json!("nothing")),
+            "saml.signed",
+            "value_wrong",
+        ),
+        (
+            with(&|new| new["oidc"] = json!({ "public": true })),
+            "saml",
+            "value_wrong",
+        ),
+    ] {
+        let said = api.post(APPS, new, &admin).await;
+        assert_eq!(faults(&said), [(field.to_owned(), code.to_owned())]);
+    }
+    let login = api.get(SAML, &admin).await.good();
+    assert_eq!(login["keys"], json!([]));
+    assert_eq!(login["notes"][0]["code"], "no_saml_key");
+}
+
+#[tokio::test]
+async fn an_app_with_saml_is_told_what_to_enter_and_changed_by_parts() {
+    let (api, admin) = start().await;
+    let login = api.get(SAML, &admin).await.good();
+    let id = format!("{ISSUER}/saml/{}", api.fixture.a.organization);
+    assert_eq!(login["id"], id);
+    assert_eq!(login["sign_in_address"], format!("{id}/sign-in"));
+
+    let said = api.post(APPS, notes(), &admin).await;
+    assert_eq!(said.status, 201, "{}", said.text);
+    let app = said.good();
+    let settings = &app["saml_settings"];
+    assert_eq!(
+        (&settings["id"], &app["settings"]),
+        (&json!(id), &Value::Null)
+    );
+    assert_eq!(settings["sign_in_address"], login["sign_in_address"]);
+    let certificate = &settings["certificates"][0];
+    assert!(
+        certificate["pem"]
+            .as_str()
+            .unwrap()
+            .starts_with("-----BEGIN CERTIFICATE-----")
+    );
+    let naming = |app: &Value| {
+        let naming = &app["saml"]["naming"];
+        (naming["from"].clone(), naming["format"].clone())
+    };
+    assert_eq!(naming(&app), (json!("address"), json!("email")));
+    let login = api.get(SAML, &admin).await.good();
+    assert_eq!(&login["keys"][0]["certificate"], certificate);
+
+    // A part that is not named stays, and the way a name is written goes with where it comes from.
+    let at = format!("{APPS}/notes");
+    let own = certificate["pem"].clone();
+    let change = json!({ "saml": { "naming": { "from": "permanent_id" }, "certificates": [own] } });
+    let app = api.patch(&at, change, &admin).await.good();
+    assert_eq!(naming(&app), (json!("permanent_id"), json!("persistent")));
+    assert_eq!(
+        app["saml"]["addresses"][0]["address"],
+        "https://notes.example.com/saml"
+    );
+    // One that the app has is known by its fingerprint.
+    let change = json!({ "saml": { "certificates": [certificate["fingerprint"]], "checks_requests": true } });
+    let app = api.patch(&at, change, &admin).await.good();
+    let version = app["version"].clone();
+    let codes: Vec<_> = app["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| &note["code"])
+        .collect();
+    assert!(codes.contains(&&json!("saml_requests_checked")), "{app}");
+
+    // Refusal R53. What changes the app beside it is a request of its own, and nothing of it is done.
+    let both = json!({ "title": "Other", "saml": { "signed": "answer" } });
+    let said = api.patch(&at, both, &admin).await;
+    assert_eq!(
+        faults(&said),
+        [("saml".to_owned(), "value_wrong".to_owned())]
+    );
+    let none = json!({ "saml": { "certificates": [] } });
+    let said = api.patch(&at, none.clone(), &admin).await;
+    assert_eq!(
+        faults(&said),
+        [("saml.certificates".to_owned(), "value_wrong".to_owned())]
+    );
+    let said = api
+        .post(&format!("{at}/saml/check"), none.clone(), &admin)
+        .await;
+    assert_eq!(
+        faults(&said),
+        [("saml.certificates".to_owned(), "value_wrong".to_owned())]
+    );
+    let checked = json!({ "saml": { "signed": "answer" } });
+    let checked = api
+        .post(&format!("{at}/saml/check"), checked, &admin)
+        .await
+        .good();
+    assert_eq!(
+        (&checked["saml"]["signed"], &checked["accounts_over"]),
+        (&json!("answer"), &json!(0))
+    );
+    let app = api.get(&at, &admin).await.good();
+    assert_eq!(
+        (&app["version"], &app["saml"]["signed"]),
+        (&version, &json!("both"))
+    );
+
+    // An app that uses the other way has nothing of this.
+    api.post(
+        APPS,
+        json!({ "name": "closed", "oidc": { "public": true } }),
+        &admin,
+    )
+    .await
+    .good();
+    for said in [
+        api.patch(
+            &format!("{APPS}/closed"),
+            json!({ "saml": { "signed": "both" } }),
+            &admin,
+        )
+        .await,
+        api.post(
+            &format!("{APPS}/closed/saml/check"),
+            json!({ "saml": {} }),
+            &admin,
+        )
+        .await,
+    ] {
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (409, "app_not_saml")
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_address_that_ends_a_word_says_so_before_and_after() {
+    let (api, admin) = start().await;
+    api.post(APPS, notes(), &admin).await.good();
+    let mut second = notes();
+    second["name"] = json!("notes-2");
+    second["saml"]["addresses"][0]["address"] = json!("https://notes.example.com/2");
+    second["saml"]["another_account"] = json!(true);
+    api.post(APPS, second, &admin).await.good();
+    let to = json!({ "saml": { "addresses": [{ "address": "https://notes.example.com/3" }] } });
+    let at = format!("{APPS}/notes-2");
+    let checked = api
+        .post(&format!("{at}/saml/check"), to.clone(), &admin)
+        .await
+        .good();
+    assert_eq!(
+        (&checked["accounts_over"], &checked["people_who_would_wait"]),
+        (&json!(1), &json!(0))
+    );
+    let told = |of: &Value| {
+        let notes = of["notes"].as_array().unwrap().iter();
+        let of: Vec<_> = notes
+            .filter(|note| note["code"] == "another_account_over")
+            .collect();
+        assert!(of.len() < 2);
+        of.first()
+            .map(|note| note["detail"].as_str().unwrap().to_owned())
+    };
+    assert!(
+        told(&checked)
+            .unwrap()
+            .starts_with("With this address the word ends that 1 other app")
+    );
+    // Said again in the same breath, it goes on.
+    let mut again = to.clone();
+    again["saml"]["another_account"] = json!(true);
+    let kept = api
+        .post(&format!("{at}/saml/check"), again, &admin)
+        .await
+        .good();
+    assert_eq!(told(&kept), None);
+    let changed = api.patch(&at, to, &admin).await.good();
+    assert!(
+        told(&changed)
+            .unwrap()
+            .starts_with("With this address the word ended")
+    );
+    assert_eq!(told(&api.get(&at, &admin).await.good()), None);
+}
+
+/// Refusal R30, and R54 for a key that does not open.
+#[tokio::test]
+async fn a_key_that_does_not_open_is_not_let_sign() {
+    let (api, admin) = start().await;
+    let keys = format!("{SAML}/keys");
+    let ids = |login: &Value| -> Vec<(String, String)> {
+        let word = |key: &Value, name: &str| key[name].as_str().unwrap().to_owned();
+        let keys = login["keys"].as_array().unwrap().iter();
+        keys.map(|key| (word(key, "id"), word(key, "state")))
+            .collect()
+    };
+    let first = ids(&api.post(&keys, json!({}), &admin).await.good());
+    assert_eq!(first[0].1, "active");
+    let both = ids(&api.post(&keys, json!({}), &admin).await.good());
+    assert_eq!((&both[0], both[1].1.as_str()), (&first[0], "next"));
+    let third = api.post(&keys, json!({}), &admin).await;
+    assert_eq!(
+        (third.status, third.problem().as_str()),
+        (409, "saml_key_exists")
+    );
+    let sign = |id: &str| format!("{keys}/{id}/sign");
+    let login = api.post(&sign(&both[1].0), json!({}), &admin).await.good();
+    let states: Vec<_> = ids(&login).into_iter().map(|(_, state)| state).collect();
+    assert_eq!(states, ["active", "former"]);
+    let signs = api.delete(&format!("{keys}/{}", both[1].0), &admin).await;
+    assert_eq!(
+        (signs.status, signs.problem().as_str()),
+        (409, "saml_key_signs")
+    );
+
+    // As after the ring was lost.
+    let lost = format!(
+        "SET session_replication_role = replica;
+        UPDATE saml_keys SET private_key = 'sealed' WHERE id = '{}'",
+        both[0].0
+    );
+    api.fixture.database.run(lost).await;
+    let closed = api.post(&sign(&both[0].0), json!({}), &admin).await;
+    assert_eq!(
+        (closed.status, closed.problem().as_str()),
+        (409, "saml_key_closed")
+    );
+    let login = api.get(SAML, &admin).await.good();
+    assert_eq!(login["keys"][1]["certificate"], Value::Null);
+    assert_eq!(login["notes"][0]["code"], "saml_key_closed");
+    for other in ["wiki", &KeyId::new().to_string()] {
+        let said = api.post(&sign(other), json!({}), &admin).await;
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (404, "saml_key_not_found")
+        );
+    }
+    let ended = api
+        .delete(&format!("{keys}/{}", both[0].0), &admin)
+        .await
+        .good();
+    assert_eq!(ids(&ended).len(), 1);
+}

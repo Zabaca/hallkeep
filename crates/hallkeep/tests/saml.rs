@@ -77,6 +77,7 @@ async fn connect(server: &Server, name: &str, change: impl FnOnce(&mut SamlConne
         name: short,
         title: name.to_owned(),
         launch_address: None,
+        needs_full_name: false,
         connection,
         another_account: false,
     };

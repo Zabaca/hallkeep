@@ -1,13 +1,46 @@
-//! Apps that sign people in with SAML (ticket 32c). The routes that set one up come with 32e-2.
+//! Apps that sign people in with SAML (ticket 32): what each is set up with, and what it is told.
 
-use hallkeep_core::{SamlConnection, SamlFailure, shown_fingerprint};
-
+use axum::http::Method;
+use hallkeep_core::{
+    App, AppChange, AppId, MOST_SAML_ATTRIBUTES, NewSamlApp, Permission, Ref, SamlAddress,
+    SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection, SamlFailure,
+    SamlMove, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSetup, SamlSigned, SamlSource, Thing,
+    saml_login_id, saml_signs_in_at, shown_fingerprint,
+};
 use serde::Serialize;
+use serde_json::Value;
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::Storage;
 use crate::approvals::words::whose_it_was;
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::{Fields, Read, each, flag, object, text, wrong};
 use crate::plans::words::quoted;
-use crate::problem::{Code, Problem};
+use crate::problem::{Code, Fault, Problem};
+use crate::route::{Answer, Call, Route};
+use crate::shown::Note;
+
+/// So many of each are read. `saml-sign-in` says how many an app can have.
+const MOST: usize = 100;
+const AS_THE_APP_SAYS: &str =
+    "Take it from the app's own settings page or its metadata, as it stands there.";
+
+pub fn routes<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/saml/check",
+            "check_saml_change",
+            "Shows how an app with SAML would be connected after a change, and what else that would do. Nothing is changed.",
+            Permission::ManageApps,
+            Shape::of::<SamlChecked>(),
+            check,
+        )
+        .takes::<SamlToCheck>(),
+    ]
+}
 
 /// What turning it off, or removing it, does not do.
 pub const STAY_IN: &str = "Whoever is in it already stays in until it ends that itself: an app with SAML is told nothing.";
@@ -109,13 +142,514 @@ impl From<SamlConnection> for SamlShown {
     }
 }
 
+/// What the app's own settings page asks for. Most take the metadata and find the rest in it.
+#[derive(Serialize, ToSchema)]
+pub struct SamlSettings {
+    /// What the organization's login calls itself: its entity id, or issuer.
+    #[schema(example = "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    pub id: String,
+    /// Where the app sends people to sign in (single sign-on service), by redirect or by POST.
+    #[schema(
+        example = "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/sign-in"
+    )]
+    pub sign_in_address: String,
+    /// Where all of this is as metadata, for an app that reads it.
+    #[schema(example = "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    pub metadata_address: String,
+    /// The one that signs is the first. An app that takes two gets both, and goes on working when the key is
+    /// changed. Empty while there is no key, or none that opens.
+    pub certificates: Vec<CertificateShown>,
+}
+
+/// A certificate.
+#[derive(Clone, Serialize, ToSchema)]
+#[schema(as = SamlCertificate)]
+pub struct CertificateShown {
+    #[schema(example = "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n")]
+    pem: String,
+    /// SHA-256 over it, by which one is told from another.
+    #[schema(example = "AB:CD:EF")]
+    fingerprint: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2032-01-09T12:00:00Z")]
+    ends_at: OffsetDateTime,
+}
+
+impl From<SamlCertificateText> for CertificateShown {
+    fn from(text: SamlCertificateText) -> Self {
+        Self {
+            pem: text.pem,
+            fingerprint: shown_fingerprint(&text.fingerprint),
+            ends_at: text.ends_at,
+        }
+    }
+}
+
+/// What an app's settings page is told of the organization's login, for one that uses SAML. It is told beside
+/// the app, so where it cannot be read the app is shown all the same.
+pub async fn settings<S: Storage>(call: &Call<S>, app: &App) -> Option<SamlSettings> {
+    app.saml()?;
+    let keys = match call.storage.saml_keys(&call.by).await {
+        Ok(keys) => keys,
+        Err(error) => {
+            tracing::warn!(code = "saml_keys_not_read", %error, "The certificates for SAML could not be read, so an app is shown without them.");
+            return None;
+        }
+    };
+    let told = keys.map(|keys| call.saml.told(&keys)).unwrap_or_default();
+    let certificates = told.into_iter().map(|(_, text)| text.into());
+    let id = saml_login_id(&call.issuer, call.by.organization());
+    Some(SamlSettings {
+        sign_in_address: saml_signs_in_at(&id),
+        metadata_address: id.clone(),
+        id,
+        certificates: certificates.collect(),
+    })
+}
+
+/// How to connect an app with SAML.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what `add` reads")]
+pub struct SamlToAdd {
+    /// What the app calls itself: its entity id.
+    #[schema(max_length = 1024)]
+    id: String,
+    /// Where the app takes answers (assertion consumer service). People are sent there with who they are. The
+    /// first is used where a sign-in names none.
+    #[schema(min_items = 1, max_items = 100)]
+    addresses: Vec<SamlAddressToSet>,
+    /// Those that the app signs its requests with, each in PEM. They count only with `checks_requests`.
+    #[schema(max_items = 10, nullable = false)]
+    certificates: Option<Vec<String>>,
+    /// Whether each request has to be signed with the key of one of them. Without this, false. Only for an app
+    /// that sends its requests by redirect: one that posts them signs inside the document, which Hallkeep does
+    /// not check, and nobody would get in. Answers go to a registered address either way.
+    #[schema(nullable = false)]
+    checks_requests: Option<bool>,
+    #[schema(nullable = false)]
+    naming: Option<SamlNamingToSet>,
+    /// What the app is told of a person beside their name.
+    #[schema(max_items = 50, nullable = false)]
+    attributes: Option<Vec<SamlAttributeToSet>>,
+    /// Which parts of an answer are signed: `both`, `answer` or `assertion`. Without this, `both`.
+    #[schema(nullable = false)]
+    signed: Option<String>,
+    /// Another app has or had this id, and this one is another account at the service, with people of its own,
+    /// such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
+    /// person at the other. It cannot be taken back. It is over when one of the two gets another address.
+    #[schema(nullable = false)]
+    another_account: Option<bool>,
+}
+
+/// What to change of how an app is connected with SAML.
+#[derive(ToSchema)]
+#[schema(example = json!({ "addresses": [{ "address": "https://notes.example.com/saml" }] }))]
+#[allow(
+    dead_code,
+    reason = "it describes what `check` and `change` in `apps` read"
+)]
+pub struct SamlToChange {
+    /// An app whose people were given ids by hand, or that was said to be another account, keeps its id.
+    #[schema(max_length = 1024, nullable = false)]
+    id: Option<String>,
+    /// All of them, in their order: those that are left out stop working.
+    #[schema(min_items = 1, max_items = 100, nullable = false)]
+    addresses: Option<Vec<SamlAddressToSet>>,
+    /// All of them, each in PEM. For one that the app has already, its fingerprint is enough.
+    #[schema(max_items = 10, nullable = false)]
+    certificates: Option<Vec<String>>,
+    /// Only for an app that sends its requests by redirect: one that posts them signs inside the document,
+    /// which Hallkeep does not check, and nobody would get in.
+    #[schema(nullable = false)]
+    checks_requests: Option<bool>,
+    /// Whoever is called something else is somebody else to the app.
+    #[schema(nullable = false)]
+    naming: Option<SamlNamingToSet>,
+    /// All of them.
+    #[schema(max_items = 50, nullable = false)]
+    attributes: Option<Vec<SamlAttributeToSet>>,
+    /// `both`, `answer` or `assertion`.
+    #[schema(nullable = false)]
+    signed: Option<String>,
+    /// With true, it is another account at its service than every app that has or had its id, with people of
+    /// its own. It cannot be taken back.
+    #[schema(nullable = false)]
+    another_account: Option<bool>,
+}
+
+/// The same as for the change itself.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what `check` reads")]
+pub struct SamlToCheck {
+    saml: SamlToChange,
+}
+
+/// Where an app takes answers.
+#[derive(ToSchema)]
+#[schema(example = json!({ "address": "https://notes.example.com/saml" }))]
+#[allow(dead_code, reason = "it describes what `Sent::read` reads")]
+pub struct SamlAddressToSet {
+    /// Exactly as the app has it, since it compares it.
+    #[schema(max_length = 1024)]
+    address: String,
+    /// What the app's metadata calls it by (`index`), for one whose requests give only that.
+    #[schema(nullable = false)]
+    number: Option<u16>,
+}
+
+/// What people are called at the app. Without any of it, their address.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what `Sent::read` reads")]
+pub struct SamlNamingToSet {
+    /// `unspecified`, `email` or `persistent`. Without it, the one that goes with `from`.
+    #[schema(nullable = false)]
+    format: Option<String>,
+    /// `address`, or `permanent_id`: the one that never changes.
+    #[schema(nullable = false)]
+    from: Option<String>,
+    /// Within what the names are unique (`NameQualifier`). Few apps ask for it.
+    #[schema(max_length = 1024)]
+    within: Option<String>,
+    /// For whom they are (`SPNameQualifier`). Few apps ask for it.
+    #[schema(max_length = 1024)]
+    meant_for: Option<String>,
+}
+
+/// Something that the app is told of a person.
+#[derive(ToSchema)]
+#[schema(example = json!({ "name": "email", "from": "address" }))]
+#[allow(dead_code, reason = "it describes what `Sent::read` reads")]
+pub struct SamlAttributeToSet {
+    /// As the app wants it.
+    #[schema(max_length = 256)]
+    name: String,
+    /// `permanent_id`, `address`, `name`, `given_name`, `family_name`, `groups` or `roles`.
+    from: String,
+}
+
+/// One of the words that something can be.
+fn word<T: Copy>(value: &Value, all: &[T], as_str: fn(T) -> &'static str) -> Read<T> {
+    let sent = text(value)?;
+    let words: Vec<_> = all.iter().map(|one| as_str(*one)).collect();
+    let found = all.iter().find(|one| as_str(**one) == sent);
+    found.copied().map_or_else(
+        || {
+            wrong(
+                "This is none of the words that there are for it.",
+                format!("Give one of these: {}.", words.join(", ")),
+            )
+        },
+        Ok,
+    )
+}
+
+fn owned(value: &Value) -> Read<String> {
+    text(value).map(str::to_owned)
+}
+
+fn address(value: &Value) -> Read<SamlAddress> {
+    object(value, |one| {
+        let address = one.need("address", "\"https://notes.example.com/saml\"", owned);
+        let number = one.may("number", |value| {
+            let number = value.as_u64().and_then(|number| u16::try_from(number).ok());
+            number.map_or_else(
+                || {
+                    wrong(
+                        "This has to be a whole number from 0 to 65535.",
+                        "Give the \"index\" that the app's metadata has for the address, or leave it out.",
+                    )
+                },
+                Ok,
+            )
+        });
+        let address = address?;
+        Some(SamlAddress { address, number })
+    })
+}
+
+fn attribute(value: &Value) -> Read<SamlAttribute> {
+    object(value, |one| {
+        let name = one.need("name", "\"email\"", owned);
+        let from = one.need("from", "\"address\"", |value| {
+            word(value, SamlSource::ALL, SamlSource::as_str)
+        });
+        Some(SamlAttribute {
+            name: name?,
+            from: from?,
+        })
+    })
+}
+
+/// What was sent of a connection. It is not held against what the app is yet.
+#[derive(Default)]
+pub struct Sent {
+    /// Without the naming, of which a part can be sent.
+    change: SamlChange,
+    format: Option<SamlNameFormat>,
+    from: Option<SamlNameFrom>,
+    within: Option<Option<String>>,
+    meant_for: Option<Option<String>>,
+}
+
+impl Sent {
+    /// `had` is the app's certificates until now.
+    pub fn read(part: &mut Fields, had: &[SamlCertificate], setup: &dyn SamlSetup) -> Self {
+        let certificate = |value: &Value| {
+            let text = text(value)?;
+            let is_it = |one: &&SamlCertificate| shown_fingerprint(&one.fingerprint) == text.trim();
+            if let Some(one) = had.iter().find(is_it) {
+                return Ok(one.clone());
+            }
+            setup.certificate(text).or_else(|why| {
+                wrong(
+                    why,
+                    "Give the certificate itself, in PEM, with its first and its last line. A fingerprint is enough only for one that this app has.",
+                )
+            })
+        };
+        let fewer = "Leave out those that the app no longer uses.";
+        let id = part.may("id", owned);
+        let addresses = part.may("addresses", |value| each(value, MOST, fewer, address));
+        let certificates = part.may("certificates", |value| {
+            each(value, MOST, fewer, certificate)
+        });
+        let checks_requests = part.may("checks_requests", flag);
+        let mut sent = Self::default();
+        part.part("naming", |naming| {
+            sent.format = naming.may("format", |value| {
+                word(value, SamlNameFormat::ALL, SamlNameFormat::as_str)
+            });
+            sent.from = naming.may("from", |value| {
+                word(value, SamlNameFrom::ALL, SamlNameFrom::as_str)
+            });
+            sent.within = naming.may_end("within", owned);
+            sent.meant_for = naming.may_end("meant_for", owned);
+        });
+        sent.change = SamlChange {
+            id,
+            addresses,
+            certificates,
+            checks_requests,
+            naming: None,
+            attributes: part.may("attributes", |value| {
+                each(value, MOST_SAML_ATTRIBUTES, fewer, attribute)
+            }),
+            signed: part.may("signed", |value| {
+                word(value, SamlSigned::ALL, SamlSigned::as_str)
+            }),
+            another_account: part.may("another_account", flag).unwrap_or(false),
+        };
+        sent
+    }
+
+    /// What it changes of a connection, which then holds together.
+    fn of(
+        self,
+        was: &SamlConnection,
+        setup: &dyn SamlSetup,
+    ) -> Result<(SamlChange, SamlConnection), Problem> {
+        let from = self.from.unwrap_or(was.naming.from);
+        let usual = match from {
+            _ if from == was.naming.from => was.naming.format,
+            SamlNameFrom::Address => SamlNameFormat::Email,
+            SamlNameFrom::PermanentId => SamlNameFormat::Persistent,
+        };
+        let change = SamlChange {
+            naming: Some(SamlNaming {
+                format: self.format.unwrap_or(usual),
+                from,
+                within: self.within.unwrap_or_else(|| was.naming.within.clone()),
+                meant_for: self
+                    .meant_for
+                    .unwrap_or_else(|| was.naming.meant_for.clone()),
+            }),
+            ..self.change
+        };
+        let (becomes, _) = was.changed(&change);
+        setup.fits(&becomes).map_err(|why| {
+            let field = format!("saml.{}", why.field);
+            Fault::new(field, Code::ValueWrong, why.detail, AS_THE_APP_SAYS)
+        })?;
+        Ok((change, becomes))
+    }
+}
+
+/// Before anything was said of it.
+fn nothing_yet() -> SamlConnection {
+    SamlConnection {
+        id: String::new(),
+        addresses: Vec::new(),
+        certificates: Vec::new(),
+        checks_requests: false,
+        naming: SamlNaming {
+            format: SamlNameFormat::Email,
+            from: SamlNameFrom::Address,
+            within: None,
+            meant_for: None,
+        },
+        attributes: Vec::new(),
+        signed: SamlSigned::Both,
+    }
+}
+
+/// What an app has beside its connection, whichever that is.
+pub struct Basics {
+    pub name: String,
+    pub title: String,
+    pub launch_address: Option<String>,
+    pub needs_full_name: bool,
+}
+
+/// Adds an app, with the organization's first key for SAML if there is none.
+pub async fn add<S: Storage>(
+    call: &Call<S>,
+    basics: Basics,
+    sent: Sent,
+) -> Result<(App, bool), Problem> {
+    let (change, connection) = sent.of(&nothing_yet(), &*call.saml)?;
+    let new = NewSamlApp {
+        name: basics.name,
+        title: basics.title,
+        launch_address: basics.launch_address,
+        needs_full_name: basics.needs_full_name,
+        connection,
+        another_account: change.another_account,
+    };
+    let key = crate::saml_keys::new_key(call).await?;
+    let once = call.once.as_ref();
+    let made = call
+        .storage
+        .add_saml_app(&call.by, &new, &key, once, call.now);
+    let made = made.await.map_err(failed)?;
+    let before = matches!(made, hallkeep_core::Made::Before(_));
+    let id = Ref::Id(made.into_inner().app.id);
+    let app = call.storage.app(&call.by, &id).await.map_err(failed)?;
+    Ok((app, before))
+}
+
+/// Changes how an app is connected. Gives the app as it is then, and what else that did.
+pub async fn change<S: Storage>(
+    call: &Call<S>,
+    app: App,
+    others: &AppChange,
+    sent: Sent,
+) -> Result<(App, Option<Note>), Problem> {
+    let Some(was) = app.saml() else {
+        return Err(SamlFailure::AnotherWay.into());
+    };
+    if *others != AppChange::default() {
+        return Err(Fault::new(
+            "saml",
+            Code::ValueWrong,
+            "How the app uses SAML is changed by itself, and something else was sent with it. Nothing was changed.",
+            "Send \"saml\" alone, and the rest in a request of its own.",
+        )
+        .into());
+    }
+    let (change, _) = sent.of(was, &*call.saml)?;
+    let id = Ref::Id(app.id);
+    let does = moves(call, &id, &change).await?;
+    let changed = call
+        .storage
+        .change_saml_app(&call.by, &id, call.version, &change);
+    let changed = changed.await.map_err(failed)?;
+    let app = App {
+        version: changed.version,
+        connection: hallkeep_core::AppConnection::Saml(Box::new(changed.connection)),
+        ..app
+    };
+    Ok((app, about_move(does, true)))
+}
+
+/// What the change does to those whom two accounts know. When it says in the same breath that they are two,
+/// that goes on.
+async fn moves<S: Storage>(
+    call: &Call<S>,
+    app: &Ref<AppId>,
+    change: &SamlChange,
+) -> Result<SamlMove, Problem> {
+    match &change.addresses {
+        Some(addresses) if !change.another_account => {
+            let does = call.storage.saml_move(&call.by, app, addresses).await;
+            does.map_err(failed)
+        }
+        _ => Ok(SamlMove::default()),
+    }
+}
+
+/// The two numbers in words, before it is done or after.
+fn about_move(does: SamlMove, is_done: bool) -> Option<Note> {
+    let ends = match (is_done, does.apps) {
+        (_, 0) => return None,
+        (false, 1) => {
+            "With this address the word ends that 1 other app is another account.".to_owned()
+        }
+        (false, apps) => {
+            format!("With this address the word ends that {apps} other apps are other accounts.")
+        }
+        (true, 1) => {
+            "With this address the word ended that 1 other app is another account.".to_owned()
+        }
+        (true, apps) => {
+            format!("With this address the word ended that {apps} other apps are other accounts.")
+        }
+    };
+    let people = match does.people {
+        0 => "Nobody has a name that somebody else has there.".to_owned(),
+        1 => "1 person has a name that somebody else has there, and waits until somebody says whose it is.".to_owned(),
+        people => format!("{people} people have a name that somebody else has there, and each waits until somebody says whose it is."),
+    };
+    Some(Note::new(
+        "another_account_over",
+        format!("{ends} {people}"),
+        "If it still is another account, with people of its own, say so again: \"another_account\": true.",
+    ))
+}
+
+/// How an app would be connected after a change.
+#[derive(Serialize, ToSchema)]
+pub struct SamlChecked {
+    /// As it would be.
+    saml: SamlShown,
+    /// Of so many other apps with its id it was said that they are other accounts, which would be over.
+    #[schema(example = 0)]
+    accounts_over: u32,
+    /// So many people have a name that somebody else has at one of those, and could sign in to neither until
+    /// somebody says whose it is.
+    #[schema(example = 0)]
+    people_who_would_wait: u32,
+    /// The same in words. Often there is nothing.
+    notes: Vec<Note>,
+}
+
+async fn check<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let wanted = call.reference("app", AppId::from_uuid, Thing::App)?;
+    let was = call.storage.saml_app(&call.by, &wanted).await;
+    let mut body = std::mem::take(&mut call.body);
+    // What was sent wrong is told also of an app that uses something else.
+    let had = was.as_ref().map(|was| was.connection.certificates.clone());
+    body.has_to_be_there("saml", "{\"signed\": \"both\"}");
+    let had = had.unwrap_or_default();
+    let sent = body.part("saml", |saml| Sent::read(saml, &had, &*call.saml));
+    body.done(Some(()))?;
+    let was = was.map_err(failed)?;
+    let (change, becomes) = sent.of(&was.connection, &*call.saml)?;
+    let does = moves(&call, &Ref::Id(was.app.id), &change).await?;
+    Ok(Answer::of(&SamlChecked {
+        saml: becomes.into(),
+        accounts_over: does.apps,
+        people_who_would_wait: does.people,
+        notes: about_move(does, false).into_iter().collect(),
+    }))
+}
+
 impl From<SamlFailure> for Problem {
     fn from(why: SamlFailure) -> Self {
         match why {
             SamlFailure::AnotherWay => Self::new(
                 Code::AppNotSaml,
                 "This app does not sign people in with SAML.",
-                "Read the app to see how it does, or add another one that uses SAML.",
+                "Read the app to see how it does. To connect it with SAML, add it again under another short name, with \"saml\".",
             ),
             SamlFailure::AddressTaken => Self::new(
                 Code::SamlAddressTaken,

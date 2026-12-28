@@ -102,6 +102,38 @@ pub fn each<T>(
     }
 }
 
+/// The fields of an object in a list. Whatever is wrong is told with where it is in the object.
+pub fn object<T>(value: &Value, read: impl FnOnce(&mut Fields) -> Option<T>) -> Read<T> {
+    let Value::Object(sent) = value else {
+        return wrong(
+            format!("This is {}, and it has to be an object.", kind_of(value)),
+            "Give an object, in curly brackets.",
+        );
+    };
+    let mut fields = Fields::of(sent.clone());
+    let made = read(&mut fields);
+    fields.leave();
+    let Fields {
+        known,
+        unknown,
+        mut faults,
+        ..
+    } = fields;
+    let unknown = unknown.iter().take(MOST_FAULTS);
+    faults.extend(unknown.map(|name| unknown_field("field", name, &known)));
+    match made {
+        Some(made) if faults.is_empty() => Ok(made),
+        None if faults.is_empty() => wrong("Something in this was not read.", "Send it again."),
+        _ => Err(faults
+            .into_iter()
+            .map(|fault| Fault {
+                field: format!(".{}", fault.field),
+                ..fault
+            })
+            .collect()),
+    }
+}
+
 impl Fields {
     pub fn of(sent: Map<String, Value>) -> Self {
         Self {
@@ -131,7 +163,7 @@ impl Fields {
         self.may(name, read)
     }
 
-    fn has_to_be_there(&mut self, name: &str, such_as: &str) {
+    pub fn has_to_be_there(&mut self, name: &str, such_as: &str) {
         if !self.left.contains_key(name) {
             let whole = format!("{}{name}", self.at);
             self.faults.push(Fault::new(
@@ -212,17 +244,6 @@ impl Fields {
 
     pub fn has_faults(&self) -> bool {
         !self.faults.is_empty()
-    }
-
-    /// The same where it has to be there, though none of its fields has to be.
-    pub fn need_part<T>(
-        &mut self,
-        name: &str,
-        such_as: &str,
-        read: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        self.has_to_be_there(name, such_as);
-        self.part(name, read)
     }
 
     /// Something that is wrong with several fields together.
@@ -318,6 +339,38 @@ mod tests {
         faults
             .map(|fault| (fault.field, fault.code.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn what_is_wrong_in_an_object_of_a_list_is_told_with_its_place() {
+        let read = |sent: Value| {
+            each(&sent, 3, "Leave some out.", |one| {
+                object(one, |one| {
+                    let on = one.may("on", flag).unwrap_or(false);
+                    let name = |value: &Value| text(value).map(str::to_owned);
+                    Some((one.need("name", "\"wiki\"", name)?, on))
+                })
+            })
+        };
+        let good = read(json!([{ "name": "a", "on": true }, { "name": "b" }]));
+        assert_eq!(
+            good,
+            Ok(vec![("a".to_owned(), true), ("b".to_owned(), false)])
+        );
+        let wrong = json!([{ "name": 1 }, "b", { "on": 1, "nam": "c" }]);
+        let wrong = read(wrong).unwrap_err();
+        let told: Vec<_> = wrong
+            .iter()
+            .map(|fault| (fault.field.as_str(), fault.code.as_str()))
+            .collect();
+        let expected = [
+            ("[0].name", "value_wrong"),
+            ("[1]", "value_wrong"),
+            ("[2].on", "value_wrong"),
+            ("[2].name", "field_missing"),
+            ("[2].nam", "field_unknown"),
+        ];
+        assert_eq!(told, expected);
     }
 
     #[test]

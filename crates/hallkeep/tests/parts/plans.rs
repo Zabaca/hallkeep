@@ -109,10 +109,12 @@ fn every_setting_of_the_api_is_in_a_file_or_left_out() {
     assert!(is.len() > 40, "{is:?}");
     let covered: BTreeSet<_> = COVERED.iter().map(|(name, _)| *name).collect();
     let left_out: BTreeSet<_> = LEFT_OUT.iter().map(|(name, _)| *name).collect();
-    // A whole route is left out with all that it takes.
+    // A whole route, or a part of one, is left out with all that it takes.
     let known = |name: &str| {
-        let route = name.split('.').next().unwrap();
-        covered.contains(name) || left_out.contains(name) || left_out.contains(route)
+        let mut wholes = name.match_indices('.').map(|(at, _)| &name[..at]);
+        covered.contains(name)
+            || left_out.contains(name)
+            || wholes.any(|whole| left_out.contains(whole))
     };
     let missing: Vec<_> = is.iter().filter(|name| !known(name)).collect();
     assert!(

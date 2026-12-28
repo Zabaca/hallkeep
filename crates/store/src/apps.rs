@@ -230,6 +230,21 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    pub(crate) async fn need_full_names(&mut self, apps: &[AppId]) -> Result<()> {
+        if apps.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE apps SET needs_full_name = true
+            WHERE organization_id = $1 AND id = ANY ($2)",
+        )
+        .bind(self.organization())
+        .bind(each(apps, |app| app.as_uuid()))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// Each with its connection, and open to the organization itself. The client id is the app's own.
     pub(crate) async fn create_apps(&mut self, new: &[(AppId, &NewApp)]) -> Result<()> {
         let rows = each(new, |(id, new)| {
@@ -242,17 +257,8 @@ impl Tx<InOrganization> {
         });
         self.create_app_rows(&rows).await?;
         let needing = new.iter().filter(|(_, new)| new.needs_full_name);
-        let needing: Vec<_> = needing.map(|(id, _)| id.as_uuid()).collect();
-        if !needing.is_empty() {
-            sqlx::query(
-                "UPDATE apps SET needs_full_name = true
-                WHERE organization_id = $1 AND id = ANY ($2)",
-            )
-            .bind(self.organization())
-            .bind(&needing)
-            .execute(self.connection())
-            .await?;
-        }
+        let needing: Vec<_> = needing.map(|(id, _)| *id).collect();
+        self.need_full_names(&needing).await?;
         let ids: Vec<_> = new.iter().map(|(id, _)| id.as_uuid()).collect();
         let new: Vec<_> = new.iter().map(|(_, new)| *new).collect();
         // A list of lists has to be even in Postgres, so each of these comes as JSON.

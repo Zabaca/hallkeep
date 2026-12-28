@@ -4,7 +4,7 @@
 
 use hallkeep_core::{
     Acting, AppId, Event, Mention, OrganizationId, SamlAccount, SamlAppBefore, SamlAppNow,
-    SamlAttribute, SamlConnection, saml_server,
+    SamlAttribute, SamlConnection, SamlMove, saml_server,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -101,6 +101,58 @@ impl Tx<InOrganization> {
         .fetch_one(self.connection())
         .await?;
         Ok(is_fixed)
+    }
+
+    /// What [`Tx::end_other_accounts`] would do with these addresses, in numbers. A name is kept as a hash that
+    /// is another one for each app, so those that two of them can have in common are looked for by what people
+    /// are called: by their address, by the id that never changes, and by one that they were given.
+    pub(super) async fn saml_move(&mut self, app: AppId, addresses: &[String]) -> Result<SamlMove> {
+        let (apps, people): (i64, i64) = sqlx::query_as(
+            "WITH word AS MATERIALIZED (
+                SELECT o.entity_id, CASE WHEN o.app_id = $2 THEN o.other_app_id ELSE o.app_id END AS app_id
+                FROM saml_other_accounts o JOIN saml_connections c ON c.organization_id = $1
+                    AND c.app_id = $2 AND c.entity_id = o.entity_id
+                WHERE o.organization_id = $1 AND (o.app_id = $2 OR o.other_app_id = $2)
+                    AND EXISTS (SELECT FROM unnest($3::text[]) AS new WHERE new <> ALL (ARRAY(
+                        SELECT address FROM saml_addresses WHERE organization_id = $1 AND app_id = $2)))
+            ), both_apps AS MATERIALIZED (
+                SELECT entity_id, app_id FROM word UNION SELECT entity_id, $2 FROM word
+            ), called AS MATERIALIZED (
+                SELECT address_key::text AS name FROM memberships WHERE organization_id = $1
+                UNION SELECT subject::text FROM subjects WHERE organization_id = $1
+                UNION SELECT saml_fold(called) FROM saml_person_ids
+                    WHERE organization_id = $1 AND app_id IN (SELECT app_id FROM both_apps)
+            ), looked_for AS MATERIALIZED (
+                SELECT c.name, b.app_id, saml_name(b.app_id, b.entity_id, c.name) AS hash
+                FROM called c CROSS JOIN both_apps b
+            ), last AS MATERIALIZED (
+                SELECT DISTINCT ON (l.name, n.app_id) l.name, n.app_id, n.turn, n.person_id, n.over_apps,
+                    n.over_turns
+                FROM looked_for l JOIN saml_names n
+                    ON n.organization_id = $1 AND n.app_id = l.app_id AND n.name = l.hash
+                ORDER BY l.name, n.app_id, n.turn DESC
+            ), meet AS (
+                SELECT one.person_id FROM last one JOIN last other
+                    ON other.name = one.name AND other.person_id <> one.person_id
+                WHERE NOT EXISTS (SELECT FROM unnest(one.over_apps, one.over_turns) AS over (app, turn)
+                        WHERE over.app = other.app_id AND over.turn >= other.turn)
+                    AND NOT EXISTS (SELECT FROM unnest(other.over_apps, other.over_turns) AS over (app, turn)
+                        WHERE over.app = one.app_id AND over.turn >= one.turn)
+            )
+            SELECT (SELECT count(DISTINCT app_id) FROM word), (SELECT count(DISTINCT person_id) FROM meet
+                WHERE NOT EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1
+                    AND m.person_id = meet.person_id AND m.ended_at IS NOT NULL))",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(addresses)
+        .fetch_one(self.connection())
+        .await?;
+        let number = |count: i64| u32::try_from(count).unwrap_or(u32::MAX);
+        Ok(SamlMove {
+            apps: number(apps),
+            people: number(people),
+        })
     }
 
     /// With an address that the app does not have, nothing holds any more that was said of two accounts. Gives
@@ -264,9 +316,9 @@ mod tests {
     use std::sync::atomic::Ordering::SeqCst;
 
     use hallkeep_core::{
-        AppChange, Approvals, Asked, Decision, GrantFilter, Holder, Management, MembershipId,
-        Organizations, Page, Permission, Ref, Risk, SamlAddress, SamlApp, SamlApps, SamlChange,
-        SamlFailure, SamlOpened, SamlSource, Yes, decide_access,
+        AppChange, Approvals, Asked, Decision, Failure, GrantFilter, Holder, Management,
+        MembershipId, Organizations, Page, Permission, Ref, Risk, SamlAddress, SamlApp, SamlApps,
+        SamlChange, SamlFailure, SamlOpened, SamlSource, Thing, Yes, decide_access,
     };
     use sqlx::{AssertSqlSafe, Connection, Executor};
     use std::time::Duration;
@@ -682,6 +734,68 @@ mod tests {
             let sam = opened_by(&fixture, &two[0], &a.member).await;
             assert!(matches!(sam, SamlOpened::Opened(_)));
         }
+    }
+
+    /// Whoever moves an address reads this before they save it, and it is what happens then.
+    #[tokio::test]
+    async fn what_a_move_does_to_two_accounts_is_known_before_it() {
+        const ASIDE: &str = "https://notes.example.com/aside";
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let [first, second] = two_accounts(&fixture).await;
+        let by = admin(&fixture, a).await;
+        let robot = agent(store, a, "caller", [5; 32]).await.0;
+        let does = async |app: &Ref<AppId>, to: &[&str]| {
+            let to = each(to, |one| address(one));
+            store.saml_move(&by, app, &to).await.unwrap()
+        };
+        let none = SamlMove::default();
+        let word = |people| SamlMove { apps: 1, people };
+        for app in [&first, &second] {
+            // "boss" is Sam's at the first and mine at the second.
+            assert_eq!(does(app, &[ASIDE]).await, word(2));
+        }
+        // What it has already moves nothing, in whatever number.
+        assert_eq!(does(&first, &[ANSWERS]).await, none);
+        assert_eq!(does(&first, &[]).await, none);
+        let same = "https://notes.example.com/second";
+        assert_eq!(does(&second, &[same]).await, none);
+
+        // One by whose address both know the same person is no more. Sam comes to each by it.
+        let sams = "SELECT address FROM memberships WHERE id = ";
+        let sams = format!("{sams}'{}'", a.member.membership);
+        let sams = fixture.database.value(&sams).await;
+        let set = store.set_saml_person_id(&by, &second, a.member.membership, Some(&sams), &[]);
+        set.await.unwrap();
+        assert_eq!(does(&first, &[ASIDE]).await, word(2));
+
+        // An agent may ask what it would do, and nothing happens by it.
+        let to = [address(ASIDE)];
+        let asked = store.saml_move(&robot, &first, &to).await;
+        assert_eq!(asked.unwrap(), word(2));
+        // Whoever left waits for nothing.
+        let left = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+            a.member.membership
+        );
+        fixture.database.run(left).await;
+        assert_eq!(does(&first, &[ASIDE]).await, word(1));
+
+        let aside = answers_at(ASIDE);
+        let moved = store.change_saml_app(&by, &first, None, &aside).await;
+        moved.unwrap();
+        assert_eq!(
+            does(&first, &["https://notes.example.com/more"]).await,
+            none
+        );
+        // Nobody asks of an app of another organization.
+        let theirs = admin(&fixture, &fixture.b).await;
+        let refused = store.saml_move(&theirs, &first, &to).await;
+        assert!(matches!(
+            refused,
+            Err(Error::Management(Failure::NotFound(Thing::App)))
+        ));
     }
 
     async fn opened_by(fixture: &Fixture, app: &Ref<AppId>, who: &Member) -> SamlOpened {

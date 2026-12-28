@@ -29,6 +29,7 @@ async fn main() {
         name,
         title,
         launch_address: None,
+        needs_full_name: false,
         connection: SamlConnection {
             id,
             addresses: vec![SamlAddress {
