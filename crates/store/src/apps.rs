@@ -101,18 +101,22 @@ impl Tx<InOrganization> {
     pub(crate) async fn apps(
         &mut self,
         search: Option<&Words>,
+        saml_id: Option<&str>,
         page: Page<AppId>,
     ) -> Result<Listed<App>> {
         let rows = sqlx::query(select_apps!(
             "AND ($2::uuid IS NULL OR a.id > $2)
             AND NOT EXISTS (SELECT FROM unnest($4::text[]) word
                 WHERE strpos(lower(a.name || ' ' || a.title), lower(word)) = 0)
+            AND ($5::text IS NULL OR EXISTS (SELECT FROM saml_connections c
+                WHERE c.organization_id = $1 AND c.app_id = a.id AND c.entity_id = $5))
             ORDER BY a.id LIMIT $3"
         ))
         .bind(self.organization())
         .bind(page.after.map(AppId::as_uuid))
         .bind(rows_of(&page))
         .bind(search.map(|words| &words.0))
+        .bind(saml_id)
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_app)
