@@ -1243,6 +1243,17 @@
               "null"
             ]
           },
+          "fills": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TemplateFills",
+                "description": "What the template says of the app, so that it can be told before it is made. Null when the\napp cannot be connected."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "description": "Give this as \"template\" when the app is added.",
             "example": "grafana",
@@ -1276,7 +1287,8 @@
           "version",
           "plan",
           "cannot",
-          "blanks"
+          "blanks",
+          "fills"
         ],
         "type": "object"
       },
@@ -6272,6 +6284,50 @@
           "title",
           "find",
           "example"
+        ],
+        "type": "object"
+      },
+      "TemplateFills": {
+        "description": "What a template stands for when an app is added from it.",
+        "properties": {
+          "groups_in_id_token": {
+            "example": true,
+            "type": "boolean"
+          },
+          "offline_access": {
+            "example": true,
+            "type": "boolean"
+          },
+          "pkce_required": {
+            "example": true,
+            "type": "boolean"
+          },
+          "profile_in_id_token": {
+            "example": false,
+            "type": "boolean"
+          },
+          "public": {
+            "example": false,
+            "type": "boolean"
+          },
+          "redirect_addresses": {
+            "description": "With the name of a blank in braces where what was given goes.",
+            "example": [
+              "{app_url}/login/generic_oauth"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "redirect_addresses",
+          "public",
+          "pkce_required",
+          "groups_in_id_token",
+          "profile_in_id_token",
+          "offline_access"
         ],
         "type": "object"
       },
@@ -17734,6 +17790,16 @@
                         }
                       ],
                       "cannot": null,
+                      "fills": {
+                        "groups_in_id_token": true,
+                        "offline_access": true,
+                        "pkce_required": true,
+                        "profile_in_id_token": false,
+                        "public": false,
+                        "redirect_addresses": [
+                          "{app_url}/login/generic_oauth"
+                        ]
+                      },
                       "name": "grafana",
                       "plan": {
                         "needs": null,
