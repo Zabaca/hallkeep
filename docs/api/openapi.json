@@ -5458,6 +5458,13 @@
       "RulesTouches": {
         "description": "Whom a change of the sign-in rules would touch.",
         "properties": {
+          "address_not_said": {
+            "description": "Of the others, who have not said here that their address is theirs, because somebody else wrote it.\nThey are in none of the counts below: what they could do would tell whether they have shown it\nelsewhere.",
+            "example": 0,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "joined_lately": {
             "description": "Of them, who joined or came back within the last seven days. They are in none of the other counts,\nsince what somebody new has set up would tell whether they were here before.",
             "example": 2,
@@ -5487,6 +5494,7 @@
         "required": [
           "people",
           "joined_lately",
+          "address_not_said",
           "now",
           "then",
           "worse"
@@ -16617,6 +16625,7 @@
             "content": {
               "application/json": {
                 "example": {
+                  "address_not_said": 0,
                   "joined_lately": 2,
                   "now": {
                     "another_way": 1,

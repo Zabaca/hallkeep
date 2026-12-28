@@ -1,17 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type ReadList, readAgain, useInLists, useList, useRead } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
 import { Line, Lines } from "../app/Lines.tsx";
 import { Handle, Section } from "../app/Page.tsx";
+import { useRefused } from "../app/Refused.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Field } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Name } from "../kit/Name.tsx";
-import { ProblemView } from "../kit/ProblemView.tsx";
 import { byName } from "../lib/by-name.ts";
-import { type Problem, toProblem } from "../lib/problem.ts";
 import { More } from "../log/Happened.tsx";
 import { toName } from "../people/to-name.ts";
 import { words } from "./Who.words.ts";
@@ -187,15 +186,15 @@ const Everyone = ({ of }: { of: Opens }) => {
 /** Finds a person or a group by what is typed, and lets them in with one press. */
 const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest: boolean }) => {
   const [typed, setTyped] = useState("");
-  // Told here and not at their line, which goes with the next letter that is typed.
-  const [refused, setRefused] = useState<Problem>();
   const [asked, setAsked] = useState("");
+  const field = useRef<HTMLDivElement>(null);
+  const refused = useRefused(field);
   useEffect(() => {
     const timer = setTimeout(() => setAsked(typed.trim()), PAUSE);
     return () => clearTimeout(timer);
   }, [typed]);
   return (
-    <div className="stack-tight">
+    <div className="stack-tight" ref={field}>
       <Field
         name="let-in"
         label={words.find}
@@ -203,7 +202,7 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
         value={typed}
         onChange={setTyped}
       />
-      {refused !== undefined && <ProblemView problem={refused} />}
+      {refused.shown}
       {(suggest || typed.trim() !== "") && (
         <Candidates
           app={app}
@@ -211,8 +210,7 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
           search={typed.trim() === "" ? "" : asked}
           // What they typed to find this one is done with. What they typed since is not.
           onGiven={() => setTyped((now) => (now === typed ? "" : now))}
-          onTry={() => setRefused(undefined)}
-          onRefused={setRefused}
+          attempt={refused.attempt}
         />
       )}
     </div>
@@ -224,15 +222,13 @@ const Candidates = ({
   given,
   search,
   onGiven,
-  onTry,
-  onRefused,
+  attempt,
 }: {
   app: string;
   given: string[];
   search: string;
   onGiven: () => void;
-  onTry: () => void;
-  onRefused: (problem: Problem) => void;
+  attempt: ReturnType<typeof useRefused>["attempt"];
 }) => {
   const api = useApi();
   const { caller } = useOrganization();
@@ -247,14 +243,12 @@ const Candidates = ({
     label: words.give,
     busyLabel: words.giving,
     action: async () => {
-      onTry();
-      try {
-        await api.post("/access", {}, { app, ...to });
-      } catch (thrown) {
-        const problem = toProblem(thrown);
-        onRefused({ ...problem, title: words.notGiven(name, problem.title) });
-        return;
-      }
+      const done = await attempt(
+        "group" in to ? to.group : to.person,
+        (why) => words.notGiven(name, why),
+        () => api.post("/access", {}, { app, ...to }),
+      );
+      if (!done) return;
       onGiven();
       readAgain();
     },

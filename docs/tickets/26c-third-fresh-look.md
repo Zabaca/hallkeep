@@ -52,7 +52,9 @@ Every row of the second table. What was chosen where the ticket left it open:
 
 - **The reason of a no** is behind "Say why, if you say no", closed and never asked for, with the warning to put no secret in it. One that cannot be kept (over 500 letters, or with a mark that nobody sees) answers nothing and stays typed. The page of the answered request shows it too. It is in the entry of the answer as long as the log is kept, while the request goes after a week.
 - **The entry of an answer** names the agent and what it asked, for a yes as for a no: "Robin Vega said no to the agent deploy, which asked to change how everyone signs in". An entry from before says what it said.
-- **A change of the rules** is compared with the rules of the moment at which the page is read, not of when it was asked. Whoever may not change the rules is told "could not be counted".
+- **A change of the rules** is compared with the rules of the moment at which the page is read, not of when it was asked. Whoever may not change the rules is told nothing of whom it touches.
 - **The link that waits** is known by the hash of its secret on the request (migration 0041). Only the holder of the link gets that answer, and it lasts as long as the request does.
-- **Also, from the review of typed-stays:** that somebody could not be let in to an app stays told under the field, with their name, also when their line goes with the next letter typed.
+- **Who has not said here that their address is theirs** is counted apart by every count of whom a change touches, the console's too. What they can sign in with goes by whether they have shown an address elsewhere, so a count of it told an admin who wrote an address whether it is theirs.
+- **An address that did not come from the person** is said on the page to be one that "nothing here shows" to be theirs: they may have shown it elsewhere.
+- **Also, from the review of typed-stays:** that somebody could not be let in to an app, or put in a group, stays told under the field, with their name, until it is put away or the same is tried again, also when their line goes with the next letter typed.
 

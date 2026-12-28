@@ -102,14 +102,19 @@ export const Effect = <C extends object>({
       return [...stricter, ...signedIn, ...looser, ...unsaid];
     }
     const counted = worse(touches).map(([what, people]) => text[what](people));
-    // Who joined lately is in no count, so it is said wherever a count could be missing them.
+    // Who is counted apart is in no count, so it is said wherever a count could be missing them.
     const stricterOrWorse = stricter.length > 0 || counted.length > 0;
-    const missing = stricterOrWorse && touches.joined_lately > 0;
+    const apart = stricterOrWorse
+      ? [
+          ...(touches.joined_lately > 0 ? [text.joined(touches.joined_lately)] : []),
+          ...(touches.address_not_said > 0 ? [text.notSaid(touches.address_not_said)] : []),
+        ]
+      : [];
     const nobody = stricter.length > 0 && counted.length === 0;
     return [
       ...counted,
-      ...(nobody ? [missing ? text.nothingCounted : text.nothing] : []),
-      ...(missing ? [text.joined(touches.joined_lately)] : []),
+      ...(nobody ? [apart.length > 0 ? text.nothingCounted : text.nothing] : []),
+      ...apart,
       ...signedIn,
       ...looser,
     ];

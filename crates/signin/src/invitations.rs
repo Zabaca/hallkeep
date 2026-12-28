@@ -17,8 +17,8 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
     Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, NameParts,
-    NewMeans, NewPasskey, NewPerson, NoTitle, Opens, PersonId, RequestId, Session, SignedInBy,
-    ToJoin, Try, title,
+    NewMeans, NewPasskey, NewPerson, NoTitle, OfLink, Opens, PersonId, RequestId, Session,
+    SignedInBy, ToJoin, Try, title,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -334,11 +334,11 @@ async fn working<S: Storage>(
     };
     let attempt = here.attempt(Try::Link, Some(&hash));
     app.may_try(attempt).await?;
-    let invited = app.storage.invited(hash, OffsetDateTime::now_utc());
-    let Some(invited) = invited.await.map_err(Problem::stored::<S>)? else {
-        let waits = app.storage.waits_for_a_yes(hash).await;
-        let waits = waits.map_err(Problem::stored::<S>)?;
-        return Err(if waits { NOT_YET } else { OVER });
+    let found = app.storage.of_link(hash, OffsetDateTime::now_utc());
+    let invited = match found.await.map_err(Problem::stored::<S>)? {
+        Some(OfLink::Says(invited)) => *invited,
+        Some(OfLink::Waits) => return Err(NOT_YET),
+        None => return Err(OVER),
     };
     app.storage.it_worked(attempt).await;
     Ok((hash, invited))

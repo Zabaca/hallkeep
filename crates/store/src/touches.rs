@@ -10,9 +10,9 @@ use crate::Store;
 use crate::error::Result;
 use crate::scope::{InOrganization, Tx};
 
-/// What each member who joined by then has to sign in with, as `has` in src/means.rs asks it of one, and
-/// how many have the same. Of the others nothing is even asked, so that not the time that it takes tells
-/// anything of them either.
+/// What each member who joined by then, and has said that their address is theirs, has to sign in with, as
+/// `has` in src/means.rs asks it of one, and how many have the same. Of the others nothing is even asked, so
+/// that not the time that it takes tells anything of them either.
 ///
 /// What people have set up is theirs, and no wall is opened for this: the statement goes into the scope of
 /// each person itself, before it asks anything of them. It is one statement, because one for each person
@@ -39,7 +39,7 @@ const WHAT_MEMBERS_HAVE: &str = "SELECT has, count(*) AS people FROM (
                     WHERE e.person_id = m.person_id AND e.address_key = o.address_key))
         ] END AS has
         FROM memberships m WHERE m.organization_id = $1 AND m.ended_at IS NULL
-            AND greatest(m.created_at, m.came_back_at) <= $2
+            AND greatest(m.created_at, m.came_back_at) <= $2 AND m.address_said
     ) asked GROUP BY has";
 
 impl Store {
@@ -65,8 +65,8 @@ impl Store {
                 .execute(tx.connection())
                 .await?;
             let joined_by = now - JOINED_LATELY;
-            let lately = tx.joined_after(joined_by).await?;
-            let mut weighing = Weighing::new(&was, &becomes, lately);
+            let (lately, not_said) = tx.counted_apart(joined_by).await?;
+            let mut weighing = Weighing::new(&was, &becomes, lately, not_said);
             tx.weigh_people(&mut weighing, joined_by).await?;
             Ok((tx, weighing.touches()))
         })
@@ -75,16 +75,19 @@ impl Store {
 }
 
 impl Tx<InOrganization> {
-    async fn joined_after(&mut self, joined_by: OffsetDateTime) -> Result<u64> {
-        let people: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM memberships WHERE organization_id = $1 AND ended_at IS NULL
-                AND greatest(created_at, came_back_at) > $2",
+    /// How many are only counted: who joined after then, and of the others who have not said that their
+    /// address is theirs.
+    async fn counted_apart(&mut self, joined_by: OffsetDateTime) -> Result<(u64, u64)> {
+        let (lately, not_said): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE greatest(created_at, came_back_at) > $2),
+                count(*) FILTER (WHERE greatest(created_at, came_back_at) <= $2 AND NOT address_said)
+            FROM memberships WHERE organization_id = $1 AND ended_at IS NULL",
         )
         .bind(self.organization())
         .bind(joined_by)
         .fetch_one(self.connection())
         .await?;
-        Ok(people.unsigned_abs())
+        Ok((lately.unsigned_abs(), not_said.unsigned_abs()))
     }
 
     async fn weigh_people(
@@ -209,6 +212,7 @@ mod tests {
             // The admin, the member and whoever is in both. Whoever left is nobody's to count.
             people: 3,
             joined_lately: 0,
+            address_not_said: 0,
             now: ready(3),
             then: GetIn {
                 second_step: 1,
@@ -900,8 +904,8 @@ mod tests {
             SELECT gen_random_uuid(), id, 'Robin' || n || '-' || k || '@example.com',
                 CASE WHEN public.dice(3) > 0 THEN now() END
             FROM public.chance, generate_series(1, 3) k WHERE k <= addresses;
-        INSERT INTO memberships (id, organization_id, person_id, name, address, created_at, came_back_at, ended_at)
-            SELECT gen_random_uuid(), o.id, c.id, 'Robin',
+        INSERT INTO memberships (id, organization_id, person_id, name, address_said, address, created_at, came_back_at, ended_at)
+            SELECT gen_random_uuid(), o.id, c.id, 'Robin', true,
                 'robin' || c.n + public.dice(8) / 7 || '-' || 1 + public.dice(2) || '@Example.com',
                 now() - public.dice(20) * interval '1 day',
                 CASE public.dice(4) WHEN 0 THEN now() - public.dice(20) * interval '1 day' END,
@@ -1019,8 +1023,8 @@ mod tests {
                 INSERT INTO people (id, name) SELECT id, name FROM new;
                 INSERT INTO person_emails (id, person_id, address, verified_at)
                     SELECT gen_random_uuid(), id, name || '@example.com', now() FROM new;
-                INSERT INTO memberships (id, organization_id, person_id, name, address, created_at)
-                    SELECT gen_random_uuid(), '{}', id, name, name || '@example.com',
+                INSERT INTO memberships (id, organization_id, person_id, name, address_said, address, created_at)
+                    SELECT gen_random_uuid(), '{}', id, name, true, name || '@example.com',
                         now() - interval '30 days' FROM new;
                 INSERT INTO passwords (person_id, hash) SELECT id, 'not a hash' FROM new;
                 INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
@@ -1075,8 +1079,8 @@ mod tests {
             INSERT INTO people (id, name) SELECT id, 'Robin ' || n FROM public.new;
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), id, 'robin' || n || '@example.com', now() FROM public.new;
-            INSERT INTO memberships (id, organization_id, person_id, name, address, created_at)
-                SELECT gen_random_uuid(), '{}', id, 'Robin ' || n, 'robin' || n || '@example.com',
+            INSERT INTO memberships (id, organization_id, person_id, name, address_said, address, created_at)
+                SELECT gen_random_uuid(), '{}', id, 'Robin ' || n, true, 'robin' || n || '@example.com',
                     now() - interval '30 days' FROM public.new;
             INSERT INTO passwords (person_id, hash) SELECT id, 'not a hash' FROM public.new;
             INSERT INTO second_steps (id, person_id, kind, code_hash)

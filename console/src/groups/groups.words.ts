@@ -38,6 +38,7 @@ export const words = {
     already: "Already in it",
     put: "Put in",
     putting: "Putting in…",
+    notPut: (who: string, what: string) => `${who} was not put in: ${what}`,
   },
   apps: {
     title: "What it opens",

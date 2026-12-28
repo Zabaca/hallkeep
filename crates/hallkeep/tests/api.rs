@@ -411,7 +411,17 @@ async fn settings_say_which_file_sets_them_and_whom_a_change_touches() {
         (&worse, &json!(0))
     );
     let told: Vec<_> = said.as_object().unwrap().keys().collect();
-    assert_eq!(told, ["joined_lately", "now", "people", "then", "worse"]);
+    assert_eq!(
+        told,
+        [
+            "address_not_said",
+            "joined_lately",
+            "now",
+            "people",
+            "then",
+            "worse"
+        ]
+    );
     let text = said.to_string();
     for theirs in ["example.com", &a.member.membership.to_string(), "Member"] {
         assert!(!text.contains(theirs), "{text}");

@@ -1475,6 +1475,10 @@ test("the next name, typed before somebody is let in, stays when the answer come
   const who = page.getByRole("list", { name: "Who can use it", exact: true });
   await expect(who).toContainText("Priya Natarajan");
   await expect(find).toHaveValue("Jonas");
+  // What was typed to find somebody is done with, once that one is let in.
+  await offered(page, "Jonas Weber").click();
+  await expect(who).toContainText("Jonas Weber");
+  await expect(find).toHaveValue("");
 });
 
 test("that somebody was not let in stays told, with their name, while the next one is typed", async ({
@@ -1507,10 +1511,17 @@ test("that somebody was not let in stays told, with their name, while the next o
   await expect(offered(page, "Jonas Weber")).toBeVisible();
   await expect(offered(page, "Priya Natarajan")).toHaveCount(0);
   await expect(told).toBeVisible();
-  // The next try says its own.
+  // Nor does it go with what is done for somebody else.
   await page.unroute(/\/access$/);
   await offered(page, "Jonas Weber").click();
+  await expect(page.getByRole("list", { name: "Who can use it", exact: true })).toContainText(
+    "Jonas Weber",
+  );
+  await expect(told).toBeVisible();
+  // It goes when it is put away.
+  await told.getByRole("button", { name: "Put away" }).click();
   await expect(told).toHaveCount(0);
+  await expect(find).toBeFocused();
 });
 
 test("the next address, typed before one is added, stays when the answer comes", async ({

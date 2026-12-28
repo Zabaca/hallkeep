@@ -4050,6 +4050,14 @@ export interface components {
         RulesTouches: {
             /**
              * Format: int64
+             * @description Of the others, who have not said here that their address is theirs, because somebody else wrote it.
+             *     They are in none of the counts below: what they could do would tell whether they have shown it
+             *     elsewhere.
+             * @example 0
+             */
+            address_not_said: number;
+            /**
+             * Format: int64
              * @description Of them, who joined or came back within the last seven days. They are in none of the other counts,
              *     since what somebody new has set up would tell whether they were here before.
              * @example 2
@@ -13182,6 +13190,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "address_not_said": 0,
                      *       "joined_lately": 2,
                      *       "now": {
                      *         "another_way": 1,

@@ -994,7 +994,7 @@ pub struct ToAsk {
     /// The same request again finds the one that waits by this.
     pub request_hash: [u8; 32],
     /// The hash of the secret of an invitation link that the agent is handed now, before the yes. Whoever
-    /// opens it meanwhile is told that it is not ready ([`crate::Invitations::waits_for_a_yes`]).
+    /// opens it meanwhile is told that it is not ready ([`crate::OfLink::Waits`]).
     pub link_hash: Option<[u8; 32]>,
 }
 

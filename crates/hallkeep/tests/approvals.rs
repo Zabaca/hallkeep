@@ -14,7 +14,7 @@ use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side};
 use reqwest::Method;
 use serde_json::{Value, json};
-use support::{Browser, Page, SESSION, Server, field};
+use support::{Browser, Page, Passkey, SESSION, Server, field};
 use time::{Duration, OffsetDateTime};
 
 struct Place {
@@ -650,8 +650,16 @@ async fn a_link_that_waits_for_a_yes_says_so_and_nothing_else() {
         let link = link.strip_prefix(support::ISSUER).unwrap().to_owned();
         (asked.page(), link)
     };
-    let (asked, link) = invite("robin@example.com").await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    // A link that works, whose page gives this browser a form that the server takes.
+    let (asked, other) = invite("pat@example.com").await;
+    assert_eq!(answers(&mut admin, &asked, "yes").await.status, 303);
     let mut robin = place.server.browser();
+    let form = robin.get(&other).await.form_token();
+    let sent = format!("form={form}&session=x");
+    let begins = json!({ "form": form, "data": { "name": "Robin Vega" } });
+
+    let (asked, link) = invite("robin@example.com").await;
     let waits = robin.get(&link).await;
     assert_eq!(waits.status, 404, "{}", waits.body);
     assert!(
@@ -665,45 +673,76 @@ async fn a_link_that_waits_for_a_yes_says_so_and_nothing_else() {
     for told in ["robin@example.com", "Org A", "ops-admin"] {
         assert!(!waits.body.contains(told), "{told}: {}", waits.body);
     }
-    // Nothing is joined by it either.
-    let join = format!("{link}/join");
-    let joined = robin.submit(&join, "form=x&session=x".to_owned()).await;
-    assert_ne!(joined.status, 303, "{}", joined.body);
-    // What never was a link is answered as what is over.
-    let never = RandomToken::new(TokenKind::Invitation).unwrap();
-    let never = robin.get(&format!("/invitation/{}", never.expose())).await;
-    assert!(
-        never
-            .body
-            .contains("This invitation does not work any more"),
-        "{}",
-        never.body
-    );
-
-    let mut admin = place.signed_in(place.a.admin.person).await;
-    assert_eq!(answers(&mut admin, &asked, "yes").await.status, 303);
-    let ready = robin.get(&link).await;
-    assert_eq!(ready.status, 200, "{}", ready.body);
-
-    let over = async |link: &str| {
-        let page = place.server.browser().get(link).await;
-        assert_eq!(page.status, 404, "{}", page.body);
+    // Nothing is joined by it either, by what the link of a working one takes.
+    let people = "SELECT count(*) FROM memberships";
+    let before = place.server.database.value(people).await;
+    for to in ["join", "sign-in"] {
+        let taken = robin.submit(&format!("{other}/{to}"), sent.clone()).await;
         assert!(
-            page.body.contains("This invitation does not work any more"),
-            "{}",
-            page.body
+            matches!(taken.status, 200 | 303),
+            "{to}: {} {}",
+            taken.status,
+            taken.body
         );
-    };
-    let (asked, link) = invite("kim@example.com").await;
+        let refused = robin.submit(&format!("{link}/{to}"), sent.clone()).await;
+        assert_eq!(refused.status, 404, "{to}: {}", refused.body);
+        assert!(refused.body.contains("not ready yet"), "{}", refused.body);
+    }
+    let started = robin.post(&format!("{link}/start"), &begins).await;
+    assert_eq!(started.code(), "invitation_not_ready", "{}", started.body);
+    assert_eq!(place.server.database.value(people).await, before);
+
+    // After the yes it lets in, and once.
+    assert_eq!(answers(&mut admin, &asked, "yes").await.status, 303);
+    let mut passkey = Passkey::new();
+    let data = json!({ "name": "Robin Vega" });
+    let joined = robin.make(&link, data, &mut passkey).await;
+    assert_eq!(joined.onward(), "/");
+    let after = place.server.database.value(people).await;
+    assert_eq!(
+        after.parse::<u32>(),
+        before.parse::<u32>().map(|was| was + 1)
+    );
+    let mut next = place.server.browser();
+    let form = next.get(&other).await.form_token();
+    let begins = json!({ "form": form, "data": { "name": "Somebody Else" } });
+    let again = next.post(&format!("{link}/start"), &begins).await;
+    assert_eq!(again.code(), "invitation_over", "{}", again.body);
+
+    // What never was a link, one that was refused and one that ran out are answered alike.
+    let never = RandomToken::new(TokenKind::Invitation).unwrap();
+    let never = format!("/invitation/{}", never.expose());
+    let (asked, refused) = invite("kim@example.com").await;
     assert_eq!(answers(&mut admin, &asked, "no").await.status, 303);
-    over(&link).await;
-    let (_, link) = invite("lee@example.com").await;
+    let (_, ran_out) = invite("lee@example.com").await;
     place
         .server
         .database
         .run("UPDATE approvals SET expires_at = now() WHERE answered_at IS NULL")
         .await;
-    over(&link).await;
+    let mut told = Vec::new();
+    for one in [&link, &never, &refused, &ran_out] {
+        let page = next.get(one).await;
+        let sent = format!("form={form}&session=x");
+        let joined = next.submit(&format!("{one}/join"), sent).await;
+        let started = next.post(&format!("{one}/start"), &begins).await;
+        told.push([
+            (page.status, page.body),
+            (joined.status, joined.body),
+            (started.status, started.body),
+        ]);
+    }
+    let [used, never, refused, ran_out] = <[_; 4]>::try_from(told).unwrap();
+    assert!(
+        never[0]
+            .1
+            .contains("This invitation does not work any more"),
+        "{}",
+        never[0].1
+    );
+    assert_eq!(refused, never);
+    assert_eq!(ran_out, never);
+    assert_eq!(used, never);
 }
 
 #[tokio::test]
@@ -889,12 +928,12 @@ async fn whoever_came_by_the_agents_hand_is_not_taken_for_somebody_else() {
     place.server.database.run(sql).await;
     let about_the_other = page_for(stranger).await;
     for part in [
-        "Nobody has shown yet that this address is theirs",
+        "Nothing here shows that this address is theirs",
         "which was handed the link and could have joined itself",
         "who had the same name or address and left on",
     ] {
         assert!(about_the_other.contains(part), "{part}: {about_the_other}");
-        assert!(!about_the_real_one.contains(&part[..20]) || part.contains("Nobody has shown"));
+        assert!(!about_the_real_one.contains(&part[..20]) || part.contains("Nothing here shows"));
     }
     assert_ne!(about_the_other, about_the_real_one);
 }
@@ -2438,7 +2477,7 @@ async fn whom_it_is_about_is_told_by_their_address() {
         let roles = format!("/people/{id}/roles");
         place.post(&roles, json!({ "role": "admin" }), &agent).await
     };
-    let theirs = "Nobody has shown yet";
+    let theirs = "Nothing here shows that this address";
     let asked = ask().await;
     let says = asked.body["approval"]["says"].to_string();
     let who = r#"Make \"Kim Park\" (\"kim.park@example.com\") an admin"#;
@@ -2567,4 +2606,112 @@ async fn what_a_key_was_made_for_is_told_when_its_apps_or_itself_are_gone() {
         (&key["role"], &key["read_only"], &key["apps"]),
         (&json!("admin"), &json!(false), &json!([]))
     );
+}
+
+/// Refusal: how many people have what to sign in with is told to whoever may change the rules, and to nobody
+/// else.
+#[tokio::test]
+async fn whoever_only_reads_is_not_told_how_many_a_change_of_the_rules_touches() {
+    let place = Place::new().await;
+    let (org, reader) = (place.a.organization, &place.a.shared);
+    let before = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET created_at = now() - interval '30 days', came_back_at = NULL
+            WHERE organization_id = '{org}'"
+    );
+    place.server.database.run(before).await;
+    let agent = place.agent(Role::Admin).await;
+    let rules = json!({ "methods": ["passkey"] });
+    let asked = place.ask(Method::PATCH, "/rules", Some(rules.clone()), &agent);
+    let asked = asked.await.page();
+    let counted = [
+        "has to set",
+        "have to set",
+        "could not get in",
+        "has no second",
+        "have no second",
+        "not counted here",
+        "has not said yet",
+        "anything up because of this",
+    ];
+    for role in ["auditor", "helper"] {
+        let give = format!(
+            "SET session_replication_role = replica;
+            DELETE FROM membership_roles WHERE membership_id = '{0}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT '{org}', '{0}', id FROM roles
+                WHERE organization_id = '{org}' AND app_id IS NULL AND key = '{role}'",
+            reader.membership
+        );
+        place.server.database.run(give).await;
+        let mut reads = place.signed_in(reader.person).await;
+        let url = "/api/v1/organizations/org-a/rules/touches";
+        assert_eq!(reads.post(url, &rules).await.status, 403, "{role}");
+        let page = reads.get(&asked).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        let told: Vec<_> = counted
+            .iter()
+            .filter(|one| page.body.contains(**one))
+            .collect();
+        assert!(told.is_empty(), "{role} is told: {told:?}");
+    }
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&asked).await;
+    assert!(
+        counted.iter().any(|one| page.body.contains(one)),
+        "{}",
+        page.body
+    );
+}
+
+/// Refusal R43: whom a change touches tells nothing of somebody whose address was written and not said by
+/// them. Whether they have shown it elsewhere changes what they can sign in with.
+#[tokio::test]
+async fn whom_a_change_of_the_rules_touches_does_not_tell_whether_a_written_address_is_theirs() {
+    let place = Place::new().await;
+    let (org, other) = (place.a.organization, &place.a.shared);
+    let (member, person) = (other.membership, other.person.as_uuid());
+    // They have a password and no second step.
+    let before = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET created_at = now() - interval '30 days', came_back_at = NULL
+            WHERE organization_id = '{org}';
+        UPDATE organizations SET rules = '{{\"second_step\": false}}' WHERE id = '{org}';
+        DELETE FROM passkeys WHERE person_id = '{person}';
+        DELETE FROM second_steps WHERE person_id = '{person}'"
+    );
+    place.server.database.run(before).await;
+    let agent = place.agent(Role::Admin).await;
+    let rules = json!({ "second_step": true });
+    let asked = place.ask(Method::PATCH, "/rules", Some(rules.clone()), &agent);
+    let asked = asked.await.page();
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let url = "/api/v1/organizations/org-a/rules/touches";
+    for said_here in [false, true] {
+        let mut told = Vec::new();
+        for shown_elsewhere in ["now()", "NULL"] {
+            let write = format!(
+                "SET session_replication_role = replica;
+                UPDATE memberships SET address = 'guess@example.com', address_said = {said_here}
+                    WHERE id = '{member}';
+                DELETE FROM person_emails WHERE person_id = '{person}';
+                INSERT INTO person_emails (id, person_id, address, verified_at)
+                    VALUES (gen_random_uuid(), '{person}', 'guess@example.com', {shown_elsewhere})"
+            );
+            place.server.database.run(write).await;
+            let counts = admin.post(url, &rules).await;
+            assert_eq!(counts.status, 200, "{}", counts.body);
+            let page = admin.get(&asked).await;
+            assert_eq!(page.status, 200, "{}", page.body);
+            told.push((counts.body, page.body));
+        }
+        if said_here {
+            assert_ne!(told[0].0, told[1].0, "nothing asked here would show it");
+            assert_ne!(told[0].1, told[1].1, "nothing asked here would show it");
+        } else {
+            assert_eq!(told[0], told[1]);
+            let line = "1 person has not said yet that their address is theirs";
+            assert!(told[0].1.contains(line), "{}", told[0].1);
+        }
+    }
 }

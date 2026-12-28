@@ -409,7 +409,7 @@ fn is(known: &Known) -> Option<String> {
     // A sentence of its own, after all that is said of them: it is what to stop at.
     let shown = known.came.as_ref().is_none_or(|came| came.shown);
     let doubt = if known.kind == KnownKind::Person && !at.is_empty() && !shown {
-        " Nobody has shown yet that this address is theirs, so it does not prove who they are."
+        " Nothing here shows that this address is theirs, so it does not prove who they are."
     } else {
         ""
     };
@@ -1087,7 +1087,10 @@ mod tests {
         assert_eq!(folds.len(), 1);
         assert_eq!(folds[0].1.len(), 7);
         assert!(says[1].contains("invited by the agent"), "{says:?}");
-        assert!(says[2].contains("Nobody has shown yet"), "{says:?}");
+        assert!(
+            says[2].contains("Nothing here shows that this address"),
+            "{says:?}"
+        );
     }
 
     #[test]

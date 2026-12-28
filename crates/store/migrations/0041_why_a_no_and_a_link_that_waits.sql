@@ -11,4 +11,4 @@ CREATE INDEX approvals_by_link ON approvals (link_hash)
     WHERE link_hash IS NOT NULL AND answered_at IS NULL;
 
 CREATE POLICY find_invitation ON approvals FOR SELECT
-    USING (scope_purpose() = 'find_invitation' AND link_hash IS NOT NULL);
+    USING (scope_purpose() = 'find_invitation' AND link_hash IS NOT NULL AND answered_at IS NULL);
