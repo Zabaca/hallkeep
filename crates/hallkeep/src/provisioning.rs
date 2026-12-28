@@ -479,8 +479,7 @@ impl<S: Sends> Accounts<'_, S> {
         let mut app = self.reached(&to.with)?;
         // Only for whoever never had anything to do with the app.
         let is_new = person.should != Should::HaveNone
-            && (&person.account, person.known_as.as_slice()) == (&None, &[])
-            && !to.is_unsure;
+            && (&person.account, person.known_as.as_slice()) == (&None, &[]);
         if how.by_a_list && is_new && app.asks_for_whole_list() {
             let list = self.list(&to.with, &app).await?;
             app = app.with_list(list);

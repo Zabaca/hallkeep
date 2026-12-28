@@ -596,3 +596,66 @@ async fn a_yes_for_thousands_is_one_yes() {
     let jobs: usize = world.value(jobs).await.parse().unwrap();
     assert!(jobs >= MANY, "{jobs}");
 }
+
+/// Refusal R40. The address goes to Kim while the app is asked about Robin, to whom a yes gave the account that has it.
+/// The yes named nobody else.
+#[tokio::test]
+async fn a_yes_is_none_when_the_address_is_somebody_elses_meanwhile() {
+    let peer = StandIn::new(STRICT);
+    let world = World::before(&STRICT).await;
+    let robins = "member-a@example.com";
+    peer.put_there(there(robins)).await;
+    let id = world.reads(&peer).await;
+    world.agrees(id, Part::Usual).await;
+    world.does_kind(&peer, "find_accounts").await;
+    let jobs = world.takes().await;
+    let member = world.robin().membership;
+    let mut jobs = jobs.iter();
+    let job = jobs.find(|job| job.work == Work::SettleAccount { member });
+    let kims = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET address = '{robins}' WHERE id = '{}'",
+        world.fixture.a.admin.membership
+    );
+    let world = &world;
+    let way = Way::new(&peer, async |asked, _| {
+        if asked == 0 {
+            world.run(&kims).await;
+        }
+        None
+    });
+    world.does(&way, job.unwrap()).await.unwrap();
+    assert_eq!(peer.writes(), 0);
+    let waits = world.waits_with("member").await;
+    assert!(matches!(waits, Some(Waits::Step(_))), "{waits:?}");
+}
+
+/// The list is from before, and somebody was made an account by hand since. The first try can miss that, as it does for
+/// whoever is made one in the same second. Whoever is tried again is looked for in a list of now.
+#[tokio::test]
+async fn a_second_try_does_not_go_by_a_list_from_before() {
+    let peer = StandIn::new(TWICE);
+    let ways = Ways {
+        finds_by_address: FindsByAddress::Never,
+        ..peer_ways(&TWICE)
+    };
+    let world = World::new(ways).await;
+    world.finds(&peer).await;
+    let readings = Readings::default();
+    let accounts = world.accounts(&peer, &readings);
+    let jobs = world.takes().await;
+    let settles = |job: &Job| match job.work {
+        Work::SettleAccount { member } => Some((job.clone(), member)),
+        _ => None,
+    };
+    let mut jobs = jobs.iter().filter_map(settles);
+    let (first, member) = jobs.next().unwrap();
+    accounts.settle(&first, member, false).await.unwrap();
+    let (mut second, member) = jobs.next().unwrap();
+    let address = format!("SELECT address FROM memberships WHERE id = '{member}'");
+    peer.put_there(there(&world.value(&address).await)).await;
+    let before = peer.all().await.len();
+    second.attempts = 2;
+    accounts.settle(&second, member, false).await.unwrap();
+    assert_eq!(peer.all().await.len(), before);
+}

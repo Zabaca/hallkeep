@@ -183,15 +183,17 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
         (shared.membership, Kind::Match),
     ];
     let id = setup.keep(&kinds).await;
+    // What is deleted is no part of an app that nobody has said yes to.
+    assert_eq!(setup.agree(id, Part::Deletions).await, old());
     setup.agree(id, Part::Usual).await.unwrap();
     assert_eq!(
         setup.beside().await,
         "admin: step, member: step, shared: agreed"
     );
-    let until =
-        "SELECT (waits -> 'agreed' ->> 'until')::bigint - extract(epoch FROM waits_since)::bigint
-        FROM app_accounts WHERE waits ? 'agreed'";
-    assert_eq!(setup.value(until).await, "86400");
+    // It is rounded to a second.
+    let is_for_a_day = "SELECT abs((waits -> 'agreed' ->> 'until')::bigint - extract(epoch FROM waits_since) - 86400)
+        <= 1 FROM app_accounts WHERE waits ? 'agreed'";
+    assert_eq!(setup.value(is_for_a_day).await, "true");
     let looks = "SELECT count(*) FROM jobs WHERE kind = 'find_accounts' AND done_at IS NULL";
     assert_ne!(setup.value(looks).await, "0");
 
@@ -207,6 +209,26 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
     assert!(log.contains(r#""counts": {"match": 1}"#), "{log}");
     assert!(log.contains(r#""counts": {"delete": 1}"#), "{log}");
     assert!(!log.contains("example.org"));
+}
+
+/// Refusal R40. Each has to be looked at, so the yes covers nobody by name. It is one all the same, and counts once.
+#[tokio::test]
+async fn a_yes_that_covers_nobody_yet_counts_once() {
+    let setup = Setup::new().await;
+    let there = setup
+        .fixture
+        .store
+        .who_is_to_read(setup.a().organization, setup.a().app);
+    let there = there.await.unwrap();
+    let kinds: Vec<_> = there
+        .iter()
+        .map(|one| (one.known.member, Kind::Asks))
+        .collect();
+    let id = setup.keep(&kinds).await;
+    assert_eq!(setup.agree(id, Part::Usual).await, Ok(()));
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+    let log = "SELECT string_agg(details ->> 'counts', ' ') FROM audit_log WHERE kind = 'accounts_agreed'";
+    assert_eq!(setup.value(log).await, "{}");
 }
 
 /// Refusal R26. Whose each account in an app is, an agent does not say, also where agents do everything else at once.
