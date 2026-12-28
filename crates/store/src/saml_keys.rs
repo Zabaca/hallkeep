@@ -1356,15 +1356,18 @@ mod tests {
             .await
             .unwrap();
         assert!(!keys.ends_soon(now()));
-        let over = store
-            .sign_with_saml_key(&by, one.id, &SamlSignsFor::Every, one.ends_at)
-            .await;
-        assert_eq!(over, Err(SamlKeyFailure::Over.into()));
-        let last = one.ends_at - Duration::SECOND;
-        store
-            .sign_with_saml_key(&by, one.id, &SamlSignsFor::Every, last)
-            .await
-            .unwrap();
+        let ([wiki, _], _) = two_apps(&fixture).await;
+        for signs_for in [SamlSignsFor::App(wiki), SamlSignsFor::Every] {
+            let over = store
+                .sign_with_saml_key(&by, one.id, &signs_for, one.ends_at)
+                .await;
+            assert_eq!(over, Err(SamlKeyFailure::Over.into()));
+            let last = one.ends_at - Duration::SECOND;
+            store
+                .sign_with_saml_key(&by, one.id, &signs_for, last)
+                .await
+                .unwrap();
+        }
     }
 
     /// Whatever the program does.

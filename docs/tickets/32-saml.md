@@ -24,7 +24,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 | **32e-3 Metadata, people's ids and the command** | The app's metadata, pasted or fetched through `outgoing.rs`, shown before it is saved. The ids that people have at an app from before. Adding, changing and all of this by the command. `add_saml_app.rs` goes | the same files | none | 800 |
 | **32e-4 Files** | Files, plans and exports, so that no way in lacks a setting that another has. "Do not hold this app to what it asks for" | the connection in `config`, `plans.rs` | 0034 | 1,200 |
 | **32f Explaining and trying** (18) | Each refusal of `crates/saml` has its step, its reason and its fix; trying shows the name id and the attributes | `explain_saml.rs` in `core`, `store` and `api` | 0035 | 900 |
-| **32g Console** | Adding an app, its page, changing the certificate, the line on Home. Cut in five under "32g on paper" | `console/src/apps/saml` | none | 1,200 |
+| **32g Console** | Adding an app, its page, changing the certificate, the line on Home. Cut under "32g on paper" | `console/src/apps/saml` | none | 1,200 |
 | **32h Judges** | SimpleSAMLphp, mod_auth_mellon and GitLab, whole, once now and then weekly; GitHub's rules as its pages say them. Stage 6 runs the same against the image of a release | `tests/saml`, a weekly job | none | 500 |
 
 32f, 32g and 32h can be built side by side.
@@ -708,7 +708,7 @@ There are two, and people mix them up. **The app's own,** with which it signs it
  [ Yes, change all 5 now and end the old key ]
 ```
 
-After it the list above stands there, with "Take the old certificate out of Slack" at each until somebody ticks it. The ticks are kept in this browser only, and the page says that.
+After it the list above stands there, with "Take the old certificate out of each of these apps". Nothing is ticked: Hallkeep cannot see it, and ticks that one browser keeps would tell another admin that nothing was done.
 
 **The old key does not open** (`saml_key_closed`): nobody gets in as it is, so this is the same page, without the question about somebody else.
 
@@ -737,7 +737,7 @@ Whoever does it by hand signs in again first, where the table under "In parts" s
 |---|---|---|
 | `GET /apps?saml_id=` | The question about another account when the id was typed | 40 |
 | `other_accounts` in an app's `saml` | Of which others it was said | 60 |
-| `saml_connections.signs_with_former`; `apps_stay` with `POST /saml/keys/{key}/sign`; `saml.key` (`active`, `former`) in an app's change; the same by the command; the log and the approval | Each app by itself | 500, and a migration |
+| `apps_stay` and `app` with `POST /saml/keys/{key}/sign`, `apps_staying` in `GET /saml`, the same by the command, the log and the approval | Each app by itself. Built: "Result of 32g-4" | 500, and migration 0066 |
 
 A file does not say which key an app has: it is a step on the way and not how things are to be.
 
@@ -749,7 +749,7 @@ Lines are without tests and are guesses. Each part can go to `main` alone.
 |---|---|---|---|
 | **32g-1 Adding** | The picker's line, the form, metadata, the question about another account, `saml_id` | `35-saml-console` | 800 |
 | **32g-2 The page** | Its first line, Advanced as a form, "See what this does", the app's own certificates, `other_accounts` | 32g-1, 32f | 1,200 |
-| **32g-3 Somebody was there before** | The list and its form, a refused name in what happened and under a number | 32g-2 | 700 |
+| **32g-3 Somebody was there before** | The list and its form, a refused name in what happened and under a number. **Not now** (below) | 32g-2 | 700 |
 | **32g-4 Each app by itself** | The key of an app, by the API and the command. No console | nothing; can be built now | 500 |
 | **32g-5 The certificate** | The line in Settings, the page, Home | 32g-4, 32g-2 | 900 |
 
@@ -766,9 +766,12 @@ The ticket's row says 1,200 for all. This is about 4,100: the page of the ten di
 - An admin of an organization that the app is only open to sees neither the connection nor anybody's ID.
 - 360 px, light and dark, the keyboard alone, axe.
 
-### For the lead
+### Decided by the lead, 2026-12-28
 
-1. **Each app by itself (32g-4)** is more than the ticket asked for, and needs a number for a migration. Without it, 32g-5 has one button for all, with the names of the apps that let nobody in until each was changed. I would build it: with more than two apps the other way is an outage that somebody has to plan for a night.
-2. **After a theft** the ticket says that the old key is to be ended at once, since the metadata names it. That is right and not enough: the apps go on trusting it. The page above says that first.
-3. **The question about another account has no usual answer.** Both are common (a second workspace, a second address of one), and each wrong one hurts: "another account" said of the same one lets somebody in under a name that is somebody else's there, and cannot be taken back; "the same" said of another one keeps people waiting whose names meet.
-4. **What an app is told as usual** differs from the API, which tells nothing unless asked. The console sends `email` and `name`, as the template `any-saml` does, and shows it under Advanced.
+1. **Each app by itself is built, and first** (32g-4). It touches keys and who gets in, so two read it.
+2. **32g-3 falls away for now,** to keep this small: agents and the command do most of the setting up. The page of an app shows who has an ID from before, with the command that gives one, and a refused name names both ways on, with the command. The drawing above is the spec if it is wanted (a row in `later.md`).
+3. **The rare settings are shown and kept, and not changed on the page:** the number of an address, "within" and "meant for" of a name. The command stands beside them.
+4. **No ticks that one browser keeps** after a theft.
+5. **Agreed as drawn:** what stands first after a theft; the question about another account without an answer chosen; `email` and `name` as usual; `GET /apps?saml_id=`; `other_accounts`.
+
+**In this order:** 32g-4, 32g-1 once `35-saml-console` is in, 32g-2 after 32f, 32g-5 last.
