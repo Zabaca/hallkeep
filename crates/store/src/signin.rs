@@ -364,8 +364,7 @@ const EXPIRED: [&str; 28] = [
     // 12
     "DELETE FROM email_codes WHERE expires_at < now()",
     "DELETE FROM first_steps WHERE expires_at < now()",
-    // 31. Whoever showed one a moment ago gets in with it, as they would have a moment before.
-    "DELETE FROM passwords WHERE unused_until < now()",
+    // 31
     "DELETE FROM moves WHERE expires_at < now()",
     // 13. Its policy keeps each for a while after its time, for whoever looks what became of it.
     "DELETE FROM invitations WHERE expires_at < now()",
@@ -389,6 +388,8 @@ const EXPIRED: [&str; 28] = [
     "DELETE FROM jobs WHERE id = ANY (ARRAY(
         SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000))",
     // What waited for the app was told or given up long ago.
+    "DELETE FROM app_person_ids WHERE app_id = ANY (ARRAY(
+        SELECT app_id FROM removed_apps WHERE removed_at < now() - interval '30 days'))",
     "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
     "DELETE FROM refresh_tokens WHERE hash = ANY (ARRAY(
         SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000))",
@@ -521,9 +522,14 @@ impl Store {
             }
             was_away = is_away;
         }
-        match self.remove_kept_hosts().await {
-            Ok(hosts) => removed += hosts,
-            Err(error) => _ = failed.get_or_insert(error),
+        for done in [
+            self.remove_kept_hosts().await,
+            self.end_unused_passwords().await,
+        ] {
+            match done {
+                Ok(more) => removed += more,
+                Err(error) => _ = failed.get_or_insert(error),
+            }
         }
         failed.map_or(Ok(removed), Err)
     }

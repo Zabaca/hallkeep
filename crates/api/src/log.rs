@@ -812,6 +812,10 @@ pub fn did(event: &Event) -> String {
             };
             format!("brought {} from another login server{more}", member.name)
         }
+        Event::BroughtPasswordEnded { member } => format!(
+            "ended the password that came with {} from another login server, since nobody used it in time",
+            member.name
+        ),
         Event::AppPersonIdKept { app, member } => format!(
             "kept who {} is in the app {}, as another login server had it",
             member.name, app.title

@@ -413,6 +413,7 @@ const HELD: &[(&str, Held)] = &[
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
     ("moving::bring", Not("the machine itself")),
+    ("moving::end_unused_passwords", Not("the program itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     ("waiting::requests", Together(&[REQUEST])),

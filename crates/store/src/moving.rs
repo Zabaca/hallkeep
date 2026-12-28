@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hallkeep_core::{
     Acting, Actor, AppId, ApprovalFailure, ApprovalState, Beside, Brought, Comes, ComesPassword,
-    Event, MOVE_LASTS, MembershipId, Mention, Move, MoveId, MoveRefused, Named, NewMove,
+    Event, Has, MOVE_LASTS, MembershipId, Mention, Move, MoveId, MoveRefused, Named, NewMove,
     NotAllowed, OrganizationId, Permission, PersonId, Ref, Role, Thing, Through,
 };
 use sqlx::{AssertSqlSafe, Row};
@@ -254,6 +254,37 @@ impl Store {
         })
         .await
     }
+
+    /// Ends the passwords that a move brought and that nobody used in their time, and says how many. That of the
+    /// last owner who could get in stays until there is another, or another way in for them.
+    pub(crate) async fn end_unused_passwords(&self) -> Result<u64> {
+        const PORTION: usize = 1000;
+        let mut ended = 0;
+        for _ in 0..100 {
+            let over: Vec<Uuid> = self
+                .system(System::Upkeep, |mut tx| async move {
+                    let over = sqlx::query_scalar(
+                        "SELECT person_id FROM passwords WHERE unused_until < now()
+                        ORDER BY unused_until LIMIT $1",
+                    )
+                    .bind(i64::try_from(PORTION).unwrap_or(i64::MAX))
+                    .fetch_all(tx.connection())
+                    .await?;
+                    Ok((tx, over))
+                })
+                .await?;
+            let before = ended;
+            for person in &over {
+                let person = PersonId::from_uuid(*person);
+                let end = |tx: Tx<AsPerson>| tx.end_unused_password();
+                ended += u64::from(self.as_person(person, end).await?);
+            }
+            if over.len() < PORTION || ended == before {
+                break;
+            }
+        }
+        Ok(ended)
+    }
 }
 
 impl Tx<InOrganization> {
@@ -320,12 +351,16 @@ impl Tx<InOrganization> {
 
     /// Those who came, by their id there.
     async fn came(&mut self, ids: &[&str]) -> Result<HashMap<String, CameBefore>> {
+        // Each is looked up by itself. Right after a move Postgres can take both tables for empty, and would
+        // compare each row of the one with each of the other.
         let rows: Vec<(String, Uuid, Uuid, Called, bool)> = sqlx::query_as(
             "SELECT k.id_there, k.membership_id, k.person_id, m.name::text,
                 k.was_made AND k.came_at IS NULL AND m.ended_at IS NULL
-            FROM known_elsewhere k
-            JOIN memberships m ON m.organization_id = k.organization_id AND m.id = k.membership_id
-            WHERE k.organization_id = $1 AND k.place = 'authentik' AND k.id_there = ANY($2)",
+            FROM unnest($2::text[]) AS asked (id)
+            CROSS JOIN LATERAL (SELECT * FROM known_elsewhere k
+                WHERE k.organization_id = $1 AND k.place = 'authentik' AND k.id_there = asked.id OFFSET 0) k
+            CROSS JOIN LATERAL (SELECT * FROM memberships m
+                WHERE m.organization_id = $1 AND m.id = k.membership_id OFFSET 0) m",
         )
         .bind(self.organization())
         .bind(ids)
@@ -341,6 +376,21 @@ impl Tx<InOrganization> {
             (id_there, came)
         };
         Ok(rows.into_iter().map(each).collect())
+    }
+
+    /// Whether no owner could get in any more without the password of this one. While nobody can meet the rules,
+    /// nobody knows, and then it is so.
+    async fn leads_by_password(&mut self, owner: MembershipId, person: PersonId) -> Result<bool> {
+        if self.has_other_owner(owner).await? {
+            return Ok(false);
+        }
+        let rules = self.rules(None).await?.rules;
+        let has = self.has_as(person).await?;
+        let without = Has {
+            password_since: None,
+            ..has
+        };
+        Ok(rules.fault().is_some() || (has.can_meet(&rules) && !without.can_meet(&rules)))
     }
 
     async fn is_name_there_taken(&mut self, name: &str) -> Result<bool> {
@@ -414,8 +464,9 @@ impl Tx<InOrganization> {
         Ok((self, Ok(Brought::WasHere(member))))
     }
 
-    /// Whoever has not come yet can have another password there by now, and the one from before could be known
-    /// to somebody else.
+    /// Whoever has not come yet can have another password there by now, or another second step, or none any more.
+    /// So both are taken anew each time: what they had there before could be known to somebody else, and a password
+    /// alone opens nothing here for whoever is asked for more there.
     async fn bring_again(
         self,
         came: CameBefore,
@@ -429,9 +480,9 @@ impl Tx<InOrganization> {
         let to = OrganizationId::from_uuid(self.organization());
         let mut own = self.as_person(came.person).await?;
         hold(came.person).fetch_optional(own.connection()).await?;
-        let is_new = own.replace_brought_password(password, now).await?;
+        let is_done = own.replace_brought_password(password, now).await?;
         let mut tx = own.in_organization(to).await?;
-        if is_new {
+        if is_done {
             let event = Event::MemberBrought {
                 member: Named {
                     id: came.membership,
@@ -470,6 +521,7 @@ impl Tx<InOrganization> {
         app: AppId,
         known: &'a BTreeMap<String, String>,
     ) -> Result<Result<Vec<(CameBefore, &'a str)>, (String, MoveRefused)>> {
+        self.only_by_index().await?;
         let ids: Vec<&str> = known.keys().map(String::as_str).collect();
         let mut came = self.came(&ids).await?;
         let members: Vec<Uuid> = came.values().map(|one| one.membership.as_uuid()).collect();
@@ -497,17 +549,24 @@ impl Tx<InOrganization> {
         .collect();
         // Whom the app would take for whom: by an id that is kept, or by the one that all apps are told.
         let called: Vec<&str> = known.values().map(String::as_str).collect();
+        let ours = called.iter().filter_map(|called| {
+            let one = Uuid::parse_str(called).ok()?;
+            (one.to_string() == *called).then_some(one)
+        });
+        let ours: Vec<Uuid> = ours.collect();
         let taken: Vec<(String, Uuid, bool)> = sqlx::query_as(
             "SELECT called, person_id, true FROM app_person_ids
-                WHERE organization_id = $1 AND app_id = $2
-                    AND (called = ANY($3) OR person_id = ANY($4))
+                WHERE organization_id = $1 AND app_id = $2 AND called = ANY($3)
+            UNION SELECT called, person_id, true FROM app_person_ids
+                WHERE organization_id = $1 AND app_id = $2 AND person_id = ANY($4)
             UNION ALL SELECT subject::text, person_id, false FROM subjects
-                WHERE organization_id = $1 AND subject::text = ANY($3)",
+                WHERE organization_id = $1 AND subject = ANY($5)",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(&called)
         .bind(&people)
+        .bind(&ours)
         .fetch_all(self.connection())
         .await?;
         let mut whose: HashMap<&str, Uuid> = HashMap::new();
@@ -585,34 +644,109 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
-    /// Behind [`hold`]. False when it is the same as before, or when they came in the meantime.
+    /// Behind [`hold`]. False when there was none and is none, or when they came in the meantime.
     async fn replace_brought_password(
         &mut self,
         password: Option<&ComesPassword>,
         now: OffsetDateTime,
     ) -> Result<bool> {
-        let (waits, hash): (bool, Option<String>) = sqlx::query_as(
-            "SELECT NOT EXISTS (SELECT FROM known_elsewhere WHERE person_id = $1 AND came_at IS NOT NULL),
-                (SELECT hash FROM passwords WHERE person_id = $1)",
+        let waits: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT FROM known_elsewhere WHERE person_id = $1 AND came_at IS NOT NULL)",
         )
         .bind(self.person())
         .fetch_one(self.connection())
         .await?;
-        if !waits || hash.as_deref() == password.map(|password| password.hash.as_str()) {
+        if !waits {
             return Ok(false);
         }
+        let mut gone_too = 0;
         for all in ["passwords", "second_steps"] {
             let gone = format!("DELETE FROM {all} WHERE person_id = $1");
-            sqlx::query(AssertSqlSafe(gone))
-                .bind(self.person())
-                .execute(self.connection())
-                .await?;
+            let gone = sqlx::query(AssertSqlSafe(gone)).bind(self.person());
+            gone_too += gone.execute(self.connection()).await?.rows_affected();
         }
         if let Some(password) = password {
             self.bring_password(password, now).await?;
+        } else if gone_too == 0 {
+            return Ok(false);
         }
         self.next_means_version().await?;
         Ok(true)
+    }
+
+    /// False when it was used in the meantime, or when it is all that lets the last owner in.
+    async fn end_unused_password(mut self) -> Result<(Self, bool)> {
+        let person = PersonId::from_uuid(self.person());
+        self.only_by_index().await?;
+        // All in one order, and each before the person, as with whatever else ends something of theirs.
+        let mut places: Vec<(Uuid, Uuid, Called, bool, bool)> = sqlx::query_as(
+            "SELECT m.organization_id, m.id, m.name::text,
+                m.ended_at IS NULL AND EXISTS (SELECT FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    WHERE h.organization_id = m.organization_id AND h.membership_id = m.id
+                        AND r.app_id IS NULL AND r.key = 'owner'),
+                EXISTS (SELECT FROM known_elsewhere k
+                    WHERE k.organization_id = m.organization_id AND k.membership_id = m.id AND k.was_made)
+            FROM memberships m WHERE m.person_id = $1",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        // Not by Postgres, which would go through all memberships in this order.
+        places.sort_by_key(|(organization, ..)| *organization);
+        for (organization, _, _, is_owner, _) in &places {
+            if *is_owner {
+                let mut there = self
+                    .in_organization(OrganizationId::from_uuid(*organization))
+                    .await?;
+                there.hold().await?;
+                self = there.as_person(person).await?;
+            }
+        }
+        hold(person).fetch_optional(self.connection()).await?;
+        // It is found by whose it is. By the day as well, Postgres could go through all that are over.
+        let is_over: Option<Option<bool>> =
+            sqlx::query_scalar("SELECT unused_until < now() FROM passwords WHERE person_id = $1")
+                .bind(self.person())
+                .fetch_optional(self.connection())
+                .await?;
+        if is_over.flatten() != Some(true) {
+            return Ok((self, false));
+        }
+        for (organization, membership, _, is_owner, _) in &places {
+            if *is_owner {
+                let mut there = self
+                    .in_organization(OrganizationId::from_uuid(*organization))
+                    .await?;
+                let leads = there
+                    .leads_by_password(MembershipId::from_uuid(*membership), person)
+                    .await?;
+                self = there.as_person(person).await?;
+                if leads {
+                    return Ok((self, false));
+                }
+            }
+        }
+        sqlx::query("DELETE FROM passwords WHERE person_id = $1")
+            .bind(self.person())
+            .execute(self.connection())
+            .await?;
+        self.next_means_version().await?;
+        for (organization, membership, Called(name), _, is_from_there) in places {
+            if is_from_there {
+                let mut there = self
+                    .in_organization(OrganizationId::from_uuid(organization))
+                    .await?;
+                let member = Named {
+                    id: MembershipId::from_uuid(membership),
+                    name,
+                };
+                let event = Event::BroughtPasswordEnded { member };
+                there.record(Actor::System, &event).await?;
+                self = there.as_person(person).await?;
+            }
+        }
+        Ok((self, true))
     }
 }
 
@@ -925,12 +1059,11 @@ mod tests {
             "0"
         );
 
-        // The same once more changes nothing.
+        // Once more. What is sealed cannot be compared, so it is taken anew, and there is one of each.
         assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
-        assert_eq!(
-            (kept().await.version, log().await),
-            (first.version, "1 operator true".to_owned())
-        );
+        assert_eq!(kept().await.hash.as_deref(), Some("theirs"));
+        assert_eq!(step().await, Some(vec![1]));
+        assert_eq!(log().await, "2 operator true");
         // They chose another one there since. The old one opens nothing, nor is anybody halfway in with it.
         who.password = password("newer", digits(2));
         assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
@@ -968,7 +1101,7 @@ mod tests {
             assert_eq!(moving.bring(&who).await, Ok(Brought::Again(member)));
             assert_eq!(kept().await.hash.as_deref(), Some("newest"));
         }
-        assert_eq!(log().await.split(' ').next(), Some("4"));
+        assert_eq!(log().await.split(' ').next(), Some("5"));
     }
 
     /// Refusal: whoever chose a password here by a letter keeps it, also before they first sign in with it.
@@ -1009,6 +1142,132 @@ mod tests {
         }
         let to = store.to_recover(None, Some(started), JobId::new(), now());
         assert_eq!(to.await.unwrap().unwrap().lasts, LINK_LASTS);
+    }
+
+    /// Refusal: while somebody has not come, a password alone lets nobody in whom they ask for more by now there,
+    /// and a second step of before does not either.
+    #[tokio::test]
+    async fn a_second_step_goes_with_what_is_there_by_now() {
+        let moving = Moving::begin().await;
+        let store = &moving.fixture.store;
+        let digits = |sealed: u8| Beside::Digits {
+            id: Uuid::now_v7(),
+            sealed: vec![sealed],
+        };
+        for (n, (first, second, step)) in [
+            (Beside::Nothing, digits(1), Some(vec![1])),
+            (digits(1), digits(2), Some(vec![2])),
+            (digits(1), Beside::Nothing, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let address = format!("new-{n}@example.com");
+            let mut who = comes(&format!("7{n}"), &address);
+            who.password = password("theirs", first);
+            moving.bring(&who).await.unwrap();
+            who.password = password("theirs", second);
+            assert!(matches!(moving.bring(&who).await, Ok(Brought::Again(_))));
+            let hash = store.password_of(&address).await.unwrap().hash;
+            assert_eq!(hash.as_deref(), Some("theirs"));
+            let has = store.totp(who.person).await.unwrap();
+            assert_eq!(has.map(|has| has.sealed), step, "{n}");
+        }
+    }
+
+    /// A password that nobody used in its time ends, and the log says so. The one that alone lets an owner in stays
+    /// until somebody else can lead.
+    #[tokio::test]
+    async fn a_password_that_nobody_used_ends_unless_it_is_the_last_owners() {
+        use hallkeep_core::Organizations;
+
+        let moving = Moving::begin().await;
+        let (fixture, a) = (&moving.fixture, &moving.fixture.a);
+        let (store, database) = (&fixture.store, &fixture.database);
+        let mut brought = Vec::new();
+        for n in 0..3 {
+            let who = comes(&format!("7{n}"), &format!("new-{n}@example.com"));
+            let Ok(Brought::New(member)) = moving.bring(&who).await else {
+                panic!("nobody is there yet");
+            };
+            brought.push((who.person, member));
+        }
+        let owner = inside(store, a, &a.admin).await;
+        for (_, member) in &brought[..2] {
+            let given = store.give_role(&owner, *member, Role::Owner).await;
+            given.unwrap();
+        }
+        let rules =
+            r#"UPDATE organizations SET rules = '{"methods": ["password"], "second_step": false}'"#;
+        database.run(rules).await;
+        let gone = "SET session_replication_role = replica; DELETE FROM membership_roles";
+        let gone = format!("{gone} WHERE membership_id = '{}'", a.admin.membership);
+        database.run(gone).await;
+        let over = "UPDATE passwords SET unused_until = now() - interval '1 second'
+            WHERE unused_until IS NOT NULL";
+        database.run(over).await;
+        let left = async || {
+            let left = "SELECT count(*) FROM passwords WHERE unused_until IS NOT NULL";
+            let told = "SELECT count(*) FROM audit_log WHERE kind = 'brought_password_ended'
+                AND actor = 'system' AND organization_id IS NOT NULL";
+            (database.value(left).await, database.value(told).await)
+        };
+        let is = |left: &str, told: &str| (left.to_owned(), told.to_owned());
+        // Of the two owners one stays, however often it is looked at.
+        for _ in 0..2 {
+            store.remove_expired().await.unwrap();
+            assert_eq!(left().await, is("1", "2"));
+        }
+        let stays = "SELECT person_id FROM passwords WHERE unused_until IS NOT NULL";
+        let stays: Uuid = database.value(stays).await.parse().unwrap();
+        assert_ne!(stays, brought[2].0.as_uuid());
+        // It goes on being good, or it would be no way in.
+        let address =
+            format!("SELECT address::text FROM person_emails WHERE person_id = '{stays}'");
+        let address = database.value(address).await;
+        let hash = store.password_of(&address).await.unwrap().hash;
+        assert!(hash.is_some());
+
+        let another = becomes(a, a.member.membership, "owner");
+        database.run(another).await;
+        store.remove_expired().await.unwrap();
+        assert_eq!(left().await, is("0", "3"));
+    }
+
+    /// Postgres takes the tables for empty right after a move brought everybody. The ids are looked up one by one
+    /// all the same, or the time is over before any is kept.
+    #[tokio::test]
+    async fn the_ids_of_many_are_kept_whatever_postgres_counted() {
+        const MANY: usize = 1_000;
+        let mut moving = Moving::begin().await;
+        let organization = moving.fixture.a.organization;
+        let came = format!(
+            "SET session_replication_role = replica;
+            CREATE TABLE public.n AS SELECT n, gen_random_uuid() AS p, gen_random_uuid() AS m
+                FROM generate_series(1, {MANY}) n;
+            INSERT INTO people (id, name) SELECT p, 'Robin' FROM public.n;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT m, '{organization}', p, 'Robin', 'p' || n || '@example.com' FROM public.n;
+            INSERT INTO subjects (organization_id, person_id) SELECT '{organization}', p FROM public.n;
+            INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there,
+                name_there, was_made)
+                SELECT '{organization}', m, p, 'authentik', n::text, 'name ' || n, true FROM public.n;
+            DELETE FROM app_person_ids"
+        );
+        moving.fixture.database.run(came).await;
+        moving.fixture.count_as(0, 0, 1).await;
+        let known: Vec<_> = (1..=MANY)
+            .map(|n| (n.to_string(), Uuid::now_v7().to_string()))
+            .collect();
+        let known: Vec<_> = known
+            .iter()
+            .map(|(id, called)| (id.as_str(), called.as_str()))
+            .collect();
+        let before = moving.fixture.all_read().await;
+        assert_eq!(moving.keep(&known, false).await, Ok(()));
+        let read = moving.fixture.all_read().await - before;
+        assert_eq!(moving.count("app_person_ids").await, MANY.to_string());
+        assert!(read < 100 * MANY, "{read}");
     }
 
     /// Refusal: a move gives nobody a way in as somebody who is there already, and joins nobody who left.
@@ -1221,6 +1480,46 @@ mod tests {
         let constraint = error.as_database_error().unwrap().constraint();
         assert_eq!(constraint, Some("one_person_by_an_id"));
         database.run(kept(a.shared.person)).await;
+    }
+
+    /// An app that is removed while people are signed in to it is told by the id that it knows them by. When all is
+    /// told, the id goes too.
+    #[tokio::test]
+    async fn an_app_that_is_removed_hears_the_id_that_it_knows() {
+        let moving = Moving::begin().await;
+        let (fixture, a) = (&moving.fixture, &moving.fixture.a);
+        let (store, database) = (&fixture.store, &fixture.database);
+        moving.came(&a.member, "1").await;
+        let signed_in = "SET session_replication_role = replica;
+            UPDATE oidc_connections SET tell_sign_out_address = 'https://wiki.example.com/out';
+            DELETE FROM jobs; DELETE FROM auth_codes; UPDATE app_sessions SET ended_at = NULL";
+        database.run(signed_in).await;
+        let kept = format!(
+            "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+            VALUES ('{}', '{}', '{}', 'robin')",
+            a.organization,
+            a.app,
+            a.member.person.as_uuid()
+        );
+        database.run(kept).await;
+        let by = Acting::operator(a.organization);
+        let removed = store.remove_app(&by, &Ref::Id(a.app), None).await;
+        removed.unwrap();
+        fixture.write_ends().await;
+        let heard = format!(
+            "SELECT concat_ws(' ', count(*), string_agg(DISTINCT data ->> 'subject', ' ')) FROM jobs
+            WHERE kind = 'tell_signed_out' AND membership_id = '{}'",
+            a.member.membership
+        );
+        assert_eq!(database.value(heard).await, "1 robin");
+
+        for (days, left) in [(29, "1"), (31, "0")] {
+            let ago =
+                format!("UPDATE removed_apps SET removed_at = now() - interval '{days} days'");
+            database.run(ago).await;
+            store.remove_expired().await.unwrap();
+            assert_eq!(moving.count("app_person_ids").await, left, "{days}");
+        }
     }
 
     /// Refusal: what somebody signed in as elsewhere is told to no app that did not know it.

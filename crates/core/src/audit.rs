@@ -559,6 +559,10 @@ pub enum Event {
         /// The password that they had there opens their place here.
         with_password: bool,
     },
+    /// Nobody used the password that came with them in its time, so it opens nothing any more.
+    BroughtPasswordEnded {
+        member: Named<MembershipId>,
+    },
     /// The app knows them by the id that they had there before it came here.
     AppPersonIdKept {
         app: Mention<AppId>,
@@ -812,6 +816,7 @@ impl Event {
             // 31
             | Self::MoveAgreed { .. }
             | Self::MemberBrought { .. }
+            | Self::BroughtPasswordEnded { .. }
             | Self::AppPersonIdKept { .. }
             // 32d
             | Self::SamlNameRefused { .. }
@@ -914,6 +919,7 @@ impl Event {
         // 31
         "move_agreed",
         "member_brought",
+        "brought_password_ended",
         "app_person_id_kept",
         "saml_name_refused",
         "saml_id_shared",
@@ -1631,6 +1637,12 @@ mod tests {
                     with_password: true,
                 },
                 json!({ "kind": "member_brought", "member": robin, "was_here": false, "with_password": true }),
+            ),
+            (
+                Event::BroughtPasswordEnded {
+                    member: member.clone(),
+                },
+                json!({ "kind": "brought_password_ended", "member": robin }),
             ),
             (
                 Event::AppPersonIdKept {

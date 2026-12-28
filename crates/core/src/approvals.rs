@@ -243,6 +243,7 @@ impl Event {
             // Only whoever runs the machine does the last two, once an owner has said yes in person.
             | Self::MoveAgreed { .. }
             | Self::MemberBrought { .. }
+            | Self::BroughtPasswordEnded { .. }
             | Self::AppPersonIdKept { .. }
             // Only whoever runs the machine does these two.
             | Self::AddressTakenBack { .. }
@@ -374,6 +375,7 @@ impl Event {
             | Self::AddressTakenBack { member }
             | Self::InvitationAccepted { member, .. }
             | Self::MemberBrought { member, .. }
+            | Self::BroughtPasswordEnded { member }
             | Self::AppPersonIdKept { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }

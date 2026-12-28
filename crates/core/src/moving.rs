@@ -56,7 +56,7 @@ pub struct ComesPassword {
     pub hash: String,
     /// When they chose it.
     pub since: OffsetDateTime,
-    /// When it opens nothing any more, unless it was used by then.
+    /// When upkeep ends it, unless it was used by then.
     pub unused_until: OffsetDateTime,
     pub beside: Beside,
 }

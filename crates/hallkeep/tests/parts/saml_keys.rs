@@ -25,6 +25,10 @@ pub const PART: Part = Part {
                 "with_password": true }"#,
         ),
         (
+            "brought_password_ended",
+            r#"{ "member": { "id": "{id}", "name": "Robin Vega" } }"#,
+        ),
+        (
             "app_person_id_kept",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
                 "member": { "id": "{id}", "name": "Robin Vega" } }"#,

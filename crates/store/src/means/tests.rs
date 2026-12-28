@@ -1683,7 +1683,8 @@ async fn only_the_first_letter_to_somebody_who_was_brought_is_good_for_days() {
     assert_eq!(known(Duration::days(6)).await, None);
 }
 
-/// A password that was brought opens nothing after its day, unless it was used before. Then it is as any other.
+/// A password that was brought ends when upkeep comes by after its day, unless it was used before. Then it is as
+/// any other.
 #[tokio::test]
 async fn a_password_that_was_brought_and_never_used_ends() {
     let fixture = Fixture::create().await;
@@ -1708,11 +1709,23 @@ async fn a_password_that_was_brought_and_never_used_ends() {
     store.remove_expired().await.unwrap();
     assert_eq!(hash().await.as_deref(), Some("ours"));
 
-    // Also before upkeep comes by.
+    // An older copy beside this one knows nothing of the day. What it changes is in use as well.
+    for by_an_older_copy in [
+        "UPDATE passwords SET hash = 'ours' WHERE hash = 'brought'",
+        "INSERT INTO passwords (person_id, hash, changed_at)
+            SELECT person_id, 'chosen', now() FROM passwords WHERE hash = 'brought'
+            ON CONFLICT (person_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at",
+    ] {
+        until("-1 second").await;
+        database.run(by_an_older_copy).await;
+        assert_eq!(database.value(waits).await, "0");
+        store.remove_expired().await.unwrap();
+        assert_eq!(all().await, before.to_string());
+    }
+
     until("-1 second").await;
-    assert_eq!(hash().await, None);
-    assert_eq!(all().await, before.to_string());
     store.remove_expired().await.unwrap();
+    assert_eq!(hash().await, None);
     assert_eq!(all().await, (before - 1).to_string());
 
     // One of their own that they set meanwhile has no such end.

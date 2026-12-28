@@ -52,8 +52,7 @@ impl Means for Store {
             // All at one moment, and all looked for also when there is nobody. The address can have been
             // taken back since.
             let row: (Option<String>, Option<i64>, bool) = sqlx::query_as(
-                "SELECT (SELECT hash FROM passwords WHERE person_id = $1
-                        AND (unused_until IS NULL OR unused_until > now())),
+                "SELECT (SELECT hash FROM passwords WHERE person_id = $1),
                     (SELECT means_version FROM people WHERE id = $1),
                     EXISTS (SELECT FROM person_emails WHERE person_id = $1
                         AND verified_at IS NOT NULL AND address_key = lower($2 COLLATE \"C\"))",

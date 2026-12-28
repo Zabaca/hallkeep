@@ -37,9 +37,11 @@ CREATE TRIGGER one_way BEFORE UPDATE ON known_elsewhere FOR EACH ROW EXECUTE FUN
 
 -- What an app calls somebody, where that is not their id in `subjects`: what it called them before it came here.
 -- The app takes whoever is called so for that person ever after. So it never changes, stays when they leave or are
--- removed, and goes only with the app.
+-- removed, and goes only with the app: when what waited for that one was told (`removed_apps`), since the ends of
+-- sign-ins to it are told by this too.
 CREATE TABLE app_person_ids (
     organization_id uuid NOT NULL REFERENCES organizations,
+    -- No foreign key, because it outlives the app. A policy asks for the app when it is written.
     app_id uuid NOT NULL,
     person_id uuid NOT NULL REFERENCES people,
     -- OpenID Connect Core, section 2: ASCII, 255 at most, and an A is no a. A front check sends it in a header,
@@ -51,11 +53,10 @@ CREATE TABLE app_person_ids (
     tells_name boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (organization_id, app_id, person_id),
-    CONSTRAINT app_person_ids_one_person_key UNIQUE (organization_id, called, app_id),
-    FOREIGN KEY (organization_id, app_id) REFERENCES apps (organization_id, id) ON DELETE CASCADE
+    CONSTRAINT app_person_ids_one_person_key UNIQUE (organization_id, called, app_id)
 );
 CREATE INDEX app_person_ids_of_person ON app_person_ids (person_id);
-CREATE INDEX app_person_ids_folded ON app_person_ids (organization_id, app_id, folded);
+CREATE INDEX app_person_ids_folded ON app_person_ids (app_id, organization_id, folded);
 CREATE TRIGGER permanent BEFORE UPDATE ON app_person_ids FOR EACH ROW
     EXECUTE FUNCTION refuse('what an app calls somebody never changes');
 
@@ -67,11 +68,18 @@ BEGIN
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', one);
         EXECUTE format('CREATE POLICY organization_reads ON %I FOR SELECT
             USING (organization_id = scope_organization())', one);
-        EXECUTE format('CREATE POLICY organization_creates ON %I FOR INSERT
-            WITH CHECK (organization_id = scope_organization())', one);
     END LOOP;
 END
 $$;
+CREATE POLICY organization_creates ON known_elsewhere FOR INSERT
+    WITH CHECK (organization_id = scope_organization());
+CREATE POLICY organization_creates ON app_person_ids FOR INSERT
+    WITH CHECK (organization_id = scope_organization()
+        AND app_id IN (SELECT id FROM apps WHERE organization_id = scope_organization()));
+CREATE POLICY upkeep_reads ON app_person_ids FOR SELECT
+    USING (scope_purpose() = 'upkeep' AND app_id IN (SELECT app_id FROM removed_apps));
+CREATE POLICY upkeep_removes ON app_person_ids FOR DELETE
+    USING (scope_purpose() = 'upkeep' AND app_id IN (SELECT app_id FROM removed_apps));
 CREATE POLICY person_reads ON known_elsewhere FOR SELECT USING (person_id = scope_person());
 CREATE POLICY person_comes ON known_elsewhere FOR UPDATE USING (person_id = scope_person());
 CREATE POLICY person_reads ON app_person_ids FOR SELECT USING (person_id = scope_person());
@@ -91,7 +99,9 @@ BEGIN
                 AND i.called = to_jsonb(NEW) ->> 'subject')
         ELSE EXISTS (SELECT FROM hallkeep.subjects s
             WHERE s.organization_id = NEW.organization_id AND s.person_id <> NEW.person_id
-                AND s.subject::text = to_jsonb(NEW) ->> 'called')
+                AND s.subject = CASE WHEN to_jsonb(NEW) ->> 'called'
+                        ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+                    THEN (to_jsonb(NEW) ->> 'called')::uuid END)
     END) THEN
         RAISE EXCEPTION 'an app would take one person for another by this id'
             USING ERRCODE = 'unique_violation', CONSTRAINT = 'one_person_by_an_id';
@@ -143,14 +153,20 @@ BEGIN ATOMIC
             WHERE m.person_id = person AND m.ended_at IS NULL AND r.key <> 'member');
 END;
 
--- When a password that was brought here opens nothing any more, unless it was used by then. Its first right use
--- puts a hash of our own in its place and takes this away. A version from before this knows nothing of it, and
--- lets nobody in who could not come in anyway.
+-- When a password that was brought here is ended by upkeep, unless it was used by then. Its first right use puts a
+-- hash of our own in its place and takes this away.
 ALTER TABLE passwords ADD COLUMN unused_until timestamptz;
+-- So does a version from before this, which knows nothing of it, and one with which they set a password.
+CREATE FUNCTION is_used_now() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.unused_until := NULL;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER is_used_now BEFORE UPDATE ON passwords FOR EACH ROW
+    WHEN (NEW.hash <> OLD.hash AND NEW.unused_until = OLD.unused_until) EXECUTE FUNCTION is_used_now();
 CREATE INDEX passwords_unused ON passwords (unused_until) WHERE unused_until IS NOT NULL;
 CREATE POLICY upkeep_reads ON passwords FOR SELECT
-    USING (scope_purpose() = 'upkeep' AND unused_until < now());
-CREATE POLICY upkeep_removes ON passwords FOR DELETE
     USING (scope_purpose() = 'upkeep' AND unused_until < now());
 
 -- What would come from another login server, as an owner read it, and their yes. It names people whom nobody here
