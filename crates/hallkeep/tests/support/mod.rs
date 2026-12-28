@@ -187,6 +187,11 @@ impl Server {
         command
     }
 
+    /// What the program opens with that is sealed in its database.
+    pub fn key_ring(&self) -> KeyRing {
+        KeyRing::parse(&self.ring).unwrap()
+    }
+
     /// A second copy, which has begun to work once it says that it has.
     pub fn copy(&self) -> Copy {
         let mut command = self.serve();
