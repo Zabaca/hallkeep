@@ -204,12 +204,17 @@ enum Asked {
     Several,
     /// It was handed on after the yes.
     HandedOn,
+    /// It is just as much somebody else's here.
+    Peoples,
 }
 
 async fn asks(world: &World, peer: &StandIn, quirks: Quirks, asked: Asked) -> Vec<String> {
     let mut account = there(ROBIN);
     if asked == Asked::Strange {
         account["emails"] = json!([{ "value": ROBIN }, { "value": "office@example.com" }]);
+    }
+    if asked == Asked::Peoples {
+        account["emails"] = json!([{ "value": ROBIN }, { "value": "admin-a@example.com" }]);
     }
     if asked == Asked::AnotherId {
         account["externalId"] = json!("elsewhere-7");
@@ -258,7 +263,9 @@ async fn asks(world: &World, peer: &StandIn, quirks: Quirks, asked: Asked) -> Ve
                 "emails": [{ "value": "office@example.com" }] });
             peer.alter(id, kims).await;
         }
-        Asked::Strange | Asked::AnotherId | Asked::Several => world.works(peer).await,
+        Asked::Strange | Asked::AnotherId | Asked::Several | Asked::Peoples => {
+            world.works(peer).await;
+        }
     }
     ids
 }
@@ -283,6 +290,8 @@ async fn whoever_leaves_with_a_question_is_named_until_it_is_closed() {
         (KEEPS_NO_ID, Asked::TakenBack),
         (KEEPS_NO_ID, Asked::HandedOn),
         (TWICE, Asked::Several),
+        (STRICT, Asked::Peoples),
+        (KEEPS_NO_ID, Asked::Peoples),
     ] {
         for closing in [Closes::Deactivate, Closes::Delete] {
             let what = format!("{:?} {asked:?} {closing:?}", quirks.external_ids);

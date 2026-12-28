@@ -547,7 +547,7 @@ impl<S: Sends> Accounts<'_, S> {
             let is_open_question = match &there {
                 // It says itself by now whose it is, or is gone.
                 Step::Unclear(
-                    Unclear::SomebodyElses(_) | Unclear::NoFullName | Unclear::LeftOut,
+                    Unclear::SomebodyElses { .. } | Unclear::NoFullName | Unclear::LeftOut,
                 ) => false,
                 there => there.account().is_some() || matches!(there, Step::Unclear(_)),
             };

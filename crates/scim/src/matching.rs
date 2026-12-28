@@ -369,7 +369,7 @@ pub fn steps(
             if one.is_owner {
                 same.extend(owners);
             } else if let Some(owner) = owners.first() {
-                somebody_elses = somebody_elses.or(Some(*owner));
+                somebody_elses = somebody_elses.or(Some((*owner, one.account)));
             } else if one.whose != Whose::NoLongerFits {
                 // One address of it is this person's, and another one somebody else's.
                 same.extend(others(others_there.get(&one.at), person));
@@ -386,9 +386,15 @@ pub fn steps(
         let changed_hands = found.iter().find(|one| one.whose == Whose::NoLongerFits);
         let theirs: Vec<_> = theirs.collect();
         let step = if !same.is_empty() {
-            Step::Unclear(Unclear::SeveralPeople(same))
-        } else if let Some(other) = somebody_elses {
-            Step::Unclear(Unclear::SomebodyElses(other))
+            let mut there = found.iter().filter(is_of_interest);
+            let account = match (there.next(), there.next()) {
+                (Some(only), None) => Some(only.account.clone()),
+                _ => None,
+            };
+            Step::Unclear(Unclear::SeveralPeople { who: same, account })
+        } else if let Some((who, account)) = somebody_elses {
+            let account = account.clone();
+            Step::Unclear(Unclear::SomebodyElses { who, account })
         } else if let Some(another) = another {
             // Whoever has one with our id already gets no second one by taking this over.
             let ours = found

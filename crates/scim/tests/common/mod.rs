@@ -6,11 +6,11 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hallkeep_core::provisioning::{EverybodyStorage, Somebody};
+use hallkeep_core::provisioning::{EverybodyStorage, Somebody, Who};
 use hallkeep_core::{AppId, MembershipId, OrganizationId, Outage, Storage};
 use hallkeep_scim::{
     Answer, App, AppAccount, Changes, Closing, Everybody, ExternalIds, Fault, Listing, Method,
-    NotSent, Person, Preview, Profile, Request, Sends, Should, Step, Token, Ways,
+    NotSent, Person, Preview, Profile, Request, Sends, Should, Step, Token, Unclear, Ways,
 };
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -700,6 +700,21 @@ impl EverybodyStorage for Here {
 /// These are all the people that there are.
 pub fn here(people: &[Person]) -> Everybody {
     everybody(people.iter().map(somebody).collect())
+}
+
+/// Whom a question names, and the one account that it is about: of several people, or of somebody else.
+pub fn whose(step: &Step) -> (&'static str, Vec<Who>, Option<&str>) {
+    match step {
+        Step::Unclear(Unclear::SeveralPeople { who, account }) => (
+            "several",
+            who.clone(),
+            account.as_ref().map(|one| one.id.as_str()),
+        ),
+        Step::Unclear(Unclear::SomebodyElses { who, account }) => {
+            ("another", vec![*who], Some(account.id.as_str()))
+        }
+        step => panic!("{step:?}"),
+    }
 }
 
 pub fn nobody() -> Everybody {
