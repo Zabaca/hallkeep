@@ -96,7 +96,7 @@ pub fn router(
         address,
         set_up,
         keys.clone(),
-        ring,
+        ring.clone(),
         post.has_server(),
         hallkeep_signin::ForAgents {
             approves: api.approver(),
@@ -104,11 +104,13 @@ pub fn router(
         },
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
+    let saml_apps = hallkeep_saml_sign_in::routes(store.with_patience(PAGE_PATIENCE), Drawn, ring);
     let front_check = hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys, Drawn);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE), Drawn);
     let all = health
         .merge(pages)
         .merge(apps)
+        .merge(saml_apps)
         .merge(console)
         .merge(api.routes())
         .merge(front_check)

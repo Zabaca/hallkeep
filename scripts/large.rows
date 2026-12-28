@@ -20,22 +20,22 @@ home	719
 home, 300 organizations	16288
 own sessions	13125
 own sessions of somebody with many	52909
-people: first page	61061
-people: page in the middle	61060
-people: a name	113981
-people: one letter	137869
+people: first page	41065
+people: page in the middle	41064
+people: a name	93985
+people: one letter	117873
 people: nobody of that name	156706
-people: by address	80706
-people: of a group of everybody	137765
-a person	707
+people: by address	316
+people: of a group of everybody	117769
+a person	315
 a person, with what is known of them	1
 what somebody can open	17192
-who can open an app of everybody	18064
-who cannot open an app of everybody	5577767
+who can open an app of everybody	18062
+who cannot open an app of everybody	95219
 groups: first page	51
 apps: first page	3217
 apps: a name	1763
-apps: how sign-ins to them went	325667
+apps: how sign-ins to them went	51304
 app served to 2,000: first page	4033
 access: first page	74088
 access: of an app	309
@@ -49,9 +49,9 @@ log: of a kind	102
 log: of a kind that there is none of	0
 log: about a person	0
 log: about an app	104
-log: about a group and a person	3
-log: about an app by a person	140
-log: about an app of a kind that there is none of	3
+log: about a group and a person	4
+log: about an app by a person	183
+log: about an app of a kind that there is none of	4
 log: by a reference	2
 log: 200 days ago	102
 why somebody did not get in	9646

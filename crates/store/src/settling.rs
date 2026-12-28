@@ -301,7 +301,7 @@ impl Store {
             let should = match has {
                 Some(person) => {
                     let mut theirs = tx.as_person(PersonId::from_uuid(person)).await?;
-                    let profile = theirs.profile(owner, Some(owner)).await?;
+                    let profile = theirs.profile(owner, Some(app), Some(owner)).await?;
                     tx = theirs.in_organization(owner).await?;
                     ShouldBe::Have(profile)
                 }

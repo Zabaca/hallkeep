@@ -27,6 +27,7 @@ agents            | siud |      |      |      |
 app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
+app_person_ids    | si   | s    | s    |      |
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
 approvals         | siu  |      |      |      | find_invitation s
 apps              | siud | s    |      |      | find_app s
@@ -52,6 +53,7 @@ kept_hosts        |      |      |      |      | operator sid, upkeep s
 key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
+known_elsewhere   | si   | su   | su   |      |
 known_files       | siud |      |      |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
@@ -61,6 +63,7 @@ mail_settings     | siud |      |      |      | jobs s
 managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s
 memberships       | su   | s    | s    | i    | operator s
+moves             | siud |      |      |      |
 named_in_files    | siud |      |      |      |
 named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
@@ -68,12 +71,12 @@ oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
-passwords         |      | siud | siud |      |
+passwords         |      | siud | siud |      | upkeep s
 pending_requests  |      |      |      |      | sign_in siud
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator su, find_person s
 plans             | siud |      |      |      |
-provisioning      | siud |      |      |      | jobs s
+provisioning      | siud |      |      |      |
 provisioning_previews | siud |      |      |      |
 provisioning_steps | siud |      |      |      |
 recovery_links    |      | su   | su   |      | operator i, find_person s, jobs siu
@@ -409,10 +412,12 @@ async fn may(store: &Store, scope: Settings, table: &Table, rows: &[String]) -> 
     may
 }
 
-/// Everybody typed their password too in each session, which is all that they may take out of one.
+/// Everybody typed their password too in each session, which is all that they may take out of one. Each password
+/// was brought here and its day is over, or upkeep would find none.
 async fn show_passwords(fixture: &Fixture) {
     let typed = "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
-        SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions";
+        SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions;
+        UPDATE passwords SET unused_until = now() - interval '1 day'";
     fixture.database.run(typed).await;
 }
 
@@ -922,7 +927,13 @@ async fn what_happened_stays_so_on_every_table() {
     // Nothing in these ever changes.
     assert_eq!(
         without,
-        ["audit_log", "audit_log_about", "departures", "subjects"]
+        [
+            "app_person_ids",
+            "audit_log",
+            "audit_log_about",
+            "departures",
+            "subjects"
+        ]
     );
 }
 

@@ -1,5 +1,7 @@
 //! What an organization signs its SAML answers with, as rows (ticket 32b).
 
+use std::collections::{BTreeSet, HashMap};
+
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
     Acting, Event, Failure, NewSamlKey, OrganizationId, Permission, SamlKey, SamlKeyFailure,
@@ -8,11 +10,12 @@ use hallkeep_core::{
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::TakingAway;
-use crate::scope::{InOrganization, Tx};
+use crate::scope::{InOrganization, System, Tx};
 use crate::tokens::Ended;
 
 impl From<SamlKeyFailure> for Error {
@@ -31,11 +34,12 @@ impl SamlLogins for Store {
     }
 
     async fn saml_signing(&self, organization: OrganizationId) -> Result<Option<SamlKeys>> {
-        self.in_organization(organization, |mut tx| async move {
-            let keys = tx.saml_keys().await?;
-            Ok((tx, keys))
-        })
-        .await
+        let organization = organization.as_uuid();
+        let keys = self.together(|store| &store.pages.saml_keys, organization, Self::keys_of);
+        match keys.await? {
+            Some(None) => Err(Failure::Fault.into()),
+            keys => Ok(keys.flatten()),
+        }
     }
 
     async fn begin_saml(
@@ -89,6 +93,38 @@ impl SamlLogins for Store {
 
 /// Each is judged and written down here, so that whoever adds an app in the same transaction does no less.
 /// An organization makes one change at a time, so nothing comes between looking and writing.
+impl Store {
+    /// Those of each organization that has any. Anybody can ask, with ids that they made up: all of them are
+    /// looked up in one transaction, and each is read inside its own organization.
+    async fn keys_of(self, organizations: Vec<Uuid>) -> Result<HashMap<Uuid, Option<SamlKeys>>> {
+        let organizations: BTreeSet<_> = organizations.into_iter().collect();
+        let organizations = &organizations;
+        self.system(System::FindApp, |tx| async move {
+            let mut found = HashMap::new();
+            let mut tx = tx;
+            for organization in organizations {
+                let mut there = tx
+                    .in_organization(OrganizationId::from_uuid(*organization))
+                    .await?;
+                match there.saml_keys().await {
+                    Ok(Some(keys)) => {
+                        found.insert(*organization, Some(keys));
+                    }
+                    Ok(None) => {}
+                    // Nobody else's sign-in ends with it.
+                    Err(Error::Management(_)) => {
+                        found.insert(*organization, None);
+                    }
+                    Err(error) => return Err(error),
+                }
+                tx = there.enter(System::FindApp).await?;
+            }
+            Ok((tx, found))
+        })
+        .await
+    }
+}
+
 impl Tx<InOrganization> {
     pub(crate) async fn begin_saml(
         &mut self,

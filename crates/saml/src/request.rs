@@ -45,8 +45,8 @@ pub struct Asked<'a> {
     relay_state: Option<String>,
 }
 
-/// What an app asks for beyond an answer. Nothing here is done by this crate, and an answer says
-/// nothing of it: an app that does not look takes it as done. So whoever answers does what is asked,
+/// What an app asks for beyond an answer. Nothing here is done by this crate, and but for the way to sign
+/// in, an answer says nothing of it: an app that does not look takes it as done. So whoever answers does what is asked,
 /// or says that it is not done, with [`NoAnswer`](crate::NoAnswer).
 ///
 /// `Scoping` (which login servers may be asked) is missing, since the library passes over it. So is
@@ -54,8 +54,8 @@ pub struct Asked<'a> {
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wants {
-    /// How the person has to have signed in (`RequestedAuthnContext`). Every answer says
-    /// `unspecified`. If it cannot be done: [`WhyNot::AnotherWay`](crate::WhyNot::AnotherWay).
+    /// How the person has to have signed in (`RequestedAuthnContext`). It goes into
+    /// [`Answer::way`](crate::Answer::way). If it was not done: [`WhyNot::AnotherWay`](crate::WhyNot::AnotherWay).
     pub way: Option<WantedWay>,
     /// What the person is to be called (`NameIDPolicy`), when it says anything that the app does not get
     /// anyway. If it is set up to get another: [`WhyNot::AnotherName`](crate::WhyNot::AnotherName).

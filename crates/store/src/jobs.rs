@@ -956,7 +956,7 @@ mod tests {
     fn tell(app: AppId, owner: OrganizationId) -> Work {
         Work::TellSignedOut(SignedOut {
             told: told_at(app, owner),
-            subject: Uuid::from_u128(7),
+            subject: Uuid::from_u128(7).to_string(),
             sign_in: Uuid::from_u128(8),
         })
     }

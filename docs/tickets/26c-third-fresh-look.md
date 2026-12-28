@@ -58,3 +58,10 @@ Every row of the second table. What was chosen where the ticket left it open:
 - **An address that did not come from the person** is said on the page to be one that "nothing here shows" to be theirs: they may have shown it elsewhere.
 - **Also, from the review of typed-stays:** that somebody could not be let in to an app, or put in a group, stays told under the field, with their name, until it is put away or the same is tried again, also when their line goes with the next letter typed.
 
+## The fourth look (2026-12-27, main at 1c42dbf)
+
+Somebody new walked the agent's question once more, with an invitation that waits for a yes: all five goals reached, one wrong turn, in the search of the log. Now and then side by side, ending a leaked key at once, and the log in whole sentences with the reason were better than they had expected.
+
+**Mended now, `asked-again` (hk-b22):** an agent that asks again for what was refused gets a new page that says nothing of the no, and hears "nothing is wrong with the request". It could ask until somebody tired says yes. The page and the agent are told of the no, when, and why.
+
+The rest is in [later](../later.md). That the newcomer had no app is right: "Everyone at the practice" is a group that somebody made, and nobody put them into it.

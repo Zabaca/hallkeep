@@ -11,6 +11,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **0. Ground** | | |
 | 00 | State files, agents, research, decisions 0006 to 0008 | | merged |
 | 01 | Workspace, `scripts/check`, CI with Postgres, pinned actions | 00 | merged |
+| 01b | [Checks in tiers](tickets/01b-checks-in-tiers.md): what is touched before a merge, everything on `main` | 01 | doing |
 | | **1. One thread, end to end** (one builder at a time) | | |
 | 02 | Schema, organization walls, two-organization fixture | 01 | merged |
 | 03a | The keys crate | 01 | merged |
@@ -43,13 +44,13 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 24b | Agents, approvals, plans | 24a, 17 | merged 131bc3c |
 | 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | merged |
 | 25b | Asking for access | 13, 14, 22 | merged |
-| 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
+| 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | merged |
 | 26b | What the second fresh look found | 26 | merged |
 | 26c | [What the third fresh look found](tickets/26c-third-fresh-look.md) | 26, 17b | doing |
 | 27 | Private trial with a real Grafana (its files are written and reviewed, outside this repository, and the owner has said yes) | 24b, 26, 15b | doing |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
-| 31 | Contract for stage 4, what is left of it | 27, 30 | doing |
+| 31 | Contract for stage 4, what is left of it | 27, 30 | merged 0738443 |
 | 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
 | 32 | SAML sign-in, checked by outside judges (32b and 32c are in, then 32d-1 to 32h) | 32a | doing |
 | 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | merged fe6ca66 |

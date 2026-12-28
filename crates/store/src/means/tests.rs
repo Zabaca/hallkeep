@@ -1050,7 +1050,7 @@ async fn an_organization_is_told_of_an_address_only_what_the_person_says_to_it()
         let mut all = Vec::new();
         for side in [a, b] {
             let (session, through) = (a.shared.session, Some(side.organization));
-            let profile = store.profile(person, session, a.organization, through);
+            let profile = store.profile(person, session, a.organization, a.app, through);
             let address = profile.await.unwrap().address.is_some();
             let me = acting(store, side, &side.shared).await;
             let whoami = Management::whoami(store, &me).await.unwrap();
@@ -1605,6 +1605,149 @@ async fn a_link_works_only_while_all_it_rests_on_stands() {
         let works = store.recovering(LINK, BROWSER, now()).await.unwrap();
         assert!(works.is_some(), "{back}");
     }
+}
+
+/// Whom a move brought and who was never here has days for the first letter, when an admin sends it. Nobody
+/// else has, and nobody who has anything to say inside Hallkeep, also when they got that since.
+#[tokio::test]
+async fn only_the_first_letter_to_somebody_who_was_brought_is_good_for_days() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let (person, member) = (a.member.person, a.member.membership);
+    let by = acting(store, a, &a.admin).await;
+    let is = async |change: &str| {
+        let change = format!(
+            "SET session_replication_role = replica;
+            UPDATE known_elsewhere SET {change} WHERE membership_id = '{member}'"
+        );
+        database.run(change).await;
+    };
+    let role = |name: &str| {
+        format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT organization_id, '{member}', id FROM roles
+            WHERE organization_id = '{}' AND key = '{name}' AND app_id IS NULL",
+            a.organization
+        )
+    };
+    let no_role = format!(
+        "DELETE FROM membership_roles WHERE membership_id = '{member}'
+            AND role_id NOT IN (SELECT id FROM roles WHERE key = 'member')"
+    );
+    let lasts = async |address: Option<&str>| {
+        let started = address.is_none().then(|| started(a, member));
+        let to = store.to_recover(address, started, JobId::new(), now());
+        to.await.unwrap().unwrap().lasts
+    };
+    database.run(no_role.clone()).await;
+    // They were a member before, and are only known to be somebody there.
+    assert_eq!(lasts(None).await, LINK_LASTS);
+    is("was_made = true").await;
+    assert_eq!(lasts(None).await, FIRST_LINK_LASTS);
+    // Anybody can ask for this one.
+    assert_eq!(lasts(Some("member-a@example.com")).await, LINK_LASTS);
+    for inside in ["auditor", "admin", "owner"] {
+        database.run(role(inside)).await;
+        assert_eq!(lasts(None).await, LINK_LASTS, "{inside}");
+        database.run(no_role.clone()).await;
+    }
+
+    // The organization is told the same.
+    let work = Work::SendRecovery {
+        started: Some(started(a, member)),
+    };
+    let begun = store.start_recovery(&by, member, &job(work), now()).await;
+    begun.unwrap();
+    let known = async |later| {
+        let known = store.person_known(&by, member, now() + later).await;
+        known.unwrap().recovery
+    };
+    let under_way = known(Duration::days(6)).await.unwrap();
+    assert_eq!(under_way.until - under_way.started_at, FIRST_LINK_LASTS);
+    assert_eq!(known(Duration::days(8)).await, None);
+
+    send(&fixture, Some(a), LINK).await;
+    let works = async |later| {
+        let found = store.recovering(LINK, BROWSER, now() + later).await;
+        found.unwrap().is_some()
+    };
+    let soon = Duration::days(6);
+    assert!(works(soon).await);
+    assert!(!works(Duration::days(8)).await);
+    // Whoever is made an admin meanwhile has the hour that every admin has.
+    database.run(role("admin")).await;
+    assert!(works(Duration::MINUTE).await);
+    assert!(!works(soon).await);
+    let recovery = recover_with(person, a_passkey(1));
+    assert_eq!(store.recover(&recovery, now() + soon).await, Ok(None));
+    database.run(no_role).await;
+    assert!(works(soon).await);
+
+    // They came in another way. A letter that still lies somewhere is worth an hour from then on.
+    let by = SignedInBy::Password;
+    let session = store.start_session(person, by, [44; 32], now()).await;
+    assert!(session.unwrap().is_ok());
+    assert!(!works(soon).await && works(Duration::MINUTE).await);
+    assert_eq!(lasts(None).await, LINK_LASTS);
+    assert_eq!(known(Duration::days(6)).await, None);
+}
+
+/// A password that was brought ends when upkeep comes by after its day, unless it was used before. Then it is as
+/// any other.
+#[tokio::test]
+async fn a_password_that_was_brought_and_never_used_ends() {
+    let fixture = Fixture::create().await;
+    let (store, database) = (&fixture.store, &fixture.database);
+    let until = async |when: &str| {
+        let until = format!(
+            "UPDATE passwords SET hash = 'brought', unused_until = now() + interval '{when}'
+            WHERE person_id = '{}'",
+            fixture.shared.as_uuid()
+        );
+        database.run(until).await;
+    };
+    let hash = async || store.password_of(SHARED).await.unwrap().hash;
+    let all = async || database.value("SELECT count(*) FROM passwords").await;
+    let before = all().await.parse::<u32>().unwrap();
+    until("1 minute").await;
+    assert_eq!(hash().await.as_deref(), Some("brought"));
+    let again = store.hash_password_again(fixture.shared, "brought", "ours");
+    again.await.unwrap();
+    let waits = "SELECT count(*) FROM passwords WHERE unused_until IS NOT NULL";
+    assert_eq!(database.value(waits).await, "0");
+    store.remove_expired().await.unwrap();
+    assert_eq!(hash().await.as_deref(), Some("ours"));
+
+    // An older copy beside this one knows nothing of the day. What it changes is in use as well.
+    for by_an_older_copy in [
+        "UPDATE passwords SET hash = 'ours' WHERE hash = 'brought'",
+        "INSERT INTO passwords (person_id, hash, changed_at)
+            SELECT person_id, 'chosen', now() FROM passwords WHERE hash = 'brought'
+            ON CONFLICT (person_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at",
+    ] {
+        until("-1 second").await;
+        database.run(by_an_older_copy).await;
+        assert_eq!(database.value(waits).await, "0");
+        store.remove_expired().await.unwrap();
+        assert_eq!(all().await, before.to_string());
+    }
+
+    until("-1 second").await;
+    store.remove_expired().await.unwrap();
+    assert_eq!(hash().await, None);
+    assert_eq!(all().await, (before - 1).to_string());
+
+    // One of their own that they set meanwhile has no such end.
+    let me = fixture.a.member.person;
+    let set = "UPDATE passwords SET unused_until = now() + interval '1 day'";
+    database.run(set).await;
+    let set = store.as_person(me, |mut tx| async move {
+        tx.set_password("ours", now()).await?;
+        Ok((tx, ()))
+    });
+    set.await.unwrap();
+    let own = format!("{waits} AND person_id = '{}'", me.as_uuid());
+    assert_eq!(database.value(own).await, "0");
 }
 
 /// An admin of one organization does not get anyone into another.

@@ -283,6 +283,7 @@ impl Tx<InOrganization> {
     ) -> Result<()> {
         // On its own, because an update that names it, changed or not, waits for whoever signs in.
         if app.name != was.name {
+            self.hold_saml_sign_ins(&[app.id]).await?;
             sqlx::query("UPDATE apps SET name = $3 WHERE organization_id = $1 AND id = $2")
                 .bind(self.organization())
                 .bind(app.id.as_uuid())
