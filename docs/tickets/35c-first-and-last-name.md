@@ -41,6 +41,8 @@ Built on 2026-12-27, migration 0036.
 - A file sets only what it says: a person or a field that is left out stays. It is told as set by the file when changed by hand.
 - Joining again after leaving clears the old two and takes what is typed.
 
+- **Added after the merge** (`names-lacking`): where who lacks one cannot be looked up, the API (`lacking_names_not_looked_up`), the app's page, `hallkeep app show` and `access grant` say that, since no list would read as nobody. The tool `give_access` now says who lacks one, or that it could not be looked up; before it said neither.
+
 **Left**
 
 - SAML: the two sources are there (`GivenName`, `FamilyName`), and nothing fills an answer yet. Whoever builds that (32d) takes them from the membership that the person came through and leaves an attribute out where there is none. Until then "signs in by SAML" cannot be tried.

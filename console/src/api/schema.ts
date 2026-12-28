@@ -1294,6 +1294,12 @@ export interface components {
         /** @description Access that was just given. */
         AccessGiven: components["schemas"]["Access"] & {
             lacking_names: components["schemas"]["LackingNames"] | null;
+            /**
+             * @description Who lacks one could not be looked up. So the answer says neither that somebody does nor that
+             *     nobody does.
+             * @example false
+             */
+            lacking_names_not_looked_up: boolean;
         };
         /** @description Part of a list. */
         AccessList: {
@@ -1926,6 +1932,12 @@ export interface components {
         /** @description An app, with the configuration file that it comes from. */
         AppToShow: components["schemas"]["AppInFull"] & {
             lacking_names: components["schemas"]["LackingNames"] | null;
+            /**
+             * @description The app needs the two, and who lacks one could not be looked up. So the answer says neither that
+             *     somebody does nor that nobody does.
+             * @example false
+             */
+            lacking_names_not_looked_up: boolean;
             /**
              * @description The configuration file that sets this. Null when none does.
              * @example hallkeep.toml
@@ -4894,6 +4906,7 @@ export interface operations {
                      *         ],
                      *         "total": 1
                      *       },
+                     *       "lacking_names_not_looked_up": false,
                      *       "person": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "Robin Vega"
@@ -4934,6 +4947,7 @@ export interface operations {
                      *         ],
                      *         "total": 1
                      *       },
+                     *       "lacking_names_not_looked_up": false,
                      *       "person": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "Robin Vega"
@@ -6428,6 +6442,7 @@ export interface operations {
                      *         ],
                      *         "total": 1
                      *       },
+                     *       "lacking_names_not_looked_up": false,
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "needs_full_name": false,
@@ -6674,6 +6689,7 @@ export interface operations {
                      *         ],
                      *         "total": 1
                      *       },
+                     *       "lacking_names_not_looked_up": false,
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "needs_full_name": false,

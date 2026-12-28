@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# The library of packages/js: its types, its own tests, and an app that uses it on Node, Bun and the
+# Workers runtime against the real program in a browser (tests/browser/library). Needs bun, Node 22.19
+# or newer, and Postgres like scripts/check. What is given goes to Playwright.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+(
+  cd packages/js
+  bun install --frozen-lockfile --silent
+  bun run --silent typecheck
+  bun test test
+  rm -rf dist test/app/made
+  bun run --silent build
+  bun build test/app/worker.js --outfile test/app/made/worker.js --format esm --target browser >/dev/null
+)
+exec scripts/test-browser -c library.config.ts "$@"

@@ -193,3 +193,11 @@ SAML apps come after 32e, by the ids that 32c keeps.
 **What a red run taught.** The run for 2026.11 was red once here and once in 36a at the same line: authentik said yes for an app that a setting had closed. Each of its processes keeps the settings in memory, and one that nobody asked for a while gives its first answers by what they were then, before it reads them anew (`authentik/root/cache.py`, and seen by hand). Hallkeep reads the setting itself from its database, so nobody gets in by it. After such a setting was changed there, a few answers of `look` and `check` can be old, and a second run has the new ones. An old no at an app that is open means no files, with the advice to read it again.
 
 **Not tried:** the files of a real authentik applied to a Hallkeep, since its 200 people would have to be members first, and moving an app by the guide.
+
+## For 36d, from the reading of 31-rest (PR 148)
+
+- **Who is brought and the print come out of one reading.** The store takes the caller's word that a person belongs to the print; it cannot know.
+- **An address from there counts as shown, and a name there can be an id here.** Wherever people can change their own address or name at the source, somebody could write Kim's before the look. The page says which of the two they can change there, and names whoever changed theirs lately; with that open, nobody is brought by address alone.
+- An app that comes after the day of the yes needs another look and another yes.
+- Keeping the ids of 10,000 people took some 20 s, and their new sign-ins wait meanwhile: go by portions, and measure it.
+- **Whoever is locked or turned off there** stays behind, and the page names them. An owner can choose to bring them, and then they are turned off here too.

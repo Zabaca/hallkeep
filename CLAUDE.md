@@ -10,7 +10,7 @@ Single-context: one [`CONTEXT.md`](CONTEXT.md) (the glossary) and [`docs/adr/`](
 
 ## Checking a change
 
-`scripts/check` runs everything a change must pass: format, lints, tests against a throwaway Postgres, with bun the API's types and the pages in a browser, and `cargo deny` when it is installed. CI runs the same script, each of its parts on a machine of its own, so there is one list. Each night CI runs `scripts/mutants` on what came to `main` (`.github/workflows/mutants.yml`), which tells of every changed line that can be broken without a test noticing.
+`scripts/check` runs everything a change must pass: format, lints, tests against a throwaway Postgres, with bun the API's types, the pages in a browser and the library of `packages/js` (`scripts/test-js`), and `cargo deny` when it is installed. CI runs the same script, each of its parts on a machine of its own, so there is one list. Each night CI runs `scripts/mutants` on what came to `main` (`.github/workflows/mutants.yml`), which tells of every changed line that can be broken without a test noticing.
 
 `scripts/demo` starts a Hallkeep with made-up people in it beside a Grafana that does not know it, for whoever wants to try something by hand. Nothing in CI runs it.
 
