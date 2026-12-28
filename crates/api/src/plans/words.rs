@@ -345,7 +345,7 @@ fn template_left(app: &TemplateLeft) -> Note {
 }
 
 /// What was forgotten for new apps, once for all of them, however many a file sets up.
-pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
+pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
     // With one, the request to send is whole.
     let app = |names: &[String]| match names {
         [only] => named(only),
@@ -357,6 +357,24 @@ pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
         &tells.without_proxy_key,
     );
     let mut notes: Vec<_> = tells.templates_left.iter().map(template_left).collect();
+    let new = tells
+        .changes
+        .iter()
+        .filter(|one| (one.does, one.kind, one.by_saml) == (Does::Add, Kind::App, true));
+    let new: Vec<_> = new.map(|one| one.name.clone()).collect();
+    if is_done && !new.is_empty() {
+        notes.push(Note::new(
+            "saml_app_to_be_told",
+            format!(
+                "Nobody gets in to these new apps until their own settings have what they need to know of Hallkeep: {}.",
+                first_named(&new)
+            ),
+            format!(
+                "It is under \"saml_settings\" in the answer of \"GET /api/v1/organizations/{{organization}}/apps/{}\". Most apps take the metadata address and find the rest there.",
+                app(&new)
+            ),
+        ));
+    }
     if !access.is_empty() {
         notes.push(Note::new(
             "nobody_can_open",
@@ -394,6 +412,20 @@ pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
         ));
     }
     notes
+}
+
+/// What comes with how apps use SAML, for each of them.
+pub fn of_saml(tells: &Tells, is_done: bool) -> Vec<Note> {
+    let about = tells.saml.iter();
+    let about = about.flat_map(|one| crate::saml::about_planned(one, is_done));
+    let anyway = tells.changes.iter().filter(|entry| {
+        let mut changes = entry.changes.iter();
+        entry.kind == Kind::App
+            && changes.any(|one| one.field == "saml.answers_anyway" && one.to == "true")
+    });
+    let anyway =
+        anyway.map(|entry| crate::saml::answered_anyway_by_file(&entry.title, &entry.name));
+    about.chain(anyway).collect()
 }
 
 fn names(names: &[String]) -> String {
@@ -510,12 +542,42 @@ pub fn of_fault(fault: PlanFault) -> Fault {
         Misfit::NoAddress => (
             Code::SettingMissing,
             "The app would have no address to send people back to after they signed in.".to_owned(),
-            "Add redirect_addresses = [\"https://...\"], which the app's documentation calls its redirect URI or callback URL. An app that knows nothing of sign-in gets a front check in its place.".to_owned(),
+            "Add redirect_addresses = [\"https://...\"], which the app's documentation calls its redirect URI or callback URL. An app that uses SAML has [apps.NAME.saml] in its place, and one that knows nothing of sign-in a front check.".to_owned(),
         ),
         Misfit::UsesSaml => (
             Code::AppNotOidc,
             "The app signs people in with SAML, and this belongs to OpenID Connect.".to_owned(),
-            "Leave it out. How an app uses SAML is not set in a file. To connect it with OpenID Connect, add it under another name.".to_owned(),
+            "Leave it out. How an app uses SAML is under [apps.NAME.saml]. To connect it with OpenID Connect, add it under another name.".to_owned(),
+        ),
+        Misfit::UsesOidc => (
+            Code::AppNotSaml,
+            "The app signs people in with OpenID Connect or has a front check, and an app never goes from that to SAML.".to_owned(),
+            "Leave this table out. To connect it with SAML, add it under another name.".to_owned(),
+        ),
+        Misfit::NeededForSaml => (
+            Code::SettingMissing,
+            format!("A new app that uses SAML needs {name}."),
+            if name == "id" {
+                "Add id = \"https://...\", with what the app calls itself: its entity id, as its own settings page or metadata has it."
+            } else {
+                "Add addresses = [{ address = \"https://...\" }], with where the app takes answers: its assertion consumer service (ACS) address."
+            }
+            .to_owned(),
+        ),
+        Misfit::NoSamlCertificate => (
+            Code::ValueWrong,
+            "The app's requests are to be checked, and it has no certificate to check them against, so nobody would get in.".to_owned(),
+            "Give the certificate that the app signs with, in PEM, or write checks_requests = false.".to_owned(),
+        ),
+        Misfit::SamlIdFixed => (
+            Code::SamlIdFixed,
+            "This app has people with an id of their own, or was said to be another account at its service. That was said of the app with this id, and would be wrong for another one.".to_owned(),
+            "Leave the id as it is. For another one, add an app under another name, and take this one out.".to_owned(),
+        ),
+        Misfit::SamlAddressTaken(app) => (
+            Code::SamlAddressTaken,
+            format!("The app {} has the same id and one of these addresses, now or after this plan. A request could not be told to be of one of them.", named(&app)),
+            "Give each address to the one app that takes answers there. If it moves from that app to this one, take it from there in a plan before this.".to_owned(),
         ),
         Misfit::PublicNeverChanges => (
             Code::NeverChanges,

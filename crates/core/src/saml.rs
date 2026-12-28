@@ -56,6 +56,8 @@ pub(crate) use words;
 
 words!(
     /// What kind of name an app is told that it gets.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
     SamlNameFormat {
         /// The app knows what to expect.
         Unspecified = "unspecified",
@@ -93,6 +95,8 @@ impl SamlNameAsked {
 words!(
     /// Where what people are called at an app comes from. For whoever has an id from elsewhere at the app, it
     /// is that one, whichever of these is set.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
     SamlNameFrom {
         /// The address that the organization shows of them, once they have shown that it is theirs.
         Address = "address",
@@ -104,6 +108,8 @@ words!(
 words!(
     /// What an attribute is filled from. There is no fixed text among these: apps give rights by attributes,
     /// and such a text would be a way to give them to everybody.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
     SamlSource {
         PermanentId = "permanent_id",
         /// As in [`SamlNameFrom::Address`].
@@ -122,6 +128,8 @@ words!(
 
 words!(
     /// Which parts of an answer are signed.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
     SamlSigned {
         Both = "both",
         Answer = "answer",
@@ -140,8 +148,61 @@ pub struct SamlNaming {
     pub meant_for: Option<String>,
 }
 
+/// What was said of the names. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlNamingChange {
+    pub format: Option<SamlNameFormat>,
+    pub from: Option<SamlNameFrom>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "said")]
+    pub within: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "said")]
+    pub meant_for: Option<Option<String>>,
+}
+
+/// None that was said is another one than nothing that was said, which is left out.
+mod said {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[expect(clippy::ref_option, reason = "serde hands it over like this")]
+    pub fn serialize<S: Serializer>(
+        said: &Option<Option<String>>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
+        said.as_ref().and_then(Option::as_ref).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Option<Option<String>>, D::Error> {
+        Option::deserialize(from).map(Some)
+    }
+}
+
+impl SamlNaming {
+    /// The names as they become. Where they come from somewhere else and nobody said of what kind they are, they
+    /// are of the kind that goes with that.
+    #[must_use]
+    pub fn changed(&self, change: &SamlNamingChange) -> Self {
+        let from = change.from.unwrap_or(self.from);
+        let usual = match from {
+            _ if from == self.from => self.format,
+            SamlNameFrom::Address => SamlNameFormat::Email,
+            SamlNameFrom::PermanentId => SamlNameFormat::Persistent,
+        };
+        let either = |said: &Option<Option<String>>, was: &Option<String>| {
+            said.as_ref().unwrap_or(was).clone()
+        };
+        Self {
+            format: change.format.unwrap_or(usual),
+            from,
+            within: either(&change.within, &self.within),
+            meant_for: either(&change.meant_for, &self.meant_for),
+        }
+    }
+}
+
 /// Where an app takes answers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlAddress {
     pub address: String,
     /// What its metadata calls it by.
@@ -184,7 +245,7 @@ fn ip_server(ip: IpAddr) -> String {
 }
 
 /// One that an app signs its requests with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlCertificate {
     pub der: Vec<u8>,
     /// SHA-256 over it, by which people tell one from another.
@@ -192,7 +253,7 @@ pub struct SamlCertificate {
 }
 
 /// What an app is told of a person beside their name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlAttribute {
     /// As the app wants it.
     pub name: String,
@@ -259,6 +320,25 @@ pub(crate) mod field {
 }
 
 impl SamlConnection {
+    /// One of which nothing was said yet, with what is usual for the rest.
+    pub fn unsaid() -> Self {
+        Self {
+            id: String::new(),
+            addresses: Vec::new(),
+            certificates: Vec::new(),
+            checks_requests: false,
+            naming: SamlNaming {
+                format: SamlNameFormat::Email,
+                from: SamlNameFrom::Address,
+                within: None,
+                meant_for: None,
+            },
+            attributes: Vec::new(),
+            signed: SamlSigned::Both,
+            answers_anyway: false,
+        }
+    }
+
     /// The connection as it becomes, and each setting that differs from what it is now.
     pub fn changed(&self, change: &SamlChange) -> (Self, Vec<Change>) {
         let mut becomes = self.clone();

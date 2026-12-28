@@ -474,12 +474,18 @@ fn metadata(said: &Value) -> String {
             if signs == "yes" || !items(said, "/certificates").is_empty() {
                 shown.push_str(" The command leaves out what the app signs with, so its requests are not checked. For an app that sends them by redirect, and only for one, that can be had: add --certificate with a file of each certificate, and --checks-requests true.");
             }
+            if text(said, NAMED_FROM) == "permanent_id" {
+                shown.push_str(" With --name-from permanent_id it gets an id that is made here for each person. An app that already has people from another login server may take each of them for somebody new: add it, and before anybody signs in give them the ids that it knows with \"hallkeep saml give-id\".");
+            }
             shown.push_str(&format!(" {SHELLS}\n\n  {command}"));
         }
         None => shown.push_str(" Something in them cannot be seen here, or is not the same to every shell, so there is no command to copy. Type it by hand: \"hallkeep saml add\", a short name, --id with what the app calls itself, and --address with each place where it takes answers. Take both from the app's own settings page, and quote them as your shell wants it."),
     }
     shown
 }
+
+/// Where the server says by what an app is to know people.
+const NAMED_FROM: &str = "/naming/from";
 
 /// The command that adds an app as its metadata says. What stands there was written by whoever it is from,
 /// so each part is one word to a shell, whatever is in it. None when some of it is not the same to every shell.
@@ -494,7 +500,7 @@ fn adds(said: &Value) -> Option<String> {
         command.push_str(&format!(" --address={}", in_quotes(&address)?));
     }
     // A new app gets their address without it.
-    if text(said, "/naming/from") == "permanent_id" {
+    if text(said, NAMED_FROM) == "permanent_id" {
         command.push_str(" --name-from permanent_id");
     }
     Some(command)
