@@ -547,6 +547,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("sends_elsewhere", _, _, Some(app)) => {
             Some(format!("send people who open {app} elsewhere"))
         }
+        ("changes_app_accounts", _, _, Some(app)) => {
+            Some(format!("change what becomes of people's accounts in {app}"))
+        }
         ("changes_way_in", Some(member), Some(address), _) => {
             Some(format!("give {member} the address {address}"))
         }

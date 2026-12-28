@@ -11,10 +11,10 @@ use url::{Host, Url};
 
 use crate::matching::Whose;
 use crate::reading::{self, Asked, Read};
-use crate::ways::{ExternalIds, FindsByAddress};
 use crate::{
-    AccountId, Answer, AppAccount, By, Closing, Fault, LONGEST_ANSWER, Method, NotSent, Person,
-    Preview, Print, Request, Sends, Should, Step, Token, Unclear, Ways, matching,
+    AccountId, Answer, AppAccount, By, Closing, ExternalIds, Fault, FindsByAddress, LONGEST_ANSWER,
+    Method, NotSent, Person, Preview, Print, Request, Sends, Should, Step, Token, Unclear, Ways,
+    matching,
 };
 
 /// Accounts that are asked for at once. Many apps send fewer, which changes nothing.

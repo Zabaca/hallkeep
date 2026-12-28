@@ -120,15 +120,16 @@ impl App {
         let Should::Have(profile) = &person.should else {
             return Err(Fault::Different);
         };
+        // No id in such an app says whose an account is, so none is in the way.
+        if self.ways().external_ids == ExternalIds::NotKept {
+            return Err(Fault::Unclear);
+        }
         let asked = Step::Unclear(Unclear::AnotherId(seen.clone()));
         if self.beside(person, &asked, others) != asked {
             return Err(Fault::Different);
         }
-        match self.ways().external_ids {
-            ExternalIds::Kept => {}
-            ExternalIds::KeptAsMade => return self.take_as_it_is(sends, person, seen, now).await,
-            // No id in such an app says whose an account is, so none is in the way.
-            ExternalIds::NotKept => return Err(Fault::Unclear),
+        if self.ways().external_ids == ExternalIds::KeptAsMade {
+            return self.take_as_it_is(sends, person, seen, now).await;
         }
         match self.look_up(sends, person, now).await? {
             Step::Unclear(Unclear::AnotherId(there)) if there == *seen => {}

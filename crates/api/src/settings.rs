@@ -66,6 +66,61 @@ fn one(change: &Change) -> (String, Option<String>) {
             let now = format!("What it is told is signed: {}.", signed(to));
             return (now, Some(signed(from)));
         }
+        "provisioning.closing" if to == "delete" => {
+            return alone(
+                "Whoever is to have no account in it any more has theirs deleted there, with whatever the app deletes along with it.",
+            );
+        }
+        "provisioning.closing" => {
+            return alone(
+                "Whoever is to have no account in it any more has theirs deactivated there, and nothing is deleted.",
+            );
+        }
+        "provisioning.puts_right" if on => {
+            return alone(
+                "What is found to differ in the app at night is put right without asking anyone.",
+            );
+        }
+        "provisioning.puts_right" => {
+            return alone("What is found to differ in the app at night is only shown.");
+        }
+        "provisioning.token" => {
+            return alone("Hallkeep gets another token to look after the accounts in it.");
+        }
+        "provisioning.address" if to.is_empty() => {
+            return alone(
+                "Hallkeep looks after the accounts in it no more. All of them stay as they are.",
+            );
+        }
+        "provisioning.address" => "Where Hallkeep looks after the accounts in it",
+        "provisioning.external_ids" => {
+            let now = format!(
+                "The id that Hallkeep gives an account in it is {}.",
+                ids(to)
+            );
+            return (now, Some(ids(from)));
+        }
+        "provisioning.finds_by_address" => {
+            let now = format!("It finds an account by its address {}.", finds(to));
+            return (now, Some(finds(from)));
+        }
+        "provisioning.changes" => {
+            let now = format!("It is told a change of an account {}.", tells(to));
+            return (now, Some(tells(from)));
+        }
+        "provisioning.names" => {
+            let now = format!("It is told names {}.", names(to));
+            return (now, Some(names(from)));
+        }
+        "provisioning.keeps_user_name" => "It keeps the user name that it is told",
+        "provisioning.finds_by_external_id" => {
+            "It finds an account by the id that Hallkeep gave it"
+        }
+        "provisioning.closed_holds_address" => {
+            "A deactivated account in it still holds its address"
+        }
+        "provisioning.groups" => "It has groups that Hallkeep could fill",
+        "provisioning.plain_json" => "It wants plain JSON",
         "saml.person_id" => "What they are called there",
         "saml.id" => "What it calls itself",
         "saml.addresses" => "Where people are sent after signing in",
@@ -127,6 +182,42 @@ fn source(word: &str) -> String {
         "name" => "their name".to_owned(),
         "groups" => "their groups".to_owned(),
         "roles" => "their roles in it".to_owned(),
+        other => quoted(other),
+    }
+}
+
+/// What becomes of our id for an account in an app.
+fn ids(word: &str) -> String {
+    match word {
+        "kept" => "kept, and can be given later".to_owned(),
+        "kept_as_made" => "only there when Hallkeep made the account".to_owned(),
+        "not_kept" => "not kept".to_owned(),
+        other => quoted(other),
+    }
+}
+
+fn finds(word: &str) -> String {
+    match word {
+        "standard" => "as the standard says".to_owned(),
+        "email" => "by a name of its own for that".to_owned(),
+        "never" => "not at all, so the whole list is read".to_owned(),
+        other => quoted(other),
+    }
+}
+
+fn tells(word: &str) -> String {
+    match word {
+        "patch" => "field by field".to_owned(),
+        "patch_together" => "with all fields that change in one".to_owned(),
+        "put" => "with the whole account".to_owned(),
+        other => quoted(other),
+    }
+}
+
+fn names(word: &str) -> String {
+    match word {
+        "in_two" => "whole, and as a given name and a family name".to_owned(),
+        "whole" => "whole".to_owned(),
         other => quoted(other),
     }
 }
@@ -262,6 +353,88 @@ mod tests {
             ),
         ] {
             assert_eq!(said(field, from, to), words);
+        }
+    }
+
+    /// The same for an app whose accounts are looked after.
+    #[test]
+    fn what_becomes_of_accounts_is_said_in_words() {
+        use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress, Names};
+        let words = |all: Vec<&str>, says: fn(&str) -> String| {
+            for one in all {
+                assert!(!says(one).starts_with('"'), "{one}");
+            }
+        };
+        words(
+            ExternalIds::ALL.iter().map(|one| one.as_str()).collect(),
+            ids,
+        );
+        words(
+            FindsByAddress::ALL.iter().map(|one| one.as_str()).collect(),
+            finds,
+        );
+        words(Changes::ALL.iter().map(|one| one.as_str()).collect(), tells);
+        words(Names::ALL.iter().map(|one| one.as_str()).collect(), names);
+        let [to_deactivate, to_delete] = Closing::ALL else {
+            panic!("there is another way of closing")
+        };
+        for (field, from, to, words) in [
+            (
+                "closing",
+                to_deactivate.as_str(),
+                to_delete.as_str(),
+                "Whoever is to have no account in it any more has theirs deleted there, with whatever the app deletes along with it.",
+            ),
+            (
+                "closing",
+                to_delete.as_str(),
+                to_deactivate.as_str(),
+                "Whoever is to have no account in it any more has theirs deactivated there, and nothing is deleted.",
+            ),
+            (
+                "puts_right",
+                "false",
+                "true",
+                "What is found to differ in the app at night is put right without asking anyone.",
+            ),
+            (
+                "puts_right",
+                "true",
+                "false",
+                "What is found to differ in the app at night is only shown.",
+            ),
+            (
+                "token",
+                "",
+                "given",
+                "Hallkeep gets another token to look after the accounts in it.",
+            ),
+            (
+                "address",
+                "https://a.example.com/",
+                "https://b.example.com/",
+                "Where Hallkeep looks after the accounts in it: \"https://b.example.com/\". Before: \"https://a.example.com/\".",
+            ),
+            (
+                "address",
+                "https://a.example.com/",
+                "",
+                "Hallkeep looks after the accounts in it no more. All of them stay as they are.",
+            ),
+            (
+                "external_ids",
+                "kept",
+                "not_kept",
+                "The id that Hallkeep gives an account in it is not kept. Before: kept, and can be given later.",
+            ),
+            (
+                "names",
+                "whole",
+                "of_tomorrow",
+                "It is told names \"of_tomorrow\". Before: whole.",
+            ),
+        ] {
+            assert_eq!(said(&format!("provisioning.{field}"), from, to), words);
         }
     }
 

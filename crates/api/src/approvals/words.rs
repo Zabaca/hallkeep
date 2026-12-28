@@ -100,6 +100,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppChanged { app, .. } if risk == Risk::ChangesWhoIsWho => {
             format!("Change who people are in {}", short(&app.title))
         }
+        Event::AppChanged { app, .. } if risk == Risk::ChangesAppAccounts => {
+            format!("Change what becomes of accounts in {}", short(&app.title))
+        }
         Event::AppChanged { app, .. } if event.replaces_every_address() => {
             format!("Replace every address of {}", short(&app.title))
         }
@@ -1248,6 +1251,12 @@ mod tests {
         let here = "https://wiki.example.com/saml";
         let there = "https://wiki.example.com/two";
         for (event, risk, short, words) in [
+            (
+                changed("provisioning.closing", "deactivate", "delete"),
+                Risk::ChangesAppAccounts,
+                "Change what becomes of accounts in \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). Whoever is to have no account in it any more has theirs deleted there, with whatever the app deletes along with it.",
+            ),
             (
                 changed("saml.attribute", "", "groups=name"),
                 Risk::ChangesWhoIsWho,

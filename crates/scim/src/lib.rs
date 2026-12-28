@@ -55,12 +55,12 @@ mod preview;
 mod reading;
 mod sending;
 mod taking;
-mod ways;
 
 pub use account::{AccountId, AppAccount, Person, Profile, Should, UnfitId};
 pub use app::{App, Listing, MOST_ACCOUNTS};
 pub use fault::{Again, Fault};
+/// How an app is set up, which `core` has, since what waits for a person is judged there.
+pub use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress, Names, Ways};
 pub use preview::{By, Difference, Field, Preview, Print, Step, StrangeAddress, Unclear};
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Sends, Token};
 pub use taking::Taken;
-pub use ways::{Changes, Closing, ExternalIds, FindsByAddress, Names, Ways};

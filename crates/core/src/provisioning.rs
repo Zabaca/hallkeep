@@ -1,0 +1,747 @@
+//! How Hallkeep looks after the accounts that people have in an app (ticket 33): where the app takes that, how it
+//! differs from others, what is done there without anybody asking, and what is known of each account.
+//!
+//! The protocol is in the crate `scim`. How one app differs from another is data: no app is named in the code.
+//! What can be done the same way for all is not in here. A look-up has one filter, always, since some apps
+//! take no more, and what an app sends as `"False"` is read as `false`.
+
+use std::fmt;
+use std::future::Future;
+
+use serde::{Deserialize, Serialize};
+use url::{Origin, Url};
+
+use crate::manage::Setter;
+use crate::saml::words;
+use crate::{Acting, AppId, Change, MembershipId, Mention, OrganizationId, Ref, Storage};
+
+/// How an app does what the standard leaves open. What is left out is as most apps have it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ways {
+    pub external_ids: ExternalIds,
+    /// Whether the app keeps `userName` as it was sent, which is the person's address. Some make a name
+    /// of their own out of it. Then it is no difference, and nobody is looked for by it.
+    pub keeps_user_name: bool,
+    /// Whether the app finds an account by `externalId`, also where it writes our id in capitals. Where it
+    /// does not, the whole list is read unless the account that is known has our id.
+    pub finds_by_external_id: bool,
+    pub finds_by_address: FindsByAddress,
+    pub changes: Changes,
+    /// Whether a closed account still holds its address. Where it does, a closed account with somebody's
+    /// address is opened again, unless it has an id from somewhere else, because the app would refuse a
+    /// second one. Where it does not, a closed account is somebody's only if it is known by an id.
+    pub closed_holds_address: bool,
+    pub names: Names,
+    /// Whether the app has groups that can be filled from here. Nothing uses it yet.
+    pub groups: bool,
+    /// Whether the app wants `application/json` where the standard has `application/scim+json`.
+    pub plain_json: bool,
+}
+
+impl Default for Ways {
+    fn default() -> Self {
+        Self {
+            external_ids: ExternalIds::Kept,
+            keeps_user_name: true,
+            finds_by_external_id: true,
+            finds_by_address: FindsByAddress::Standard,
+            changes: Changes::Patch,
+            closed_holds_address: true,
+            names: Names::InTwo,
+            groups: true,
+            plain_json: false,
+        }
+    }
+}
+
+words!(
+    /// How an account is found by one of its addresses.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    FindsByAddress {
+        /// By `emails.value`.
+        Standard = "standard",
+        /// By `email`, a name that the standard does not have.
+        Email = "email",
+        /// Not at all, or only as the app itself writes it, capitals and all. The whole list is read, so that
+        /// no account is made beside one that is there.
+        Never = "never",
+    }
+);
+
+words!(
+    /// What becomes of `externalId`, our id for a person. It is sent with every new account, because some apps
+    /// refuse one without it.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    ExternalIds {
+        /// The app keeps it, and takes another one later.
+        Kept = "kept",
+        /// It stays what it was when the account was made. One that was there before stays
+        /// without ours. That is no difference, and nothing in it ever says that it is theirs.
+        KeptAsMade = "kept_as_made",
+        /// An account is known by the app's id and by address alone.
+        NotKept = "not_kept",
+    }
+);
+
+words!(
+    /// How an account is changed, and closed.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    Changes {
+        /// PATCH, with one operation for each field, which names it.
+        Patch = "patch",
+        /// PATCH, with one operation that has all fields as its value and names none.
+        PatchTogether = "patch_together",
+        /// PUT, for an app that takes no PATCH. It erases what is left out, so the account is read right
+        /// before, and everything that the app said of it goes back with it.
+        Put = "put",
+    }
+);
+
+words!(
+    /// What an app is told of somebody's name. Hallkeep keeps it as one.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    Names {
+        /// Whole, and in two as well, since many apps refuse an account without both. Where nobody said which
+        /// is which, the last word is taken as the family's. That is wrong for many people, so a preview shows
+        /// it like everything else.
+        InTwo = "in_two",
+        /// Whole, and in two only where somebody said which is which.
+        Whole = "whole",
+    }
+);
+
+words!(
+    /// What is done with an account that somebody should no longer have.
+    ///
+    /// It is not one of the [`Ways`], which can come with a template: that something is deleted is what a person
+    /// has said of this one app.
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    Closing {
+        /// `active` is set to `false`. The app keeps what is theirs, and it can be opened again.
+        #[default]
+        Deactivate = "deactivate",
+        /// It is deleted, with what the app deletes along with it. When the app refuses that, nothing else is
+        /// tried, as nothing else falls back to this.
+        Delete = "delete",
+    }
+);
+
+words!(
+    /// Why nothing more is asked of an app until somebody has changed how it is connected. Each is of the whole
+    /// app: what goes wrong for one person stops nobody else.
+    Stopped {
+        TokenRefused = "token_refused",
+        /// The token is good and may not look after accounts.
+        NotAllowed = "not_allowed",
+        /// Hallkeep does not send to the address.
+        AddressRefused = "address_refused",
+        Redirect = "redirect",
+        NotScim = "not_scim",
+        /// Its list takes longer to read than there is time for.
+        TooSlow = "too_slow",
+    }
+);
+
+/// What the app lets Hallkeep in with, sealed with the key ring.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SealedToken(pub Vec<u8>);
+
+impl fmt::Debug for SealedToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SealedToken")
+    }
+}
+
+/// How Hallkeep reaches the accounts in an app, and what it does there. The token is not among this, so that
+/// nothing which shows this can show that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Connection {
+    /// The one below which the app has its `Users`.
+    pub address: String,
+    pub ways: Ways,
+    pub closing: Closing,
+    /// Whether the differences that are found each night are put right, or only shown.
+    pub puts_right: bool,
+}
+
+/// What to change of it. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConnectionChange {
+    pub address: Option<String>,
+    pub token: Option<SealedToken>,
+    pub ways: Option<Ways>,
+    pub closing: Option<Closing>,
+    pub puts_right: Option<bool>,
+}
+
+/// What the settings are called where a change is written down.
+mod field {
+    pub const ADDRESS: &str = "provisioning.address";
+    pub const TOKEN: &str = "provisioning.token";
+    pub const CLOSING: &str = "provisioning.closing";
+    pub const PUTS_RIGHT: &str = "provisioning.puts_right";
+    pub const EXTERNAL_IDS: &str = "provisioning.external_ids";
+    pub const KEEPS_USER_NAME: &str = "provisioning.keeps_user_name";
+    pub const FINDS_BY_EXTERNAL_ID: &str = "provisioning.finds_by_external_id";
+    pub const FINDS_BY_ADDRESS: &str = "provisioning.finds_by_address";
+    pub const CHANGES: &str = "provisioning.changes";
+    pub const CLOSED_HOLDS_ADDRESS: &str = "provisioning.closed_holds_address";
+    pub const NAMES: &str = "provisioning.names";
+    pub const GROUPS: &str = "provisioning.groups";
+    pub const PLAIN_JSON: &str = "provisioning.plain_json";
+}
+
+/// The host of an address with the way of asking and the port. None for what cannot be asked.
+fn origin(address: &str) -> Option<Origin> {
+    let address = Url::parse(address).ok()?;
+    Some(address.origin()).filter(Origin::is_tuple)
+}
+
+/// Whether what is sent to the one goes to another place than what is sent to the other.
+fn is_elsewhere(from: &str, to: &str) -> bool {
+    let (from, to) = (origin(from), origin(to));
+    from.is_none() || from != to
+}
+
+impl ConnectionChange {
+    /// The connection as it becomes, and each setting that differs from what it `was`.
+    ///
+    /// The token goes with the host that it was given for. With another one it has to be given again, or
+    /// whoever may change this could have it sent to a host of theirs.
+    pub fn apply(
+        &self,
+        was: Option<&Connection>,
+    ) -> Result<(Connection, Vec<Change>), ProvisioningFailure> {
+        // For a new one, each setting that is not as most apps have it is told.
+        let mut becomes = was.cloned().unwrap_or(Connection {
+            address: String::new(),
+            ways: Ways::default(),
+            closing: Closing::default(),
+            puts_right: false,
+        });
+        let mut changes = Vec::new();
+        let mut set = Setter(&mut changes);
+        let address = self.address.as_ref().map(|to| to.trim().to_owned());
+        set.text(field::ADDRESS, &mut becomes.address, &address);
+        let closing = self.closing.as_ref();
+        set.set(field::CLOSING, &mut becomes.closing, closing, |one| {
+            one.as_str().to_owned()
+        });
+        set.switch(field::PUTS_RIGHT, &mut becomes.puts_right, self.puts_right);
+        if let Some(to) = &self.ways {
+            to.set(&mut becomes.ways, &mut set);
+        }
+        if becomes.address.is_empty() {
+            return Err(ProvisioningFailure::Missing("address"));
+        }
+        if origin(&becomes.address).is_none() {
+            return Err(ProvisioningFailure::AddressUnfit);
+        }
+        match (was, &self.token) {
+            (None, None) => return Err(ProvisioningFailure::Missing("token")),
+            (Some(was), None) if is_elsewhere(&was.address, &becomes.address) => {
+                return Err(ProvisioningFailure::TokenAgain);
+            }
+            (_, None) => {}
+            // What it is does not go into a log, only that it was given.
+            (_, Some(_)) => changes.push(Change {
+                field: field::TOKEN.to_owned(),
+                from: String::new(),
+                to: "given".to_owned(),
+            }),
+        }
+        Ok((becomes, changes))
+    }
+}
+
+impl Ways {
+    fn set(&self, becomes: &mut Self, set: &mut Setter<'_>) {
+        // Each by its name, or one that is added is in no log.
+        let Self {
+            external_ids,
+            keeps_user_name,
+            finds_by_external_id,
+            finds_by_address,
+            changes,
+            closed_holds_address,
+            names,
+            groups,
+            plain_json,
+        } = self;
+        let now = &mut becomes.external_ids;
+        set.set(field::EXTERNAL_IDS, now, Some(external_ids), |one| {
+            one.as_str().to_owned()
+        });
+        let now = &mut becomes.finds_by_address;
+        let to = Some(finds_by_address);
+        set.set(field::FINDS_BY_ADDRESS, now, to, |one| {
+            one.as_str().to_owned()
+        });
+        set.set(field::CHANGES, &mut becomes.changes, Some(changes), |one| {
+            one.as_str().to_owned()
+        });
+        set.set(field::NAMES, &mut becomes.names, Some(names), |one| {
+            one.as_str().to_owned()
+        });
+        for (field, now, to) in [
+            (
+                field::KEEPS_USER_NAME,
+                &mut becomes.keeps_user_name,
+                keeps_user_name,
+            ),
+            (
+                field::FINDS_BY_EXTERNAL_ID,
+                &mut becomes.finds_by_external_id,
+                finds_by_external_id,
+            ),
+            (
+                field::CLOSED_HOLDS_ADDRESS,
+                &mut becomes.closed_holds_address,
+                closed_holds_address,
+            ),
+            (field::GROUPS, &mut becomes.groups, groups),
+            (field::PLAIN_JSON, &mut becomes.plain_json, plain_json),
+        ] {
+            set.switch(field, now, Some(*to));
+        }
+    }
+}
+
+/// How it is written down that an app is connected no more.
+pub fn disconnected(was: &Connection) -> Change {
+    Change {
+        field: field::ADDRESS.to_owned(),
+        from: was.address.clone(),
+        to: String::new(),
+    }
+}
+
+/// Whether a change of a setting decides what becomes of people's accounts in the app, so that a person has
+/// to say it: they go to another host, are deleted and not closed, are put right with nobody looking, or are
+/// told apart by something else. For an app that is only being connected, neither its first host nor how it keeps
+/// ids is such a thing, since nothing is done there before a person has said yes to the preview.
+pub(crate) fn decides_over_accounts(changes: &[Change]) -> bool {
+    let is_first = |change: &Change| change.field == field::ADDRESS && change.from.is_empty();
+    let is_first = changes.iter().any(is_first);
+    changes.iter().any(|change| match change.field.as_str() {
+        field::ADDRESS => {
+            !is_first && !change.to.is_empty() && is_elsewhere(&change.from, &change.to)
+        }
+        // Whatever is not one of these two is a word that a later version wrote.
+        field::CLOSING => change.to != Closing::Deactivate.as_str(),
+        field::PUTS_RIGHT => change.to != "false",
+        field::EXTERNAL_IDS => !is_first,
+        _ => false,
+    })
+}
+
+/// How far an app is connected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Nobody has said yes to what would be done, so nothing is.
+    SettingUp,
+    On,
+    /// Nothing is asked of it until somebody has changed its connection.
+    Stopped(Stopped),
+}
+
+/// An app whose accounts Hallkeep looks after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvisionedApp {
+    pub app: Mention<AppId>,
+    /// Counts the changes to the app and its connection.
+    pub version: i64,
+    pub connection: Connection,
+    pub state: State,
+    /// How many accounts in it are known to be somebody's. Each stays as it is when the connection is removed,
+    /// and nothing here can close it after that.
+    pub known: u32,
+}
+
+/// The connection with what it takes to be let in, for whatever asks the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnConnection {
+    pub connection: Connection,
+    pub token: SealedToken,
+    pub state: State,
+}
+
+/// What is known of somebody's account in an app. `Debug` shows none of their addresses.
+#[derive(Clone, PartialEq, Eq)]
+pub struct KnownAccount {
+    pub member: MembershipId,
+    /// The app's own id for it. None where none is known.
+    pub id: Option<String>,
+    /// Every address that the app was told for them, and every address and user name that stood in the account
+    /// when a person said yes to it. Nothing else.
+    pub known_as: Vec<String>,
+    /// The id from somewhere else that is in it, where a person said yes to that.
+    pub other_id: Option<String>,
+}
+
+impl fmt::Debug for KnownAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut known = f.debug_struct("KnownAccount");
+        known.field("member", &self.member).finish_non_exhaustive()
+    }
+}
+
+/// Why something was not done with the connection of an app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProvisioningFailure {
+    /// Hallkeep does not look after the accounts in this app.
+    NotConnected,
+    /// A new connection needs this field.
+    Missing(&'static str),
+    /// The token was given for another host.
+    TokenAgain,
+    /// Nothing can be asked there.
+    AddressUnfit,
+}
+
+/// The apps in which Hallkeep looks after accounts, as the store keeps them.
+pub trait Provisioning: Storage {
+    /// None for an app that is not connected.
+    fn provisioning(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<Option<ProvisionedApp>, Self::Error>> + Send;
+
+    /// Changes how an app is connected, or connects it. `version` is the one that the change was made for:
+    /// without it, any will do.
+    ///
+    /// With another address it is being set up again, since the yes was to what the app at the one before had.
+    /// One that had stopped goes on.
+    fn change_provisioning(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        change: &ConnectionChange,
+    ) -> impl Future<Output = Result<ProvisionedApp, Self::Error>> + Send;
+
+    /// Forgets the connection and all that was known of the accounts. It closes none of them. Gives it as it
+    /// was.
+    fn remove_provisioning(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+    ) -> impl Future<Output = Result<ProvisionedApp, Self::Error>> + Send;
+
+    /// For whatever asks the app. None when it is not connected any more.
+    fn connection_of(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+    ) -> impl Future<Output = Result<Option<OwnConnection>, Self::Error>> + Send;
+
+    /// Notes that nothing more is to be asked of the app. It was found with this connection: when that has
+    /// changed since, nothing is noted, and the answer is no.
+    fn stop_provisioning(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        found_with: &OwnConnection,
+        why: Stopped,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
+    /// What is known of the accounts of these people. Whoever is not among them had none that was looked after.
+    fn known_accounts(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        members: &[MembershipId],
+    ) -> impl Future<Output = Result<Vec<KnownAccount>, Self::Error>> + Send;
+
+    /// Notes an address before the app is told it for this person. Afterwards would be too late: the app can
+    /// have it, and the program be stopped before it wrote that down.
+    fn note_address_told(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        member: MembershipId,
+        address: &str,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Keeps which account is this person's now, or that they have none. What they were known as before stays
+    /// known.
+    ///
+    /// An account belongs to one person. Whoever had this one has none from the same moment on, and is given
+    /// back, so that whoever asks looks after them anew.
+    fn keep_account(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        is: &KnownAccount,
+    ) -> impl Future<Output = Result<Option<MembershipId>, Self::Error>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HERE: &str = "https://app.example.com/scim/v2";
+
+    fn connection() -> Connection {
+        Connection {
+            address: HERE.to_owned(),
+            ways: Ways::default(),
+            closing: Closing::Deactivate,
+            puts_right: false,
+        }
+    }
+
+    fn token() -> Option<SealedToken> {
+        Some(SealedToken(vec![7, 9]))
+    }
+
+    fn to(address: &str, token: Option<SealedToken>) -> ConnectionChange {
+        ConnectionChange {
+            address: Some(address.to_owned()),
+            token,
+            ..ConnectionChange::default()
+        }
+    }
+
+    fn said(changes: &[Change]) -> Vec<String> {
+        let one = |one: &Change| format!("{}: {} -> {}", one.field, one.from, one.to);
+        changes.iter().map(one).collect()
+    }
+
+    #[test]
+    fn a_token_and_whose_account_is_whose_are_not_shown() {
+        assert_eq!(format!("{:?}", token().unwrap()), "SealedToken");
+        let known = KnownAccount {
+            member: MembershipId::new(),
+            id: Some("robin@example.com".to_owned()),
+            known_as: vec!["robin@example.com".to_owned()],
+            other_id: Some("robin".to_owned()),
+        };
+        assert!(!format!("{known:?}").contains("robin"));
+    }
+
+    /// Refusal R40.
+    #[test]
+    fn a_token_goes_to_no_host_but_the_one_it_was_given_for() {
+        let was = connection();
+        for elsewhere in [
+            "https://evil.example.com/scim/v2",
+            "https://app.example.com.evil.example.com/scim/v2",
+            "https://app.example.com@evil.example.com/scim/v2",
+            "https://app.example.com:444/scim/v2",
+            "http://app.example.com/scim/v2",
+        ] {
+            let refused = to(elsewhere, None).apply(Some(&was));
+            assert_eq!(refused, Err(ProvisioningFailure::TokenAgain), "{elsewhere}");
+            let (becomes, changes) = to(elsewhere, token()).apply(Some(&was)).unwrap();
+            assert_eq!(becomes.address, elsewhere);
+            assert!(decides_over_accounts(&changes), "{elsewhere}");
+        }
+        for here in [
+            "https://app.example.com/scim/v3",
+            "https://APP.example.com:443/scim/v2",
+        ] {
+            let (_, changes) = to(here, None).apply(Some(&was)).unwrap();
+            assert_eq!(changes.len(), 1);
+            assert!(!decides_over_accounts(&changes), "{here}");
+        }
+        for none in [
+            "app.example.com",
+            "mailto:robin@example.com",
+            "https://",
+            "?",
+        ] {
+            for was in [None, Some(&was)] {
+                let refused = to(none, token()).apply(was);
+                assert_eq!(refused, Err(ProvisioningFailure::AddressUnfit), "{none}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_connection_needs_an_address_and_a_token() {
+        let missing = |what| Err(ProvisioningFailure::Missing(what));
+        assert_eq!(to(HERE, None).apply(None), missing("token"));
+        assert_eq!(to(" ", token()).apply(None), missing("address"));
+        let without = ConnectionChange {
+            token: token(),
+            ..ConnectionChange::default()
+        };
+        assert_eq!(without.apply(None), missing("address"));
+
+        let (becomes, changes) = to(&format!(" {HERE}\n"), token()).apply(None).unwrap();
+        assert_eq!(becomes, connection());
+        let first = [
+            format!("provisioning.address:  -> {HERE}"),
+            "provisioning.token:  -> given".to_owned(),
+        ];
+        assert_eq!(said(&changes), first);
+        // The same again is no change, but for a token, which can be another one.
+        let (_, changes) = to(HERE, None).apply(Some(&becomes)).unwrap();
+        assert_eq!(changes, []);
+        let (_, changes) = to(HERE, token()).apply(Some(&becomes)).unwrap();
+        assert_eq!(said(&changes), first[1..]);
+    }
+
+    /// Everything that can be set is told, by the word that it is kept as, and it is what waits for a person that
+    /// says so.
+    #[test]
+    fn each_setting_is_told_and_what_decides_over_accounts_waits() {
+        let change = |ways: fn(&mut Ways)| {
+            let mut other = Ways::default();
+            ways(&mut other);
+            ConnectionChange {
+                ways: Some(other),
+                ..ConnectionChange::default()
+            }
+        };
+        let closing = |closing| ConnectionChange {
+            closing: Some(closing),
+            ..ConnectionChange::default()
+        };
+        let puts_right = |puts_right| ConnectionChange {
+            puts_right: Some(puts_right),
+            ..ConnectionChange::default()
+        };
+        let usual = connection();
+        let bold = Connection {
+            closing: Closing::Delete,
+            puts_right: true,
+            ways: Ways {
+                external_ids: ExternalIds::NotKept,
+                ..Ways::default()
+            },
+            ..connection()
+        };
+        for (was, change, told, waits) in [
+            (
+                &usual,
+                closing(Closing::Delete),
+                "closing: deactivate -> delete",
+                true,
+            ),
+            (
+                &bold,
+                closing(Closing::Deactivate),
+                "closing: delete -> deactivate",
+                false,
+            ),
+            (&usual, puts_right(true), "puts_right: false -> true", true),
+            (&bold, puts_right(false), "puts_right: true -> false", false),
+            (
+                &usual,
+                change(|ways| ways.external_ids = ExternalIds::KeptAsMade),
+                "external_ids: kept -> kept_as_made",
+                true,
+            ),
+            (
+                &bold,
+                change(|_| {}),
+                "external_ids: not_kept -> kept",
+                true,
+            ),
+            (
+                &usual,
+                change(|ways| ways.keeps_user_name = false),
+                "keeps_user_name: true -> false",
+                false,
+            ),
+            (
+                &usual,
+                change(|ways| ways.finds_by_external_id = false),
+                "finds_by_external_id: true -> false",
+                false,
+            ),
+            (
+                &usual,
+                change(|ways| ways.finds_by_address = FindsByAddress::Never),
+                "finds_by_address: standard -> never",
+                false,
+            ),
+            (
+                &usual,
+                change(|ways| ways.changes = Changes::PatchTogether),
+                "changes: patch -> patch_together",
+                false,
+            ),
+            (
+                &usual,
+                change(|ways| ways.closed_holds_address = false),
+                "closed_holds_address: true -> false",
+                false,
+            ),
+            (
+                &usual,
+                change(|ways| ways.names = Names::Whole),
+                "names: in_two -> whole",
+                false,
+            ),
+            (
+                &usual,
+                change(|ways| ways.groups = false),
+                "groups: true -> false",
+                false,
+            ),
+            (
+                &usual,
+                change(|ways| ways.plain_json = true),
+                "plain_json: false -> true",
+                false,
+            ),
+        ] {
+            let (becomes, changes) = change.apply(Some(was)).unwrap();
+            assert_eq!(said(&changes), [format!("provisioning.{told}")]);
+            assert_eq!(decides_over_accounts(&changes), waits, "{told}");
+            assert_ne!(&becomes, was);
+            if let Some(ways) = change.ways {
+                assert_eq!(becomes.ways, ways);
+            }
+        }
+
+        // Nothing is done in a new one before a person says yes to it, but these two are for later as well.
+        let first = |change: ConnectionChange| {
+            let change = ConnectionChange {
+                address: Some(HERE.to_owned()),
+                token: token(),
+                ..change
+            };
+            decides_over_accounts(&change.apply(None).unwrap().1)
+        };
+        assert!(!first(change(
+            |ways| ways.external_ids = ExternalIds::NotKept
+        )));
+        assert!(first(closing(Closing::Delete)) && first(puts_right(true)));
+        let gone = disconnected(&usual);
+        assert_eq!(
+            said(std::slice::from_ref(&gone)),
+            [format!("provisioning.address: {HERE} -> ")]
+        );
+        assert!(!decides_over_accounts(&[gone]));
+    }
+
+    /// The database keeps the ways as JSON and the rest by its word, and both are the same names.
+    #[test]
+    fn a_word_is_the_same_wherever_it_is_kept() {
+        fn both<T: Serialize>(all: &[T], word: fn(&T) -> &'static str) {
+            for one in all {
+                assert_eq!(serde_json::to_value(one).unwrap(), word(one));
+            }
+        }
+        both(ExternalIds::ALL, |one| one.as_str());
+        both(FindsByAddress::ALL, |one| one.as_str());
+        both(Changes::ALL, |one| one.as_str());
+        both(Names::ALL, |one| one.as_str());
+        both(Closing::ALL, |one| one.as_str());
+        let read = serde_json::from_str::<Ways>("{}").unwrap();
+        assert_eq!(read, Ways::default());
+        assert!(serde_json::from_str::<Ways>(r#"{"of_tomorrow": true}"#).is_err());
+    }
+}

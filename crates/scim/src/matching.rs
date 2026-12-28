@@ -4,8 +4,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{MembershipId, mail_address};
 
+use crate::ExternalIds;
 use crate::reading::shown;
-use crate::ways::ExternalIds;
 use crate::{
     AppAccount, By, Closing, Difference, Field, Person, Profile, Should, Step, StrangeAddress,
     Unclear, Ways,

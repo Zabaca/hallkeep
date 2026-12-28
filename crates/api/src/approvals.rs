@@ -153,6 +153,9 @@ pub enum RiskShown {
     /// An app that uses SAML is told of another name for somebody, or of something else that it can give
     /// rights by. So people can become somebody else in it.
     ChangesWhoIsWho,
+    /// What becomes of the accounts that people have in an app changes: they are looked after at another host,
+    /// deleted and not deactivated, put right at night with nobody looking, or told apart by something else.
+    ChangesAppAccounts,
     /// Someone gets another address, or a recovery is started for them.
     ChangesWayIn,
     ChangesMail,
@@ -176,6 +179,7 @@ impl From<Risk> for RiskShown {
             Risk::StopsSignIn => Self::StopsSignIn,
             Risk::SendsElsewhere => Self::SendsElsewhere,
             Risk::ChangesWhoIsWho => Self::ChangesWhoIsWho,
+            Risk::ChangesAppAccounts => Self::ChangesAppAccounts,
             Risk::ChangesWayIn => Self::ChangesWayIn,
             Risk::ChangesMail => Self::ChangesMail,
             Risk::ChangesApproval => Self::ChangesApproval,

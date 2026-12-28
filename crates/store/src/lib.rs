@@ -44,6 +44,7 @@ mod oidc;
 mod organization;
 mod people;
 mod plans;
+mod provisioning;
 mod roles;
 mod saml;
 mod saml_keys;

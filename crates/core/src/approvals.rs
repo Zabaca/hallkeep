@@ -13,6 +13,7 @@ use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
     Page, PlanId, Ref, Role, Rules, SessionRow, Sorted, Words, origin_of,
+    provisioning::decides_over_accounts,
     saml::{decides_otherwise, field as saml},
 };
 
@@ -63,6 +64,9 @@ pub enum Risk {
     /// An app that uses SAML is told of other names for people, or of something else by which it can give
     /// rights. Everybody there becomes somebody else, or somebody can do more.
     ChangesWhoIsWho,
+    /// What becomes of people's accounts in an app is said anew: they are looked after at another host, deleted
+    /// and not closed, put right with nobody looking, or told apart by something else.
+    ChangesAppAccounts,
     /// Another address is shown for someone, or a recovery begins: by the two together somebody else gets
     /// in as them.
     ChangesWayIn,
@@ -89,6 +93,7 @@ impl Risk {
             Self::StopsSignIn => "stops_sign_in",
             Self::SendsElsewhere => "sends_elsewhere",
             Self::ChangesWhoIsWho => "changes_who_is_who",
+            Self::ChangesAppAccounts => "changes_app_accounts",
             Self::ChangesWayIn => "changes_way_in",
             Self::ChangesMail => "changes_mail",
             Self::ChangesApproval => "changes_approval",
@@ -164,7 +169,9 @@ impl Event {
             | Self::FrontCheckChanged { .. }
             | Self::ProxyKeyMade { .. }
             | Self::FrontCheckEnded { .. } => {
-                if !self.new_hosts().is_empty() {
+                if self.decides_over_accounts() {
+                    Some(Risk::ChangesAppAccounts)
+                } else if !self.new_hosts().is_empty() {
                     Some(Risk::SendsElsewhere)
                 } else if self.changes_who_is_who() {
                     Some(Risk::ChangesWhoIsWho)
@@ -276,6 +283,11 @@ impl Event {
             new.extend(now.difference(&before).cloned());
         }
         new
+    }
+
+    /// Whether it says anew what becomes of the accounts that people have in the app.
+    pub fn decides_over_accounts(&self) -> bool {
+        matches!(self, Self::AppChanged { changes, .. } if decides_over_accounts(changes))
     }
 
     /// Whether somebody is another one at the app after this, or can do something else there.
@@ -532,9 +544,11 @@ impl Did {
         let Some(app) = event.app() else {
             return Some(risk);
         };
-        // Who somebody is at an app is asked about before anybody has it, too.
-        if !matches!(event, Event::AppChanged { .. })
-            && !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn)
+        // Who somebody is at an app is asked about before anybody has it, too. So is what becomes of their
+        // accounts, which can be there for longer than anybody here has had the app.
+        if risk == Risk::ChangesAppAccounts
+            || !matches!(event, Event::AppChanged { .. })
+                && !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn)
         {
             return Some(risk);
         }
@@ -1704,6 +1718,53 @@ mod tests {
             };
             assert_eq!(did.risk_of(&over), risk);
         }
+    }
+
+    /// Refusal R26. Whoever has the app has nothing to do with it: the accounts there can be older.
+    #[test]
+    fn what_waits_of_an_app_whose_accounts_are_looked_after() {
+        let app = at(AppId::new());
+        let of = |changes| Event::AppChanged {
+            app: app.clone(),
+            changes,
+        };
+        let (here, there) = (
+            "https://wiki.example.com/scim",
+            "https://evil.example.com/scim",
+        );
+        let waits = Some(Risk::ChangesAppAccounts);
+        for (field, from, to, risk) in [
+            ("provisioning.address", here, there, waits),
+            ("provisioning.address", "", there, None),
+            ("provisioning.address", here, "", None),
+            ("provisioning.closing", "deactivate", "delete", waits),
+            ("provisioning.closing", "delete", "deactivate", None),
+            ("provisioning.puts_right", "false", "true", waits),
+            ("provisioning.puts_right", "true", "false", None),
+            ("provisioning.external_ids", "kept", "not_kept", waits),
+            ("provisioning.token", "", "given", None),
+            ("provisioning.changes", "patch", "put", None),
+        ] {
+            let event = of(vec![change(field, from, to)]);
+            assert_eq!(event.risk(), risk, "{field}: {from} -> {to}");
+            let few = Did {
+                reach: BTreeMap::from([(app.id, Reach::default())]),
+                ..Did::default()
+            };
+            let new = Did {
+                events: vec![Event::AppAdded { app: app.clone() }],
+                ..Did::default()
+            };
+            for did in [few, new, Did::default()] {
+                assert_eq!(did.risk_of(&event), risk, "{field}: {from} -> {to}");
+            }
+        }
+        // None hides behind another.
+        let both = of(vec![
+            change("launch_address", "", there),
+            change("provisioning.closing", "deactivate", "delete"),
+        ]);
+        assert_eq!(both.risk(), waits);
     }
 
     fn who_is() -> Named<MembershipId> {
