@@ -1403,8 +1403,9 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
                     fields.remove("name");
                     fields.remove("title");
                 }
-                // What was there before is not asked for. Who gets a link, and how, is.
-                for other in ["roles", "was", "others"] {
+                // What was there before is not asked for, nor what would go with an app by now. Who gets a link, and
+                // how, is.
+                for other in ["roles", "was", "others", "for_good"] {
                     fields.remove(other);
                 }
                 let changes = fields.get_mut("changes").and_then(|all| all.as_array_mut());

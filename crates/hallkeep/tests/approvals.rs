@@ -2010,6 +2010,48 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
     assert_eq!(entry["sentence"], format!("member {says}"));
 }
 
+#[tokio::test]
+async fn removing_the_same_app_again_is_the_same_request_whatever_more_would_go_with_it_by_now() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let known = |person: PersonId| {
+        let person = person.as_uuid();
+        format!(
+            "SET session_replication_role = replica;
+            INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+            VALUES ('{}', '{}', '{person}', '{person}')
+            ON CONFLICT DO NOTHING",
+            place.a.organization, place.a.app
+        )
+    };
+    let few = "SET session_replication_role = replica; DELETE FROM app_person_ids; DELETE FROM saml_person_ids;";
+    place.server.database.run(few.to_owned()).await;
+    place
+        .server
+        .database
+        .run(known(place.a.member.person))
+        .await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let asked = place.ask(Method::DELETE, "/apps/wiki", None, &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let page = admin.get(&asked.page()).await;
+    assert_eq!(
+        admin.submit(&asked.page(), sends(&page, "no")).await.status,
+        303
+    );
+    place
+        .server
+        .database
+        .run(known(place.a.shared.person))
+        .await;
+    let again = place.ask(Method::DELETE, "/apps/wiki", None, &agent).await;
+    assert_eq!(
+        again.body["approval"]["said_no_before"]["times"], 1,
+        "{}",
+        again.body
+    );
+}
+
 /// Who did it is named only when the log says it of one alone. What is done is done all the same. And nothing is
 /// called done that is not, of which a part is left or which was done and is so no more.
 #[tokio::test]
