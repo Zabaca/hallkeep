@@ -381,3 +381,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No test of SAML notices when a request kept for a trial could be opened as a real sign-in, or the other way round (it cannot; two of OpenID Connect do notice) | The test is written: `r200_kept_ones_are_not_exchanged` in `../hallkeep-wt/lists/r200/` | PR 200 |
 | `everything` in the tests of SAML counts rows, so a changed row passes | Compare contents, as `contents` in the same file does | PR 200 |
 | The answer that is signed to measure its length at a real sign-in with more than 200 groups (`visit.rs:486`) carries today's date, the two others 1970. None leaves the program | `OffsetDateTime::UNIX_EPOCH` there too; tried, the length is the same to the letter | PR 200 |
+| Signing by SAML apart from the web threads: no test holds that only a few sign at once, and none that a quiet question about somebody signed in goes before those of strangers | Two tests; the probes are in `../hallkeep-wt/lists/r206a/` | PR 206 |
+| Whoever has the 50 places of one person taken reads that many people are signing in, though it is only them | A sentence of its own | PR 206 |
+| A turn that comes after more than 10 s comes after the sign-in was saved, so the app has to be opened anew; only where a machine signs fewer than 50 a second | Say it in the docs on how big a machine (54) | PR 206 |
+| Hallkeep answers an app's quiet question with a page of its own (429, 503) where the app expects an answer by SAML | An answer that says so, `NoPassive` or a status of its own | PR 206 |
