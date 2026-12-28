@@ -285,12 +285,14 @@ impl Event {
                 });
                 shortens.then_some(Risk::ShortensLog)
             }
-            // A colour cannot say anything, and what is taken away leads nowhere.
+            // A colour cannot say anything, and what is taken away leads and says nothing. A picture can
+            // say anything.
             Self::LookChanged { changes, .. } => {
-                let leads = |change: &Change| {
-                    change.field.ends_with("_address") && !change.to.is_empty()
+                let says = |change: &Change| {
+                    (change.field.ends_with("_address") || change.field.starts_with("picture"))
+                        && !change.to.is_empty()
                 };
-                changes.iter().any(leads).then_some(Risk::ChangesSignInPage)
+                changes.iter().any(says).then_some(Risk::ChangesSignInPage)
             }
             // Each by its name, so that whoever adds a kind has to say whether it waits.
             Self::AppOfferAnswered {
@@ -1523,6 +1525,15 @@ mod tests {
             let another = look(vec![change(field, terms, "https://elsewhere.example.com/")]);
             assert_eq!(another.risk(), Some(Risk::ChangesSignInPage), "{field}");
             assert_eq!(look(vec![change(field, terms, "")]).risk(), None, "{field}");
+        }
+        for field in ["picture", "picture_dark"] {
+            let set = look(vec![change(field, "", "0a0b")]);
+            assert_eq!(set.risk(), Some(Risk::ChangesSignInPage), "{field}");
+            assert_eq!(
+                look(vec![change(field, "0a0b", "")]).risk(),
+                None,
+                "{field}"
+            );
         }
         assert_eq!(look(vec![change("colour", "", "#1a7f64")]).risk(), None);
         let both = vec![

@@ -16,7 +16,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::{
     Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, SamlSetup, Thing, Words,
@@ -80,6 +80,8 @@ pub struct Route<S> {
     pub answers: Shape,
     /// Whether it takes a configuration file. Its body is then read only for a few at a time.
     at_a_desk: bool,
+    /// Whether the body may also be a picture file itself. It is read as the JSON that holds it.
+    pub takes_picture: bool,
     /// Whether it creates something, and so takes an `Idempotency-Key`.
     pub creates: bool,
     /// Whether it takes an `If-Match`.
@@ -168,6 +170,7 @@ impl<S: Storage> Route<S> {
             longest: LONGEST_BODY,
             answers,
             at_a_desk: false,
+            takes_picture: false,
             creates: false,
             versioned: false,
             tells_version: false,
@@ -194,6 +197,13 @@ impl<S: Storage> Route<S> {
     pub fn at_a_desk(self) -> Self {
         Self {
             at_a_desk: true,
+            ..self
+        }
+    }
+
+    pub fn takes_picture(self) -> Self {
+        Self {
+            takes_picture: true,
             ..self
         }
     }
@@ -347,7 +357,12 @@ impl<S: Storage> Route<S> {
             let (place, (parts, body)) = plans::apart(place, read).await?;
             (parts, body?, Some(place))
         } else {
-            let body = parsed(&parts, &whole(body, self.longest).await?)?;
+            let bytes = whole(body, self.longest).await?;
+            let body = match self.takes_picture && is_picture(&parts) {
+                // From here on it is like any other body: also one that waits for a person.
+                true => Map::from_iter([("picture".to_owned(), STANDARD.encode(&bytes).into())]),
+                false => parsed(&parts, &bytes)?,
+            };
             (parts, body, None)
         };
         if self.takes.is_none() {
@@ -597,6 +612,17 @@ async fn whole(body: Body, longest: usize) -> Result<Bytes, Problem> {
             "Send less at once.",
         )
     })
+}
+
+/// The kinds of picture that can be sent as they are. No page of another site can send one without
+/// asking first, as with JSON.
+pub const PICTURES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
+
+fn is_picture(parts: &Parts) -> bool {
+    let kind = parts.headers.get(header::CONTENT_TYPE);
+    let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    PICTURES.iter().any(|one| kind.eq_ignore_ascii_case(one))
 }
 
 /// The object in the body. An empty body is an empty object, of which each field is then missing.
