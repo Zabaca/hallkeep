@@ -1,6 +1,8 @@
 //! What a plan says to people: each thing that it does in one sentence, and what does not fit with what
 //! to write in its place.
 
+use std::collections::BTreeSet;
+
 use hallkeep_config::values::{NO_EVERYONE, means_everyone};
 use hallkeep_core::{
     About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
@@ -344,6 +346,43 @@ fn template_left(app: &TemplateLeft) -> Note {
     Note::new("template_left", detail, fix)
 }
 
+/// Where it is told what each of these new apps with SAML has to be told. An app that a template makes has
+/// things that have to be so in it first, which only the template says.
+fn what_to_tell(tells: &Tells, new: &[String]) -> String {
+    let made = tells.saml.iter().filter(|one| one.app.is_none());
+    let of_templates: BTreeSet<_> = made.filter_map(|one| one.template.as_deref()).collect();
+    let by_hand = tells
+        .saml
+        .iter()
+        .any(|one| one.app.is_none() && one.template.is_none());
+    let app = match new {
+        [only] => named(only),
+        _ => "{app}".to_owned(),
+    };
+    let under = format!(
+        "under \"saml_settings\" in the answer of \"GET /api/v1/organizations/{{organization}}/apps/{app}\". An app that takes the metadata address finds the rest there."
+    );
+    let requests: Vec<_> = of_templates
+        .iter()
+        .map(|template| {
+            format!("\"GET /api/v1/organizations/{{organization}}/templates/{template}\"")
+        })
+        .collect();
+    let so = match requests.as_slice() {
+        [] => return format!("It is {under}"),
+        [only] => format!("{only} says what has to be so in the app first, and what to put where."),
+        _ => format!(
+            "{} say what has to be so in each app first, and what to put where.",
+            listed(&requests)
+        ),
+    };
+    if by_hand {
+        format!("{so} For an app that no template made, that is {under}")
+    } else {
+        so
+    }
+}
+
 /// What was forgotten for new apps, once for all of them, however many a file sets up.
 pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
     // With one, the request to send is whole.
@@ -369,10 +408,7 @@ pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
                 "Nobody gets in to these new apps until their own settings have what they need to know of Hallkeep: {}.",
                 first_named(&new)
             ),
-            format!(
-                "It is under \"saml_settings\" in the answer of \"GET /api/v1/organizations/{{organization}}/apps/{}\". Most apps take the metadata address and find the rest there.",
-                app(&new)
-            ),
+            what_to_tell(tells, &new),
         ));
     }
     if !access.is_empty() {

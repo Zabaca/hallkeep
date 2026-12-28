@@ -115,6 +115,9 @@ enum Connection {
 pub struct Oidc {
     hallkeep: String,
     why: Option<String>,
+    /// What has to be so before somebody begins, beside what the app costs.
+    #[serde(default)]
+    first: Vec<String>,
     add: Add,
     #[serde(rename = "where")]
     place: Place,
@@ -347,7 +350,9 @@ impl Blank {
                 Ok(sent.to_owned())
             } else {
                 let title = &self.title;
-                Err(self.wrong(format!("This does not look like {title}.")))
+                Err(self.wrong(format!(
+                    "This does not look like what \"{title}\" asks for."
+                )))
             };
         }
         // Copied from the app, it is taken letter for letter: it is compared so.
@@ -404,7 +409,7 @@ impl Template {
             None => {
                 Err(self.saml().and_then(Saml::cannot).map_or_else(
                     || format!(
-                        "{} signs people in by SAML: it is added with \"hallkeep app add --template {}\".",
+                        "{} signs people in by SAML: it is added with \"hallkeep app add --template {}\", or named as \"template\" in a file of settings.",
                         self.title, self.name
                     ),
                     str::to_owned,
@@ -432,8 +437,11 @@ impl Template {
             "free" => None,
             _ => needs.map(str::to_owned),
         };
-        let saml = self.saml().filter(|_| self.is_by_saml());
-        let so = saml.into_iter().flat_map(|one| one.first.iter().cloned());
+        let so = match (self.connect(), self.saml()) {
+            (Ok(oidc), _) => oidc.first.clone(),
+            (Err(_), Some(saml)) if self.is_by_saml() => saml.first.clone(),
+            _ => Vec::new(),
+        };
         costs.into_iter().chain(so).collect()
     }
 

@@ -353,6 +353,7 @@ fn every_app_with_saml_that_is_ready_is_made_of_its_examples() {
             "aws-iam-identity-center",
             "figma",
             "github",
+            "gitlab",
             "hubspot",
             "linear",
             "notion",
@@ -637,4 +638,12 @@ fn a_file_cannot_have_an_app_told_groups_or_roles() {
         );
         assert!(serde_json::from_str::<Saml>(&file).is_err(), "{source}");
     }
+}
+
+/// What gives an account to whoever has its address next is read before any setting is.
+#[test]
+fn gitlab_says_before_any_setting_that_joining_by_address_is_left_out() {
+    let first = template("gitlab").first().join(" ");
+    let out = "Leave omniauth_auto_link_user out unless people move over";
+    assert!(first.starts_with(out), "{first}");
 }

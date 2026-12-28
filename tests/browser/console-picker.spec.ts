@@ -199,7 +199,7 @@ test("what goes into an app that trusts a certificate stands first, and what was
   await workspace(page).fill("northwind.example.net");
   await page.getByRole("button", { name: "Add Slack" }).click();
   await expect(workspace(page)).toBeFocused();
-  await expect(page.getByText("This does not look like Your workspace's name in its address.")).toBeVisible();
+  await expect(page.getByText(`This does not look like what "Your workspace's name in its address" asks for.`)).toBeVisible();
   await workspace(page).fill("northwind-dental");
   await page.getByRole("button", { name: "Add Slack" }).click();
   await expect(title(page)).toHaveText("Slack");
