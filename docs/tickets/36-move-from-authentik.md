@@ -201,3 +201,5 @@ SAML apps come after 32e, by the ids that 32c keeps.
 - An app that comes after the day of the yes needs another look and another yes.
 - Keeping the ids of 10,000 people took some 20 s, and their new sign-ins wait meanwhile: go by portions, and measure it.
 - **Whoever is locked or turned off there** stays behind, and the page names them. An owner can choose to bring them, and then they are turned off here too.
+- The rounds of a hash come as a number, 0 and 4,294,967,295 too: 36d bounds them before anybody signs in with one.
+- The address of somebody who left here is not taken, also when somebody new has it by now, and two ids at one app that differ only in capitals are both left out until one is changed there. The page says both, with what to do (an invitation; a change at the source).
