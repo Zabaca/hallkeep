@@ -273,7 +273,7 @@ impl Read<'_> {
     const OF: [&'static str; 4] = ["admissions", "group_members", "access", "app_sessions"];
 
     /// Since this was last asked, it has read no more of each than this.
-    async fn at_most(&mut self, most: [i64; 4], what: &str) {
+    async fn rows_at_most(&mut self, most: [i64; 4], what: &str) {
         for ((table, before), most) in Self::OF.iter().zip(&mut self.before).zip(most) {
             let all = "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
                 FROM pg_stat_xact_user_tables WHERE relname = $1";
@@ -336,23 +336,24 @@ async fn to_take_access_away_reads_nobody_else_whatever_postgres_believes() {
                     // people is in eleven groups.
                     let ways = 30 * theirs + 5000;
                     let most = [4 * theirs + 100, ways, ways, 0];
-                    read.at_most(most, &format!("{case}, time {time}")).await;
+                    read.rows_at_most(most, &format!("{case}, time {time}"))
+                        .await;
                     read.run("ROLLBACK TO SAVEPOINT here").await;
                 }
                 // The first portion of what is written down then, and an app that is removed.
                 let _ = read.tx.end_what_rests_on(*take).await.unwrap();
-                read.at_most([i64::MAX; 4], &case).await;
+                read.rows_at_most([i64::MAX; 4], &case).await;
                 for n in [0, 40] {
                     let app = id(&fixture, "app", n).await;
                     read.run(format!("SELECT end_sign_ins_to_app('{app}', NULL, 100)"))
                         .await;
                     let what = format!("{case}, the ends at app {n}");
-                    read.at_most([1000, 0, 0, 1000], &what).await;
+                    read.rows_at_most([1000, 0, 0, 1000], &what).await;
                 }
                 let app = AppId::from_uuid(id(&fixture, "app", 1).await);
                 let _ = read.tx.tell_before_removal(&[app], None).await.unwrap();
                 let what = format!("{case}, an app removed");
-                read.at_most([10, 0, 0, 0], &what).await;
+                read.rows_at_most([10, 0, 0, 0], &what).await;
             }
         }
     }

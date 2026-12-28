@@ -12,6 +12,7 @@
 #   cargo +nightly fuzz run saml_bytes
 #   cargo +nightly fuzz run saml_metadata
 #   cargo +nightly fuzz run scim_answers
+#   cargo +nightly fuzz run picture -- -rss_limit_mb=512
 [package]
 name = "hallkeep-fuzz"
 version = "0.0.0"
@@ -23,6 +24,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+hallkeep-look = { path = "../crates/look", features = ["fuzz"] }
 hallkeep-oidc = { path = "../crates/oidc", features = ["fuzz"] }
 hallkeep-outside = { path = "../crates/outside", features = ["fuzz"] }
 hallkeep-saml = { path = "../crates/saml", features = ["fuzz"] }
@@ -95,6 +97,13 @@ bench = false
 [[bin]]
 name = "scim_answers"
 path = "fuzz_targets/scim_answers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "picture"
+path = "fuzz_targets/picture.rs"
 test = false
 doc = false
 bench = false

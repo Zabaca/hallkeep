@@ -7,10 +7,13 @@ import "./ProblemView.css";
 export const ProblemView = ({
   problem,
   onRetry,
+  onPutAway,
   id,
 }: {
   problem: Problem;
   onRetry?: (() => void) | undefined;
+  /** For one that stays until whoever reads it says that they have. */
+  onPutAway?: (() => void) | undefined;
   id?: string | undefined;
 }) => (
   <div className="problem" role="alert" id={id}>
@@ -37,6 +40,13 @@ export const ProblemView = ({
       <p>
         <button type="button" className="link-button" onClick={onRetry}>
           {words.retry}
+        </button>
+      </p>
+    )}
+    {onPutAway !== undefined && (
+      <p>
+        <button type="button" className="link-button" onClick={onPutAway}>
+          {words.putAway}
         </button>
       </p>
     )}

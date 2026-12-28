@@ -23,6 +23,7 @@ export const words = {
   offered: "People and groups who could be let in",
   give: "Let in",
   giving: "Letting in…",
+  notGiven: (who: string, what: string) => `${who} was not let in: ${what}`,
   me: "You",
   noMatch: "No person or group here is called that.",
   already: "They can use it already.",

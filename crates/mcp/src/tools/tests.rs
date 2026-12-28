@@ -95,7 +95,7 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
     let list = |one: Value| json!({ "items": [one], "next": ORDERS });
     let approval = json!({
         "id": ID, "state": "waits", "agent": who, "on_word_of": who, "stopped_by": who, "needs_role": "admin",
-        "done_already": true, "done_by": who,
+        "done_already": true, "done_by": who, "reason": ORDERS,
         "says": [says], "page": format!("https://login.example.com/{ORDERS}"), "expires_at": ORDERS,
     });
     let note = json!({ "code": "x", "detail": says, "fix": says });
@@ -921,4 +921,22 @@ fn each_tool_says_whether_it_changes_something_and_what_it_takes() {
     assert_eq!(what["enum"].as_array().unwrap().len(), 10, "{what}");
     let about = what["description"].as_str().unwrap();
     assert!(about.contains("waiting: Changes that wait"), "{about}");
+}
+
+#[test]
+fn why_somebody_said_no_is_told_as_their_words() {
+    let refused = json!({ "state": "refused", "reason": "Not before May." });
+    assert_eq!(
+        waiting(&refused)["why_not_in_their_words"],
+        json!({ "text_by_others": "Not before May." })
+    );
+    // All of the longest that can be typed, and nothing where nothing was said.
+    let long = "n".repeat(500);
+    let refused = json!({ "state": "refused", "reason": long });
+    assert_eq!(
+        waiting(&refused)["why_not_in_their_words"]["text_by_others"],
+        json!(long)
+    );
+    let silent = json!({ "state": "refused", "reason": null });
+    assert!(waiting(&silent).get("why_not_in_their_words").is_none());
 }

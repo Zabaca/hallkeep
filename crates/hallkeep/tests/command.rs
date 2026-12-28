@@ -120,6 +120,28 @@ fn key_in(said: &str) -> String {
     key.unwrap_or_else(|| panic!("no key in {said}")).to_owned()
 }
 
+/// Only `audit` can be asked for less. The other lists come whole.
+#[tokio::test]
+async fn what_takes_too_long_is_told_with_what_the_command_takes() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    owner.types("group add staff").good();
+    let slow = ["audit_log", "groups"].map(|table| {
+        format!(
+            "CREATE POLICY slow ON {table} AS RESTRICTIVE
+                USING ((SELECT count(*) FROM pg_sleep(20)) = 1);"
+        )
+    });
+    server.database.run(slow.concat()).await;
+    let said = owner.types("group list").bad(7, "too_much_to_read");
+    assert!(said.contains("Try again in a moment.") && !said.contains("limit"));
+    let said = owner.types("audit").bad(7, "too_much_to_read");
+    for one in ["\"--limit\"", "\"--from\"", "\"--until\""] {
+        assert!(said.contains(one), "{said}");
+    }
+}
+
 /// What ticket 05 is done with: nothing is used but the command.
 #[tokio::test]
 async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
@@ -1806,6 +1828,27 @@ async fn an_agent_is_told_that_a_change_waits_and_how_it_went_on() {
     assert!(said.contains("with the role admin"), "{said}");
     let said = owner.types(&format!("approval show {id}")).good();
     assert!(said.contains("Robin Vega said yes"), "{said}");
+    assert!(!said.contains("Why not"), "{said}");
+
+    // A no that says why: whoever asked reads it, as the words of a person.
+    let waits = owner.types("key create cron-agent --role admin");
+    assert_eq!(waits.exit, 9, "{}", waits.out);
+    let page = support::link_in(&waits.out).unwrap();
+    let id = page.rsplit('/').next().unwrap().to_owned();
+    let form = browser.get(&page).await;
+    let no = format!(
+        "form={}&answer=no&reason=Not+before+May.",
+        form.form_token()
+    );
+    assert_eq!(browser.submit(&page, no).await.status, 303);
+    let said = owner.types(&format!("approval show {id}")).good();
+    let why = said
+        .lines()
+        .find(|line| line.contains("Why not, in their words"));
+    assert!(
+        why.is_some_and(|line| line.ends_with("Not before May.")),
+        "{said}"
+    );
 
     // Narrower ones wait too when they change something, and one that only reads does not.
     let narrow = owner.types("key create robot --role admin --read-only");
