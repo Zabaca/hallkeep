@@ -86,8 +86,12 @@ END
 $$;
 CREATE POLICY organization_changes ON outside_logins FOR UPDATE
     USING (organization_id = scope_organization()) WITH CHECK (organization_id = scope_organization());
-CREATE POLICY person ON outside_editions FOR SELECT
-    USING (organization_id IN (SELECT person_organizations()));
+-- As `person_organizations()`, asked of the one organization, so that somebody in 300 does not have them all read
+-- for each proof. A single value cannot be turned into a list of them all.
+CREATE POLICY person ON outside_editions FOR SELECT USING ((
+    SELECT count(*) > 0 FROM memberships m
+    WHERE m.organization_id = outside_editions.organization_id AND m.person_id = scope_person()
+        AND m.ended_at IS NULL));
 
 -- Whether what this login proved, as it was set up then, says anything to this organization now. It is asked
 -- here alone, for the wall and for every reading of a proof, and finds the edition by its key. A login says
