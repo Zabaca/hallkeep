@@ -7,7 +7,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
 | 17 | merged as 4e2eb62 (PR 36, migration 0015) and 00c9d31 (`agents-list`, PR 101) | none | done | none |
-| 17b | merged as 577b192 (PR 41). `file-asked-twice`, PR 136 (draft) at d6a912a: what was left of it, with the sentence in `approvals/words.rs:285` and hk-r16-1's comparison as a test for R43 | `git worktree list` | hk-r16-1 reads 136 | review |
+| 17b | merged as 577b192 (PR 41). `file-asked-twice`, PR 136 (draft) at 16ca057: what was left of it, a sentence that could be untrue, and a test for R43 that asks every tool and every GET route | `git worktree list` | hk-r16-1 reads 136 | review |
 | 24b | merged: 26958ba (PR 99), the pages of agents 131bc3c (PR 103 in 112), the fifth journey b7a01ad (PR 105) | none | none | done |
 | letters-by-hand | `letters-by-hand`, no migration | `../hallkeep-wt/letters-by-hand` | hk-b10b takes out what PR 115 (04bf57d, on main) brought to let the number of letters at once find itself: **hk-r10b-2 showed after the merge that the number falls because of who somebody is, and others see it** (three routes, 6 against 0). Stays: 432, what is written down at a stop, the log's advice, which says that the timing can tell until the number is set. A test holds that it never moves by itself. hk-r10b-2 reads it. **Not to be built a third time** | building |
 | 26, 26c | all five journeys are on main (b7a01ad); the third fresh look reached all goals and found 14 things ([26c](tickets/26c-third-fresh-look.md)). `26c-console` is merged as 7d67905 (PR 117) | `../hallkeep-wt/26c-approvals` | hk-b22: `26c-approvals` (migration 0041) next, whole after 17b | building |
