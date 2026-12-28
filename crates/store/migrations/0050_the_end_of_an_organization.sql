@@ -139,7 +139,8 @@ BEGIN
     FOR of_one IN
         SELECT table_name AS name, string_agg(format('%I IN (SELECT organization_id
                 FROM hallkeep.organization_ends WHERE taken_back_at IS NULL
-                    AND ended_at < now() - interval ''30 days 1 hour'')', column_name), ' OR ') AS is_its
+                    AND ended_at < now() - interval ''30 days 1 hour'')', column_name), ' OR '
+                ORDER BY column_name) AS is_its
         FROM information_schema.columns
         -- `offers_taken_back` (0053) keeps a row for a day, whoever it is of, so none is left by then. It is named
         -- because in some databases it was there first, and in all of them the walls are to be the same.

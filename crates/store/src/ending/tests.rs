@@ -59,7 +59,8 @@ async fn ended_before(fixture: &Fixture, side: &Side, ago: &str) {
     fixture.database.run(sql).await;
 }
 
-/// How many rows each table has that say in one of these columns that they are of this organization.
+/// How many rows each table has that say in one of these columns that they are of this organization: those that point
+/// to it, and those that hold its id without a key, going by their name.
 async fn rows_of(fixture: &Fixture, side: &Side) -> Vec<(String, i64)> {
     let mut superuser = fixture.database.superuser().await;
     let columns: Vec<(String, String)> = sqlx::query_as(
@@ -68,7 +69,10 @@ async fn rows_of(fixture: &Fixture, side: &Side) -> Vec<(String, i64)> {
             SELECT c.relname, a.attname FROM pg_constraint f
             JOIN pg_class c ON c.oid = f.conrelid
             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY (f.conkey)
-            WHERE f.contype = 'f' AND f.confrelid = 'hallkeep.organizations'::regclass)
+            WHERE f.contype = 'f' AND f.confrelid = 'hallkeep.organizations'::regclass
+            UNION
+            SELECT c.relname, a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+            WHERE c.relkind = 'r' AND a.attname LIKE '%organization_id' AND NOT a.attisdropped)
         ORDER BY 1, 2",
     )
     .fetch_all(&mut superuser)
@@ -874,8 +878,91 @@ async fn nothing_is_removed_of_one_that_has_not_ended_long_ago() {
     assert_eq!(logged(b.organization).await, Ok(0), "only in its own scope");
 }
 
-/// A table that a later ticket makes is in the list, or it is found here. If it were not, the organization would not
-/// go either.
+/// Refusal: the walls and the triggers under the removal hold by themselves, each without the others before it. Nothing
+/// goes of one that ended less than 30 days ago, whatever the scope `removal` is asked to remove.
+#[tokio::test]
+async fn nothing_is_removed_before_its_time_by_the_walls_alone() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    end(&fixture, a).await;
+    let id = a.organization;
+    let of_it = |tx: Tx<System>| async move {
+        let mut tx = tx;
+        let sql = "SELECT count(*) FROM groups WHERE organization_id = $1";
+        let seen: i64 = sqlx::query_scalar(sql)
+            .bind(id.as_uuid())
+            .fetch_one(tx.connection())
+            .await?;
+        Ok((tx, seen))
+    };
+    ended_before(&fixture, a, "29 days").await;
+    assert_eq!(store.system(System::Removal, of_it).await, Ok(0));
+    // What it does not see it cannot remove, so the other wall is held to be the same in each table.
+    let others = "SELECT count(*) FROM pg_policy r JOIN pg_policy d ON d.polrelid = r.polrelid
+        WHERE r.polname = 'removal_reads' AND d.polname = 'removal_removes'
+            AND pg_get_expr(r.polqual, r.polrelid) <> pg_get_expr(d.polqual, d.polrelid)";
+    assert_eq!(database.value(others).await, "0");
+
+    // No wall holds a superuser, and the triggers do.
+    let removes = async |table: &str, column: &str| {
+        let mut superuser = database.superuser().await;
+        let scope = "SELECT set_config('hallkeep.system', 'removal', false)";
+        superuser.execute(scope).await.unwrap();
+        let sql = format!("DELETE FROM {table} WHERE {column} = '{id}'");
+        let done = superuser.execute(AssertSqlSafe(sql)).await;
+        let refused = done.map_err(|error| error.as_database_error().unwrap().message().to_owned());
+        refused.map(|done| done.rows_affected())
+    };
+    for (table, column, why) in [
+        (
+            "audit_log",
+            "organization_id",
+            "the audit log is kept as long as its organization says",
+        ),
+        (
+            "subjects",
+            "organization_id",
+            "the id an app knows a person by never changes",
+        ),
+        (
+            "memberships",
+            "organization_id",
+            "a membership is ended, not removed",
+        ),
+        ("organizations", "id", "an organization is not removed"),
+    ] {
+        assert_eq!(removes(table, column).await, Err(why.to_owned()), "{table}");
+    }
+    // In time the first of them goes, so it was the time that kept it.
+    ended_before(&fixture, a, "31 days").await;
+    assert_ne!(store.system(System::Removal, of_it).await, Ok(0));
+    assert!(removes("audit_log", "organization_id").await.is_ok());
+}
+
+/// One that cannot be removed keeps no other from it, and what went wrong is said all the same.
+#[tokio::test]
+async fn one_that_cannot_be_removed_keeps_no_other() {
+    let fixture = Fixture::create().await;
+    let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+    for side in [a, b] {
+        end(&fixture, side).await;
+    }
+    // The one that fails comes first.
+    ended_before(&fixture, a, "32 days").await;
+    ended_before(&fixture, b, "31 days").await;
+    let held = format!(
+        "CREATE TABLE holds (organization_id uuid NOT NULL REFERENCES organizations);
+        INSERT INTO holds VALUES ('{}')",
+        a.organization
+    );
+    database.run(held).await;
+    assert_eq!(store.remove_ended().await, Err(Error::Reference));
+    let left = "SELECT string_agg(id::text, ' ') FROM organizations";
+    assert_eq!(database.value(left).await, a.organization.to_string());
+}
+
+/// A table that a later ticket makes is in the list, or it is found here, by its key or by the name of its column. If
+/// one with a key were not, the organization would not go either; without a key its id would stay for good.
 #[tokio::test]
 async fn a_new_table_that_is_not_in_the_list_is_found() {
     let fixture = Fixture::create().await;
@@ -903,9 +990,11 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
     };
     assert_eq!(missing().await, [""; 0], "put it into TABLES");
     let policies = "SELECT coalesce(string_agg(c.relname, ' '), '') FROM pg_class c
-        WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind = 'r' AND EXISTS (
+        WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind = 'r' AND (EXISTS (
             SELECT FROM pg_constraint f WHERE f.conrelid = c.oid
                 AND f.confrelid = 'hallkeep.organizations'::regclass)
+            OR EXISTS (SELECT FROM pg_attribute t WHERE t.attrelid = c.oid
+                AND t.attname LIKE '%organization_id' AND NOT t.attisdropped))
         AND c.relname NOT IN ('offers_taken_back', 'organization_ends', 'recovery_links')
         AND 2 <> (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid
             AND p.polname IN ('removal_reads', 'removal_removes'))";
@@ -918,7 +1007,15 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
         a.organization
     );
     fixture.database.run(new).await;
-    assert_eq!(missing().await, ["newcomers.organization_id"]);
+    let without_a_key = "CREATE TABLE strangers (served_organization_id uuid NOT NULL)";
+    fixture.database.run(without_a_key).await;
+    assert_eq!(
+        missing().await,
+        [
+            "newcomers.organization_id",
+            "strangers.served_organization_id"
+        ]
+    );
     end(&fixture, a).await;
     ended_before(&fixture, a, "31 days").await;
     assert_eq!(store.remove_ended().await, Err(Error::Reference));
