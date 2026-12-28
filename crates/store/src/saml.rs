@@ -8,8 +8,8 @@ use hallkeep_core::{
     NewSamlApp, NewSamlKey, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Profile,
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom,
-    SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource,
-    SamlStop, SessionId, Thing, highest,
+    SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSetUp, SamlSignIn, SamlSigned,
+    SamlSource, SamlStop, SessionId, Thing, highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -446,6 +446,8 @@ pub(crate) struct SamlShares {
     /// Those of which it was said until now that they are other accounts.
     over: Vec<AppId>,
     another_account: bool,
+    /// Of one that is added: all else that it is set up as.
+    set_up: Option<SamlSetUp>,
 }
 
 impl Tx<InOrganization> {
@@ -496,6 +498,7 @@ impl Tx<InOrganization> {
             had: None,
             over: Vec::new(),
             another_account: new.another_account,
+            set_up: Some(SamlSetUp::of(new)),
         })
     }
 
@@ -537,6 +540,7 @@ impl Tx<InOrganization> {
             had: Some(was.connection.id),
             over,
             another_account: change.another_account,
+            set_up: None,
         };
         Ok((self.saml_app(&Ref::Id(id)).await?, Some(shares)))
     }
@@ -1307,6 +1311,55 @@ mod tests {
         let two = new("two", connection("https://two.example.com", ANSWERS));
         add(store, &by, &two).await.unwrap();
         assert_eq!(store.saml_keys(&by).await, Ok(Some(keys)));
+    }
+
+    /// Refusal R26. A yes to a new app is to all that it is set up as: with any of it otherwise, it is refused
+    /// as changed, and shown again.
+    #[tokio::test]
+    async fn a_yes_to_a_new_app_is_to_no_other_one() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let robot = agent(store, a, "caller", [5; 32]).await.0;
+        let first = new("one", connection("https://chat.example.com", ANSWERS));
+        add(store, &by, &first).await.unwrap();
+        let two = connection("https://chat.example.com", "https://two.example.com/saml");
+        let two = new("two", two);
+        let brought = key(a.organization);
+        let waited = store.add_saml_app(&robot, &two, &brought, None, now());
+        let asked = waits(waited.await);
+        let approval = store.ask(&robot, &to_ask(asked.clone()), now()).await;
+        let allowed = Yes {
+            approval: approval.unwrap().id,
+            by: by.clone(),
+            seen: asked.seen,
+        };
+        let changes: [fn(&mut NewSamlApp); 5] = [
+            |one| one.launch_address = Some("https://other.example.net/chat".to_owned()),
+            |one| one.needs_full_name = true,
+            |one| one.connection.naming.from = SamlNameFrom::PermanentId,
+            |one| one.connection.signed = SamlSigned::Assertion,
+            |one| one.connection.answers_anyway = true,
+        ];
+        for change in changes {
+            let mut other = two.clone();
+            change(&mut other);
+            let store = store.with_yes(allowed.clone());
+            let made = store.add_saml_app(&robot, &other, &brought, None, now());
+            let made = made.await;
+            assert!(
+                matches!(
+                    &made,
+                    Err(Error::Management(Failure::Approval(
+                        ApprovalFailure::Changed(_)
+                    )))
+                ),
+                "{made:?}"
+            );
+        }
+        let store = store.with_yes(allowed);
+        let made = store.add_saml_app(&robot, &two, &brought, None, now());
+        made.await.unwrap();
     }
 
     /// Refusal R36.

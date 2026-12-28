@@ -5,9 +5,8 @@
 use std::collections::HashSet;
 
 use hallkeep_core::{
-    Acting, AppId, Event, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow,
-    SamlAttribute, SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove, SamlNaming,
-    saml_server,
+    Acting, AppId, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow, SamlChange,
+    SamlConnection, SamlDoes, SamlFailure, SamlMove, SamlNaming, saml_server,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -394,13 +393,7 @@ impl Tx<InOrganization> {
         if others.is_empty() {
             return Ok(());
         }
-        let event = Event::SamlIdShared {
-            app: app.clone(),
-            saml_id: is.id.clone(),
-            answers_to: addresses,
-            attributes: each(&is.attributes, SamlAttribute::shown),
-            others,
-        };
+        let event = is.shares_id(app.clone(), others, shares.set_up.clone());
         self.record(by.actor(), &event).await
     }
 
@@ -463,7 +456,7 @@ mod tests {
     use std::sync::atomic::Ordering::SeqCst;
 
     use hallkeep_core::{
-        AppChange, Approvals, Asked, Decision, Failure, GrantFilter, Holder, Management,
+        AppChange, Approvals, Asked, Decision, Event, Failure, GrantFilter, Holder, Management,
         MembershipId, Organizations, Page, Permission, Plans, Ref, Risk, SamlAddress, SamlApp,
         SamlApps, SamlChange, SamlFailure, SamlOpened, SamlSource, Thing, Yes, decide_access,
     };
