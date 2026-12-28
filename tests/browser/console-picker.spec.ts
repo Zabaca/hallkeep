@@ -199,7 +199,8 @@ test("what goes into an app that trusts a certificate stands first, and what was
   const connection = beside(page).getByLabel("How it is connected");
   await expect(connection).toBeHidden();
   await beside(page).locator("details.advanced > summary").click();
-  await expect(connection).toContainText("https://northwind-dental.slack.com/sso/saml");
+  const answers = connection.getByLabel("Where it takes answers, 1");
+  await expect(answers).toHaveValue("https://northwind-dental.slack.com/sso/saml");
 });
 
 test("what an app says of itself in a file fills in what is asked of it", async ({

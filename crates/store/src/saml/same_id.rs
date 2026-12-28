@@ -953,6 +953,9 @@ mod tests {
             refused,
             Err(Error::Management(Failure::NotFound(Thing::App)))
         ));
+        let Ref::Id(app) = first else { panic!() };
+        assert_eq!(store.saml_same_id(&by, app).await.unwrap().len(), 1);
+        assert_eq!(store.saml_same_id(&theirs, app).await.unwrap(), []);
     }
 
     /// What somebody is called in another organization is not known here, so it is not said that nobody waits:
