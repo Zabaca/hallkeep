@@ -268,8 +268,6 @@ pub struct CodePage {
     pub send_to: String,
     /// Where another code is asked for. None on the way to showing that an address is theirs.
     pub again: Option<String>,
-    /// The ids of the organizations that they say it to.
-    pub named: String,
     pub wrong: Option<Wrong>,
 }
 
