@@ -373,10 +373,10 @@ mod tests {
         let world = Err(OutsideLoginFailure::OpenToTheWorld);
         let cannot = Err(OutsideLoginFailure::CannotNarrow);
         for (kind, narrowed, expected) in [
-            (OutsideKind::Google, None, world.clone()),
+            (OutsideKind::Google, None, world),
             (OutsideKind::Google, only("hd"), Ok(2)),
-            (OutsideKind::Google, only("team"), cannot.clone()),
-            (OutsideKind::GitHub, None, world.clone()),
+            (OutsideKind::Google, only("team"), cannot),
+            (OutsideKind::GitHub, None, world),
             (OutsideKind::GitHub, only("hd"), cannot),
             (other(), None, Ok(1)),
             (other(), only("team"), Ok(2)),
