@@ -15,6 +15,7 @@ import { words as top } from "./AddApp.words.ts";
 import { words } from "./AddKnown.words.ts";
 import { ChooseAnother, letIn, missing, WhoCan } from "./adding.tsx";
 import { fresh, keep, unseen } from "./made.ts";
+import { usesOidc } from "./oidc.ts";
 import { words as said } from "./Top.words.ts";
 import { keepTold, toldFrom } from "./told.ts";
 
@@ -105,11 +106,12 @@ const Known = ({ template, fills }: { template: Template; fills: Fills }) => {
         throw thrown;
       });
       const app = made.value;
-      const secret = app.settings.client_secret;
+      const secret = app.settings?.client_secret ?? null;
       // Without it in the answer, one was made all the same, and nobody saw it.
-      if (secret === null && !app.oidc.public) unseen(app.id, "secret");
+      if (secret === null && app.oidc?.public === false) unseen(app.id, "secret");
       keep(app.id, "secret", secret);
-      if (app.in_the_app !== undefined) keepTold(app, toldFrom(app.in_the_app, secret));
+      if (usesOidc(app) && app.in_the_app !== undefined)
+        keepTold(app, toldFrom(app.in_the_app, secret));
       if (mayGive) await letIn(api, app.id, values.who, caller.id, once);
       return made;
     },

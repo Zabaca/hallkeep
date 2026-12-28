@@ -21,8 +21,9 @@ use axum::http::Method;
 use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
     Differs, EndedBy, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Mention,
-    Method as Way, Missing, Permission, Reason, Ref, RequestFault, Role, Rules, SignInFound,
-    SignInStep, Works, compare, could_be, is_as_sent, is_back_address, may_return_to, to_register,
+    Method as Way, Missing, OidcConnection, Permission, Reason, Ref, RequestFault, Role, Rules,
+    SignInFound, SignInStep, Works, compare, could_be, is_as_sent, is_back_address, may_return_to,
+    to_register,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -817,9 +818,10 @@ impl<'a> Teller<'a> {
         let own = self.own_app();
         // Of an address that is not stored as it was sent it cannot be said that it is there now.
         let sent = attempt.and_then(sent).filter(|sent| is_as_sent(sent));
-        let has = |addresses: fn(&App) -> Vec<String>, public: bool| {
-            let has = own.zip(sent);
-            has.is_some_and(|(app, sent)| may_return_to(&addresses(app), public, sent))
+        let oidc = self.own_oidc();
+        let has = |addresses: fn(&OidcConnection) -> Vec<String>, public: bool| {
+            let has = oidc.zip(sent);
+            has.is_some_and(|(oidc, sent)| may_return_to(&addresses(oidc), public, sent))
         };
         match cause {
             Cause::Refused(reason) => match reason {
@@ -835,9 +837,9 @@ impl<'a> Teller<'a> {
             },
             Cause::Request(why, _) => match why {
                 RequestFault::RedirectAddress => has(all_redirects, self.is_public()),
-                RequestFault::SignOutAddress => has(|app| app.oidc.logout_addresses.clone(), false),
-                RequestFault::PkceMissing => own.is_some_and(|app| !app.oidc.pkce_required),
-                RequestFault::RefreshNotAllowed => own.is_some_and(|app| app.oidc.offline_access),
+                RequestFault::SignOutAddress => has(|oidc| oidc.logout_addresses.clone(), false),
+                RequestFault::PkceMissing => oidc.is_some_and(|oidc| !oidc.pkce_required),
+                RequestFault::RefreshNotAllowed => oidc.is_some_and(|oidc| oidc.offline_access),
                 // What the app sends next is not known.
                 RequestFault::AppUnknown
                 | RequestFault::AppNotProven
@@ -873,12 +875,10 @@ impl<'a> Teller<'a> {
         let Event::AppRequestRefused { why, allowed, .. } = &attempt.event else {
             return None;
         };
-        let own = self.own_app();
+        let own = self.own_oidc();
         let (now, public) = match why {
             RequestFault::RedirectAddress => (own.map(all_redirects), self.is_public()),
-            RequestFault::SignOutAddress => {
-                (own.map(|app| app.oidc.logout_addresses.clone()), false)
-            }
+            RequestFault::SignOutAddress => (own.map(|oidc| oidc.logout_addresses.clone()), false),
             // This is held against the one that the code was sent to, port and all.
             RequestFault::CodeRedirectAddress => (None, false),
             _ => return None,
@@ -888,8 +888,12 @@ impl<'a> Teller<'a> {
         compare(sent, now.as_ref().unwrap_or(allowed), public)
     }
 
+    fn own_oidc(&self) -> Option<&OidcConnection> {
+        self.own_app().and_then(App::oidc)
+    }
+
     fn is_public(&self) -> bool {
-        self.own_app().is_some_and(|app| app.oidc.public)
+        self.own_oidc().is_some_and(|oidc| oidc.public)
     }
 
     /// Whether the entry has all that is in the log of the organization that the app belongs to. Any
@@ -1110,11 +1114,11 @@ impl<'a> Teller<'a> {
                     let gone = attempt.and_then(sent).filter(|sent| is_back_address(sent));
                     Some(match gone {
                         Some(_) => self.fix_front_check(),
-                        None => self.fix_address(attempt, REDIRECT, |app| &app.oidc.redirect_addresses),
+                        None => self.fix_address(attempt, REDIRECT, |oidc| &oidc.redirect_addresses),
                     })
                 }
                 RequestFault::SignOutAddress => {
-                    Some(self.fix_address(attempt, "logout_addresses", |app| &app.oidc.logout_addresses))
+                    Some(self.fix_address(attempt, "logout_addresses", |oidc| &oidc.logout_addresses))
                 }
                 RequestFault::Unreadable | RequestFault::NotSupported => {
                     let told = attempt.and_then(|attempt| match &attempt.event {
@@ -1350,8 +1354,7 @@ impl<'a> Teller<'a> {
 
     fn fix_secret(&self, attempt: Option<&Attempted>) -> Fix {
         let app = self.app();
-        let is_public = self.own_app().is_some_and(|app| app.oidc.public);
-        if is_public {
+        if self.is_public() {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
@@ -1395,7 +1398,7 @@ impl<'a> Teller<'a> {
             );
         }
         let turn_on = format!("Turn on PKCE in {app}, with the method S256.");
-        if self.own_app().is_none_or(|app| app.oidc.public) {
+        if self.own_oidc().is_none_or(|oidc| oidc.public) {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!("{turn_on} An app without a secret cannot do without it."),
@@ -1413,8 +1416,8 @@ impl<'a> Teller<'a> {
     fn fix_front_check(&self) -> Fix {
         let app = self.app();
         let now = self
-            .own_app()
-            .and_then(|app| app.oidc.front_check_address.as_deref());
+            .own_oidc()
+            .and_then(|oidc| oidc.front_check_address.as_deref());
         match now {
             Some(now) => elsewhere(
                 WhoFixes::Person,
@@ -1439,13 +1442,13 @@ impl<'a> Teller<'a> {
         &self,
         attempt: Option<&Attempted>,
         field: &str,
-        listed: fn(&App) -> &Vec<String>,
+        listed: fn(&OidcConnection) -> &Vec<String>,
     ) -> Fix {
         let app = self.app();
         let public = self.is_public();
-        let listed = self.own_app().map(listed);
-        let has = match self.own_app().filter(|_| field == REDIRECT) {
-            Some(app) => Some(all_redirects(app)),
+        let listed = self.own_oidc().map(listed);
+        let has = match self.own_oidc().filter(|_| field == REDIRECT) {
+            Some(oidc) => Some(all_redirects(oidc)),
             None => listed.cloned(),
         };
         let has = has.as_deref();
@@ -1727,7 +1730,7 @@ impl<'a> Teller<'a> {
             return false;
         };
         let asks = scopes.iter().any(|one| one == "profile" || one == "email");
-        asks && !app.oidc.profile_in_id_token
+        asks && app.oidc().is_some_and(|oidc| !oidc.profile_in_id_token)
             && attempt.fetched == Fetched::Yes
             && attempt.asked_userinfo == Some(false)
     }
@@ -1993,12 +1996,9 @@ fn is_the_apps(cause: &Cause, attempt: Option<&Attempted>) -> bool {
 }
 
 /// Everywhere that people may come back to: beside the list, where its front check takes them.
-fn all_redirects(app: &App) -> Vec<String> {
-    let listed = app.oidc.redirect_addresses.iter();
-    listed
-        .chain(&app.oidc.front_check_address)
-        .cloned()
-        .collect()
+fn all_redirects(oidc: &OidcConnection) -> Vec<String> {
+    let listed = oidc.redirect_addresses.iter();
+    listed.chain(&oidc.front_check_address).cloned().collect()
 }
 
 /// An address that the app has now and did not have then, which can be the one that it sent. Only for one

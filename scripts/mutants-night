@@ -2,7 +2,7 @@
 # What .github/workflows/mutants.yml does each night around scripts/mutants. Everything is in target/night.
 #
 #   scripts/mutants-night plan <most>    what is to judge, and over how many machines, at most so many
-#   scripts/mutants-night share <i> <n>  judges the i-th of n parts of it, until $UNTIL (seconds, as `date +%s`)
+#   scripts/mutants-night share <i> <n>  judges the i-th of n parts of it, for $MINUTES from now
 #   scripts/mutants-night end            puts the parts together, and fails if there was something it could not judge
 #
 # target/night/state is what one night leaves to the next. `base` is the commit up to which every change
@@ -54,21 +54,17 @@ plan() {
 }
 
 share() {
-  local seconds code=0
+  local code=0
   # In turn, since survivors are neighbours.
   awk -v i="$1" -v n="$2" 'NR % n == i' "$night/todo" >"$night/mine"
-  seconds=$((UNTIL - $(date +%s)))
-  if [ "$seconds" -lt 60 ]; then
-    echo "The night is over." >&2
-    return
-  fi
+  # From now, and to no time of the clock: GitHub starts a night hours late, and each machine when one is free.
   # KILL, because of a tool that is asked to stop one would have to know that it gives no verdict then.
-  timeout --signal=KILL "$seconds" \
+  timeout --signal=KILL "$((MINUTES * 60))" \
     scripts/mutants "$(cat "$state/base")" --names "$night/mine" --in-place || code=$?
-  # A survivor is no fault of this machine, `end` tells of it. 124 and 137 are the end of the night.
+  # A survivor is no fault of this machine, `end` tells of it. 124 and 137 are the end of its time.
   case "$code" in
     0 | 2 | 3) ;;
-    124 | 137) echo "The night is over, so this is cut off." >&2 ;;
+    124 | 137) echo "The $MINUTES minutes are over, so this is cut off." >&2 ;;
     *) exit "$code" ;;
   esac
   scripts/mutants --verdicts >"$night/verdicts.$1"
@@ -103,6 +99,17 @@ end() {
   sed -nE 's/^(missed|timeout) [^ ]+ //p' "$night/still" "$night/new" | sort -u |
     comm -12 - "$night/known" >"$night/known.still"
 
+  # A list of what is left would read as if it had survived.
+  if [ -s "$night/todo" ] && [ ! -s "$night/found" ]; then
+    {
+      echo "## Nothing could be judged: $(wc -l <"$night/todo" | tr -d ' ') mutants from ${base:0:8} to ${head:0:8} wait for the next night"
+      printf '\nNone of them has survived or was caught. Why not is in the log of each machine of this run.\n'
+    } | tee "$night/told"
+    # What earlier nights judged still counts.
+    cat "$night/still" >"$state/judged"
+    return 1
+  fi
+
   {
     echo "## Mutants from ${base:0:8} to ${head:0:8}"
     echo
@@ -132,10 +139,8 @@ end() {
     echo "$head" >"$state/base"
     : >"$state/judged"
   fi
-  # A survivor is told and no more. What is left for the next night is no fault either, unless this one
-  # judged nothing at all.
+  # A survivor is told and no more. What is left for the next night is no fault either.
   [ ! -s "$night/endless" ] || return 1
-  [ ! -s "$night/todo" ] || [ -s "$night/found" ] || return 1
 }
 
 case "${1:-}" in

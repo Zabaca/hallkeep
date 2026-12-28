@@ -13,8 +13,9 @@ You did not write this change, and your job is to find how it fails. Read the ti
 2. Look first for the four things that block, in the order they hurt. For each entry point the change adds, ask: who can call it, with what from someone else, twice at once, after access ended, with input made to break it?
 3. **Prove what you find.** Write a failing test or run a request against the running program. A finding you could not demonstrate is reported as unproven, with what you tried.
 4. Check that the tests can fail. Break the code in the place a test claims to guard, see it go red, put it back.
-5. Run what a user would run. Read the errors a person and an agent would get.
-6. The machine is shared. End only what you started, by its pid; how, and what one wrong `pkill` did, is in `builder.md`. A Postgres of your own, and for more than 500 connections at once server, Postgres and client in containers on a network of their own: `builder.md` says why. Before you break a guard, look whether its test then has an end (`builder.md`, on loops); start test programs through cargo, or with `scripts/guarded` before them.
+5. Green on the pull request means what `scripts/touched` picked, and no more. Read what it says it ran (`scripts/touched --say <base>`, or the summary of `plan`), and ask whether the change can break something that is not among it: another browser, the image, a judge from outside, a crate that reads this one's source. Run that yourself, or name it for the sweep.
+6. Run what a user would run. Read the errors a person and an agent would get.
+7. The machine is shared. End only what you started, by its pid; how, and what one wrong `pkill` did, is in `builder.md`. A Postgres of your own, and for more than 500 connections at once server, Postgres and client in containers on a network of their own: `builder.md` says why. Before you break a guard, look whether its test then has an end (`builder.md`, on loops); start test programs through cargo, or with `scripts/guarded` before them.
 
 ## Blocking
 

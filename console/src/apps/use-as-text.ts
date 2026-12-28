@@ -1,12 +1,12 @@
 import type { Answer } from "../api/client.ts";
 import { type Read, useList } from "../api/read.ts";
 import { type AsText, commandOf, fileOf } from "./as-text.ts";
+import type { OidcApp } from "./oidc.ts";
 
-type AppInFull = Answer<"get", "/apps/{app}">;
 type Check = Answer<"get", "/apps/{app}/front-check">;
 
 /** The commands and the file of an app, once all that goes into them was read. */
-export const useAsText = (app: AppInFull, front: Read<Check> | undefined) => {
+export const useAsText = (app: OidcApp, front: Read<Check> | undefined) => {
   const access = useList("/access", {}, { app: app.id });
   const roles = useList("/apps/{app}/roles", { app: app.id });
   if (access.load.state !== "ready" || roles.load.state !== "ready") return undefined;
