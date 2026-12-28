@@ -31,6 +31,8 @@ const OF_ANY = Object.keys({
   grants: true,
   created_at: true,
   settings: true,
+  // What goes into an app that uses SAML, which is read with the command: nothing here changes it.
+  saml_settings: true,
   notes: true,
   launch_address: true,
   set_by_file: true,

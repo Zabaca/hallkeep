@@ -266,6 +266,13 @@ impl App {
         }
     }
 
+    pub fn saml(&self) -> Option<&SamlConnection> {
+        match &self.connection {
+            AppConnection::Oidc(_) => None,
+            AppConnection::Saml(saml) => Some(saml),
+        }
+    }
+
     pub fn oidc_mut(&mut self) -> Option<&mut OidcConnection> {
         match &mut self.connection {
             AppConnection::Oidc(oidc) => Some(oidc),

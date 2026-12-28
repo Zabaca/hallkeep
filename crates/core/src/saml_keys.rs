@@ -60,6 +60,17 @@ impl fmt::Debug for SealedSamlKey {
     }
 }
 
+/// What apps know an organization's login by, which is where its metadata is as well. It is so before there is
+/// a key. `origin` is the installation's.
+pub fn saml_login_id(origin: &str, organization: OrganizationId) -> String {
+    format!("{origin}{}", login_at(organization))
+}
+
+/// Where apps send people to, by the id of the login.
+pub fn saml_signs_in_at(id: &str) -> String {
+    format!("{id}/sign-in")
+}
+
 fn login_at(organization: OrganizationId) -> String {
     format!("/saml/{organization}")
 }
@@ -97,7 +108,7 @@ impl SamlKeys {
     ) -> Self {
         Self {
             organization,
-            id: format!("{origin}{}", login_at(organization)),
+            id: saml_login_id(origin, organization),
             active,
             beside,
         }

@@ -298,6 +298,15 @@ impl Turns {
         }
     }
 
+    /// How many changes wait in an organization, but for those that take something away.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn changes_waiting(&self, id: Uuid) -> usize {
+        self.lines()
+            .of
+            .get(&id)
+            .map_or(0, |line| line.changes.len())
+    }
+
     /// How many wait in this line and have no turn yet.
     #[cfg(any(test, feature = "testing"))]
     pub fn waiting(&self, id: Uuid) -> usize {

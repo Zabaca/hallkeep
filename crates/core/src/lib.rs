@@ -104,6 +104,7 @@ mod front_check;
 mod id;
 mod invitations;
 mod jobs;
+mod json;
 mod mail;
 mod manage;
 pub mod marks;
@@ -120,6 +121,7 @@ mod roles;
 mod rules;
 mod saml;
 mod saml_keys;
+mod saml_setup;
 mod session;
 mod signin;
 mod title;
@@ -174,6 +176,7 @@ pub use explain::*;
 pub use front_check::*;
 pub use invitations::*;
 pub use jobs::*;
+pub use json::json_takes;
 pub use mail::*;
 pub use marks::{by_others, without_marks};
 pub use means::*;
@@ -184,6 +187,7 @@ pub use outside_login::*;
 pub use plans::*;
 pub use saml::*;
 pub use saml_keys::*;
+pub use saml_setup::*;
 pub use title::{
     NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, name_part, name_part_shown, one_line,
     title, title_shown,

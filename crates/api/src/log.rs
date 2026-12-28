@@ -692,6 +692,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("stops_sign_in", _, _, Some(app)) => Some(format!(
             "change {app} so that nobody can sign in to it until something is changed there too"
         )),
+        ("stops_sign_in", ..) if about.saml_key.is_some() => Some(
+            "sign with another key for SAML, whose certificate each app has to have".to_owned(),
+        ),
         ("sends_elsewhere", _, _, Some(app)) => {
             Some(format!("send people who open {app} elsewhere"))
         }
@@ -1523,6 +1526,14 @@ mod tests {
             (
                 json!({ "approval": id, "what": "makes_admin" }),
                 "asked for an approval (makes admin)",
+            ),
+            (
+                json!({ "approval": id, "what": "stops_sign_in" }),
+                "asked for an approval (stops sign in)",
+            ),
+            (
+                json!({ "approval": id, "what": "stops_sign_in", "saml_key": id }),
+                "asked to sign with another key for SAML, whose certificate each app has to have",
             ),
             (
                 json!({ "approval": id, "what": "of_tomorrow", "member": ana, "more": 2 }),

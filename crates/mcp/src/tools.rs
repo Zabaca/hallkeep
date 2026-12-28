@@ -335,7 +335,7 @@ impl Job {
                 "Lets one group or one person open an app. Doing it twice changes nothing."
             }
             Self::EndAccess => {
-                "Takes away the access to an app that one group or one person was given, and ends the sign-ins that rest on it."
+                "Takes away the access to an app that one group or one person was given, and ends the sign-ins that rest on it. Whoever is in an app that uses SAML stays in until it ends that itself."
             }
             Self::GiveRole => {
                 "Gives one person a role inside Hallkeep itself, such as admin, or takes it from them. It is not a role in an app: that comes with give_access. An owner's or an admin's role waits for a person."
@@ -344,7 +344,7 @@ impl Job {
                 "Invites one person into the organization by a link that works once and for seven days. They belong to it once they have opened it. As an admin or an owner it waits for a person. An address that somebody here has already is refused, and nobody is invited."
             }
             Self::PersonLeaves => {
-                "For somebody who leaves: ends their place in the organization, with every sign-in, their access, groups, roles and the keys that they made. Without now it only says what will end and what is left to do by hand. An owner's or an admin's waits for a person."
+                "For somebody who leaves: ends their place in the organization, with every sign-in but those to apps with SAML, their access, groups, roles and the keys that they made. Without now it only says what will end and what is left to do by hand. An owner's or an admin's waits for a person."
             }
             Self::PlanChanges => {
                 "Works out what several changes at once would do, and for whom, from a text in the form of a configuration file. Changes nothing. For the sign-in rules, for groups and who is in them, and for much at a time."
@@ -1555,7 +1555,7 @@ async fn end_access<A: Asks>(asks: &A, sent: EndAccess) -> Done {
     let answer = json!({
         "done": true,
         "ended": access(&ended, who),
-        "next": "A person can still have it through a group: who_can_use with person tells.",
+        "next": "A person can still have it through a group: who_can_use with person tells. If the app uses SAML, whoever is in it stays in until it ends that itself.",
     });
     Ok(warned(answer, warning))
 }
@@ -1800,7 +1800,7 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
             "person": person(&whom),
             "groups": shown(&before, "/groups", short),
             "roles": shown(&before, "/roles", |role| own(text(role, ""))),
-            "will_end": "Their membership, every sign-in of theirs to an app, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.",
+            "will_end": "Their membership, every sign-in of theirs to an app but one that uses SAML, which is told nothing, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.",
             BY_HAND: by_hand(&before),
             "will_it_wait": will_wait,
             "next": "Nothing was done yet. Check that this is the one who leaves, then call person_leaves again with now.",
