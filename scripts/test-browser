@@ -10,8 +10,6 @@ export HALLKEEP_TEST_DATABASE_URL
 
 (cd console && bun install --frozen-lockfile --silent && bun run --silent build --logLevel warn)
 HALLKEEP_CONSOLE=required cargo build --quiet --locked --package hallkeep
-# A page for sum.spec.ts.
-cargo build --quiet --locked --package hallkeep-sign-up --example page
 cd tests/browser
 bun install --frozen-lockfile --silent
 # A machine that has the browser already is left as it is.
