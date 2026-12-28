@@ -19,6 +19,7 @@
 //! no file, nor when it says no to somebody who would get in here ([`NoFile::GetsIn`]). What it leaves out,
 //! such as a connection that brings nobody in, is read and judged here.
 
+mod changes;
 mod client;
 mod database;
 mod file;
@@ -36,8 +37,8 @@ pub use file::{File, Files, NoFile};
 pub use left::{About, Condition, Gate, Left, NotRead, Turns, Why, seen};
 pub use list::Reading;
 pub use moving::{
-    Access, App, Connection, Difference, Differs, Frozen, Group, KnownAs, KnownBy, Moving, Oidc,
-    OwnChanges, Person, Said, Saml, TheirApp, TheirGroup, TheirPerson, Wrote,
+    Access, App, ByLog, Connection, Difference, Differs, Frozen, Group, KnownAs, KnownBy, Moving,
+    Oidc, OwnChanges, Person, Said, Saml, TheirApp, TheirGroup, TheirPerson, Wrote,
 };
 pub use secret::Secret;
 pub use told::{SecondStep, SignsIn, Told, ToldTo};

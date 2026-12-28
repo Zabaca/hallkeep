@@ -1053,6 +1053,15 @@ noscript .trouble {
   margin-bottom: var(--space-3);
   font-weight: 700;
 }
+.looks {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+.looks a {
+  display: block;
+  padding: var(--space-1) 0;
+}
 .coming p,
 .coming .one {
   max-width: 36rem;
@@ -1069,6 +1078,8 @@ noscript .trouble {
 }
 .coming ul {
   margin-top: var(--space-3);
+  max-width: 36rem;
+  max-width: 36rem;
 }
 .coming li {
   padding: var(--space-2) 0;
@@ -1084,5 +1095,12 @@ noscript .trouble {
   .answer.stays > div {
     position: sticky;
     top: var(--space-7);
+  }
+}
+/* With much to look at it is higher than a screen, and the yes would not be in sight before the end of the page. */
+@media screen and (min-width: 53.8125rem) {
+  .answer.stays > div {
+    max-height: calc(100vh - 2 * var(--space-7));
+    overflow-y: auto;
   }
 }
