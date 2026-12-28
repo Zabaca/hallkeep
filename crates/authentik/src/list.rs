@@ -136,6 +136,8 @@ impl Reading {
         let mut list = MoveList {
             from: from.to_owned(),
             release: self.moving.version.clone(),
+            // Hallkeep's own database has them.
+            owners_wait: Vec::new(),
             changed: self.changed_there(&people),
             people,
             stay,

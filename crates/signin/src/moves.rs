@@ -15,7 +15,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{
     Acting, AppComes, ApprovalFailure, ComesIn, Failure, HereAlready, Mention, Move, MoveId,
-    MoveList, OrganizationId, PersonComes, WhyNoId,
+    MoveList, OrganizationId, OwnerWaits, PersonComes, WhyNoId,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -60,6 +60,14 @@ impl Line {
         Self {
             name: person.name.clone(),
             address: person.address.clone(),
+            ..Self::default()
+        }
+    }
+
+    fn of_owner(owner: &OwnerWaits) -> Self {
+        Self {
+            name: owner.name.clone(),
+            address: owner.address.clone(),
             ..Self::default()
         }
     }
@@ -204,6 +212,24 @@ fn look_first(list: &MoveList, now: OffsetDateTime) -> Chapter {
                 is_open,
             });
         }
+    }
+    let owners: Vec<_> = list.owners_wait.iter().map(Line::of_owner).collect();
+    if !owners.is_empty() {
+        let verb = if owners.len() == 1 {
+            "owner here came from there before and has"
+        } else {
+            "owners here came from there before and have"
+        };
+        items.push(Item {
+            key: "owners".to_owned(),
+            says: format!("{} {verb} not been here yet.", owners.len()),
+            then: vec![format!(
+                "While no other owner can get in, a password from there does not end after {}, though nobody has used it. See that they sign in, or take the role of an owner from them.",
+                many(list.unused_days.into(), "day", "days")
+            )],
+            names: owners,
+            is_open: true,
+        });
     }
     let members = those(list, |one| one.here == HereAlready::Member);
     if !members.is_empty() {

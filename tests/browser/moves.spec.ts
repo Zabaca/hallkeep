@@ -58,6 +58,7 @@ function list(count: number) {
     release: "2026.11.1",
     people: Object.fromEntries(people),
     stay: [] as unknown[],
+    owners_wait: [] as unknown[],
     changed: { kept_for: "days=365", back_to: null, people: [] as unknown[] },
     apps: [app("Wiki", count), app("Grafana", count), app("Nextcloud", count)],
     let_past: [] as unknown[],
@@ -73,6 +74,7 @@ function odd() {
   const changed = (number: number, ago: number) => ({ person: id(number), at: day(ago) });
   all.changed.people = [changed(1, 2), changed(11, 40), changed(5, 200)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
+  all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
   of(2).here = "member";
   of(3).comes_in = { letter: "beside" };
   of(4).comes_in = { letter: "no_password" };

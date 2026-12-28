@@ -1,6 +1,6 @@
 use hallkeep_core::{
-    ChangedOwn, ChangedThere, IdsOf, LetPast, LoginThere, PasswordThere, Stays, WhyLetter,
-    WhyNoIds, WhyStays,
+    ChangedOwn, ChangedThere, IdsOf, LetPast, LoginThere, OwnerWaits, PasswordThere, Stays,
+    WhyLetter, WhyNoIds, WhyStays,
 };
 use time::macros::datetime;
 
@@ -35,6 +35,7 @@ fn list(count: usize) -> MoveList {
             .map(|number| (id(number), person(number)))
             .collect(),
         stay: Vec::new(),
+        owners_wait: Vec::new(),
         changed: ChangedThere {
             kept_for: "days=365".to_owned(),
             ..ChangedThere::default()
@@ -104,6 +105,10 @@ fn what_is_odd_stands_first_and_by_name() {
         everybody_may: vec!["make things in the schema public".to_owned()],
         has_no_end: false,
     });
+    list.owners_wait = vec![OwnerWaits {
+        name: "Noor Haddad".to_owned(),
+        address: "noor@example.com".to_owned(),
+    }];
     list.people.get_mut(&id(3)).unwrap().here = HereAlready::Member;
     list.apps[0].without = BTreeMap::from([(id(4), WhyNoId::Alike), (id(5), WhyNoId::Invalid)]);
     let all = chapters(&list, true, NOW);
@@ -119,6 +124,7 @@ fn what_is_odd_stands_first_and_by_name() {
             ("", 0),
             ("changed", 2),
             ("changed-before", 1),
+            ("owners", 1),
             ("members", 1),
             ("without-wiki", 2)
         ]
@@ -127,6 +133,8 @@ fn what_is_odd_stands_first_and_by_name() {
     for part in [
         "Everybody may make things in the schema public",
         "authentik keeps this for 365 days.",
+        "Noor Haddad",
+        "does not end after 90 days",
         "signs in there as login4",
         "Person 5",
     ] {

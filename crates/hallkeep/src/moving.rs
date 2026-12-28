@@ -112,7 +112,8 @@ async fn read(
     let reading = source.read(&asked.let_past).await?;
     let meets = store.who_meets(to.id, &reading.asks_about()).await;
     let meets: BTreeMap<_, _> = meets.map_err(stored)?;
-    let list = reading.list(asked.address.trim(), &meets, asked.unused_days);
+    let mut list = reading.list(asked.address.trim(), &meets, asked.unused_days);
+    list.owners_wait = store.owners_who_wait(to.id).await.map_err(stored)?;
     if list.people.is_empty() {
         let mut why: Vec<_> = list.stay.iter().map(|one| one.why).collect();
         why.dedup();

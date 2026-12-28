@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use hallkeep_core::{
     Acting, Actor, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought, Comes,
     ComesPassword, Event, Has, HereAlready, MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId,
-    MoveRefused, Moves, Named, NewMove, NotAllowed, OrganizationId, Permission, PersonId, Ref,
-    Role, Thing, Through, WhyStays, can_be_called,
+    MoveRefused, Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission,
+    PersonId, Ref, Role, Thing, Through, WhyStays, can_be_called,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -166,6 +166,31 @@ impl Store {
             .await?;
             let met = rows.into_iter().filter_map(Found::meets).collect();
             Ok((tx, met))
+        })
+        .await
+    }
+
+    /// The owners whom a move brought and who have never signed in here. While nobody else could get in as one, no
+    /// password of theirs ends.
+    pub async fn owners_who_wait(&self, to: OrganizationId) -> Result<Vec<OwnerWaits>> {
+        self.in_organization(to, |mut tx| async move {
+            let owners: Vec<(String, String)> = sqlx::query_as(
+                "SELECT coalesce(m.name::text, ''), coalesce(m.address::text, '')
+                FROM roles r
+                JOIN membership_roles h ON h.organization_id = r.organization_id AND h.role_id = r.id
+                JOIN memberships m ON m.organization_id = h.organization_id AND m.id = h.membership_id
+                WHERE r.organization_id = $1 AND r.app_id IS NULL AND r.key = 'owner'
+                    AND m.ended_at IS NULL AND EXISTS (SELECT FROM known_elsewhere e
+                        WHERE e.organization_id = $1 AND e.membership_id = m.id
+                            AND e.was_made AND e.came_at IS NULL)
+                ORDER BY 1, 2",
+            )
+            .bind(tx.organization())
+            .fetch_all(tx.connection())
+            .await?;
+            let owners = owners.into_iter();
+            let owners = owners.map(|(name, address)| OwnerWaits { name, address });
+            Ok((tx, owners.collect()))
         })
         .await
     }
@@ -1535,6 +1560,24 @@ mod tests {
             [Some(Meets::Here(HereAlready::Waits)), same, same, None]
         );
         assert_eq!(moving.meets(&[]).await, []);
+        // Whoever became an owner before they were here is named, and nobody else is.
+        let (store, a, b) = (&moving.fixture.store, &moving.fixture.a, &moving.fixture.b);
+        let waits = |to| store.owners_who_wait(to);
+        assert_eq!(waits(a.organization).await, Ok(Vec::new()));
+        let brought = "SELECT membership_id FROM known_elsewhere";
+        let brought = moving.fixture.database.value(brought).await;
+        let brought = MembershipId::from_uuid(brought.parse().unwrap());
+        moving
+            .fixture
+            .database
+            .run(becomes(a, brought, "owner"))
+            .await;
+        let owner = OwnerWaits {
+            name: came.name.clone(),
+            address: came.address.clone(),
+        };
+        assert_eq!(waits(a.organization).await, Ok(vec![owner]));
+        assert_eq!(waits(b.organization).await, Ok(Vec::new()));
         let known = "SET session_replication_role = replica;
             UPDATE known_elsewhere SET came_at = now()";
         moving.fixture.database.run(known).await;
@@ -1542,6 +1585,7 @@ mod tests {
             moving.meets(&[&came]).await,
             [Some(Meets::Here(HereAlready::Came))]
         );
+        assert_eq!(waits(a.organization).await, Ok(Vec::new()));
         // Nothing of another organization is told.
         let asked = AskedAbout {
             id_there: "1".to_owned(),
