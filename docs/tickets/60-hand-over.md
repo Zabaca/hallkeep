@@ -69,6 +69,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Letters to people who sign up have a limit for each app: 1,000 that nobody answered, then one every 90 seconds. The operator can change it | Somebody with many networks can use it up, and then nobody new signs up to that app for a while; those who are known sign in as always. Without it the same script writes to a million strangers through the operator's mail server | 41 |
 | No captcha at sign-up, and no place for one: our pages allow no script from elsewhere | Whoever is attacked all the same limits it to certain domains, or lets each new person wait for a yes | 41 |
 | An app's or an organization's own look on the sign-in page is a picture, one colour, one line of text and links. Where somebody types or reads an error only the colour is theirs, and Hallkeep's own line says last whose sign-in it is and at which address. Errors, approvals and recovery never take a look, letters take no picture, and a look has no name of its own | Less freedom than elsewhere (no layout, no CSS), so that no page can be made to deceive | 43 |
+| The sign-in page says which organization the app belongs to, before anybody has signed in | Whoever has the address of an app's sign-in learns the title of the organization that owns it, and nothing more | 43 |
 
 ## Done when
 

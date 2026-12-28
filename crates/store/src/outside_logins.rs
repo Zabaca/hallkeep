@@ -241,6 +241,7 @@ async fn a_login_that_changes_at_that_very_moment_leaves_no_proof() {
         };
         let started = store.start_session(person, came, [1; 32], now);
         let (started, ()) = tokio::join!(started, changes);
+        fixture.database.keep(holds).await;
         let session = started.unwrap().unwrap();
         assert_eq!(store.session([1; 32], now).await.unwrap(), None, "{how}");
         let entered = decide_access(store, person, a.app, None, session, now).await;
@@ -647,6 +648,7 @@ async fn nobody_makes_a_key_with_a_login_that_went_meanwhile() {
                 fixture.database.until_one_waits().await;
                 other.execute("COMMIT").await.unwrap();
             });
+            fixture.database.keep(other).await;
             let expected = if *is_made {
                 Ok(())
             } else {
