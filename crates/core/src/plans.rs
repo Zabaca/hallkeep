@@ -787,6 +787,8 @@ pub enum Misfit {
     HostTaken(String),
     /// A new app, or one that loses its front check, needs an address to send people back to.
     NoAddress,
+    /// It is something of OpenID Connect, and the app uses SAML.
+    UsesSaml,
     /// Whether an app is public is decided when it is added.
     PublicNeverChanges,
     PublicHasNoSecret,

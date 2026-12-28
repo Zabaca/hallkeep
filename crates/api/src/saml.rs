@@ -1,10 +1,107 @@
 //! Apps that sign people in with SAML (ticket 32c). The routes come with 32e.
 
-use hallkeep_core::SamlFailure;
+use hallkeep_core::{SamlConnection, SamlFailure, shown_fingerprint};
+
+use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::approvals::words::whose_it_was;
 use crate::plans::words::quoted;
-use crate::problem::{Code, Problem};
+use crate::problem::{Code, Fault, Problem};
+
+/// How an app is connected with SAML.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Saml)]
+pub struct SamlShown {
+    /// What the app calls itself: its entity id.
+    #[schema(example = "https://notes.example.com")]
+    id: String,
+    /// Where the app takes answers (assertion consumer service). The first is used where a sign-in names none.
+    addresses: Vec<SamlAddressShown>,
+    /// SHA-256 of each certificate that the app signs its requests with.
+    #[schema(example = json!([]))]
+    certificates: Vec<String>,
+    /// Whether each request has to be signed with the key of one of them.
+    #[schema(example = false)]
+    checks_requests: bool,
+    naming: SamlNamingShown,
+    /// What the app is told of a person beside their name.
+    attributes: Vec<SamlAttributeShown>,
+    /// Which parts of an answer are signed: `both`, `answer` or `assertion`.
+    #[schema(example = "both")]
+    signed: &'static str,
+}
+
+/// Where an app takes answers.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SamlAddress)]
+pub struct SamlAddressShown {
+    #[schema(example = "https://notes.example.com/saml")]
+    address: String,
+    /// What the app's metadata calls it by.
+    #[schema(required = true, example = json!(null))]
+    number: Option<u16>,
+}
+
+/// What people are called at the app.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SamlNaming)]
+pub struct SamlNamingShown {
+    /// `unspecified`, `email` or `persistent`.
+    #[schema(example = "email")]
+    format: &'static str,
+    /// `address`, or `permanent_id`: the one that never changes.
+    #[schema(example = "address")]
+    from: &'static str,
+    /// Within what the names are unique (`NameQualifier`).
+    #[schema(required = true, example = json!(null))]
+    within: Option<String>,
+    /// For whom they are (`SPNameQualifier`).
+    #[schema(required = true, example = json!(null))]
+    meant_for: Option<String>,
+}
+
+/// Something that the app is told of a person.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SamlAttribute)]
+pub struct SamlAttributeShown {
+    /// As the app wants it.
+    #[schema(example = "email")]
+    name: String,
+    /// `permanent_id`, `address`, `name`, `given_name`, `family_name`, `groups` or `roles`.
+    #[schema(example = "address")]
+    from: &'static str,
+}
+
+impl From<SamlConnection> for SamlShown {
+    fn from(saml: SamlConnection) -> Self {
+        let addresses = saml.addresses.into_iter().map(|one| SamlAddressShown {
+            address: one.address,
+            number: one.number,
+        });
+        let attributes = saml.attributes.into_iter().map(|one| SamlAttributeShown {
+            name: one.name,
+            from: one.from.as_str(),
+        });
+        let certificates = saml.certificates.iter();
+        Self {
+            id: saml.id,
+            addresses: addresses.collect(),
+            certificates: certificates
+                .map(|one| shown_fingerprint(&one.fingerprint))
+                .collect(),
+            checks_requests: saml.checks_requests,
+            naming: SamlNamingShown {
+                format: saml.naming.format.as_str(),
+                from: saml.naming.from.as_str(),
+                within: saml.naming.within,
+                meant_for: saml.naming.meant_for,
+            },
+            attributes: attributes.collect(),
+            signed: saml.signed.as_str(),
+        }
+    }
+}
 
 impl From<SamlFailure> for Problem {
     fn from(why: SamlFailure) -> Self {
@@ -19,6 +116,27 @@ impl From<SamlFailure> for Problem {
                 "Another app with the same id has one of these addresses, or this one has it twice. A request could not be told to be of one of them.",
                 "Give each address once, to the one app that takes answers there.",
             ),
+            SamlFailure::AddressForm(usual) => {
+                let fix = usual.map_or_else(
+                    || {
+                        "Give the whole address, beginning with https://, as the app shows it."
+                            .to_owned()
+                    },
+                    |usual| {
+                        format!(
+                            "Write {}, and see that the app calls itself by just that too.",
+                            quoted(&usual)
+                        )
+                    },
+                );
+                Fault::new(
+                    "saml.addresses",
+                    Code::ValueWrong,
+                    "This address can be written in a plainer way that leads to the same place. In this one it could be another app's, and nobody would see it.",
+                    fix,
+                )
+                .into()
+            }
             SamlFailure::PersonIdTaken => Self::new(
                 Code::SamlPersonIdTaken,
                 "Somebody else is called this at the app, or something that an app can take for the same. They would be one person there.",

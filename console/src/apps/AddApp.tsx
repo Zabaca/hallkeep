@@ -69,8 +69,9 @@ export default function AddApp() {
       // Nothing uses a secret yet where nothing is connected: one is made when it is.
       if (!unsure) {
         // Without it in the answer, one was made all the same, and nobody saw it.
-        if (app.settings.client_secret === null && !app.oidc.public) unseen(app.id, "secret");
-        keep(app.id, "secret", app.settings.client_secret);
+        const secret = app.settings?.client_secret ?? null;
+        if (secret === null && app.oidc?.public === false) unseen(app.id, "secret");
+        keep(app.id, "secret", secret);
       }
       if (front) {
         try {
@@ -101,7 +102,8 @@ export default function AddApp() {
     },
     onMade: (app) => {
       // Behind a front check it keeps no secret; one that signs people in itself has its address.
-      const connected = app.oidc.public || app.oidc.redirect_addresses.length > 0;
+      const connected =
+        app.oidc === null || app.oidc.public || app.oidc.redirect_addresses.length > 0;
       if (connected) fresh.add(app.id);
       show(thingId("app", app.id));
       // It arrives with the page, already worded, so it is said.

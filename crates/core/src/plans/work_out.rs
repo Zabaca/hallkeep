@@ -16,8 +16,8 @@ use super::{
 };
 use crate::manage::Setter;
 use crate::{
-    AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
-    FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MOST_APP_ROLES,
+    AccessId, App, AppChange, AppConnection, AppId, AppRole, AppRoleChange, AppRow, Change,
+    FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MOST_APP_ROLES,
     MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck, NewGroup,
     OidcConnection, OrganizationFailure, OrganizationId, Role, RoleId, RulesFault, Settings,
     SettingsChange, back_address, highest, within_makers,
@@ -757,7 +757,9 @@ impl Work<'_> {
         let ended = self.is_removed(Mark::FrontCheck(id), Step::EndFrontCheck(id), entry);
         if ended && let Some(own) = self.own(id) {
             own.front_check = None;
-            own.app.oidc.front_check_address = None;
+            if let Some(oidc) = own.app.oidc_mut() {
+                oidc.front_check_address = None;
+            }
         }
     }
 
@@ -820,7 +822,9 @@ impl Work<'_> {
             let check = is.front_check.as_ref();
             return check.is_some_and(|there| there.check.refuse_sent_headers);
         }
-        let (was, is) = (&was.app.oidc, &is.app.oidc);
+        let (Some(was), Some(is)) = (was.app.oidc(), is.app.oidc()) else {
+            return false;
+        };
         let goes = |was: &[String], is: &[String]| {
             let is: BTreeSet<_> = is.iter().collect();
             was.iter().any(|address| !is.contains(address))
@@ -837,7 +841,11 @@ impl Work<'_> {
     /// Which apps begin or cease to outlast signing out. Without refresh tokens there is nothing that
     /// could, whatever the other setting says.
     fn outlasting(&mut self) {
-        let both = |app: &App| app.oidc.offline_access && app.oidc.outlasts_sign_out;
+        let refreshes = |app: &App| app.oidc().is_some_and(|oidc| oidc.offline_access);
+        let both = |app: &App| {
+            let oidc = app.oidc();
+            oidc.is_some_and(|oidc| oidc.offline_access && oidc.outlasts_sign_out)
+        };
         for step in &self.steps {
             let (name, title, from_now_on) = match step {
                 Step::AddApp(_, new) if new.offline_access && new.outlasts_sign_out => {
@@ -853,7 +861,7 @@ impl Work<'_> {
                         continue;
                     };
                     // Without refresh tokens those from before stop too, which is said by itself.
-                    if both(&was.app) == both(&is.app) || !is.app.oidc.offline_access {
+                    if both(&was.app) == both(&is.app) || !refreshes(&is.app) {
                         continue;
                     }
                     (&is.app.name, &is.app.title, both(&is.app))
@@ -879,7 +887,8 @@ impl Work<'_> {
                 None => {
                     let was = self.was.apps.get(id)?.own.as_ref()?;
                     let is = self.is.apps.get(id)?.own.as_ref()?;
-                    (was.app.oidc != is.app.oidc).then_some((*id, There::SignInChanges))
+                    (was.app.connection != is.app.connection)
+                        .then_some((*id, There::SignInChanges))
                 }
             },
             Step::RemoveAppRole(id, role) => {
@@ -1178,10 +1187,61 @@ impl Work<'_> {
         }
     }
 
+    /// Whether the file sets something of OpenID Connect for an app that uses SAML, each of which is told.
+    fn is_of_oidc(&mut self, wanted: &WantedApp, at: &str) -> bool {
+        let spot = |there: bool| there.then_some(wanted.spot);
+        let of_oidc = [
+            ("public", wanted.public.as_ref().map(|one| one.spot)),
+            (
+                "redirect_addresses",
+                wanted.redirect_addresses.as_ref().map(|one| one.spot),
+            ),
+            ("logout_addresses", spot(wanted.logout_addresses.is_some())),
+            (
+                "pkce_required",
+                wanted.pkce_required.as_ref().map(|one| one.spot),
+            ),
+            (
+                "groups_in_id_token",
+                spot(wanted.groups_in_id_token.is_some()),
+            ),
+            (
+                "profile_in_id_token",
+                spot(wanted.profile_in_id_token.is_some()),
+            ),
+            ("offline_access", spot(wanted.offline_access.is_some())),
+            (
+                "outlasts_sign_out",
+                spot(wanted.outlasts_sign_out.is_some()),
+            ),
+            (
+                "tell_sign_out_address",
+                spot(wanted.tell_sign_out_address.is_some()),
+            ),
+            ("secret", wanted.secret.as_ref().map(|one| one.spot)),
+            (
+                "front_check",
+                wanted.front_check.as_ref().map(|one| one.spot),
+            ),
+        ];
+        let mut is = false;
+        for (name, spot) in of_oidc {
+            if let Some(spot) = spot {
+                self.fault(spot, &format!("{at}.{name}"), Misfit::UsesSaml);
+                is = true;
+            }
+        }
+        is
+    }
+
     fn change_app(&mut self, wanted: &WantedApp, id: AppId, at: &str) {
         let Some(own) = self.own(id) else { return };
         let (app, secret) = (own.app.clone(), own.secret);
-        let public = app.oidc.public;
+        let oidc = app.oidc();
+        if oidc.is_none() && self.is_of_oidc(wanted, at) {
+            return;
+        }
+        let public = oidc.is_some_and(|oidc| oidc.public);
         if let Some(asked) = wanted.public.as_ref().filter(|asked| asked.is != public) {
             let at = format!("{at}.public");
             self.fault(asked.spot, &at, Misfit::PublicNeverChanges);
@@ -1192,8 +1252,8 @@ impl Work<'_> {
         let own = self.own(id).is_some_and(|own| own.front_check.is_some());
         let has_front_check = own || wanted.front_check.is_some();
         let redirect = wanted.redirect_addresses.as_ref().map(|list| &list.is);
-        let left = redirect.unwrap_or(&app.oidc.redirect_addresses);
-        if left.is_empty() && !has_front_check {
+        let left = redirect.or(oidc.map(|oidc| &oidc.redirect_addresses));
+        if left.is_some_and(Vec::is_empty) && !has_front_check {
             let spot = wanted.redirect_addresses.as_ref();
             let spot = spot.map_or(wanted.spot, |list| list.spot);
             let at = format!("{at}.redirect_addresses");
@@ -1409,7 +1469,9 @@ impl Work<'_> {
 
     fn keep_front_check(&mut self, id: AppId, check: FrontCheck, proxy_key: [u8; 32]) {
         if let Some(own) = self.own(id) {
-            own.app.oidc.front_check_address = Some(back_address(&check.host));
+            if let Some(oidc) = own.app.oidc_mut() {
+                oidc.front_check_address = Some(back_address(&check.host));
+            }
             own.front_check = Some(FrontCheckThere { check, proxy_key });
         }
     }
@@ -2010,7 +2072,7 @@ fn usual(id: AppId, new: &NewApp, now: OffsetDateTime) -> App {
         created_at: now,
         launch_address: None,
         needs_full_name: false,
-        oidc: OidcConnection {
+        connection: AppConnection::Oidc(OidcConnection {
             client_id: id.to_string(),
             public: new.secret.is_none(),
             pkce_required: true,
@@ -2022,14 +2084,16 @@ fn usual(id: AppId, new: &NewApp, now: OffsetDateTime) -> App {
             outlasts_sign_out: false,
             tell_sign_out_address: None,
             front_check_address: None,
-        },
+        }),
     }
 }
 
 /// An app as it is once it was added.
 fn added(id: AppId, new: &NewApp, here: OrganizationId, now: OffsetDateTime) -> AppThere {
     let mut app = usual(id, new, now);
-    app.oidc.pkce_required = new.pkce_required;
+    if let Some(oidc) = app.oidc_mut() {
+        oidc.pkce_required = new.pkce_required;
+    }
     AppThere {
         row: AppRow {
             name: Mention {

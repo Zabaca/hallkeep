@@ -470,6 +470,11 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             "The app would have no address to send people back to after they signed in.".to_owned(),
             "Add redirect_addresses = [\"https://...\"], which the app's documentation calls its redirect URI or callback URL. An app that knows nothing of sign-in gets a front check in its place.".to_owned(),
         ),
+        Misfit::UsesSaml => (
+            Code::AppNotOidc,
+            "The app signs people in with SAML, and this belongs to OpenID Connect.".to_owned(),
+            "Leave it out. How an app uses SAML is not set in a file. To connect it with OpenID Connect, add it under another name.".to_owned(),
+        ),
         Misfit::PublicNeverChanges => (
             Code::NeverChanges,
             "Whether an app can keep a secret is decided when it is added.".to_owned(),

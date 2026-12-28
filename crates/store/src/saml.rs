@@ -9,7 +9,7 @@ use hallkeep_core::{
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom, SamlNaming,
     SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource, SessionId, Thing,
-    highest,
+    highest, usual_form,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -51,23 +51,31 @@ enum Called {
     LikeAnother(String),
 }
 
+/// What [`connection`] reads of a row `s` of `saml_connections`.
+macro_rules! saml_columns {
+    () => {
+        " s.entity_id, s.certificates, s.checks_requests, s.name_format, s.name_from, s.name_within,
+            s.name_meant_for, s.attributes, s.sources, s.signed,
+            ARRAY(SELECT pg_catalog.sha256(one) FROM unnest(s.certificates)
+                WITH ORDINALITY AS o (one, place) ORDER BY place) AS fingerprints,
+            ARRAY(SELECT d.address FROM saml_addresses d
+                WHERE d.organization_id = s.organization_id AND d.app_id = s.app_id
+                ORDER BY d.place) AS addresses,
+            ARRAY(SELECT d.number FROM saml_addresses d
+                WHERE d.organization_id = s.organization_id AND d.app_id = s.app_id
+                ORDER BY d.place) AS numbers "
+    };
+}
+pub(crate) use saml_columns;
+
 /// All of an app's connection in one row, and so from one moment.
 macro_rules! select_apps {
     ($rest:literal) => {
         concat!(
-            "SELECT a.id, a.name::text, a.title::text, a.organization_id, a.version, c.entity_id,
-                c.certificates, c.checks_requests, c.name_format, c.name_from, c.name_within,
-                c.name_meant_for, c.attributes, c.sources, c.signed,
-                ARRAY(SELECT pg_catalog.sha256(one) FROM unnest(c.certificates)
-                    WITH ORDINALITY AS o (one, place) ORDER BY place) AS fingerprints,
-                ARRAY(SELECT d.address FROM saml_addresses d
-                    WHERE d.organization_id = c.organization_id AND d.app_id = c.app_id
-                    ORDER BY d.place) AS addresses,
-                ARRAY(SELECT d.number FROM saml_addresses d
-                    WHERE d.organization_id = c.organization_id AND d.app_id = c.app_id
-                    ORDER BY d.place) AS numbers
-            FROM saml_connections c
-            JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id ",
+            "SELECT a.id, a.name::text, a.title::text, a.organization_id, a.version,",
+            saml_columns!(),
+            "FROM saml_connections s
+            JOIN apps a ON a.organization_id = s.organization_id AND a.id = s.app_id ",
             $rest
         )
     };
@@ -82,7 +90,8 @@ fn read_app(row: &PgRow) -> Result<SamlApp> {
     })
 }
 
-fn connection(row: &PgRow) -> Result<SamlConnection> {
+/// From a row with [`saml_columns`].
+pub(crate) fn connection(row: &PgRow) -> Result<SamlConnection> {
     let addresses: Vec<String> = row.try_get("addresses")?;
     let numbers: Vec<Option<i32>> = row.try_get("numbers")?;
     let addresses = addresses.into_iter().zip(numbers);
@@ -142,7 +151,7 @@ impl Store {
             // Whatever Postgres last counted, it joins only the few that were found. Among them can be the app
             // of one organization that has the id asked for of another, and nobody is given that one.
             let rows = sqlx::query(select_apps!(
-                "WHERE c.app_id = ANY (ARRAY(SELECT app_id FROM saml_connections
+                "WHERE s.app_id = ANY (ARRAY(SELECT app_id FROM saml_connections
                         WHERE organization_id = ANY ($1) AND entity_id = ANY ($2)))
                     AND a.id = ANY (ARRAY(SELECT app_id FROM saml_connections
                         WHERE organization_id = ANY ($1) AND entity_id = ANY ($2)))
@@ -190,7 +199,7 @@ impl Store {
         let ids = &ids;
         self.system(System::FindApp, |mut tx| async move {
             let apps = sqlx::query(select_apps!(
-                "WHERE c.app_id = ANY ($1) AND a.id = ANY ($1)"
+                "WHERE s.app_id = ANY ($1) AND a.id = ANY ($1)"
             ));
             let rows = apps.bind(ids).fetch_all(tx.connection()).await?;
             let mut found = HashMap::new();
@@ -454,7 +463,7 @@ impl Tx<InOrganization> {
     async fn saml_app(&mut self, app: &Ref<AppId>) -> Result<SamlApp> {
         let (id, name) = id_and_name(app, AppId::as_uuid);
         let row = sqlx::query(select_apps!(
-            "WHERE c.organization_id = $1 AND (a.id = $2 OR a.name = $3)"
+            "WHERE s.organization_id = $1 AND (a.id = $2 OR a.name = $3)"
         ))
         .bind(self.organization())
         .bind(id)
@@ -477,6 +486,12 @@ impl Tx<InOrganization> {
         app: AppId,
         is: &SamlConnection,
     ) -> Result<Vec<AppId>> {
+        for one in &is.addresses {
+            let usual = usual_form(&one.address);
+            if usual.as_ref() != Some(&one.address) {
+                return Err(SamlFailure::AddressForm(usual).into());
+            }
+        }
         let addresses = each(&is.addresses, |one| one.address.clone());
         let over = self.end_other_accounts(app, &addresses).await?;
         sqlx::query("DELETE FROM saml_addresses WHERE organization_id = $1 AND app_id = $2")

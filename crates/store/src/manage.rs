@@ -6,9 +6,9 @@ use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, ByName, Entry, EntryFilter, EntryId,
     Event, Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Lacking, Listed,
     MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown,
-    MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once,
-    OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId, Session,
-    Sorted, Thing, Through, Whoami, Words,
+    MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, OidcConnection,
+    Once, OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId,
+    Session, Sorted, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -409,11 +409,17 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(App, Ended)> {
         let was = self.app_to_change(app, version).await?;
+        if change.is_of_oidc() {
+            of_oidc(&was)?;
+        }
         let (becomes, changes) = was.changed(change);
         if changes.is_empty() {
             return Ok((was, Ended::no_access()));
         }
-        if becomes.oidc.public && !becomes.oidc.pkce_required {
+        if becomes
+            .oidc()
+            .is_some_and(|oidc| oidc.public && !oidc.pkce_required)
+        {
             return Err(Failure::PublicNeedsPkce.into());
         }
         let off = was.enabled && !becomes.enabled;
@@ -490,7 +496,7 @@ impl Tx<InOrganization> {
         secret: &[u8; 32],
     ) -> Result<App> {
         let app = self.app_to_change(app, version).await?;
-        if app.oidc.public {
+        if of_oidc(&app)?.public {
             return Err(Failure::AppIsPublic.into());
         }
         self.set_app_secret(app.id, secret).await?;
@@ -500,6 +506,11 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await?;
         self.app(&Ref::Id(app.id)).await
     }
+}
+
+/// For what an app that uses SAML has nothing of.
+pub(crate) fn of_oidc(app: &App) -> Result<&OidcConnection> {
+    app.oidc().ok_or_else(|| Failure::AppUsesSaml.into())
 }
 
 /// One column of rows to write.

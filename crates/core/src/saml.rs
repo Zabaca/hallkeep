@@ -8,6 +8,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
+use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::{
@@ -118,6 +119,60 @@ pub struct SamlAddress {
     pub address: String,
     /// What its metadata calls it by.
     pub number: Option<u16>,
+}
+
+/// The address as everybody writes it who means it, where that can be said. Two that a browser and a server
+/// take for one have the same: in small letters up to the path, without the port that goes without saying, a
+/// dot at the end of the host, a path that leads back, two strokes in a row, or a letter as its number.
+///
+/// Apps are answered at no other form ([`SamlFailure::AddressForm`]). Otherwise one could be put at the address
+/// of another, and nobody would be asked because the two differ.
+pub fn usual_form(address: &str) -> Option<String> {
+    let mut url = Url::parse(address).ok()?;
+    if let Some(Host::Domain(host)) = url.host() {
+        let host = host.trim_end_matches('.').to_owned();
+        url.set_host(Some(&host)).ok()?;
+    }
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    url.set_fragment(None);
+    let mut path = in_letters(url.path());
+    while path.contains("//") {
+        path = path.replace("//", "/");
+    }
+    url.set_path(&path);
+    let query = url.query().map(in_letters);
+    url.set_query(query.as_deref());
+    Some(url.into())
+}
+
+/// Without a number for a letter that needs none, and the others in capitals.
+fn in_letters(text: &str) -> String {
+    let mut parts = text.split('%');
+    let mut written = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let number = part.get(..2).zip(part.get(2..));
+        let letter = number
+            .and_then(|(number, rest)| Some((u8::from_str_radix(number, 16).ok()?, number, rest)));
+        match letter {
+            Some((letter, _, rest))
+                if letter.is_ascii_alphanumeric() || b"-._~".contains(&letter) =>
+            {
+                written.push(char::from(letter));
+                written.push_str(rest);
+            }
+            Some((_, number, rest)) => {
+                written.push('%');
+                written.push_str(&number.to_ascii_uppercase());
+                written.push_str(rest);
+            }
+            None => {
+                written.push('%');
+                written.push_str(part);
+            }
+        }
+    }
+    written
 }
 
 /// One that an app signs its requests with.
@@ -413,6 +468,9 @@ pub enum SamlFailure {
     /// Another app of the organization has the same id and one of these addresses, or this one has an address
     /// twice.
     AddressTaken,
+    /// One of the addresses can be written in another way, which is this one: see [`usual_form`]. None when it
+    /// is no address.
+    AddressForm(Option<String>),
     /// Somebody else is called so at the app, or could be, by what an app might take for the same letters.
     PersonIdTaken,
     /// Others were called so at the app before, and whoever asks did not say that they know who.
@@ -561,6 +619,75 @@ pub trait SamlApps: Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Refusal R44. Whatever leads to the same place is written in one way, and what is written so stays.
+    #[test]
+    fn an_address_has_one_form() {
+        const USUAL: &str = "https://notes.example.com/saml";
+        for other in [
+            "https://NOTES.example.com/saml",
+            "HTTPS://notes.example.com/saml",
+            "https://notes.example.com:443/saml",
+            "https://notes.example.com./saml",
+            "https://NOTES.example.com.:443/saml",
+            "https://notes.example.com/x/../saml",
+            "https://notes.example.com/x/%2e%2E/saml",
+            "https://notes.example.com/./saml",
+            "https://notes.example.com//saml",
+            "https://notes.example.com/%2e//./saml",
+            "https://notes.example.com/s%61ml",
+            "https://notes.example.com\\saml",
+            "https://notes.example.com/sa\tml",
+            "https:notes.example.com/saml",
+            " https://notes.example.com/saml ",
+            "https://robin@notes.example.com/saml",
+            "https://robin:x@notes.example.com/saml",
+            "https://notes.example.com/saml#here",
+            "https://\u{ff4e}otes.example.com/saml",
+        ] {
+            assert_eq!(usual_form(other).as_deref(), Some(USUAL), "{other}");
+        }
+        for (other, usual) in [
+            (
+                "https://notes.example.com/a%2fb",
+                "https://notes.example.com/a%2Fb",
+            ),
+            (
+                "https://notes.example.com/?a=%41",
+                "https://notes.example.com/?a=A",
+            ),
+            ("https://notes.example.com", "https://notes.example.com/"),
+            ("https://0x7f.1/saml", "https://127.0.0.1/saml"),
+            ("http://localhost:80/saml", "http://localhost/saml"),
+        ] {
+            assert_eq!(usual_form(other).as_deref(), Some(usual), "{other}");
+        }
+        for stays in [
+            USUAL,
+            "https://notes.example.com:8443/saml?a=1&b=%2F",
+            "https://notes.example.com/a%252Fb/%25",
+            "https://notes.example.com/SAML/",
+            "https://[2001:db8::1]/saml",
+            "https://xn--mller-kva.example/saml",
+        ] {
+            assert_eq!(usual_form(stays).as_deref(), Some(stays));
+        }
+        for none in ["", "saml", "/saml", "https://", "https://a b/"] {
+            assert_eq!(usual_form(none), None, "{none}");
+        }
+    }
+
+    proptest::proptest! {
+        /// Whatever was written, its form has no other form.
+        #[test]
+        fn the_usual_form_of_an_address_is_its_own(rest in "[a-zA-Z0-9%./?#;:@\\\\ é-]{0,24}") {
+            for address in [format!("https://notes.example.com/{rest}"), format!("https://{rest}")] {
+                if let Some(usual) = usual_form(&address) {
+                    proptest::prop_assert_eq!(usual_form(&usual), Some(usual));
+                }
+            }
+        }
+    }
 
     fn connection() -> SamlConnection {
         SamlConnection {

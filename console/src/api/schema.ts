@@ -1568,7 +1568,8 @@ export interface components {
              * @example false
              */
             needs_full_name: boolean;
-            oidc: components["schemas"]["Oidc"];
+            oidc: components["schemas"]["Oidc"] | null;
+            saml: components["schemas"]["Saml"] | null;
             /** @example Grafana */
             title: string;
             /**
@@ -1646,7 +1647,7 @@ export interface components {
         AppInFull: components["schemas"]["App"] & {
             /** @description What is still to be done, or to be known. */
             notes: components["schemas"]["Note"][];
-            settings: components["schemas"]["Settings"];
+            settings: components["schemas"]["Settings"] | null;
         };
         /** @description An app of somebody who left. */
         AppLeftShown: components["schemas"]["Short"] & {
@@ -2358,7 +2359,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "app_not_saml" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit";
         /** @description The report on somebody who left, or on what would end if they did. */
         Departure: {
             /** @description Every app that they could open, or that they opened as far as the audit log goes. Never a page of them. */
@@ -4108,6 +4109,81 @@ export interface components {
             then: components["schemas"]["PeopleByRules"];
             worse: components["schemas"]["PeopleWorseOff"];
         };
+        /** @description How an app is connected with SAML. */
+        Saml: {
+            /** @description Where the app takes answers (assertion consumer service). The first is used where a sign-in names none. */
+            addresses: components["schemas"]["SamlAddress"][];
+            /** @description What the app is told of a person beside their name. */
+            attributes: components["schemas"]["SamlAttribute"][];
+            /**
+             * @description SHA-256 of each certificate that the app signs its requests with.
+             * @example []
+             */
+            certificates: string[];
+            /**
+             * @description Whether each request has to be signed with the key of one of them.
+             * @example false
+             */
+            checks_requests: boolean;
+            /**
+             * @description What the app calls itself: its entity id.
+             * @example https://notes.example.com
+             */
+            id: string;
+            naming: components["schemas"]["SamlNaming"];
+            /**
+             * @description Which parts of an answer are signed: `both`, `answer` or `assertion`.
+             * @example both
+             */
+            signed: string;
+        };
+        /** @description Where an app takes answers. */
+        SamlAddress: {
+            /** @example https://notes.example.com/saml */
+            address: string;
+            /**
+             * Format: int32
+             * @description What the app's metadata calls it by.
+             * @example null
+             */
+            number: number | null;
+        };
+        /** @description Something that the app is told of a person. */
+        SamlAttribute: {
+            /**
+             * @description `permanent_id`, `address`, `name`, `given_name`, `family_name`, `groups` or `roles`.
+             * @example address
+             */
+            from: string;
+            /**
+             * @description As the app wants it.
+             * @example email
+             */
+            name: string;
+        };
+        /** @description What people are called at the app. */
+        SamlNaming: {
+            /**
+             * @description `unspecified`, `email` or `persistent`.
+             * @example email
+             */
+            format: string;
+            /**
+             * @description `address`, or `permanent_id`: the one that never changes.
+             * @example address
+             */
+            from: string;
+            /**
+             * @description For whom they are (`SPNameQualifier`).
+             * @example null
+             */
+            meant_for: string | null;
+            /**
+             * @description Within what the names are unique (`NameQualifier`).
+             * @example null
+             */
+            within: string | null;
+        };
         /** @description A setting that changes. A secret is never among them. */
         SettingShown: {
             /** @example title */
@@ -4488,6 +4564,7 @@ export interface components {
          *     | `saml_key_signs` | 409 | The key for SAML is in use |
          *     | `saml_key_over` | 409 | The certificate has ended |
          *     | `app_not_saml` | 409 | The app does not use SAML |
+         *     | `app_not_oidc` | 409 | The app does not use OpenID Connect |
          *     | `saml_address_taken` | 409 | The address belongs to another app |
          *     | `saml_person_id_taken` | 409 | Somebody else has this id at the app |
          *     | `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |
@@ -5974,6 +6051,30 @@ export interface operations {
                      *             ],
                      *             "tell_sign_out_address": null
                      *           },
+                     *           "saml": {
+                     *             "addresses": [
+                     *               {
+                     *                 "address": "https://notes.example.com/saml",
+                     *                 "number": null
+                     *               }
+                     *             ],
+                     *             "attributes": [
+                     *               {
+                     *                 "from": "address",
+                     *                 "name": "email"
+                     *               }
+                     *             ],
+                     *             "certificates": [],
+                     *             "checks_requests": false,
+                     *             "id": "https://notes.example.com",
+                     *             "naming": {
+                     *               "format": "email",
+                     *               "from": "address",
+                     *               "meant_for": null,
+                     *               "within": null
+                     *             },
+                     *             "signed": "both"
+                     *           },
                      *           "sign_ins": {
                      *             "ever_worked": true,
                      *             "last_at": "2027-01-10T09:30:00Z",
@@ -6077,6 +6178,30 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
                      *         "client_authentication": [
@@ -6149,6 +6274,30 @@ export interface operations {
                      *           "https://grafana.example.com/login/generic_oauth"
                      *         ],
                      *         "tell_sign_out_address": null
+                     *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -6451,6 +6600,30 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       },
                      *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -6545,6 +6718,30 @@ export interface operations {
                      *           "https://grafana.example.com/login/generic_oauth"
                      *         ],
                      *         "tell_sign_out_address": null
+                     *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
                      *       },
                      *       "title": "Grafana",
                      *       "version": 1
@@ -6696,6 +6893,30 @@ export interface operations {
                      *           "https://grafana.example.com/login/generic_oauth"
                      *         ],
                      *         "tell_sign_out_address": null
+                     *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
                      *       },
                      *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
@@ -8327,6 +8548,30 @@ export interface operations {
                      *           "https://grafana.example.com/login/generic_oauth"
                      *         ],
                      *         "tell_sign_out_address": null
+                     *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",

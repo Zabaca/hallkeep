@@ -614,7 +614,8 @@ impl Tx<InOrganization> {
         Ok((tx, known.get(&app).and_then(Known::works)))
     }
 
-    /// Those of these apps that are the organization's own. What an app was set to before says nothing of
+    /// Those of these apps that are the organization's own and use OpenID Connect: one that uses SAML never
+    /// comes back for anything, so of it nobody knows whether people got in. What an app was set to before says nothing of
     /// whether it would get tokens again. Somebody of any organization that it is open to can have been
     /// the one who got in, and no more of them than that comes out of here. When there was one of the
     /// organization's own, it is their time that is told, also if somebody else came later: that they did
@@ -624,7 +625,9 @@ impl Tx<InOrganization> {
             "SELECT a.id, {SET_AT}, {SET_AT} > a.created_at,
                 now() - o.audit_retention_days * interval '1 day', w.app_id IS NOT NULL,
                 w.went_wrong_at
-            FROM apps a JOIN organizations o ON o.id = a.organization_id LEFT JOIN apps_that_worked w
+            FROM apps a JOIN organizations o ON o.id = a.organization_id
+            JOIN oidc_connections c ON c.organization_id = a.organization_id AND c.app_id = a.id
+            LEFT JOIN apps_that_worked w
                 ON w.organization_id = a.organization_id AND w.app_id = a.id
             WHERE a.organization_id = $1 AND a.id = ANY ($2)"
         );

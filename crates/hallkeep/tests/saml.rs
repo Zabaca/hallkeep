@@ -1106,3 +1106,109 @@ async fn somebody_signs_in_to_an_app_that_python3_saml_makes() {
         "app_not_proven"
     );
 }
+
+/// An app with SAML is in the list, is changed, turned off and removed like any other, and nothing
+/// of OpenID Connect can be set for it.
+#[tokio::test]
+async fn an_app_with_saml_stands_wherever_apps_do() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Notes", |connection| {
+        by_address(connection);
+        connection.naming.within = Some("T1".to_owned());
+        connection.attributes = vec![SamlAttribute {
+            name: "team".to_owned(),
+            from: SamlSource::Groups,
+        }];
+    })
+    .await;
+    let all = format!("/api/v1/organizations/{}", app.organization);
+    let one = format!("{all}/apps/notes");
+
+    let listed = browser.get(&format!("{all}/apps")).await.json();
+    let listed = &listed["items"][0];
+    let shown = browser.get(&one).await.json();
+    let fingerprint = shown["saml"]["certificates"][0].as_str().unwrap();
+    assert_eq!(fingerprint.len(), 32 * 3 - 1);
+    let saml = json!({
+        "id": app.id, "addresses": [{ "address": app.address, "number": 0 }],
+        "certificates": [fingerprint], "checks_requests": false,
+        "naming": { "format": "email", "from": "address", "within": "T1", "meant_for": null },
+        "attributes": [{ "name": "team", "from": "groups" }], "signed": "both",
+    });
+    for said in [listed, &shown] {
+        assert_eq!(said["title"], "Notes");
+        assert_eq!((&said["oidc"], &said["saml"]), (&Value::Null, &saml));
+        // It never says whether somebody got in.
+        assert_eq!(said["sign_ins"], Value::Null);
+    }
+    assert_eq!(
+        (&shown["settings"], &shown["notes"]),
+        (&Value::Null, &json!([]))
+    );
+
+    for change in [
+        json!({ "redirect_addresses": ["https://notes.example.com/back"] }),
+        json!({ "logout_addresses": [] }),
+        json!({ "pkce_required": true }),
+        json!({ "groups_in_id_token": false }),
+        json!({ "profile_in_id_token": false }),
+        json!({ "offline_access": false }),
+        json!({ "outlasts_sign_out": false }),
+        json!({ "tell_sign_out_address": null }),
+    ] {
+        let change = json!({ "title": "Other", "oidc": change });
+        let refused = browser.patch(&one, &change).await;
+        assert_eq!(
+            (refused.status, &*refused.code()),
+            (409, "app_not_oidc"),
+            "{change}"
+        );
+    }
+    let host = json!({ "host": "notes.example.com" });
+    for (path, body) in [("secret", json!({})), ("front-check", host)] {
+        let refused = browser.post(&format!("{one}/{path}"), &body).await;
+        assert_eq!(
+            (refused.status, &*refused.code()),
+            (409, "app_not_oidc"),
+            "{path}"
+        );
+    }
+    let file = json!({ "file": "notes.toml", "text": "[apps.notes]\npublic = true" });
+    let refused = browser.post(&format!("{all}/plans"), &file).await;
+    let fault = &refused.json()["faults"][0];
+    assert_eq!(
+        (refused.status, &fault["code"]),
+        (422, &json!("app_not_oidc"))
+    );
+    assert_eq!(browser.get(&one).await.json(), shown);
+
+    let change = json!({ "name": "memos", "title": "Memos", "launch_address": "https://notes.example.com/",
+        "needs_full_name": true, "enabled": false });
+    let changed = browser.patch(&one, &change).await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let (changed, one) = (changed.json(), format!("{all}/apps/memos"));
+    for (name, value) in change.as_object().unwrap() {
+        assert_eq!(&changed[name], value, "{name}");
+    }
+    assert_eq!(changed["saml"], saml);
+    // Off, it lets nobody in, and on it does again.
+    server.database.run(IS_THEIRS).await;
+    let off = browser.get(&app.asking("", "")).await.onward();
+    assert!(off.starts_with("/no-access?request="), "{off}");
+    browser.patch(&one, &json!({ "enabled": true })).await;
+    let on = browser.get(&app.asking("", "")).await;
+    assert!(on.body.contains(">Go on to Memos</button>"), "{}", on.body);
+
+    let export = browser.get(&format!("{all}/export")).await;
+    assert!(
+        export.body.contains("It signs people in with SAML."),
+        "{}",
+        export.body
+    );
+    let removed = browser.delete(&one).await;
+    assert_eq!((removed.status, &removed.json()["saml"]), (200, &saml));
+    assert_eq!(browser.get(&one).await.status, 404);
+    let gone = browser.get(&app.asking("", "")).await;
+    assert_eq!(gone.status, 400, "{}", gone.body);
+}

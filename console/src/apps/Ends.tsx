@@ -25,7 +25,9 @@ export const Ends = ({
   const { title } = app;
   const who = whoLoses(users, title, (n, more) => words.who(n, more, title));
   const waits = users === "reading";
-  const front = app.oidc.front_check_address === null ? [] : [words.remove.front];
+  // One that uses SAML has none of these, and what it is told of people is the same once it is added again.
+  const secrets = app.oidc === null ? [] : [words.remove.secrets];
+  const front = app.oidc?.front_check_address ? [words.remove.front] : [];
   return (
     <div className="buttons">
       {app.enabled && (
@@ -57,7 +59,7 @@ export const Ends = ({
       <Confirm
         trigger={words.remove.trigger(title)}
         title={words.remove.title(title)}
-        lost={[...who, words.remove.access, words.remove.secrets, ...front]}
+        lost={[...who, words.remove.access, ...secrets, ...front]}
         waits={waits}
         yes={{
           label: words.remove.yes(title),

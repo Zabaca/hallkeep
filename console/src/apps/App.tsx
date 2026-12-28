@@ -14,6 +14,8 @@ import { FrontCheck } from "./FrontCheck.tsx";
 import { words as frontWords } from "./FrontCheck.words.ts";
 import { Lately } from "./Lately.tsx";
 import { fresh, useMade } from "./made.ts";
+import { type OidcApp, usesOidc } from "./oidc.ts";
+import { BySaml } from "./Saml.tsx";
 import { Settings } from "./Settings.tsx";
 import { Stopped } from "./Stopped.tsx";
 import { type Again, isIn, stageOf } from "./stage.ts";
@@ -34,6 +36,7 @@ type Check = Answer<"get", "/apps/{app}/front-check">;
 /** Where somebody opens it, as far as the API knows. */
 const addressOf = (app: AppInFull): string | undefined => {
   if (app.launch_address !== null) return app.launch_address;
+  if (app.oidc === null) return undefined;
   const back = app.oidc.front_check_address;
   const [first] = back === null ? app.oidc.redirect_addresses : [back];
   const place = first === undefined ? undefined : placeOf(first);
@@ -66,20 +69,23 @@ export default function App({ id }: { id: string }) {
 }
 
 /** With its front check, when it has one. */
-const Page = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) =>
-  app.oidc.front_check_address === null ? (
+const Page = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) => {
+  if (app.saml !== null) return <BySaml read={read} app={app} saml={app.saml} />;
+  if (!usesOidc(app)) return null;
+  return app.oidc.front_check_address === null ? (
     <All read={read} app={app} front={undefined} />
   ) : (
     <Fronted read={read} app={app} />
   );
+};
 
-const Fronted = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) => (
+const Fronted = ({ read, app }: { read: Read<AppInFull>; app: OidcApp }) => (
   <All read={read} app={app} front={useRead("/apps/{app}/front-check", { app: app.id })} />
 );
 
 interface Parts {
   read: Read<AppInFull>;
-  app: AppInFull;
+  app: OidcApp;
   front: Read<Check> | undefined;
 }
 
