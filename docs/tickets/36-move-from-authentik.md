@@ -317,7 +317,7 @@ Then the yes, with a sign-in from the last 15 minutes. **There is no button for 
 
 | Who | What |
 |---|---|
-| Whoever runs `people` | **Both numbers in one line of its own, at the end:** "Brought 180 of 187. 7 were not brought." Nobody is to take the one for the other. Before it each who was not brought, with the reason and what to do (`MoveRefused` has the words). For each app whether its ids are kept, and which app is not here yet. The next command. At last the reminder below |
+| Whoever runs `people` | **Both numbers, in a line of their own with space around it:** "Brought 180 of 187. 7 were not brought." Nobody is to take the one for the other. Then each who was not brought, with the reason and what to do (`MoveRefused` has the words). For each app whether its ids are kept, and which app is not here yet. The next command. At last the reminder below |
 | The owner, at the same link | Who said yes and when. What came of it is in the log and in the list of who has not come |
 | Admins, in the console | Who has not come yet, always, in the list of people. **From day 60 on** also at the console's home, with how many days are left |
 | The people who come | Nothing. **Nobody is written to unasked.** The guide has the sentences to send them |
@@ -329,9 +329,9 @@ Then the yes, with a sign-in from the last 15 minutes. **There is no button for 
 
 > The login hallkeep_import can still read every hash in authentik's database. Once the ids of your apps are kept, remove it today with docs/moving/login-remove.sql. End the token in authentik too.
 
-**The last reminder,** when `check` finds no app left and before authentik is turned off for good, names whoever is still locked or disabled there: the ids by which the apps know them are lost with it.
-
 Where `everybody_may` is not empty: "Until then, whoever has its password can do in that database whatever authentik can." The number of days is `--unused-days`, 90 by default; the page shows it and the yes is to it.
+
+**The last reminder,** when `check` finds no app left and before authentik is turned off for good, names whoever is still locked or disabled there: the ids by which the apps know them are lost with it.
 
 ### Who is brought, and who is not
 
