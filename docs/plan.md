@@ -11,7 +11,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **0. Ground** | | |
 | 00 | State files, agents, research, decisions 0006 to 0008 | | merged |
 | 01 | Workspace, `scripts/check`, CI with Postgres, pinned actions | 00 | merged |
-| 01b | [Checks in tiers](tickets/01b-checks-in-tiers.md): what is touched before a merge, everything on `main` | 01 | doing |
+| 01b | [Checks in tiers](tickets/01b-checks-in-tiers.md): what is touched before a merge, everything on `main` | 01 | merged d94e975 |
 | | **1. One thread, end to end** (one builder at a time) | | |
 | 02 | Schema, organization walls, two-organization fixture | 01 | merged |
 | 03a | The keys crate | 01 | merged |
