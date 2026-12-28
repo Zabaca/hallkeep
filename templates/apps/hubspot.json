@@ -27,6 +27,7 @@
       "type": "saml",
       "hallkeep": "ready",
       "first": [
+        "Give access to whoever tries it first, before you save in HubSpot: it tries a sign-in before it saves, and that fails while nobody may open the app.",
         "A super admin sets it up.",
         "Whoever is to sign in is a HubSpot user already, with the same address."
       ],

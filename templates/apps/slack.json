@@ -21,6 +21,7 @@
       "type": "saml",
       "hallkeep": "ready",
       "first": [
+        "Give access to whoever tries it first, before you save in Slack: it tries a sign-in before it saves, and that fails while nobody may open the app.",
         "Slack is told each person's permanent id in Hallkeep as their name, which never changes. Somebody whom it knows by another id from an earlier login server is given that one with \"hallkeep saml give-id\" before they sign in."
       ],
       "add": {

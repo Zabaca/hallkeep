@@ -100,6 +100,7 @@ crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/run.rs: --blank {blank_name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
+crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep app add --template {name}
 crates/cli/src/run.rs: hallkeep access list --app {}
 crates/cli/src/run.rs: hallkeep app change {name}

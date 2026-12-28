@@ -698,6 +698,13 @@ fn in_the_app(app: &Value, begins: &str) -> String {
         false => format!(" ({address})"),
     };
     let mut said = format!("{begins} Put these into {}.", at("title"));
+    // One that is there by SAML and that nobody can open: an app may try a sign-in before it saves.
+    if app.get("saml").is_some_and(|saml| !saml.is_null()) {
+        let name = text(app, "/name");
+        said.push_str(&format!(
+            "\n\nGive access to whoever tries it first, before you save anything there:\n  hallkeep access grant --app {name} --person ADDRESS"
+        ));
+    }
     said.push_str(&before_you_start(app, "/in_the_app/first"));
     said.push_str(&format!(
         "\n\n{}{address}\n\n{}",

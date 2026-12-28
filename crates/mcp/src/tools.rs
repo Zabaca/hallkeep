@@ -1380,7 +1380,7 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
     if let Some(told) = made.get("in_the_app") {
         let by_saml = made.get("saml").is_some_and(|saml| !saml.is_null());
         let next = if by_saml {
-            "Enter these in the app's own settings, where \"where\" says. Then let people in with give_access: nobody can open it yet."
+            "First let whoever tries it in with give_access: nobody can open it yet, and some apps try a sign-in before they save. Then enter these in the app's own settings, where \"where\" says."
         } else {
             "Enter these in the app's own settings, where \"where\" says. A secret is shown only now: put it there and nowhere else. Then let people in with give_access: nobody can open it yet."
         };
@@ -1482,8 +1482,12 @@ fn template_of(one: &Value) -> Value {
         Some(why) => put(&mut template, "cannot", why.into()),
         None => {
             let blanks = shown(one, "/blanks", |blank| {
-                let mut asked =
-                    json!({ "name": text(blank, "/name"), "find": text(blank, "/find") });
+                let mut asked = json!({
+                    "name": text(blank, "/name"),
+                    "title": text(blank, "/title"),
+                    "find": text(blank, "/find"),
+                    "example": text(blank, "/example"),
+                });
                 if let Some(usual) = blank.get("usual").and_then(Value::as_str) {
                     put(&mut asked, "without_it", usual.into());
                 }
