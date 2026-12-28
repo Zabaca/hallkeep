@@ -22,6 +22,4 @@ export const words = {
     return one.plan.single_sign_on === "paid" ? `${tried}. Needs a paid plan.` : tried;
   },
   notYet: (why: string) => `Cannot be added yet. ${why}`,
-  byCommand: (name: string) =>
-    `Not added from here yet. "hallkeep app templates ${name}" says how it is added.`,
 } as const;

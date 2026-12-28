@@ -1,24 +1,29 @@
-import type { Answer } from "../api/client.ts";
-import { useApi, useOrganization } from "../api/organization.ts";
-import { type Read, readAgain } from "../api/read.ts";
-import { Section } from "../app/Page.tsx";
-import { ActionButton } from "../kit/Button.tsx";
-import { Values } from "../kit/Values.tsx";
-import { ready } from "../lib/load.ts";
-import { words as appWords } from "./App.words.ts";
-import { Ends } from "./Ends.tsx";
-import { heldTo } from "./held-to.ts";
-import { Lately } from "./Lately.tsx";
-import { words } from "./Saml.words.ts";
-import { GeneralSettings } from "./Settings.tsx";
-import { words as top } from "./Top.words.ts";
-import { useUsers } from "./use-users.ts";
-import { Who } from "./Who.tsx";
+import type { Answer } from "../../api/client.ts";
+import { useApi, useOrganization } from "../../api/organization.ts";
+import { type Read, readAgain } from "../../api/read.ts";
+import { Section } from "../../app/Page.tsx";
+import { ActionButton } from "../../kit/Button.tsx";
+import { Values } from "../../kit/Values.tsx";
+import { ready } from "../../lib/load.ts";
+import { words as appWords } from "../App.words.ts";
+import { Ends } from "../Ends.tsx";
+import { heldTo } from "../held-to.ts";
+import { Lately } from "../Lately.tsx";
+import { GeneralSettings } from "../Settings.tsx";
+import { words as top } from "../Top.words.ts";
+import { toldOf } from "../told.ts";
+import { useUsers } from "../use-users.ts";
+import { Who } from "../Who.tsx";
+import { words } from "./BySaml.words.ts";
+import { EnterThere } from "./EnterThere.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 type Saml = NonNullable<AppInFull["saml"]>;
 
-/** The page of an app that uses SAML: who may open it, how it is connected, and what every app has. */
+/**
+ * The page of an app that uses SAML: what to put into it where it was added on this visit, who may open
+ * it, and what every app has. How it is connected is under Advanced.
+ */
 export const BySaml = ({
   read,
   app,
@@ -31,10 +36,17 @@ export const BySaml = ({
   const organization = useOrganization();
   const users = useUsers(app.id);
   const may = organization.may("manage_apps");
+  // What the app's template said, when it was added by one on this visit.
+  const told = toldOf(app);
   return (
     <>
       {app.set_by_file !== null && <p>{appWords.file(app.set_by_file)}</p>}
       {!app.enabled && <Off read={read} app={app} may={may} />}
+      {told !== undefined && (
+        <Section title={words.connect(app.title)}>
+          <EnterThere told={told} />
+        </Section>
+      )}
       <Who
         app={app.id}
         title={app.title}
@@ -43,9 +55,6 @@ export const BySaml = ({
         step={undefined}
         calm={false}
       />
-      <Section title={words.title}>
-        <Values label={words.label} of={ready(connectionOf(saml))} />
-      </Section>
       {organization.may("read_audit_log") && (
         <Section title={appWords.lately}>
           <Lately app={app.id} />
@@ -55,7 +64,11 @@ export const BySaml = ({
         read={read}
         app={app}
         end={may && <Ends read={read} app={app} users={users} />}
-      />
+      >
+        <Section title={words.title}>
+          <Values label={words.label} of={ready(connectionOf(saml))} />
+        </Section>
+      </GeneralSettings>
     </>
   );
 };

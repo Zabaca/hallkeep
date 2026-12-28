@@ -8,7 +8,8 @@ import type { Answer } from "../api/client.ts";
 
 type InTheApp = NonNullable<Answer<"post", "/apps">["in_the_app"]>;
 type Addressed = Pick<Answer<"get", "/apps/{app}">, "id" | "launch_address"> & {
-  oidc: { redirect_addresses: string[] };
+  oidc: { redirect_addresses: string[] } | null;
+  saml: { addresses: { address: string }[] } | null;
 };
 
 export interface Told {
@@ -18,6 +19,8 @@ export interface Told {
   settings: {
     field: string;
     parts: string[] | null;
+    /** Whether the value holds the secret, which is why it may not be here. */
+    secret: boolean;
     optional: boolean;
     note: string | null;
   }[];
@@ -38,7 +41,7 @@ export const toldFrom = (told: InTheApp, secret: string | null): Told => ({
       parts = value === null || secret === null || secret === "" ? null : value.split(secret);
       if (parts?.length === 1) parts = null;
     }
-    return { field, parts, optional, note };
+    return { field, parts, secret: holds, optional, note };
   }),
   notes: told.notes,
   tried: told.tried,
@@ -53,8 +56,10 @@ export const standing = (parts: string[] | null, secret: string | undefined): st
 };
 
 /** What the list was made of. Of an app with other addresses it says what is no longer so. */
-const addressesOf = (app: Addressed) =>
-  JSON.stringify([app.launch_address, [...app.oidc.redirect_addresses].sort()]);
+const addressesOf = (app: Addressed) => {
+  const there = app.saml?.addresses.map((one) => one.address) ?? app.oidc?.redirect_addresses ?? [];
+  return JSON.stringify([app.launch_address, [...there].sort()]);
+};
 
 export const keepTold = (app: Addressed, told: Told): void =>
   sessionStorage.setItem(nameOf(app.id), JSON.stringify({ of: addressesOf(app), told }));

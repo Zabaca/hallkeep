@@ -16,6 +16,7 @@ const parts: Record<string, string> = {
 };
 
 export const words = {
+  connect: (app: string) => `Put these into ${app}`,
   title: "Connection by SAML",
   label: "How it is connected",
   id: "What the app calls itself (entity ID)",

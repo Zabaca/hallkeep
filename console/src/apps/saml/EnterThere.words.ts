@@ -1,0 +1,8 @@
+export const words = {
+  none: (app: string) =>
+    `${app} checks each sign-in with a certificate, and your organization has none yet.`,
+  make: "Make the certificate",
+  making: "Making…",
+  made: "The certificate is made. It stands in the list below.",
+  two: "Your organization has two certificates at the moment. This is the one that a new app gets.",
+} as const;
