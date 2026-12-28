@@ -256,6 +256,12 @@ mod tests {
             ("a.example\n\n!a.example", WrongList::Both(3)),
         ] {
             assert_eq!(Throwaway::with(text).unwrap_err(), wrong, "{text:?}");
+            let code = match wrong {
+                WrongList::Line(_) => "throwaway_line_wrong",
+                WrongList::Both(_) => "throwaway_line_twice",
+                WrongList::TooLong => "throwaway_too_long",
+            };
+            assert_eq!(wrong.code(), code);
         }
         assert!(Throwaway::with(&"\n".repeat(MOST_LINES)).is_ok());
         let long = "\n".repeat(MOST_LINES + 1);

@@ -44,8 +44,6 @@ const ROUNDS: NonZeroU32 = NonZeroU32::new(5000).unwrap();
 const HALF: usize = 16;
 const NETWORK: usize = 16;
 const ID: usize = 16;
-/// More than any sum of ours has as text.
-const LONGEST: usize = 256;
 
 /// What the browser gets.
 #[derive(Clone, Debug, Serialize)]
@@ -149,7 +147,7 @@ impl Fault {
 }
 
 impl Answer<'_> {
-    /// Costs the opening of a few bytes, whatever was sent.
+    /// Costs the opening of a few bytes. How long a form may be is for whoever reads it to say.
     pub fn judge(
         self,
         ring: &KeyRing,
@@ -157,9 +155,6 @@ impl Answer<'_> {
         from: Option<CameFrom>,
         now: OffsetDateTime,
     ) -> Result<Right, Fault> {
-        if self.sum.len() > LONGEST {
-            return Err(Fault::NotOurs);
-        }
         let sum = URL_SAFE_NO_PAD.decode(self.sum);
         let sum = sum.map_err(|_| Fault::NotOurs)?;
         let (id, sealed) = sum.split_first_chunk::<ID>().ok_or(Fault::NotOurs)?;

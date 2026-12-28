@@ -66,6 +66,8 @@ Ten thousand sums are 25,000 million rounds: half an hour of one core, some 2 to
 - Apple's, Firefox's, DuckDuckGo's and others' addresses that pass letters on are not on it, and a test holds that at each update.
 - **The operator's own lines** come over it: `bad.example` adds one, `!good.example` takes one out, `!*` leaves out all that ship. The nearest domain counts.
 
+**Checked with:** the tests of R46, `sum.spec.ts`, and every mutant of the crate, which are all caught but one that only makes the search slower.
+
 **What 41 has to do**
 
 | | |
