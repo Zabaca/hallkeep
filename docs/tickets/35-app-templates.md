@@ -60,6 +60,21 @@ What needs nothing of 32e: an app is added from its file by the command (`hallke
 - `scripts/try-app` uses it: what it types by hand today comes from the picker's function, so the ten apps try the whole of it.
 - SAML and provisioning (32e, 33) add their fields to the same function later; leave the place, build nothing for them.
 
+### Result, the function and three of the four ways (2026-12-27)
+
+**Where the function is:** `Template::app` in [`crates/config/src/templates.rs`](../../crates/config/src/templates.rs), beside the files, which are built into the program. It takes what was filled in and gives what Hallkeep is told of the app; `Filled::told` gives what to put where in the app. `config` is what both the API and the reading of files are made on. The API puts what the function says in the place of every field that was not sent (`from_template` in `crates/api/src/templates.rs`), and then reads the body as any other, so the command, the agents' tool `add_app` and the console have only `template` and `blanks` to send. A file of settings does the same in `crates/config/src/read.rs`.
+
+**Built:** `GET .../templates`; `template` and `blanks` on `POST .../apps`, whose answer then has `in_the_app`; `hallkeep app templates` and `hallkeep app add --template NAME --blank NAME=VALUE`; `add_app` with `template`, and `what_is_here` with `what=templates`; `template` and `blanks` of `[apps.NAME]` in a file. The console's picker is a pull request of its own: the function and these three ways are 1,349 lines without tests and documents.
+
+**Measured:** `scripts/try-app` now adds each app by its name and address alone, and puts into it what the answer says. All ten tried apps signed in that way. One test adds Grafana by the API, the command, the tool and a file, and finds the four apps the same but for their names and ids.
+
+**Decided while building:**
+- An app is not tied to its template afterwards. A file that names one is read with the template of the server's version, so after an upgrade a plan can show a change that the template brought, and `hallkeep export` writes the app out in full.
+- What is given beside a template counts before it, and passes the same rules.
+- `{app_url}` may be typed without `https://`. A whole address that was copied from the app, such as Google's redirect address, is taken letter for letter.
+
+**Mended on the way, in the trials alone:** since 94e3dbe9 a key is handed no link of an invitation, so every trial stopped at its second person; and Grafana's and Home Assistant's trials could lose a question to the app's own redirect.
+
 ## Build
 
 - **One data file for an app,** with a JSON Schema: name, how it connects, address patterns with what has to be filled in, its attribute names, what our values are called on its settings page and where that page is, the plan it needs, provisioning and its habits (33), links to its own docs, when it was last checked, against which version and by which kind of check.
