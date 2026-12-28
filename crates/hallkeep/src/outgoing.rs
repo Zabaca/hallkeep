@@ -1153,6 +1153,8 @@ mod tests {
         let asked = outgoing.ask(&address, Request::get("/"), String::new(), 1000, lasts);
         let drips = async {
             let (mut stream, _) = listener.accept().await.unwrap();
+            // What comes before anything was asked is no answer.
+            assert_ne!(stream.read(&mut [0; 1000]).await.unwrap(), 0);
             let head = b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n";
             stream.write_all(head).await.unwrap();
             while stream.write_all(b"a").await.is_ok() {
