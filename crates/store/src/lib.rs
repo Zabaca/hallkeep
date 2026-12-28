@@ -26,6 +26,7 @@ mod called;
 #[cfg(test)]
 mod changes;
 mod codes;
+mod customers;
 mod departures;
 mod error;
 mod explain;
@@ -53,6 +54,7 @@ mod saml;
 mod saml_keys;
 mod scope;
 mod sessions;
+mod settling;
 mod setup;
 mod signin;
 mod signing;

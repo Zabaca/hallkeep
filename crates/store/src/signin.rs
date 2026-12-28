@@ -94,7 +94,10 @@ impl SignIns for Store {
             let mut tx = tx.in_organization(organization.id).await?;
             let owner = tx.create_roles().await?;
             let id = organization.id;
-            let event = Event::OrganizationMade { organization };
+            let event = Event::OrganizationMade {
+                organization,
+                for_app: None,
+            };
             tx.record(Actor::Operator, &event).await?;
 
             let mut tx = tx.joining(id, new.person).await?;
@@ -112,7 +115,7 @@ impl SignIns for Store {
                 id: membership,
                 name: new.name.clone(),
             };
-            tx.make_first_owner(to, owner).await?;
+            tx.make_first_owner(Actor::Operator, to, owner).await?;
             Ok((tx.enter(System::Setup).await?, true))
         })
         .await
@@ -743,9 +746,14 @@ impl Tx<InOrganization> {
     }
 
     /// Nobody is here yet who could give a role, so this one is not judged like the others. It is
-    /// only for the transaction that makes the installation, which a setup link from the machine
-    /// itself has allowed. So the log names the operator.
-    async fn make_first_owner(&mut self, to: Named<MembershipId>, owner: RoleId) -> Result<()> {
+    /// only for the transaction that makes the organization: the first one, which a setup link from the
+    /// machine itself has allowed, so the log names the operator, or a customer of an app.
+    pub(crate) async fn make_first_owner(
+        &mut self,
+        by: Actor,
+        to: Named<MembershipId>,
+        owner: RoleId,
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO membership_roles (organization_id, membership_id, role_id)
             VALUES ($1, $2, $3)",
@@ -756,8 +764,7 @@ impl Tx<InOrganization> {
         .execute(self.connection())
         .await?;
         let role = Role::Owner;
-        self.record(Actor::Operator, &Event::RoleGiven { to, role })
-            .await
+        self.record(by, &Event::RoleGiven { to, role }).await
     }
 }
 

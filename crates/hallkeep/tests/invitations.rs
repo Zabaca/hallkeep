@@ -2850,3 +2850,33 @@ async fn whoever_joins_may_give_a_first_and_a_last_name() {
         "- -, Sam -, Kim Lee, - Lee-Work"
     );
 }
+
+/// Whoever is invited chose the address. In the command it stands only when it is one plain word.
+#[tokio::test]
+async fn the_command_that_takes_an_address_back_has_a_plain_word_in_it() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    for (address, word) in [
+        ("sam+home@example.com", "sam+home@example.com"),
+        ("sam&kim@example.com", "ADDRESS"),
+    ] {
+        let link = invite(&mut owner, json!({ "address": address })).await;
+        let mut browser = server.browser();
+        let mut passkey = Passkey::new();
+        browser.make(&link, called("Sam Ito"), &mut passkey).await;
+        let (good, said) = run(&server.database, &["vouch", address, "--yes"]);
+        assert!(good && said.starts_with(address), "{said}");
+        let command = format!("\"hallkeep vouch {word} --take-back\"");
+        assert!(said.contains(&command), "{said}");
+
+        let title = format!("Of {address}");
+        let create = ["organization", "create", &title, "--owner", address];
+        let (good, said) = run(&server.database, &create);
+        assert!(
+            good && said.contains(&format!("to {address} and")),
+            "{said}"
+        );
+        let command = format!("\"hallkeep invitation send-again {word}\"");
+        assert!(said.contains(&command), "{said}");
+    }
+}

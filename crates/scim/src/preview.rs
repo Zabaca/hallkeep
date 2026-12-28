@@ -120,6 +120,21 @@ impl Step {
     }
 }
 
+/// What a person has to do before anything more is done about somebody's account. It is kept with the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Waits {
+    /// Say yes to this step, or put right in the app whose account it is.
+    Step(Step),
+    /// Look in the app. They should have none, and one may have been made for them that is not known. This one has
+    /// their address, where one was found.
+    MayBeThere(Option<AppAccount>),
+    /// The app does not do it, for this reason, and will not when it is asked again.
+    Refused(String),
+    /// It could not be done for a day.
+    GivenUp(String),
+}
+
 /// An address in an account that is not known as the person's whose step this is: the app was never told it
 /// for them, and it did not stand in the account when somebody said yes to it
 /// ([`Person::known_as`](crate::Person::known_as)). Or somebody else shows it here by now, as an address of an
