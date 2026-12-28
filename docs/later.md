@@ -385,3 +385,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Whoever has the 50 places of one person taken reads that many people are signing in, though it is only them | A sentence of its own | PR 206 |
 | A turn that comes after more than 10 s comes after the sign-in was saved, so the app has to be opened anew; only where a machine signs fewer than 50 a second | Say it in the docs on how big a machine (54) | PR 206 |
 | Hallkeep answers an app's quiet question with a page of its own (429, 503) where the app expects an answer by SAML | An answer that says so, `NoPassive` or a status of its own | PR 206 |
+| Signing by SAML: the places are one number for the whole server, first come first served | Turns go round by organization and person, and each organization has a share of the places | PR 206 |
+| An app that asks quietly on every page uses the count of sign-ins that begin at its office's address | A sentence in the guide, or a count of its own for quiet questions | PR 206 |
+| With a database that hardly answers, some who sign in by password read "That was tried too often", though they had not tried often (`NO_ROOM` in `tries.rs`) | The words for a server that has much to do | PR 206 |
+| Whoever has a password whose hash came from elsewhere reads that address and password "do not go together" when it was not looked at in time | The words for a server that has much to do | PR 206 |
+| A quiet request by POST is counted twice, when it is kept and at `/continue` | Once | PR 206 |
