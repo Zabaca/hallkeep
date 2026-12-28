@@ -86,6 +86,13 @@ export async function setUpHallkeep(browser: Browser): Promise<Person> {
 export async function invite(browser: Browser, email: string, name: string): Promise<Person> {
   const person = await device(browser, email);
   await person.page.goto(linkIn(hk("person", "invite", email, "--hand-me-the-link")));
+  // Asked where somebody had the address before.
+  const isNew = person.page.getByRole("link", { name: /^I am new here/ });
+  if ((await isNew.count()) > 0) {
+    await isNew.click();
+    // With its script, which makes the passkey.
+    await person.page.waitForURL(/\?new$/, { waitUntil: "load" });
+  }
   await person.page.getByLabel("Your name").fill(name);
   await person.page.getByRole("button", { name: "Make your passkey" }).click();
   await person.page.waitForURL("**/apps");

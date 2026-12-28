@@ -23,6 +23,7 @@ interface Account {
   email: string;
   name: string;
   external: boolean;
+  identities: { extern_uid: string }[];
 }
 
 const password = "seven-green-boats-4711";
@@ -141,8 +142,14 @@ test("it is added by what it says of itself, and somebody had an account there b
   // For the token of the page, without which nothing is taken from it.
   await runs(admin);
   const old = { email: "sam@example.com", username: "sam-ito", name: "Sam Ito", skip_confirmation: true };
-  before = await api(admin, "/users", { ...old, password });
-  expect(before.id).toBeGreaterThan(1);
+  // Just started, it can take longer over one request than its web server allows, and has made the account all the
+  // same or has not.
+  const made = async () => {
+    [before] = (await api(admin, `/users?search=${old.email}`)) ?? [];
+    if (!before) await api(admin, "/users", { ...old, password });
+    return before?.id;
+  };
+  await expect.poll(made, { timeout: 5 * 60_000, intervals: [2_000] }).toBeGreaterThan(1);
 });
 
 test("the owner signs in from the app, and from their page of apps", async () => {
@@ -172,11 +179,41 @@ test("an account from before is joined only where GitLab is told to", async () =
   expect(now.external).toBe(true);
 });
 
+test("joining by address gives an account to whoever has the address next", async ({
+  browser,
+}) => {
+  test.setTimeout(20 * 60_000);
+  writeSettings(oneCertificate(), false);
+  await reads();
+  // GitLab knows them by their name id by now, so it is not needed for them any more.
+  const old = await getsIn(sam);
+  expect(old.id).toBe(before.id);
+
+  hk("person", "end", sam.email, "--yes");
+  const kim = await invite(browser, sam.email, "Kim Sato");
+  give("gitlab", kim);
+  await opens(kim);
+  await expect(kim.page.getByText("An account already exists with the email address")).toBeVisible();
+
+  writeSettings(oneCertificate());
+  await reads();
+  // Not even that it was somebody else's by their name id keeps it from them.
+  const now = await getsIn(kim);
+  expect([now.id, now.name]).toEqual([before.id, "Sam Ito"]);
+  expect(now.identities[0]?.extern_uid).not.toBe(old.identities[0]?.extern_uid);
+
+  // What does: an account that is blocked once somebody has left.
+  await runs(admin);
+  expect(await api(admin, `/users/${before.id}/block`, {})).toBe(true);
+  await opens(kim);
+  await expect(kim.page.getByText("Your account has been blocked")).toBeVisible();
+});
+
 test("the certificate is changed, with both in between", async () => {
   test.setTimeout(20 * 60_000);
   await changesCertificate(
     async () => {
-      writeSettings(eachCertificate());
+      writeSettings(eachCertificate(), false);
       await reads();
     },
     async () => void (await getsIn(owner)),
