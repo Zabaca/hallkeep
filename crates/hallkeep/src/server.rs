@@ -34,6 +34,7 @@ use crate::bodies::{self, Bodies};
 use crate::connections::{Answer, Connections, Impatient};
 use crate::outgoing::Outgoing;
 use crate::pages::Drawn;
+use crate::sockets::Socket;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -246,7 +247,7 @@ pub async fn run(
                 Ok::<_, Infallible>(answer.map(|body| Answer::new(body, asks)))
             }
         });
-        let stream = Impatient::new(stream, Some(reads), limits.answer);
+        let stream = Impatient::new(Socket::new(stream), Some(reads), limits.answer);
         let stream = TokioIo::new(stream);
         let connection = server.serve_connection(stream, service);
         let connection = connections.watch(connection);
@@ -841,6 +842,18 @@ mod tests {
             let some = axum::body::Bytes::from_static(&[b'a'; 100_000]);
             std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data(some))))
         }
+    }
+
+    /// Refusal R55.
+    #[tokio::test]
+    async fn what_nobody_reads_goes_with_its_connection() {
+        const LONG: usize = 8 * 1024 * 1024;
+        let long = async || vec![b'a'; LONG];
+        let server = serve(Router::new().route("/", get(long))).await;
+        let mut stream = server.send("GET / HTTP/1.1\r\nHost: a\r\n\r\n").await;
+        sleep(4 * SHORT.answer).await;
+        let ended = stream.read_to_end(&mut Vec::new()).await;
+        assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::ConnectionReset);
     }
 
     #[tokio::test]

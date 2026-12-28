@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::mem;
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -28,14 +29,15 @@ use tokio::sync::Notify;
 use tokio::time::{Sleep, sleep};
 
 use crate::memory;
+use crate::sockets::KEPT_BY_THE_SYSTEM;
 
 /// How many can be open at most, unless a setting says so.
 const MOST: u32 = 4000;
 /// How many can be open whatever the memory. With fewer there would be no room for people.
 const FEWEST: u32 = 200;
-/// Bytes that one can keep: the longest head there may be, what is free of a body (`bodies`), and what
-/// is at work for it.
-const OF_ONE: u64 = 100 * 1024;
+/// Bytes that one can keep: the longest head there may be, what is free of a body (`bodies`), what is at
+/// work for it, and what the system keeps of what comes and goes.
+const OF_ONE: u64 = 100 * 1024 + KEPT_BY_THE_SYSTEM;
 /// Bytes for all else: the program at rest, long requests (`bodies`) and four passwords at once.
 const OF_ALL_ELSE: u64 = 130 * 1024 * 1024;
 /// One of so many parts of all that are open is what a network can have before it makes room by itself.
@@ -129,7 +131,8 @@ enum Is {
     /// Opened, asked or answered just now. What comes next can be there already, and Hallkeep was too busy
     /// to look.
     New,
-    /// Hallkeep has looked, and waits for more of a request, or for the next one.
+    /// Hallkeep has looked, and waits for more of a request, or for the next one. Or they do not take what
+    /// it answers.
     Waited,
     /// All of a request is there. It waits for an answer or is being given one.
     Works,
@@ -264,6 +267,30 @@ impl Connection {
         }
     }
 
+    /// They take no more of an answer, however far it is. Gives what it was, unless it was that before.
+    fn is_not_taken(&self) -> Option<Is> {
+        let mut open = self.all.open();
+        let network = self.network();
+        let one = open.of.get_mut(&network)?.get_mut(&self.number)?;
+        if one.is == Is::Waited {
+            return None;
+        }
+        one.since = Instant::now();
+        Some(mem::replace(&mut one.is, Is::Waited))
+    }
+
+    /// They have taken all there was, so that it is again what it was.
+    fn is_taken(&self, was: Is) {
+        let mut open = self.all.open();
+        let network = self.network();
+        let one = open.of.get_mut(&network);
+        if let Some(one) = one.and_then(|connections| connections.get_mut(&self.number))
+            && one.is == Is::Waited
+        {
+            (one.is, one.since) = (was, Instant::now());
+        }
+    }
+
     fn network(&self) -> MutexGuard<'_, IpAddr> {
         self.network.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -335,10 +362,16 @@ impl HttpBody for Answer {
 /// not help.
 pub struct Impatient<T> {
     inner: T,
-    /// Is told when there is nothing to read.
+    /// Is told when there is nothing to read, and when nobody takes what is written.
     connection: Option<Arc<Connection>>,
     limit: Duration,
-    waits: Option<Pin<Box<Sleep>>>,
+    waits: Option<Waits>,
+}
+
+/// The other side takes no more.
+struct Waits {
+    until: Pin<Box<Sleep>>,
+    was: Option<Is>,
 }
 
 impl<T: AsyncWrite + Unpin> Impatient<T> {
@@ -351,21 +384,23 @@ impl<T: AsyncWrite + Unpin> Impatient<T> {
         }
     }
 
-    fn write(
+    fn within<A>(
         &mut self,
         context: &mut Context<'_>,
-        write: impl FnOnce(Pin<&mut T>, &mut Context<'_>) -> Poll<io::Result<usize>>,
-    ) -> Poll<io::Result<usize>> {
-        let written = write(Pin::new(&mut self.inner), context);
-        if written.is_pending() && self.waits.is_none() {
-            self.waits = Some(Box::pin(sleep(self.limit)));
+        done: Poll<io::Result<A>>,
+    ) -> Poll<io::Result<A>> {
+        if done.is_pending() && self.waits.is_none() {
+            self.waits = Some(Waits {
+                until: Box::pin(sleep(self.limit)),
+                was: self.connection.as_ref().and_then(|one| one.is_not_taken()),
+            });
         }
         if let Some(waits) = &mut self.waits
-            && waits.as_mut().poll(context).is_ready()
+            && waits.until.as_mut().poll(context).is_ready()
         {
             return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
         }
-        written
+        done
     }
 }
 
@@ -396,7 +431,8 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Impatient<T> {
         context: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.write(context, |inner, context| inner.poll_write(context, data))
+        let written = Pin::new(&mut self.inner).poll_write(context, data);
+        self.within(context, written)
     }
 
     fn poll_write_vectored(
@@ -404,9 +440,8 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Impatient<T> {
         context: &mut Context<'_>,
         data: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        self.write(context, |inner, context| {
-            inner.poll_write_vectored(context, data)
-        })
+        let written = Pin::new(&mut self.inner).poll_write_vectored(context, data);
+        self.within(context, written)
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -416,12 +451,17 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Impatient<T> {
     /// Asked for when all has been written.
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         ready!(Pin::new(&mut self.inner).poll_flush(context))?;
-        self.waits = None;
+        if let Some(was) = self.waits.take().and_then(|waits| waits.was)
+            && let Some(connection) = &self.connection
+        {
+            connection.is_taken(was);
+        }
         Poll::Ready(Ok(()))
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(context)
+        let ended = Pin::new(&mut self.inner).poll_shutdown(context);
+        self.within(context, ended)
     }
 }
 
@@ -523,14 +563,67 @@ mod tests {
         assert!(alone.take(at("192.0.2.1"), 1).is_none());
     }
 
+    /// Refusal R55. All of their request is there, so by that alone they would go last.
+    #[tokio::test]
+    async fn whoever_does_not_take_an_answer_makes_room_before_whoever_sends_slowly() {
+        for from in [["192.0.2.1", "192.0.2.2", "192.0.2.3"], ["192.0.2.1"; 3]] {
+            let all = Connections::default();
+            let take = |from: &str| all.take(at(from), 3).map(Arc::new).unwrap();
+            let [reads_nothing, sends_slowly, signs_in] = from.map(take);
+            let _works = [&reads_nothing, &signs_in].map(works);
+            let (mut writes, _nobody_reads) = tokio::io::duplex(10);
+            writes = {
+                let mut answers =
+                    Impatient::new(writes, Some(reads_nothing.clone()), Duration::from_mins(1));
+                let sent = tokio::io::AsyncWriteExt::write_all(&mut answers, &[b'a'; 100]);
+                let sent = tokio::time::timeout(Duration::from_millis(20), sent).await;
+                assert!(sent.is_err());
+                answers.inner
+            };
+            for_long(&reads_nothing, 5);
+            let _sends = sends_slowly.asks(sends_slowly.opened_from);
+            sends_slowly.waited();
+            for_long(&sends_slowly, 3);
+            let _new = take("192.0.2.9");
+            assert_eq!(
+                open(&[&reads_nothing, &sends_slowly, &signs_in]),
+                [false, true, true]
+            );
+            drop(writes);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_was_taken_late_is_worked_on_as_before() {
+        let all = Connections::default();
+        let one = Arc::new(all.take(at("192.0.2.1"), 3).unwrap());
+        let is = || all.open().of[&at("192.0.2.1")][&one.number].is;
+        let _works = works(&one);
+        let (writes, mut reads) = tokio::io::duplex(10);
+        let mut answers = Impatient::new(writes, Some(one.clone()), Duration::from_mins(1));
+        let sends = async {
+            tokio::io::AsyncWriteExt::write_all(&mut answers, &[b'a'; 100]).await?;
+            tokio::io::AsyncWriteExt::flush(&mut answers).await
+        };
+        let takes = async {
+            sleep(Duration::from_millis(20)).await;
+            assert!(is() == Is::Waited);
+            tokio::io::AsyncReadExt::read_exact(&mut reads, &mut [0; 100]).await
+        };
+        let (sent, taken) = tokio::join!(sends, takes);
+        sent.unwrap();
+        taken.unwrap();
+        assert!(is() == Is::Works);
+    }
+
     #[test]
     fn there_are_as_many_as_there_is_memory_for() {
         let room = |megabytes: u64| room_in(megabytes << 20);
         assert_eq!(room(0), (FEWEST, false));
         assert_eq!(room(128), (FEWEST, false));
-        assert_eq!(room(192), (634, true));
-        assert_eq!(room(256), (1290, true));
-        assert_eq!(room(512), (3911, true));
+        assert_eq!(room(192), (323, true));
+        assert_eq!(room(256), (658, true));
+        assert_eq!(room(512), (1995, true));
         assert_eq!(room(1024), (MOST, true));
         assert_eq!(room_in(u64::MAX), (MOST, true));
     }
