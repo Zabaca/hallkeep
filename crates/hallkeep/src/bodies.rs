@@ -9,6 +9,7 @@
 //! came last: whoever fills it up is in their own way.
 
 use std::collections::HashMap;
+use std::future::poll_fn;
 use std::mem;
 use std::net::IpAddr;
 use std::pin::Pin;
@@ -30,7 +31,7 @@ use hyper::body::{Frame, SizeHint};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep};
 
-use crate::connections::network;
+use crate::connections::{Connection, network};
 
 /// How much of a body counts for nothing. What a page or an app sends to sign somebody in has a few
 /// thousand bytes at most.
@@ -217,7 +218,17 @@ impl Drop for Room {
 struct Counted {
     body: Body,
     room: Arc<Room>,
+    connection: Option<Arc<Connection>>,
     piece: Vec<u8>,
+    /// What came first, until it is given on.
+    first: Option<Option<Result<Frame<Bytes>, BoxError>>>,
+}
+
+impl Counted {
+    /// Waits until as much has come as is free, or all of it.
+    async fn begins(&mut self) {
+        self.first = Some(poll_fn(|context| Pin::new(&mut *self).poll_frame(context)).await);
+    }
 }
 
 impl HttpBody for Counted {
@@ -229,6 +240,9 @@ impl HttpBody for Counted {
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let this = self.get_mut();
+        if let Some(first) = this.first.take() {
+            return Poll::Ready(first);
+        }
         loop {
             match ready!(Pin::new(&mut this.body).poll_frame(context)) {
                 Some(Ok(frame)) => {
@@ -251,6 +265,9 @@ impl HttpBody for Counted {
                     if !this.room.is_all_there() {
                         return Poll::Pending;
                     }
+                    if let Some(connection) = this.connection.take() {
+                        connection.works();
+                    }
                     let piece = mem::take(&mut this.piece);
                     let last = (!piece.is_empty()).then(|| Ok(Frame::data(piece.into())));
                     return Poll::Ready(last);
@@ -260,11 +277,14 @@ impl HttpBody for Counted {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.piece.is_empty() && self.body.is_end_stream()
+        self.first.is_none() && self.piece.is_empty() && self.body.is_end_stream()
     }
 
     fn size_hint(&self) -> SizeHint {
-        let (comes, here) = (self.body.size_hint(), self.piece.len() as u64);
+        let first = self.first.iter().flatten().flatten();
+        let first = first.filter_map(Frame::data_ref).map(Bytes::len);
+        let here = (self.piece.len() + first.sum::<usize>()) as u64;
+        let comes = self.body.size_hint();
         let mut hint = SizeHint::new();
         hint.set_lower(comes.lower() + here);
         if let Some(upper) = comes.upper() {
@@ -281,20 +301,33 @@ pub async fn keep(State(bodies): State<Bodies>, request: Request, next: Next) ->
         return next.run(request).await;
     };
     let room = bodies.room(from);
+    let connection = request.extensions().get::<Arc<Connection>>().cloned();
     let arriving = room.arriving.clone();
-    let is_api = request.uri().path().starts_with("/api/");
+    let path = request.uri().path();
+    let is_api = path.starts_with("/api/");
+    let has_key = is_api || path == "/mcp";
     let asked = request.headers().clone();
-    let request = request.map(|body| {
-        Body::new(Counted {
-            body,
-            room: room.clone(),
-            piece: Vec::new(),
-        })
-    });
+    let (parts, body) = request.into_parts();
+    // The room is kept here too, since what was read counts until the answer is made.
+    let mut body = Counted {
+        body,
+        room: room.clone(),
+        connection,
+        piece: Vec::new(),
+        first: None,
+    };
+    // What works on a request takes 20 KB by itself, so that begins when there is something to work on. A key
+    // is judged before, and who has none that is right is told without a word of the body.
+    let answers = async {
+        if !has_key {
+            body.begins().await;
+        }
+        next.run(Request::from_parts(parts, Body::new(body))).await
+    };
     tokio::select! {
         biased;
         () = arriving.given_up() => given_up_on(is_api, &asked),
-        answer = next.run(request) => answer,
+        answer = answers => answer,
     }
 }
 
@@ -398,6 +431,8 @@ mod tests {
             let routes = Router::new()
                 .route("/", post(answer))
                 .route("/works", post(works))
+                .route("/at-once", post(async || "at once"))
+                .route("/api/v1/at-once", post(async || "at once"))
                 .route("/api/v1/any", post(answer))
                 .layer(axum::extract::DefaultBodyLimit::disable())
                 .layer(from_fn_with_state(bodies.clone(), keep));
@@ -431,6 +466,21 @@ mod tests {
     }
 
     const LARGE: usize = 1024 * 1024;
+
+    /// Refusal R55. What works on a request takes more than its first bytes, and a key is judged without them.
+    #[tokio::test]
+    async fn work_begins_when_there_is_something_to_work_on() {
+        let server = Server::new();
+        let page = server.asks("/at-once", "192.0.2.1").await;
+        page.send(FREE - 1).await;
+        assert!(!page.is_ended());
+        page.send(1).await;
+        assert!(page.is_ended());
+        let short = server.asks("/", "192.0.2.1").await;
+        short.send(100).await;
+        assert_eq!(short.end().await, (StatusCode::OK, "100".into()));
+        assert!(server.asks("/api/v1/at-once", "192.0.2.1").await.is_ended());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn whoever_fills_it_up_makes_room_and_not_who_comes_last() {
@@ -578,7 +628,9 @@ mod tests {
         let mut counted = Counted {
             body: Body::new(Comes(comes)),
             room,
+            connection: None,
             piece: Vec::new(),
+            first: None,
         };
         let mut pieces = Vec::new();
         while let Some(piece) =

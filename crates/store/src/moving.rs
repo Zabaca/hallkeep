@@ -41,6 +41,7 @@ struct Found {
     is_here: Option<bool>,
     address_said: Option<bool>,
     came: Option<bool>,
+    login: Option<String>,
     alike: bool,
 }
 
@@ -48,7 +49,12 @@ impl Found {
     /// In the order in which [`Store::bring`] looks.
     fn meets(self) -> Option<(String, Meets)> {
         let address = self.address.unwrap_or_default();
-        let here = |already| Meets::Here { already, address };
+        let login = self.login;
+        let here = |already| Meets::Here {
+            already,
+            address,
+            login,
+        };
         let meets = match (self.waits, self.is_here) {
             (Some(_), _) if self.has_left == Some(true) => Meets::Stays(WhyStays::CameAndLeft),
             (Some(true), _) => here(HereAlready::Waits),
@@ -140,14 +146,15 @@ impl Store {
             tx.only_by_index().await?;
             // Who came before is that person, whatever their address and their name are there by now.
             let rows: Vec<Found> = sqlx::query_as(
-                "SELECT asked.id, k.waits, k.has_left, coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.came,
+                "SELECT asked.id, k.waits, k.has_left, k.login,
+                    coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.came,
                     count(*) OVER (PARTITION BY saml_fold(asked.login)) > 1 OR EXISTS (
                         SELECT FROM known_elsewhere o WHERE o.organization_id = $1
                             AND o.folded = saml_fold(asked.login) AND o.id_there <> asked.id) AS alike
                 FROM unnest($2::text[], $3::text[], $4::text[]) AS asked (id, login, address)
                 LEFT JOIN LATERAL (
                     SELECT e.was_made AND e.came_at IS NULL AS waits, h.ended_at IS NOT NULL AS has_left,
-                        h.address::text AS address
+                        h.address::text AS address, e.name_there AS login
                     FROM known_elsewhere e JOIN memberships h
                         ON h.organization_id = e.organization_id AND h.id = e.membership_id
                     WHERE e.organization_id = $1 AND e.place = 'authentik' AND e.id_there = asked.id
@@ -905,10 +912,15 @@ impl Tx<AsPerson> {
                 }
             }
         }
-        sqlx::query("DELETE FROM passwords WHERE person_id = $1")
-            .bind(self.person())
-            .execute(self.connection())
-            .await?;
+        // They may have used it since it was looked at, and then it is theirs.
+        let ended =
+            sqlx::query("DELETE FROM passwords WHERE person_id = $1 AND unused_until < now()")
+                .bind(self.person())
+                .execute(self.connection())
+                .await?;
+        if ended.rows_affected() == 0 {
+            return Ok((self, false));
+        }
         self.next_means_version().await?;
         for (organization, membership, Called(name), _, is_from_there) in places {
             if is_from_there {
@@ -1473,6 +1485,34 @@ mod tests {
         assert_eq!(left().await, is("0", "3"));
     }
 
+    /// Refusal: whoever uses their password in the moment in which it would end keeps it.
+    #[tokio::test]
+    async fn a_password_that_is_used_as_it_ends_stays() {
+        let moving = Moving::begin().await;
+        let (store, database) = (&moving.fixture.store, &moving.fixture.database);
+        let who = comes("7", NEW);
+        assert!(matches!(moving.bring(&who).await, Ok(Brought::New(_))));
+        let over = "UPDATE passwords SET unused_until = now() - interval '1 second'
+            WHERE unused_until IS NOT NULL";
+        database.run(over).await;
+        let mut signs_in = database.superuser().await;
+        let uses = "BEGIN; UPDATE passwords SET unused_until = NULL WHERE unused_until IS NOT NULL";
+        sqlx::raw_sql(uses).execute(&mut signs_in).await.unwrap();
+        let (ended, ()) = tokio::join!(store.end_unused_passwords(), async {
+            database.until_one_waits().await;
+            let done = sqlx::raw_sql("COMMIT").execute(&mut signs_in).await;
+            done.unwrap();
+        });
+        assert_eq!(ended.unwrap(), 0);
+        assert!(store.password_of(NEW).await.unwrap().hash.is_some());
+        assert_eq!(
+            moving
+                .count("audit_log WHERE kind = 'brought_password_ended'")
+                .await,
+            "0"
+        );
+    }
+
     /// Postgres takes the tables for empty right after a move brought everybody. The ids are looked up one by one
     /// all the same, or the time is over before any is kept.
     #[tokio::test]
@@ -1560,6 +1600,14 @@ mod tests {
             MoveRefused::BelongsElsewhere,
         )
         .await;
+        // It is said before anybody is written down, and not by what then does not fit.
+        let writes = "CREATE FUNCTION writes() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'somebody was written down'; END $$;
+            CREATE TRIGGER writes BEFORE INSERT ON people FOR EACH ROW EXECUTE FUNCTION writes()";
+        database.run(writes).await;
+        let elsewhere = comes("2", "member-b@example.com");
+        refuses(&elsewhere, MoveRefused::BelongsElsewhere).await;
+        database.run("DROP TRIGGER writes ON people").await;
         // The same id with another person's place, and with a new one.
         refuses(&comes("1", NEW), MoveRefused::CameAsAnother).await;
         // An app could read the two names as one.
@@ -1600,7 +1648,13 @@ mod tests {
         // The address is the one here, whatever is written there by now.
         let here = |already| {
             let address = came.address.clone();
-            Some(Meets::Here { already, address })
+            // So is what they signed in as when they came: an app is told that one.
+            let login = Some("1 there".to_owned());
+            Some(Meets::Here {
+                already,
+                address,
+                login,
+            })
         };
         assert_eq!(
             moving.meets(&[&again, &one, &two, &new]).await,
@@ -1611,6 +1665,7 @@ mod tests {
         let shared = Meets::Here {
             already: HereAlready::Member,
             address: "shared@example.com".to_owned(),
+            login: None,
         };
         assert_eq!(moving.meets(&[&member]).await, [Some(shared)]);
         assert_eq!(moving.meets(&[]).await, []);

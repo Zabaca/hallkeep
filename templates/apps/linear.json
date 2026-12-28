@@ -39,8 +39,9 @@
           { "name": "lastName", "from": "family_name" }
         ]
       },
+      "once_added": "Add your email domain: from then on members at that domain sign in through Hallkeep. Admins and owners may keep another way in, by the workspace's authentication settings: see first that one of yours has it, since that is the way back.",
       "where": {
-        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM. Adding your email domain comes last: from then on members at that domain sign in through Hallkeep. Admins and owners may keep another way in, by the workspace's authentication settings: see first that one of yours has it, since that is the way back."
+        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM."
       },
       "settings": [
         {

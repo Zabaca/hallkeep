@@ -13,9 +13,9 @@ use hallkeep_keys::can_check;
 use time::OffsetDateTime;
 
 use crate::{
-    About, Access, App, Authentik, Condition, Connection, Database, Digits, Form, KnownBy, Moving,
-    NotOpened, NotRead, OwnChanges, Person, Proofs, Said, SecondStep, SignsIn, TheirApp,
-    TheirPerson, Told, ToldTo, Why, seen,
+    About, Access, App, Authentik, ByLog, Condition, Connection, Database, Digits, DigitsKey,
+    Files, Form, KnownBy, Moving, NoFile, NotOpened, NotRead, OwnChanges, Password, Person, Proofs,
+    Said, SecondStep, SignsIn, TheirApp, TheirPerson, Told, ToldTo, Why, Wrote, seen,
 };
 
 /// So many who cannot open an app are named beside it.
@@ -98,12 +98,20 @@ impl Reading {
         let mut stay = Vec::new();
         for (id, person) in &self.moving.people {
             let id_there = person.known_as.uuid.to_string();
-            let (why, here, address_here) = match (self.stays(*id, person), meets.get(&id_there)) {
-                (Some(why), _) => (Some(why), HereAlready::No, None),
-                (None, Some(Meets::Stays(why))) => (Some(*why), HereAlready::No, None),
-                (None, Some(Meets::Here { already, address })) => (None, *already, Some(address)),
-                (None, None) => (None, HereAlready::No, None),
-            };
+            let (why, here, address_here, login_here) =
+                match (self.stays(*id, person), meets.get(&id_there)) {
+                    (Some(why), _) => (Some(why), HereAlready::No, None, None),
+                    (None, Some(Meets::Stays(why))) => (Some(*why), HereAlready::No, None, None),
+                    (
+                        None,
+                        Some(Meets::Here {
+                            already,
+                            address,
+                            login,
+                        }),
+                    ) => (None, *already, Some(address), login.as_ref()),
+                    (None, None) => (None, HereAlready::No, None, None),
+                };
             match (why, &person.address) {
                 (None, Some(address)) => {
                     let ids = kinds.iter().copied();
@@ -115,6 +123,9 @@ impl Reading {
                             .filter(|here| !here.eq_ignore_ascii_case(address))
                             .cloned(),
                         login: person.known_as.login.clone(),
+                        login_here: login_here
+                            .filter(|here| **here != person.known_as.login)
+                            .cloned(),
                         ids: ids.collect(),
                         comes_in: self.comes_in(*id),
                         here,
@@ -122,6 +133,7 @@ impl Reading {
                     people.insert(id_there, comes);
                 }
                 (why, address) => stay.push(Stays {
+                    person: Some(id_there),
                     name: person.name.clone(),
                     login: seen(&person.known_as.login),
                     address: address.clone(),
@@ -132,6 +144,7 @@ impl Reading {
         let disabled = self.moving.left.iter();
         stay.extend(disabled.filter_map(|left| match (&left.why, &left.about) {
             (Why::Disabled, About::Person(id)) => Some(Stays {
+                person: None,
                 name: left.called.clone(),
                 login: left.called.clone(),
                 address: self.moving.disabled.get(id).cloned(),
@@ -141,6 +154,7 @@ impl Reading {
         }));
         stay.sort_by(|a, b| (a.why, &a.name, &a.login).cmp(&(b.why, &b.name, &b.login)));
         let mut list = MoveList {
+            page: MoveList::PAGE,
             from: from.to_owned(),
             release: self.moving.version.clone(),
             // Hallkeep's own database has them.
@@ -161,6 +175,46 @@ impl Reading {
         let apps = apps.map(|(id, app)| self.app(id, app, names.get(id).cloned(), &list));
         list.apps = apps.collect();
         list
+    }
+
+    /// What each who comes with a password can show, by their ids there: the password, and the key of the app that
+    /// shows digits when that was asked for beside it.
+    pub fn passwords(&self) -> BTreeMap<String, (&Password, Option<&DigitsKey>)> {
+        let mut passwords = BTreeMap::new();
+        let Some(proofs) = &self.proofs else {
+            return passwords;
+        };
+        for (id, person) in &self.moving.people {
+            let digits = match self.comes_in(*id) {
+                ComesIn::Letter(_) => continue,
+                ComesIn::Password(_) => None,
+                ComesIn::PasswordAndDigits { .. } => match proofs.digits.get(id).map(Vec::as_slice)
+                {
+                    Some([Digits::Come { key, .. }]) => Some(key),
+                    _ => continue,
+                },
+            };
+            if let Some(password) = proofs.passwords.get(id) {
+                passwords.insert(person.known_as.uuid.to_string(), (password, digits));
+            }
+        }
+        passwords
+    }
+
+    /// The configuration files, with those people alone who are members here, each by the address that they have
+    /// here. The people are named by their ids there.
+    pub fn files(
+        &self,
+        organization: &str,
+        members: &BTreeMap<String, String>,
+    ) -> Result<Files, NoFile> {
+        let people = self.moving.people.iter();
+        let people = people.filter_map(|(id, person)| {
+            let address = members.get(&person.known_as.uuid.to_string())?;
+            Some((*id, address.as_str()))
+        });
+        self.moving
+            .files(organization, &self.said, people.collect())
     }
 
     fn comes_in(&self, id: TheirPerson) -> ComesIn {
@@ -186,7 +240,12 @@ impl Reading {
         let steps = self.steps.get(&id).unwrap_or(&none);
         match (SignsIn::with(steps), digits) {
             (SignsIn::Password, []) => ComesIn::Password(there),
-            (SignsIn::PasswordAndDigits, [Digits::Come(_)]) => ComesIn::PasswordAndDigits(there),
+            (SignsIn::PasswordAndDigits, [Digits::Come { app, .. }]) => {
+                ComesIn::PasswordAndDigits {
+                    password: there,
+                    app: *app,
+                }
+            }
             (SignsIn::ByLetter, []) => ComesIn::Letter(WhyLetter::Beside),
             (_, [Digits::Differ]) => ComesIn::Letter(WhyLetter::DigitsDiffer),
             (_, [_, _, ..]) => ComesIn::Letter(WhyLetter::SeveralDigits),
@@ -209,8 +268,9 @@ impl Reading {
         };
         let before = self.moving.people.iter();
         let before = before.filter(|(id, person)| self.was_before(**id, person));
-        let logins = self.moving.people.keys();
-        let logins = logins.filter(|id| self.wrote_login(**id));
+        let logins = self.moving.people.iter();
+        let logins = logins.filter(|(id, person)| self.wrote_login(**id, person));
+        let logins = logins.map(|(id, _)| id);
         ChangedThere {
             since: self.changed.since,
             logins: logins.filter_map(comes).collect(),
@@ -227,38 +287,47 @@ impl Reading {
             && since.is_none_or(|since| person.made_at < since)
     }
 
-    fn wrote_login(&self, id: TheirPerson) -> bool {
+    fn wrote(&self, id: TheirPerson) -> Wrote {
+        self.changed.wrote.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Or may have, for all that the log tells.
+    fn wrote_login(&self, id: TheirPerson, person: &Person) -> bool {
         self.changed.signed_up.contains_key(&id)
-            || self.changed.wrote.get(&id).is_some_and(|wrote| wrote.login)
+            || self.wrote(id).login != ByLog::Same
+            || self.was_before(id, person)
     }
 
     /// Whether the id that an app has of them can be one that they chose. It counts who can write what it is made
     /// of, and also who did: to turn that off takes nothing back that was written before.
     fn chose(&self, app: &App, told: Option<&Told>, id: TheirPerson, person: &Person) -> Chose {
         let signed_up = self.changed.signed_up.contains_key(&id);
-        let wrote = self.changed.wrote.get(&id);
+        let wrote = self.wrote(id);
         let by_code = told.is_some_and(|told| !told.otherwise.is_empty());
-        let chose = if by_code {
+        // Whoever signed themselves up wrote what was on that page, and the log has it.
+        let (can, by_log) = if by_code {
             // The code can read all of it. Whoever can write their address now does not come.
-            signed_up
-                || wrote.is_some()
-                || person.changes_login
-                || person.changes_name
-                || self.moving.writes_attributes
+            let can = person.changes_login || person.changes_name || self.moving.writes_attributes;
+            (can || signed_up, wrote.any)
         } else {
             match app.known_by {
                 // Whoever has none is known by an id that nobody writes.
                 Some(KnownBy::Upn) if person.known_as.upn.is_some() => {
-                    signed_up || wrote.is_some_and(|wrote| wrote.upn) || self.moving.writes_upn
+                    (self.moving.writes_upn, wrote.upn)
                 }
                 // Whether somebody can write it now is asked for the whole app: `ids`.
-                Some(KnownBy::Login) => self.wrote_login(id),
+                Some(KnownBy::Login) => (signed_up, wrote.login),
+                // That it is theirs is what an owner says of each address. So it is kept, and whoever wrote it is
+                // named at the app too.
+                Some(KnownBy::Address) if signed_up || wrote.address != ByLog::Same => {
+                    return Chose::NobodyKnows;
+                }
                 _ => return Chose::No,
             }
         };
-        if chose {
+        if can || by_log == ByLog::Changed {
             Chose::Yes
-        } else if self.was_before(id, person) {
+        } else if by_log == ByLog::NobodyKnows || self.was_before(id, person) {
             Chose::NobodyKnows
         } else {
             Chose::No
@@ -341,6 +410,16 @@ impl Reading {
         for (id, person) in &self.moving.people {
             let named = person.known_as.uuid.to_string();
             if !ids.contains_key(named.as_str()) {
+                continue;
+            }
+            let came_as_another = list
+                .people
+                .get(&named)
+                .is_some_and(|one| one.login_here.is_some());
+            if comes.tells_login && came_as_another {
+                without
+                    .entry(named)
+                    .or_insert(WhyNoId::CameWithAnotherLogin);
                 continue;
             }
             match self.chose(app, told, *id, person) {

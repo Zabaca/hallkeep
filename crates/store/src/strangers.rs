@@ -131,6 +131,12 @@ const REQUEST: Ask = |store, _| {
         assert_eq!(found, Ok(None));
     })
 };
+const OWNER: Ask = |store, known| {
+    Box::pin(async move {
+        assert!(store.owner_of(known.app).await.unwrap().is_some());
+        assert_eq!(store.owner_of(AppId::new()).await, Ok(None));
+    })
+};
 const INVITATION: Ask = |store, _| {
     let now = OffsetDateTime::now_utc();
     Box::pin(async move { assert_eq!(store.invited(made_up(), now).await, Ok(None)) })
@@ -381,6 +387,10 @@ const HELD: &[(&str, Held)] = &[
         "explain::last_came",
         Not("someone who may ask why, about an app of their organization, in turn"),
     ),
+    (
+        "explain::last_answered",
+        Not("someone who may ask why, about an app of their organization, in turn"),
+    ),
     ("tokens::forget_salts", Not("the program itself")),
     ("sessions::to_sign_out", Together(&[SIGN_OUT])),
     (
@@ -450,6 +460,7 @@ const HELD: &[(&str, Held)] = &[
     ("moving::end_unused_passwords", Not("the program itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
+    ("waiting::app_owners", Together(&[OWNER])),
     ("waiting::requests", Together(&[REQUEST])),
     (
         "waiting::keep_request",

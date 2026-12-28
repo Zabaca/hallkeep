@@ -18,6 +18,13 @@ use crate::problem::Problem;
 /// so that it takes as long as anyone's.
 const NOBODYS: &str = include_str!("nobodys_passkey.json");
 
+/// The most bytes that a passkey says of itself when it signs somebody in, of which it needs 37...
+const LONGEST_DATA: usize = 1024;
+/// ...and of a new one, and of what a browser says beside either. The library reads all of it, whatever is in
+/// it, and what comes of that can take 250 times its length (refusal R55). Nobody is asked for the
+/// certificates of the maker, which would be longer.
+const LONGEST_PART: usize = 4 * 1024;
+
 pub struct Passkeys(Webauthn);
 
 /// What the browser is asked, and what its answer is checked against.
@@ -60,6 +67,16 @@ impl Passkeys {
         state: &PasskeyRegistration,
         name: String,
     ) -> Result<NewPasskey, Problem> {
+        let said = &answer.response;
+        if said
+            .attestation_object
+            .len()
+            .max(said.client_data_json.len())
+            > LONGEST_PART
+        {
+            tracing::info!("a new passkey was refused: TooLong");
+            return Err(Problem::PasskeyNotMade);
+        }
         let made = self.0.finish_passkey_registration(answer, state);
         let passkey = made.map_err(|error| {
             tracing::info!("a new passkey was refused: {}", kind(&error));
@@ -87,6 +104,13 @@ impl Passkeys {
         state: DiscoverableAuthentication,
         known: Option<&str>,
     ) -> Result<Option<String>, Problem> {
+        let said = &answer.response;
+        if said.authenticator_data.len() > LONGEST_DATA
+            || said.client_data_json.len() > LONGEST_PART
+        {
+            tracing::info!("a passkey was refused: TooLong");
+            return Ok(None);
+        }
         match self.verify(answer, state, known)? {
             (Some(mut passkey), Ok(result)) => {
                 passkey.update_credential(&result);

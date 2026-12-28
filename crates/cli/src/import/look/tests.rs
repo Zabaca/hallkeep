@@ -4,6 +4,7 @@ use hallkeep_authentik::{
 };
 
 use super::*;
+use crate::Exit;
 
 fn person(number: i64) -> Person {
     Person {

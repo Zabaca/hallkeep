@@ -46,6 +46,7 @@ const PEOPLE_COLUMNS: &[(&str, &str)] = &[("id", "integer"), ("uuid", "uuid")];
 
 const DIGITS: &str = "authentik_stages_authenticator_totp_totpdevice";
 const DIGITS_COLUMNS: &[(&str, &str)] = &[
+    ("id", "integer"),
     ("user_id", "integer"),
     ("key", "character varying(80)"),
     ("step", "smallint"),
@@ -208,8 +209,9 @@ impl fmt::Debug for DigitsKey {
 /// An app that shows somebody digits.
 #[derive(Debug)]
 pub enum Digits {
-    /// It shows the six that Hallkeep asks for.
-    Come(DigitsKey),
+    /// It shows the six that Hallkeep asks for. `app` is the number that authentik gave it when it was set up, which
+    /// is of no other and tells nothing of the key.
+    Come { app: i32, key: DigitsKey },
     /// It shows eight, or in another rhythm, or has a key of another length.
     Differ,
 }
@@ -826,7 +828,7 @@ async fn proofs(
             proofs.passwords.insert(person, password);
         }
     }
-    let rows = "SELECT user_id::bigint AS person, key, step, t0, digits \
+    let rows = "SELECT id AS app, user_id::bigint AS person, key, step, t0, digits \
         FROM authentik_stages_authenticator_totp_totpdevice \
         WHERE confirmed AND user_id = ANY ($1) LIMIT $2";
     // Nobody else's key leaves the database.
@@ -843,7 +845,8 @@ async fn proofs(
             && row.try_get::<i64, _>("t0")? == 0
             && row.try_get::<i16, _>("digits")? == 6;
         let key = is_usual.then(|| DigitsKey::read(&key)).flatten();
-        let digits = key.map_or(Digits::Differ, Digits::Come);
+        let app = row.try_get("app")?;
+        let digits = key.map_or(Digits::Differ, |key| Digits::Come { app, key });
         proofs.digits.entry(person).or_default().push(digits);
     }
     Ok(proofs)

@@ -30,8 +30,9 @@
         "launch_address": "https://github.com/orgs/{organization}/sso"
       },
       "metadata_address": "https://github.com/orgs/{organization}/saml/metadata",
+      "once_added": "Press Test SAML configuration, which must succeed, and save. Require SAML SSO authentication comes last, once people have signed in through Hallkeep, because it removes the members who have not.",
       "where": {
-        "text": "On the organization: Settings > Authentication security, under SAML single sign-on, select Enable SAML authentication. Require SAML SSO authentication comes last, once people have signed in through Hallkeep, because it removes the members who have not."
+        "text": "On the organization: Settings > Authentication security, under SAML single sign-on, select Enable SAML authentication."
       },
       "settings": [
         { "field": "Sign on URL", "value": "{saml_sso_address}" },
@@ -44,8 +45,7 @@
         { "field": "Public Certificate", "value": "{saml_certificate}" },
         {
           "field": "Signature Method and Digest Method",
-          "value": "RSA-SHA256 and SHA256.",
-          "note": "Press Test SAML configuration before saving: it must succeed."
+          "value": "RSA-SHA256 and SHA256."
         }
       ],
       "from": ["org-saml", "saml-reference", "recovery"]
