@@ -6,8 +6,8 @@ use hallkeep_core::{
     App, AppChange, AppId, MOST_SAML_ATTRIBUTES, MembershipId, NewSamlApp, Permission, Ref,
     SamlAddress, SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection,
     SamlDoes, SamlFailure, SamlKeyState, SamlMove, SamlNameAsked, SamlNameFormat, SamlNameFrom,
-    SamlNaming, SamlPersonId, SamlSetup, SamlSigned, SamlSource, Thing, saml_login_id,
-    saml_signs_in_at, shown_fingerprint,
+    SamlNamingChange, SamlPersonId, SamlPlanned, SamlSetup, SamlSigned, SamlSource, SamlUnfit,
+    Spot, Thing, WantedSaml, saml_login_id, saml_signs_in_at, shown_fingerprint,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -19,7 +19,7 @@ use crate::approvals::words::whose_it_was;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, object, text, wrong};
-use crate::plans::words::quoted;
+use crate::plans::words::{called, quoted};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, an_id, page};
 use crate::saml_keys::closed;
@@ -29,7 +29,7 @@ use crate::{Storage, rules};
 /// So many of each are read. `saml-sign-in` says how many an app can have.
 const MOST: usize = 100;
 const LONGEST_METADATA_BODY: usize = 512 * 1024;
-const AS_THE_APP_SAYS: &str =
+pub const AS_THE_APP_SAYS: &str =
     "Take it from the app's own settings page or its metadata, as it stands there.";
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -458,10 +458,7 @@ fn attribute(value: &Value) -> Read<SamlAttribute> {
 pub struct Sent {
     /// Without the naming, of which a part can be sent.
     change: SamlChange,
-    format: Option<SamlNameFormat>,
-    from: Option<SamlNameFrom>,
-    within: Option<Option<String>>,
-    meant_for: Option<Option<String>>,
+    naming: SamlNamingChange,
 }
 
 impl Sent {
@@ -489,14 +486,14 @@ impl Sent {
         let checks_requests = part.may("checks_requests", flag);
         let mut sent = Self::default();
         part.part("naming", |naming| {
-            sent.format = naming.may("format", |value| {
+            sent.naming.format = naming.may("format", |value| {
                 word(value, SamlNameFormat::ALL, SamlNameFormat::as_str)
             });
-            sent.from = naming.may("from", |value| {
+            sent.naming.from = naming.may("from", |value| {
                 word(value, SamlNameFrom::ALL, SamlNameFrom::as_str)
             });
-            sent.within = naming.may_end("within", owned);
-            sent.meant_for = naming.may_end("meant_for", owned);
+            sent.naming.within = naming.may_end("within", owned);
+            sent.naming.meant_for = naming.may_end("meant_for", owned);
         });
         sent.change = SamlChange {
             id,
@@ -522,21 +519,8 @@ impl Sent {
         was: &SamlConnection,
         setup: &dyn SamlSetup,
     ) -> Result<(SamlChange, SamlConnection), Problem> {
-        let from = self.from.unwrap_or(was.naming.from);
-        let usual = match from {
-            _ if from == was.naming.from => was.naming.format,
-            SamlNameFrom::Address => SamlNameFormat::Email,
-            SamlNameFrom::PermanentId => SamlNameFormat::Persistent,
-        };
         let change = SamlChange {
-            naming: Some(SamlNaming {
-                format: self.format.unwrap_or(usual),
-                from,
-                within: self.within.unwrap_or_else(|| was.naming.within.clone()),
-                meant_for: self
-                    .meant_for
-                    .unwrap_or_else(|| was.naming.meant_for.clone()),
-            }),
+            naming: Some(was.naming.changed(&self.naming)),
             ..self.change
         };
         let (becomes, _) = was.changed(&change);
@@ -545,25 +529,6 @@ impl Sent {
             Fault::new(field, Code::ValueWrong, why.detail, AS_THE_APP_SAYS)
         })?;
         Ok((change, becomes))
-    }
-}
-
-/// Before anything was said of it.
-fn nothing_yet() -> SamlConnection {
-    SamlConnection {
-        id: String::new(),
-        addresses: Vec::new(),
-        certificates: Vec::new(),
-        checks_requests: false,
-        naming: SamlNaming {
-            format: SamlNameFormat::Email,
-            from: SamlNameFrom::Address,
-            within: None,
-            meant_for: None,
-        },
-        attributes: Vec::new(),
-        signed: SamlSigned::Both,
-        answers_anyway: false,
     }
 }
 
@@ -582,7 +547,7 @@ pub async fn add<S: Storage>(
     basics: Basics,
     sent: Sent,
 ) -> Result<(App, bool, Option<Note>), Problem> {
-    let (change, connection) = sent.of(&nothing_yet(), &*call.saml)?;
+    let (change, connection) = sent.of(&SamlConnection::unsaid(), &*call.saml)?;
     let new = NewSamlApp {
         name: basics.name,
         title: basics.title,
@@ -684,6 +649,97 @@ fn about(does: &SamlDoes, is_done: bool) -> Vec<Note> {
         about_names(does.renamed, is_done),
     ];
     notes.into_iter().flatten().collect()
+}
+
+/// The same for an app in a plan, with what to write into the file. A file says that something is another account
+/// only of what it makes or moves, so once that is done it is said beside the file.
+pub fn about_planned(one: &SamlPlanned, is_done: bool) -> Vec<Note> {
+    let table = format!("[apps.{}.saml]", one.name);
+    let mut notes = about(&one.does, is_done);
+    for note in &mut notes {
+        note.detail = format!(
+            "About the app {}: {}",
+            called(&one.title, &one.name),
+            note.detail
+        );
+        note.fix = match note.code {
+            "saml_names_changed" => format!(
+                "Look at the app's own list of people for what it calls them. The way back is \"naming\" under {table} as it was, before they open the app again."
+            ),
+            _ if is_done => "If it is another account at the service, with people of its own, say so of the app by itself, before anybody opens it: \"another_account\": true. A file says that only of an app that it makes or gives another id or address.".to_owned(),
+            _ => format!(
+                "If it is another account at the service, with people of its own, write another_account = true under {table}."
+            ),
+        };
+    }
+    notes
+}
+
+/// See [`answered_anyway`], for an app that a file has.
+pub fn answered_anyway_by_file(title: &str, name: &str) -> Note {
+    Note {
+        fix: format!(
+            "Once the app asks for nothing more than it gets, write answers_anyway = false under [apps.{name}.saml]. That counts from the next sign-in on."
+        ),
+        ..answered_anyway(title)
+    }
+}
+
+/// What the settings of an app in a file are held to, each by itself, so that everything that is wrong is told
+/// at once. What takes two of them, `work_out` looks at.
+pub fn unfit(saml: &WantedSaml, setup: &dyn SamlSetup) -> Vec<(Spot, SamlUnfit)> {
+    let usual = SamlConnection {
+        id: "https://app.example.com".to_owned(),
+        addresses: vec![SamlAddress {
+            address: "https://app.example.com/saml".to_owned(),
+            number: None,
+        }],
+        ..SamlConnection::unsaid()
+    };
+    let one = |spot: Option<Spot>, change: SamlChange| {
+        let (connection, _) = usual.changed(&change);
+        Some((spot?, setup.fits(&connection).err()?))
+    };
+    let unsaid = SamlChange::default;
+    let naming = saml.naming.as_ref();
+    let each = [
+        one(
+            saml.id.as_ref().map(|one| one.spot),
+            SamlChange {
+                id: saml.id.as_ref().map(|one| one.is.clone()),
+                ..unsaid()
+            },
+        ),
+        one(
+            saml.addresses.as_ref().map(|one| one.spot),
+            SamlChange {
+                addresses: saml.addresses.as_ref().map(|one| one.is.clone()),
+                ..unsaid()
+            },
+        ),
+        one(
+            saml.certificates.as_ref().map(|one| one.spot),
+            SamlChange {
+                certificates: saml.certificates.as_ref().map(|one| one.is.clone()),
+                ..unsaid()
+            },
+        ),
+        one(
+            naming.map(|one| one.spot),
+            SamlChange {
+                naming: naming.map(|one| usual.naming.changed(&one.is)),
+                ..unsaid()
+            },
+        ),
+        one(
+            saml.attributes.as_ref().map(|one| one.spot),
+            SamlChange {
+                attributes: saml.attributes.as_ref().map(|one| one.is.clone()),
+                ..unsaid()
+            },
+        ),
+    ];
+    each.into_iter().flatten().collect()
 }
 
 /// What an app no longer gets that is answered whatever it asks for. It is said as long as that is so.
@@ -864,7 +920,7 @@ fn as_it_asks(names: &[SamlNameAsked]) -> (NamingToAdd, Option<Note>) {
         format: format.as_str(),
         from: from.as_str(),
     };
-    const FIX: &str = "Have the app ask for emailAddress or persistent, in its own settings or as the NameIDFormat of its metadata. If it cannot be told to, add it with \"answers_anyway\": true, and look whether the app takes the name that it gets.";
+    const FIX: &str = "Have the app ask for emailAddress or persistent, in its own settings or as the NameIDFormat of its metadata, and read that again before you add it: what is said here of adding it is for what it asks for now. If it cannot be told to, add it with \"answers_anyway\": true, and look whether the app takes the name that it gets.";
     let note = match names.first() {
         None => Note::new(
             "saml_name_format_not_said",

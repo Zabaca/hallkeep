@@ -18,6 +18,7 @@
 - **The page for a yes to a new customer** says that the customer is not made yet, and of which organization its owner can change everything: of the new one, and not of this one. The request keeps the id of the customer to be made, so that the yes makes what was shown.
 - **Whoever was ended at a customer stays out by every way that asks no admin there:** an invitation by the app's key is refused for an address that somebody left with (`Tx::who_left`), since the key speaks for no admin of the customer, and a domain that was proven brings none of them back. A test for each.
 - **An offer cannot dodge a no** (review of 14): an organization that offers an app can take the offer back and make it again, so that a refusal of the one that was seen answers `offer_not_found` and no day without offers begins. Once others than the operator can make organizations, a refusal of an offer that was taken back a short while ago counts too.
+  - **Built (42a, 2026-12-28, migration 0053).** What is taken back is kept for a day for the organization that it was made to (`offers_taken_back`, written by the database, whichever way it is taken back). Accepting it answers `offer_not_found`; refusing it counts as any no does. It is in no list, so it takes its id: the one that was on a page or in a command.
 
 ## Done when
 

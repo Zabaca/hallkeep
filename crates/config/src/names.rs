@@ -2,6 +2,7 @@
 
 /// What others call our fields. These are the names an agent has learned elsewhere.
 const ELSEWHERE: &[(&str, &str)] = &[
+    ("acs_url", "addresses"),
     ("app_url", "launch_address"),
     ("callback_url", "redirect_addresses"),
     ("callback_urls", "redirect_addresses"),
@@ -12,6 +13,7 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("display_name", "title"),
     ("email", "address"),
     ("encryption", "security"),
+    ("entity_id", "id"),
     ("env", "variable"),
     ("expires_in", "expires_in_days"),
     ("from", "sender"),
@@ -25,6 +27,7 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("homepage", "launch_address"),
     ("hostname", "host"),
     ("mfa", "second_step"),
+    ("name_id_format", "format"),
     ("member", "person"),
     ("member_id", "person"),
     ("membership", "person"),
