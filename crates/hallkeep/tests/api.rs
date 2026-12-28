@@ -1546,7 +1546,8 @@ async fn the_description_is_true() {
         ("app_opened", json!({ "app": wiki })),
         (
             "app_request_refused",
-            json!({ "app": wiki, "why": "redirect_address", "sign_in": id, "sent": "a", "allowed": ["b"] }),
+            json!({ "app": wiki, "why": "redirect_address", "sign_in": id, "sent": "a", "allowed": ["b"],
+                "saml": "address" }),
         ),
         (
             "app_refused",
@@ -1904,6 +1905,12 @@ async fn what_to_put_into_an_app_with_saml_is_read_before_it_is_added() {
         "{first:?}"
     );
     assert_eq!(first.len(), 2);
+    // Before it is added there is nothing to give access to, and what is done last waits for that.
+    assert!(!told["first"].to_string().contains("Give access"), "{told}");
+    let last = told["once_added"].as_str().unwrap();
+    assert!(last.contains("Requiring it of everybody"), "{last}");
+    let before = told["where"]["text"].as_str().unwrap();
+    assert!(!before.contains("Turn it on"), "{before}");
 
     let keys = format!("{SAML}/keys");
     let login = api.post(&keys, json!({}), &admin).await.good();
@@ -1985,6 +1992,7 @@ async fn an_app_with_saml_is_made_of_a_template_as_it_would_be_typed() {
     let pem = &app["saml_settings"]["certificates"][0]["pem"];
     assert_eq!(&entered(told, "x.509 Certificate"), pem);
     assert_eq!(told["first"].as_array().unwrap().len(), 2);
+    assert!(told["once_added"].is_string(), "{told}");
 
     // What waits for a person when it is typed waits from a template too: every workspace of Slack has
     // the one id, so another one says who is who.

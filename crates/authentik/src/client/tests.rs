@@ -10,10 +10,11 @@ use axum::http::header::{AUTHORIZATION, LOCATION};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tokio::net::TcpListener;
 
 use super::*;
-use crate::{SignsIn, Told, Wrote};
+use crate::{ByLog, SignsIn, Told, Wrote};
 
 const TOKEN: &str = "open-sesame";
 
@@ -748,7 +749,7 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
             12,
             whose(5),
             14,
-            json!({ "attributes.settings.locale": "de" }),
+            json!({ "attributes": { "settings": { "locale": "de" } } }),
         ),
         event(
             13,
@@ -771,6 +772,7 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
     let old = 2000_u128..2150;
     all.extend(old.map(|id| event(id, whose(1), 2, own.clone())));
     all.push(event(7, whose(3), 1, json!({ "name": "C" })));
+    all.push(event(15, whose(3), 1, json!({ "name": "D" })));
     let answer = move |superuser_for: u32| {
         let me_asked = AtomicU32::new(0);
         let all = all.clone();
@@ -781,7 +783,10 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
                 Some(page(9, json!([{ "created": "2026-11-05T09:00:00Z" }])))
             }
             "events/events/" => {
-                assert!(query.contains("action=user_write") && query.contains("ordering=-created"));
+                if !query.contains("action=user_write") {
+                    return None;
+                }
+                assert!(query.contains("ordering=-created"));
                 let number: usize = query.rsplit("&page=").next().unwrap().parse().unwrap();
                 // One that came after the first page moves the rest along.
                 let from = (number - 1) * 100 - usize::from(number > 1);
@@ -799,14 +804,28 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
         .iter()
         .map(|(who, at)| (who.0, at.day()))
         .collect();
-    let expected = vec![(1, 20), (3, 1), (4, 17)];
+    let expected = vec![(1, 20), (4, 17)];
     assert_eq!(last, expected);
-    let wrote = |login, upn| Wrote { login, upn };
+    // One saved time alone does not say whether it was so before.
+    let (same, nobody, changes) = (ByLog::Same, ByLog::NobodyKnows, ByLog::Changed);
+    let wrote = |login, upn, any| Wrote {
+        login,
+        // Whoever saved the one in this test saved the other with it.
+        address: login,
+        upn,
+        any,
+    };
     let expected = [
-        (TheirPerson(1), wrote(true, false)),
-        (TheirPerson(2), wrote(false, true)),
-        (TheirPerson(3), wrote(false, false)),
-        (TheirPerson(4), wrote(true, true)),
+        (TheirPerson(1), wrote(nobody, same, nobody)),
+        (TheirPerson(2), wrote(same, nobody, nobody)),
+        (
+            TheirPerson(3),
+            Wrote {
+                address: changes,
+                ..wrote(same, same, changes)
+            },
+        ),
+        (TheirPerson(4), wrote(nobody, nobody, nobody)),
     ];
     assert_eq!(changed.wrote, BTreeMap::from(expected));
     let signed_up: Vec<_> = changed.signed_up.iter().collect();
@@ -833,6 +852,145 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
     let (authentik, _) = server(answer(0)).await;
     let refused = authentik.changed_own(&moving).await;
     assert_eq!(refused, Err(NotRead::NeedsSuperuser));
+}
+
+/// Whoever saved the page for their language is held against what they were before: at a sign-in, and in an entry
+/// about them by somebody else.
+#[tokio::test]
+async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
+    let at = |minute: u32| format!("2026-12-01T09:{minute:02}:00Z");
+    // Of person 1, who is called `person1` and has `person1@example.com` today.
+    let entry = |id: u128, action: &str, by: i64, login: &str, minute, context: Value| {
+        json!({
+            "pk": uuid::Uuid::from_u128(id), "action": action, "app": "x", "context": context,
+            "user": { "pk": by, "username": login, "email": "person1@example.com" }, "created": at(minute),
+        })
+    };
+    let save = |id, minute, login: &str, name: &str| {
+        let language = json!({ "settings": { "locale": "de" } });
+        let wrote = json!({
+            "username": login, "name": name, "email": "person1@example.com", "attributes": language,
+        });
+        entry(id, "user_write", 1, login, minute, wrote)
+    };
+    let signs_in = |id, by, login: &str, minute| entry(id, "login", by, login, minute, json!({}));
+    let named = |id, by, name: &str, minute| {
+        let model = json!({ "app": "authentik_core", "model_name": "user", "pk": 1, "name": name });
+        entry(
+            id,
+            "model_updated",
+            by,
+            "x",
+            minute,
+            json!({ "model": model }),
+        )
+    };
+    let known = async |all: Vec<Value>| {
+        let all_of_them = json!(all).to_string();
+        let (authentik, _) = server(empty_but(move |path, query| {
+            let has = |part: &str| query.contains(part);
+            match path {
+                "core/users/" => Some(page(1, json!([person(1)]))),
+                "events/events/" => {
+                    let is_asked = |event: &Value| {
+                        let action = event["action"].as_str().unwrap();
+                        let login = event["user"]["username"].as_str().unwrap();
+                        if has("context_model_pk=1") {
+                            action.starts_with("model_")
+                        } else if has("action=login") {
+                            // More than was asked for, as another release could answer.
+                            action.starts_with("login")
+                                && (has("search=") || has(&format!("username={login}&")))
+                        } else {
+                            !has("action=user_write") || action == "user_write"
+                        }
+                    };
+                    let mut some: Vec<_> =
+                        all.iter().filter(|one| is_asked(one)).cloned().collect();
+                    some.sort_by_key(|event| event["created"].as_str().unwrap().to_owned());
+                    if has("ordering=-created") {
+                        some.reverse();
+                    }
+                    Some(page(some.len(), json!(some)))
+                }
+                _ => None,
+            }
+        }))
+        .await;
+        let moving = authentik.read(&[]).await.unwrap();
+        let changed = authentik.changed_own(&moving).await.unwrap();
+        let wrote = changed.wrote[&TheirPerson(1)];
+        // Nothing is said of whoever changed nothing.
+        let is_named = !changed.last.is_empty() || !changed.signed_up.is_empty();
+        // An attribute is in no list of who changed their details, and counts at the apps alone.
+        let has_attribute = all_of_them.contains("badge");
+        assert_eq!(is_named, wrote.any != ByLog::Same && !has_attribute);
+        (wrote.login, wrote.any)
+    };
+    let (same, nobody, changes) = (ByLog::Same, ByLog::NobodyKnows, ByLog::Changed);
+    let made = || named(1, 9, "Kim", 1);
+    let all_the_same = vec![made(), signs_in(2, 1, "kim", 2), save(3, 3, "kim", "Kim")];
+    assert_eq!(known(all_the_same).await, (same, same));
+    // They wrote another, and it was put back: what they have was not theirs to write.
+    let put_back = || {
+        vec![
+            made(),
+            signs_in(2, 1, "person1", 2),
+            save(3, 3, "boss", "Kim"),
+        ]
+    };
+    assert_eq!(known(put_back()).await, (same, same));
+    let mut both = put_back();
+    both[2]["context"]["email"] = json!("boss@example.com");
+    assert_eq!(known(both).await, (same, same));
+    // Somebody typed that name and did not get in. It says nothing of who they were.
+    let mut failed = signs_in(2, 1, "kim", 2);
+    failed["action"] = json!("login_failed");
+    let failed = vec![made(), failed, save(3, 3, "kim", "Kim")];
+    assert_eq!(known(failed).await, (nobody, nobody));
+    // What stands beside the language is none of it.
+    let mut beside = save(3, 3, "kim", "Kim");
+    beside["context"]["attributes"]["settings"]["badge"] = json!("7");
+    let beside = vec![made(), signs_in(2, 1, "kim", 2), beside];
+    assert_eq!(known(beside).await, (same, nobody));
+    // Whoever made themselves wrote all of it, also when they saved the same later.
+    let mut signs_up = save(2, 2, "kim", "Kim");
+    signs_up["context"]["created"] = json!(true);
+    let twice = vec![signs_up, save(3, 3, "kim", "Kim")];
+    assert_eq!(known(twice).await, (changes, changes));
+    // Two that were saved differ, whatever was before.
+    let twice = vec![save(3, 3, "kim", "Kim"), save(4, 4, "boss", "Kim")];
+    assert_eq!(known(twice).await, (changes, changes));
+    // Once, and they signed in as something else before. It is found by their address.
+    let once = vec![made(), signs_in(2, 1, "kim", 2), save(3, 3, "boss", "Kim")];
+    assert_eq!(known(once).await, (changes, changes));
+    // It was somebody else who signed in so before, or it was after.
+    let others = vec![made(), signs_in(2, 7, "boss", 2), save(3, 3, "boss", "Kim")];
+    assert_eq!(known(others).await, (nobody, nobody));
+    let after = vec![made(), save(3, 3, "boss", "Kim"), signs_in(4, 1, "boss", 4)];
+    assert_eq!(known(after).await, (nobody, nobody));
+    // The name alone, which no sign-in has.
+    let name = vec![
+        made(),
+        signs_in(2, 1, "kim", 2),
+        save(3, 3, "kim", "The Boss"),
+    ];
+    assert_eq!(known(name).await, (same, changes));
+    // The entry that their own page made of it says nothing of before, nor does one of the same moment.
+    let own = vec![
+        signs_in(2, 1, "kim", 2),
+        named(5, 1, "The Boss", 2),
+        save(3, 3, "kim", "The Boss"),
+    ];
+    assert_eq!(known(own).await, (same, nobody));
+    let mut right_before = named(5, 9, "The Boss", 2);
+    right_before["created"] = json!("2026-12-01T09:02:58Z");
+    let moment = vec![
+        signs_in(2, 1, "kim", 2),
+        right_before,
+        save(3, 3, "kim", "The Boss"),
+    ];
+    assert_eq!(known(moment).await, (same, nobody));
 }
 
 /// Its log can hold an old entry though the others of that time are gone.

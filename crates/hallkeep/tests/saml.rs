@@ -5,6 +5,7 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+mod saml_explained;
 mod support;
 
 use base64::Engine;
@@ -568,6 +569,40 @@ async fn an_app_that_was_changed_meanwhile_is_answered_as_it_is_now() {
     assert_eq!(server.browser().get(&going_on).await.status, 410);
     // Going on without signing in leads back.
     assert_eq!(browser.get(&going_on).await.onward(), sign_in);
+}
+
+/// What a page of ours still has to know is asked before the sign-in is saved. Whoever is told that it did not work can
+/// send the same request again: once it is saved, that is over.
+#[tokio::test]
+async fn a_sign_in_that_a_page_could_not_be_made_for_can_be_tried_again() {
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let mut browser = server.browser();
+    let page = through_sign_in(&mut browser, &mut passkey, &app.asking("", "")).await;
+    app.answer(&page);
+    let before = count(&server, "app_sessions").await;
+
+    // Only the question whose the app is cannot be answered.
+    let fails = "CREATE FUNCTION fails() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
+            IF current_query() LIKE 'SELECT organization_id, id FROM apps WHERE id = ANY%' THEN
+                RAISE EXCEPTION 'on purpose' USING ERRCODE = 'query_canceled';
+            END IF;
+            RETURN true;
+        END $$;
+        CREATE POLICY fails ON apps AS RESTRICTIVE FOR SELECT USING (fails())";
+    server.database.run(fails).await;
+    let asked = app.asking("", "");
+    let quietly = app.asking("IsPassive=\"true\"", "");
+    for path in [&asked, &quietly] {
+        let page = browser.get(path).await;
+        assert_eq!(page.status, 503, "{}", page.body);
+    }
+    assert_eq!(count(&server, "app_sessions").await, before);
+
+    server.database.run("DROP POLICY fails ON apps").await;
+    app.answer(&browser.get(&asked).await);
+    app.answer(&browser.get(&quietly).await);
 }
 
 /// An app that asks for no page gets an answer whatever happens, and it is no name.
@@ -1209,7 +1244,13 @@ async fn someone_in_two_organizations_chooses_and_comes_to_the_app() {
     );
     let quiet = browser.get(&app.asking("IsPassive=\"true\"", "")).await;
     assert_eq!(app.error(&quiet), "NoPassive");
-    app.answer(&browser.get(&choice).await);
+    // The page that carries the answer says whose sign-in it was, as the one that asked did.
+    let line = "This is the sign-in at <bdi>login.example.com</bdi>. It is for <bdi>Wiki</bdi>, an app \
+        of <bdi>Northwind Dental</bdi>.";
+    assert!(page.body.contains(line), "{}", page.body);
+    let answer = browser.get(&choice).await;
+    assert!(answer.body.contains(line), "{}", answer.body);
+    app.answer(&answer);
     let opened = "SELECT o.name FROM app_sessions s
         JOIN memberships m ON m.id = s.membership_id JOIN organizations o ON o.id = m.organization_id";
     assert_eq!(server.database.value(opened).await, "south");
@@ -1439,8 +1480,8 @@ async fn an_app_with_saml_stands_wherever_apps_do() {
     assert_eq!(gone.status, 400, "{}", gone.body);
 }
 
-/// What there is to do about an app with SAML is not explained yet (ticket 32f). Until then nothing is said of
-/// it that goes for OpenID Connect alone.
+/// Nothing is said of an app with SAML that goes for OpenID Connect alone. That what is said mends it is held in
+/// `saml_explained`.
 #[tokio::test]
 async fn nothing_false_is_said_of_a_sign_in_by_saml() {
     let server = Server::start().await;
@@ -1477,7 +1518,6 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
         format!("reference={}", entry["reference"].as_str().unwrap())
     };
     let fix = |told: &Value| told["fix"]["detail"].as_str().unwrap().to_owned();
-    let not_yet = "is not explained yet";
 
     // Not signed, and it has to be.
     assert_eq!(browser.get(&app.asking("", "")).await.status, 400);
@@ -1489,8 +1529,9 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
             .unwrap()
             .contains("a request that is not signed")
     );
-    assert!(fix(&told).contains(not_yet), "{told}");
-    assert_eq!(told["fix"]["requests"], json!([]));
+    assert_eq!(told["saml"], "not_signed");
+    let stops = json!({ "saml": { "checks_requests": false } });
+    assert_eq!(told["fix"]["requests"][0]["body"], stops, "{told}");
 
     let free = "UPDATE saml_connections SET checks_requests = false";
     server.database.run(free).await;
@@ -1498,7 +1539,7 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
     browser.get(&app.asking(elsewhere, "")).await;
     let told = explained(&mut browser, &last("app_request_refused").await).await;
     assert_eq!(told["code"], "redirect_address");
-    assert!(fix(&told).contains(not_yet), "{told}");
+    assert_eq!(told["saml"], "address");
 
     let stranger = App {
         id: "https://other.example.com".to_owned(),
@@ -1526,21 +1567,21 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
             "1.1:nameid-format:emailAddress",
             [
                 "names that are emailAddress",
-                "\"saml.naming.from\": \"address\"",
+                "\"saml.naming.from\": \"address\" in \"PATCH",
             ],
         ),
         (
             "2.0:nameid-format:transient",
             [
                 "new at each sign-in (transient)",
-                "Have the app ask for emailAddress or persistent",
+                "have it ask for emailAddress or persistent",
             ],
         ),
         (
             "1.1:nameid-format:X509SubjectName",
             [
                 "of a kind that is not made here",
-                "Have the app ask for emailAddress or persistent",
+                "have it ask for emailAddress or persistent",
             ],
         ),
     ] {
@@ -1552,10 +1593,7 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
         for words in words {
             assert!(said.contains(words), "{words}: {told}");
         }
-        assert!(
-            said.contains("is set up") && said.contains("to get persistent"),
-            "{told}"
-        );
+        assert!(said.contains("was set up here to get persistent"), "{told}");
         assert!(said.contains(anyway), "{told}");
         assert!(!said.contains("X509"), "{told}");
         assert!(told["why"].as_str().unwrap().contains(words[0]), "{told}");

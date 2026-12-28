@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 
 use crate::assets;
+use crate::pages::Line;
 use crate::pages::show;
 use crate::problem::{Problem, Told, protect};
 
@@ -32,6 +33,7 @@ const POLICIES: [(&str, HeaderValue); 2] = [
 #[template(path = "answer.html")]
 pub struct AnswerPage {
     pub assets: &'static str,
+    pub line: Line,
     /// The app's title.
     pub app: String,
     /// Where the app takes answers.
@@ -41,7 +43,15 @@ pub struct AnswerPage {
 }
 
 impl AnswerPage {
-    pub fn answer(app: String, address: String, fields: Vec<(&'static str, String)>) -> Response {
+    /// `owner` is the organization that the app belongs to, and `issuer` this server's address.
+    pub fn answer(
+        issuer: &str,
+        app: String,
+        owner: Option<String>,
+        address: String,
+        fields: Vec<(&'static str, String)>,
+    ) -> Response {
+        let line = Line::to(issuer, &app, owner);
         let begins = |scheme: &str| {
             let sent = address.as_bytes().get(..scheme.len());
             sent.is_some_and(|sent| sent.eq_ignore_ascii_case(scheme.as_bytes()))
@@ -51,6 +61,7 @@ impl AnswerPage {
         let page = page.and_then(|(_, policy)| {
             let mut page = show(&Self {
                 assets: assets::version(),
+                line,
                 app,
                 address,
                 fields,
@@ -144,7 +155,8 @@ mod tests {
             ("RelayState", state.to_owned()),
         ];
         let app = "\"><b>Wiki</b>".to_owned();
-        let page = AnswerPage::answer(app, address.to_owned(), fields);
+        let issuer = "https://login.example.com";
+        let page = AnswerPage::answer(issuer, app, None, address.to_owned(), fields);
         let headers = page.headers().clone();
         let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
         (headers, String::from_utf8(page.to_vec()).unwrap())

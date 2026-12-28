@@ -341,6 +341,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             allowed: wrong.allowed,
             asked_at: Some(AskedAt::SignIn),
             told_app: wrong.told,
+            saml: Some(wrong.saml),
         };
         let noted = &self.storage;
         let noted = noted.app_request_refused(Some(owner), by, &event, &reference, self.from);
@@ -394,7 +395,9 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                     .await
             }
             Decision::Refused(refused) => self.refuse(headers, turn, &session, &refused).await,
-            Decision::Choose(_) if request.quietly => self.no_answer(turn, WhyNot::NotSignedIn),
+            Decision::Choose(_) if request.quietly => {
+                self.no_answer(turn, WhyNot::NotSignedIn).await
+            }
             Decision::Choose(choices) => {
                 let Some(returned) = turn.returned else {
                     return self.send_on(headers, turn, CONTINUE).await;
@@ -402,7 +405,9 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                 let (issuer, id) = (&turn.issuer, returned.request);
                 let title = turn.app.app.title.clone();
                 let go_on = format!("{issuer}{CONTINUE}?request={id}");
-                Ok(self.pages.choose(Choosing::of(title, choices, &go_on)))
+                let owner = self.owner(turn).await?;
+                let choosing = Choosing::of(issuer.to_string(), title, owner, choices, &go_on);
+                Ok(self.pages.choose(choosing))
             }
         }
     }
@@ -417,12 +422,12 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let wrong = Wrong::not_as_asked(why, &turn.request, &app.connection);
         self.note(app.owner, Some(&app.app), wrong, Some(by))
             .await?;
-        self.no_answer(turn, why)
+        self.no_answer(turn, why).await
     }
 
     async fn sign_in(&self, headers: &HeaderMap, turn: &Turn) -> Result<Response, PageProblem> {
         if turn.request.quietly {
-            return self.no_answer(turn, WhyNot::NotSignedIn);
+            return self.no_answer(turn, WhyNot::NotSignedIn).await;
         }
         self.send_on(headers, turn, "/sign-in").await
     }
@@ -453,7 +458,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             Reason::ProofMissing(_) => WhyNot::NotSignedIn,
             _ => WhyNot::Denied,
         };
-        self.no_answer(turn, why)
+        self.no_answer(turn, why).await
     }
 
     /// Writes down that they open it, and answers. Whatever can fail before that is done before.
@@ -465,6 +470,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         has_own_sign_in: bool,
     ) -> Result<Response, PageProblem> {
         let request = &turn.request;
+        let owner = self.owner(turn).await?;
         let signer = self.signer(turn)?;
         let connection = &turn.app.connection;
         let decided = Decided::of(&granted, connection);
@@ -477,7 +483,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                 .await;
             let reference = self.visits().noted(noted, reference);
             if request.quietly {
-                return self.no_answer(turn, WhyNot::Failed);
+                return self.no_answer(turn, WhyNot::Failed).await;
             }
             return Err(PageProblem::TooMuchToSay { reference });
         }
@@ -542,7 +548,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         };
         let who = (sign_in.name.as_str(), &sign_in.profile);
         let posted = decided.answer(&sign_in.app, request, who, ids, &signer, turn.now);
-        let mut response = self.post(turn, &posted.map_err(Failed::new)?);
+        let posted = posted.map_err(Failed::new)?;
+        let mut response = self.post(turn, owner, &posted);
         if let Some(returned) = turn.returned {
             let request = returned.request.as_uuid();
             let ours = Cookies::of(&turn.issuer);
@@ -562,7 +569,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             now: turn.now,
             returned: None,
         };
-        self.no_answer(turn, WhyNot::Denied)
+        self.no_answer(turn, WhyNot::Denied).await
     }
 
     fn signer(&self, turn: &Turn) -> Result<Signer, Failed> {
@@ -570,7 +577,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
     }
 
     /// Tells the app that nothing came of it, and no more than the standard has words for.
-    fn no_answer(&self, turn: &Turn, why: WhyNot) -> Result<Response, PageProblem> {
+    async fn no_answer(&self, turn: &Turn, why: WhyNot) -> Result<Response, PageProblem> {
+        let owner = self.owner(turn).await?;
         let set_up = app(&turn.app.connection).map_err(Failed::new)?;
         let Ok(to) = turn.request.to(&set_up) else {
             return Err(PageProblem::RequestOver);
@@ -583,12 +591,22 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             why,
         };
         let posted = answer.sign(&self.signer(turn)?).map_err(Failed::new)?;
-        Ok(self.post(turn, &posted))
+        Ok(self.post(turn, owner, &posted))
     }
 
-    fn post(&self, turn: &Turn, posted: &Posted) -> Response {
+    /// The title of the organization that the app belongs to, for a page of ours. It is asked before the sign-in is
+    /// saved, since the same request cannot be sent again after that. And it is asked before anything is signed: that
+    /// takes the thread, so while many sign at once nobody there would hear the answer of the database in time.
+    async fn owner(&self, turn: &Turn) -> Result<Option<String>, Failed> {
+        let owner = self.storage.owner_of(turn.app.app.id).await;
+        owner.map_err(Failed::stored::<S>)
+    }
+
+    fn post(&self, turn: &Turn, owner: Option<String>, posted: &Posted) -> Response {
         self.pages.post(Posting {
+            issuer: turn.issuer.to_string(),
             app: turn.app.app.title.clone(),
+            owner,
             address: posted.address().to_owned(),
             answer: posted.field(),
             relay_state: turn.request.relay_state.clone(),

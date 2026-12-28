@@ -5,11 +5,15 @@
 mod check;
 mod look;
 
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
-use hallkeep_authentik::{Authentik, Database, NotOpened, NotRead, Reading, Secret, Why, seen};
+use hallkeep_authentik::{
+    Authentik, Database, Files, NoFile, NotOpened, NotRead, Reading, Secret, Why, seen,
+};
 use serde_json::Value;
+use tempfile::NamedTempFile;
 
 use crate::config_files::write_new;
 use crate::place::Place;
@@ -75,16 +79,21 @@ Examples:
         #[arg(value_name = "APP")]
         apps: Vec<String>,
     },
-    /// Ask an owner whether the people of an authentik may come, with their passwords.
+    /// Bring the people of an authentik, with their passwords, once an owner has said yes to it.
     ///
-    /// It prints the link of a page, which an owner reads and says yes on. Nobody is brought by this. It works in
-    /// the database of the machine that Hallkeep runs on, and takes the token of a superuser there, in the
-    /// variable AUTHENTIK_TOKEN. The password of authentik's database goes into AUTHENTIK_DATABASE_PASSWORD.
+    /// Without --move it prints the link of a page, which an owner reads and says yes on. Nobody is brought by
+    /// that. With --move and the id of the page it brings them: whoever is not as the owner read them any more is
+    /// left out, and named. Broken off, the same command brings the rest.
+    ///
+    /// It works in the database of the machine that Hallkeep runs on, and takes the token of a superuser there, in
+    /// the variable AUTHENTIK_TOKEN. The password of authentik's database goes into AUTHENTIK_DATABASE_PASSWORD.
     #[command(after_help = "\
 Examples:
   hallkeep import authentik people https://authentik.example.com \\
       --authentik-database postgres://hallkeep_import@db.example.com/authentik
-  hallkeep import authentik people https://authentik.example.com")]
+  hallkeep import authentik people https://authentik.example.com
+  hallkeep import authentik people https://authentik.example.com --move 019b5e0c-6b1f-7c52-8a43-0d6f1c2b7e90 \\
+      --authentik-database postgres://hallkeep_import@db.example.com/authentik --into from-authentik")]
     People {
         #[command(flatten)]
         place: Place,
@@ -106,11 +115,18 @@ pub struct PeopleToBring<M: Args> {
     pub organization: Option<String>,
     /// A flow there that can turn people away, and that everybody may pass here. You have looked at it, and the
     /// owner says yes to it by its name. Repeat it for more
-    #[arg(long, value_name = "FLOW")]
+    #[arg(long, value_name = "FLOW", conflicts_with = "agreed")]
     pub let_past: Vec<String>,
     /// After how many days a password ends that nobody has used here, from 1 to 365
-    #[arg(long, value_name = "DAYS", default_value_t = 90, value_parser = clap::value_parser!(u16).range(1..=365))]
+    #[arg(long, value_name = "DAYS", default_value_t = 90, conflicts_with = "agreed", value_parser = clap::value_parser!(u16).range(1..=365))]
     pub unused_days: u16,
+    /// Bring those whom an owner said yes to on this page, within its day. What was given with --let-past and
+    /// --unused-days then counts again
+    #[arg(long = "move", value_name = "ID")]
+    pub agreed: Option<String>,
+    /// A folder to write the files into with the groups and the apps, and in them whoever is a member by then
+    #[arg(long, value_name = "FOLDER", requires = "agreed")]
+    pub into: Option<PathBuf>,
     #[command(flatten, next_help_heading = "At the machine itself")]
     pub machine: M,
 }
@@ -119,6 +135,8 @@ pub struct PeopleToBring<M: Args> {
 pub struct Source {
     authentik: Authentik,
     database: Option<Database>,
+    /// It was allowed that nothing on the way is encrypted.
+    pub allow_http: bool,
 }
 
 impl Source {
@@ -175,6 +193,7 @@ impl<M: Args> PeopleToBring<M> {
         Ok(Source {
             authentik: authentik(&self.address, place, &variable)?,
             database: database.transpose()?,
+            allow_http: place.allow_http,
         })
     }
 }
@@ -324,6 +343,48 @@ fn write_all<'a>(
         write_new(&folder.join(name), text)?;
     }
     Ok(())
+}
+
+/// The files of those who were brought, in a folder that only its owner can open. The same command can be given
+/// again: what is there and the same stays, and so does what somebody changed. Those are named in the answer.
+pub fn write_the_rest(folder: &Path, files: &Files) -> Result<Vec<String>, Problem> {
+    let not_made = |error: std::io::Error, what: &Path| {
+        Problem::new(
+            Exit::Refused,
+            "file_not_made",
+            format!(
+                "{} could not be made: {error}.",
+                clean(&what.display().to_string())
+            ),
+            "Name a folder that you can write to, on a disk with room.",
+        )
+    };
+    make_folder(folder).map_err(|error| not_made(error, folder))?;
+    let mut others = Vec::new();
+    for file in &files.all {
+        let at = folder.join(&file.name);
+        match std::fs::read(&at) {
+            Ok(there) if there == file.text.as_bytes() => continue,
+            Ok(_) => {
+                others.push(file.name.clone());
+                continue;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(not_made(error, &at)),
+        }
+        // All of it or nothing, since half a file would be taken for one that somebody changed.
+        let whole = NamedTempFile::new_in(folder).and_then(|mut whole| {
+            whole.write_all(file.text.as_bytes())?;
+            whole.persist_noclobber(&at)?;
+            Ok(())
+        });
+        whole.map_err(|error| not_made(error, &at))?;
+    }
+    Ok(others)
+}
+
+pub fn no_file(why: &NoFile) -> Problem {
+    Problem::new(Exit::Refused, why.code(), why.to_string(), why.fix())
 }
 
 /// What whoever moves an app now has to know before.

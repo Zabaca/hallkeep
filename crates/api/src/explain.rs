@@ -15,6 +15,8 @@
 //! - **What stands in the way now** ([`InTheWay`]) is asked of the decision, now. What there is to do is
 //!   for that, and not for what once was.
 
+mod saml;
+
 use std::collections::BTreeSet;
 
 use axum::http::Method;
@@ -22,8 +24,8 @@ use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
     Differs, EndedBy, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Mention,
     Method as Way, Missing, OidcConnection, Permission, Reason, Ref, RequestFault, Role, Rules,
-    SignInFound, SignInStep, Works, compare, could_be, is_as_sent, is_back_address, is_by_saml,
-    may_return_to, to_register,
+    SamlFault, SamlStop, SignInFound, SignInStep, Works, compare, could_be, is_as_sent,
+    is_back_address, is_by_saml, may_return_to, to_register,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -126,6 +128,10 @@ pub struct Explanation {
     /// What the app was answered. Null when it was told nothing, or that is not known.
     #[schema(required = true)]
     told_app: Option<ToldAppShown>,
+    /// Of a request by SAML that was refused: which refusal it was, more closely than `code`. It never changes
+    /// either. Null for everything else, and when the app is another organization's.
+    #[schema(required = true, value_type = Option<String>, example = json!(null))]
+    saml: Option<SamlFault>,
     /// Whether what stopped it is mended by now.
     #[schema(example = false)]
     mended: bool,
@@ -133,7 +139,7 @@ pub struct Explanation {
     #[schema(required = true)]
     fix: Option<Fix>,
     /// What the decision says now, if the person proved all that they are asked for. Null when it is not
-    /// known who it was.
+    /// known who it was, or when it says yes and something else kept them out that cannot be looked up here.
     #[schema(required = true)]
     now: Option<Now>,
     /// What else there is to know.
@@ -354,7 +360,7 @@ async fn explain_sign_in<S: Storage>(mut call: Call<S>) -> Result<Answer, Proble
         }
     };
     let asked = call.query.done(asked)?;
-    let (found, by_reference) = match &asked {
+    let (mut found, by_reference) = match &asked {
         Asked::Reference(sent) => {
             let found = call.storage.sign_in_by_reference(&call.by, sent, call.now);
             let found = found.await.map_err(failed)?;
@@ -373,8 +379,10 @@ async fn explain_sign_in<S: Storage>(mut call: Call<S>) -> Result<Answer, Proble
             (found, false)
         }
     };
+    let is_measured = saml::is_measured(&call.storage, &*call.saml, &call.by, &mut found).await;
     let teller = Teller {
         found: &found,
+        is_measured,
         by: &call.by,
         organization: &organization,
         issuer: &call.issuer,
@@ -400,6 +408,8 @@ fn no_such_sign_in() -> Problem {
 /// Puts what was found into words.
 struct Teller<'a> {
     found: &'a SignInFound,
+    /// Whether it is known that an app with SAML is not told too much.
+    is_measured: bool,
     by: &'a Acting,
     /// As the caller wrote it.
     organization: &'a str,
@@ -415,6 +425,8 @@ enum InTheWay<'a> {
     Gone,
     /// The decision says no.
     Refused(&'a Reason),
+    /// It says yes, and the app would take them for somebody else, or cannot be told who they are.
+    Saml(&'a SamlStop),
 }
 
 impl InTheWay<'_> {
@@ -423,6 +435,7 @@ impl InTheWay<'_> {
             Self::Removed(_) => "app_removed",
             Self::Gone => "app_gone",
             Self::Refused(reason) => reason.code(),
+            Self::Saml(stop) => Cause::from(*stop).code(),
         }
     }
 
@@ -435,6 +448,7 @@ impl InTheWay<'_> {
         match (self, cause) {
             (Self::Refused(now), Cause::Refused(then)) => now.code() == then.code(),
             (_, Cause::Refused(Reason::AppOff | Reason::NotAMember)) => true,
+            (Self::Saml(now), then) => Cause::from(*now) == *then,
             _ => false,
         }
     }
@@ -474,6 +488,7 @@ impl<'a> Teller<'a> {
         // Whose code it was says nothing of who came here.
         let is_theirs = !attempt.is_some_and(is_of_another_app);
         let opens = self.found.opens.as_ref().filter(|_| is_theirs);
+        let is_unsure = self.is_open_unsure(&cause);
         let is_about_now = attempt.is_none();
         let outcome = match (&cause, is_about_now) {
             (Cause::Opened, false) => Outcome::Opened,
@@ -507,14 +522,24 @@ impl<'a> Teller<'a> {
                 }
                 _ => None,
             }),
+            saml: saml::fault(attempt),
             why,
             mended,
             fix,
-            now: opens.map(|opens| Now {
-                opens: opens.is_ok(),
-                roles: opens.iter().flatten().cloned().collect(),
-                reason: opens.as_ref().err().map(Reason::code),
-            }),
+            now: opens
+                .filter(|opens| opens.is_err() || !is_unsure)
+                .map(|opens| {
+                    let stops = self.found.stops.as_ref();
+                    let roles = opens.iter().flatten().filter(|_| stops.is_none());
+                    Now {
+                        opens: opens.is_ok() && stops.is_none(),
+                        roles: roles.cloned().collect(),
+                        reason: match opens {
+                            Err(reason) => Some(reason.code()),
+                            Ok(_) => stops.map(|stop| Cause::from(stop).code()),
+                        },
+                    }
+                }),
             notes,
         })
     }
@@ -527,10 +552,15 @@ impl<'a> Teller<'a> {
             return Some((attempt, cause?));
         }
         // What would stop them now comes before what once did.
-        if let Some(Err(now)) = &self.found.opens {
+        let now = match (&self.found.opens, &self.found.stops) {
+            (Some(Err(now)), _) => Some(Cause::Refused(now.clone())),
+            (_, Some(stop)) => Some(Cause::from(stop)),
+            _ => None,
+        };
+        if let Some(now) = now {
             let is_same = |cause: &Cause| cause.code() == now.code();
             let attempt = attempt.filter(|_| cause.as_ref().is_some_and(is_same));
-            return Some((attempt, Cause::Refused(now.clone())));
+            return Some((attempt, now));
         }
         Some(match cause {
             Some(cause) => (attempt, cause),
@@ -544,8 +574,9 @@ impl<'a> Teller<'a> {
             Some(AppState::Removed(now)) => Some(InTheWay::Removed(now.as_ref())),
             Some(AppState::Gone) => Some(InTheWay::Gone),
             Some(AppState::Own(_) | AppState::OfAnother) | None => {
-                let opens = self.found.opens.as_ref()?;
-                opens.as_ref().err().map(InTheWay::Refused)
+                let refused = self.found.opens.as_ref()?.as_ref().err();
+                let stops = self.found.stops.as_ref().map(InTheWay::Saml);
+                refused.map(InTheWay::Refused).or(stops)
             }
         }
     }
@@ -559,6 +590,9 @@ impl<'a> Teller<'a> {
             InTheWay::Removed(_) => format!("{the_app} was removed since."),
             InTheWay::Gone => format!("{the_app} is not here any more."),
             InTheWay::Refused(reason) => format!("{why} {}", self.why_refused(reason)),
+            InTheWay::Saml(stop) => {
+                format!("{why} {}", self.why_kept_out(&Cause::from(stop), None))
+            }
         };
         Note::new(now.code(), why, fix)
     }
@@ -580,6 +614,7 @@ impl<'a> Teller<'a> {
     fn fix_now(&self, now: InTheWay<'_>) -> Fix {
         match now {
             InTheWay::Refused(reason) => self.fix_refused(reason, None),
+            InTheWay::Saml(stop) => self.fix_kept_out(&Cause::from(stop), None),
             InTheWay::Removed(Some(now)) => elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
@@ -791,10 +826,17 @@ impl<'a> Teller<'a> {
                     Some(last)
                         if is_known && attempt.is_some_and(|one| self.could_be_anyones(one)) =>
                     {
-                        format!(
-                            "{who} got into {app}, last at {}, and not with this request.",
-                            at(last)
-                        )
+                        let last = at(last);
+                        // Whether an app with SAML took them, nobody knows here. Of another organization's
+                        // it is not known which of the two it is.
+                        let before = if self.has_saml() {
+                            format!("{who} was last sent to {app} with an answer at {last}")
+                        } else if self.own_oidc().is_some() {
+                            format!("{who} got into {app}, last at {last}")
+                        } else {
+                            format!("{who} opened {app}, last at {last}")
+                        };
+                        format!("{before}, and not with this request.")
                     }
                     _ => format!("{who} did not get into {app}."),
                 },
@@ -825,6 +867,9 @@ impl<'a> Teller<'a> {
             let has = oidc.zip(sent);
             has.is_some_and(|(oidc, sent)| may_return_to(&addresses(oidc), public, sent))
         };
+        if let Some(fault) = saml::fault(attempt) {
+            return self.is_saml_mended(fault, sent);
+        }
         match cause {
             Cause::Refused(reason) => match reason {
                 Reason::AppOff => match &self.found.opens {
@@ -867,7 +912,14 @@ impl<'a> Teller<'a> {
                 | RequestFault::TokenOfAnotherApp
                 | RequestFault::SignOutHint => false,
             },
-            Cause::Replayed | Cause::Opened | Cause::NotFetched => false,
+            // Asked of the app as it is now. Of another organization's that cannot be.
+            Cause::NameOfSomeoneElse | Cause::ToldTooMuch => {
+                self.has_saml()
+                    && !self.is_open_unsure(cause)
+                    && matches!(self.found.opens, Some(Ok(_)))
+                    && self.found.stops.is_none()
+            }
+            Cause::Replayed | Cause::Opened | Cause::NotFetched | Cause::AddressNeeded => false,
         }
     }
 
@@ -877,6 +929,9 @@ impl<'a> Teller<'a> {
         let Event::AppRequestRefused { why, allowed, .. } = &attempt.event else {
             return None;
         };
+        if saml::fault(Some(attempt)) == Some(SamlFault::Address) {
+            return self.saml_compared(sent(attempt)?, allowed);
+        }
         let own = self.own_oidc();
         let (now, public) = match why {
             RequestFault::RedirectAddress => (own.map(all_redirects), self.is_public()),
@@ -899,14 +954,17 @@ impl<'a> Teller<'a> {
     fn is_saml(&self, attempt: Option<&Attempted>) -> bool {
         self.has_saml()
             || attempt.is_some_and(|one| {
-                let is_unknown = matches!(
+                let is_of_saml = matches!(
                     one.event,
-                    Event::AppRequestRefused {
-                        why: RequestFault::AppUnknown,
-                        ..
-                    }
+                    Event::SamlNameRefused { .. }
+                        | Event::SamlAnswerTooLong { .. }
+                        | Event::AppRequestRefused {
+                            why: RequestFault::AppUnknown,
+                            ..
+                        }
+                        | Event::AppRequestRefused { saml: Some(_), .. }
                 );
-                is_unknown || is_by_saml(&one.event)
+                is_of_saml || is_by_saml(&one.event)
             })
     }
 
@@ -928,6 +986,11 @@ impl<'a> Teller<'a> {
     fn why(&self, cause: &Cause, attempt: Option<&Attempted>) -> String {
         let (app, the_app, who, them) = (self.app(), self.the_app(), self.who(), self.them());
         let sent = attempt.and_then(sent);
+        if let (Cause::Request(why, _), Some(_)) = (cause, saml::fault(attempt))
+            && let Some(why) = self.why_saml(*why, sent)
+        {
+            return why;
+        }
         match cause {
             Cause::Refused(reason) => {
                 let why = self.why_refused(reason);
@@ -1062,8 +1125,14 @@ impl<'a> Teller<'a> {
                     fetched: Fetched::Yes,
                     ..
                 }) => format!("Hallkeep let {them} in, and {app} came for its tokens."),
+                Some(_) if self.is_saml(attempt) => format!(
+                    "Hallkeep let {them} in and sent them to {app} with an answer that says who they are. Whether {app} let them in is not known here."
+                ),
                 Some(_) => format!("Hallkeep let {them} in and sent them back to {app}."),
             },
+            Cause::NameOfSomeoneElse | Cause::AddressNeeded | Cause::ToldTooMuch => {
+                self.why_kept_out(cause, attempt)
+            }
             Cause::NotFetched => format!(
                 "Hallkeep let {who} in and sent them back to {app} with a code, and {app} never came to exchange it for its tokens."
             ),
@@ -1133,27 +1202,17 @@ impl<'a> Teller<'a> {
                     "Ask the organization that {app} belongs to. Under the same reference it sees what the app sent, and what to do."
                 ),
             )),
+            Cause::Request(..) if let Some(fault) = saml::fault(attempt) => {
+                Some(self.fix_saml(fault, attempt))
+            }
             Cause::Request(why, _) if self.has_saml() && *why != RequestFault::AppUnknown => {
-                // What is wrong between what it asks for and what it is set up to get is said where that was found.
-                if let Some(Event::AppRequestRefused {
-                    told_app: Some(told),
-                    ..
-                }) = attempt.map(|attempt| &attempt.event)
-                {
-                    return keeper(told.detail.clone());
-                }
                 keeper(format!(
-                    "How to mend this for an app that uses SAML is not explained yet. \"GET {}/apps/{}\" shows what Hallkeep has of {app}, and what {app} has to have in its settings: hold the two against each other.",
-                    self.at(),
-                    self.app_name()
+                    "What exactly was wrong is not in an entry as old as this. Open {app} again, and ask with the new reference."
                 ))
             }
             Cause::Request(why, asked_at) => match why {
                 // No organization has one of an app with OpenID Connect in its log.
-                RequestFault::AppUnknown => keeper(format!(
-                    "What an app with SAML calls itself has to be its \"saml.id\" here, letter for letter. \"GET {}/apps\" shows it for each.",
-                    self.at()
-                )),
+                RequestFault::AppUnknown => Some(self.fix_saml(SamlFault::NoApp, attempt)),
                 RequestFault::AppNotProven => Some(self.fix_secret(attempt)),
                 RequestFault::RedirectAddress => {
                     let gone = attempt.and_then(sent).filter(|sent| is_back_address(sent));
@@ -1247,6 +1306,9 @@ impl<'a> Teller<'a> {
                     _ => " It is told no role, because none was given.".to_owned(),
                 };
                 keeper(format!("If {app} does not let them in, look in its own log at that time.{roles}"))
+            }
+            Cause::NameOfSomeoneElse | Cause::AddressNeeded | Cause::ToldTooMuch => {
+                Some(self.fix_kept_out(cause, attempt))
             }
             Cause::NotFetched => keeper(format!(
                 "Look in the log of {app} at that time. Most often its server cannot reach Hallkeep: from there, open {}/.well-known/openid-configuration. {again}",
@@ -1673,7 +1735,11 @@ impl<'a> Teller<'a> {
         let was_decided = opened.is_some()
             || matches!(
                 cause,
-                Cause::Refused(_) | Cause::Request(RequestFault::WayOfSignIn, _)
+                Cause::Refused(_)
+                    | Cause::Request(RequestFault::WayOfSignIn, _)
+                    | Cause::NameOfSomeoneElse
+                    | Cause::AddressNeeded
+                    | Cause::ToldTooMuch
             );
         let done = |detail: String| (State::Done, detail);
         let unknown = (State::Unknown, String::new());
@@ -1868,6 +1934,12 @@ impl<'a> Teller<'a> {
                     when(last)
                 ));
             }
+            let answered = self.is_answered();
+            if let Some(answered) =
+                answered.filter(|_| !saml::fault(Some(attempt)).is_some_and(Self::is_said))
+            {
+                detail.push_str(&format!(" {answered}."));
+            }
             notes.push(Note::new(
                 "sender_not_known",
                 detail,
@@ -2008,7 +2080,11 @@ const REDIRECT: &str = "redirect_addresses";
 /// the organization, and what is to be done about it is what stands in the way now.
 fn is_the_apps(cause: &Cause, attempt: Option<&Attempted>) -> bool {
     match cause {
-        Cause::Refused(_) | Cause::Opened => false,
+        Cause::Refused(_)
+        | Cause::Opened
+        | Cause::NameOfSomeoneElse
+        | Cause::AddressNeeded
+        | Cause::ToldTooMuch => false,
         Cause::Replayed | Cause::NotFetched => true,
         Cause::Request(why, _) => match why {
             RequestFault::SomeoneElse
@@ -2086,7 +2162,10 @@ fn elsewhere(who: WhoFixes, detail: impl Into<String>) -> Fix {
 fn could_stop_anyone(cause: &Cause) -> bool {
     match cause {
         Cause::Refused(_) | Cause::Opened | Cause::NotFetched => true,
-        Cause::Replayed => false,
+        // Between the app and one person.
+        Cause::Replayed | Cause::NameOfSomeoneElse | Cause::AddressNeeded | Cause::ToldTooMuch => {
+            false
+        }
         Cause::Request(why, _) => match why {
             RequestFault::AppUnknown
             | RequestFault::AppNotProven

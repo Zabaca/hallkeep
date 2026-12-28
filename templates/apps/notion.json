@@ -41,8 +41,9 @@
           { "name": "lastName", "from": "family_name" }
         ]
       },
+      "once_added": "Try signing in. Only SAML SSO comes last, once you have signed in through Hallkeep: it signs members out and turns every other way off for them. To turn it off again when Hallkeep fails, sign in by email and password as a workspace owner on Business, and as an organization owner on Enterprise where the organization manages SAML: no other owner gets past it there.",
       "where": {
-        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Turn on Enable SAML SSO with the Login method Any method. Only SAML SSO comes last, once you have signed in through Hallkeep: it signs members out and turns every other way off for them. To turn it off again when Hallkeep fails, sign in by email and password as a workspace owner on Business, and as an organization owner on Enterprise where the organization manages SAML: no other owner gets past it there."
+        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Turn on Enable SAML SSO with the Login method Any method."
       },
       "settings": [
         { "field": "IdP metadata URL", "value": "{saml_metadata_address}" }

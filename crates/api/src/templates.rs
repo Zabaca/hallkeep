@@ -253,6 +253,10 @@ pub struct InTheApp {
     r#where: PlaceInApp,
     /// In the order of doing it.
     settings: Vec<SettingInApp>,
+    /// What to do in the app once it is added, and no earlier: testing it, confirming it, turning it
+    /// on. Null when nothing has to wait for that.
+    #[schema(required = true, example = json!(null))]
+    once_added: Option<&'static str>,
     /// What costs an hour if nobody says it.
     #[schema(example = json!([]))]
     notes: Vec<&'static str>,
@@ -320,6 +324,7 @@ impl InTheApp {
                     note: one.note,
                 })
                 .collect(),
+            once_added: template.once_added(),
             notes: unchecked.into_iter().chain(notes).collect(),
             tried: template.is_tried(),
             version: template.checked.version.as_deref(),

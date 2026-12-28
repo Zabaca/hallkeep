@@ -21,6 +21,9 @@ pub struct Saml {
     /// What has to be so before somebody begins, beside what the app costs.
     #[serde(default)]
     pub first: Vec<String>,
+    /// What is done in the app once it is added, and no earlier: until then every sign-in from it is
+    /// refused.
+    once_added: Option<String>,
     add: Option<Add>,
     metadata_address: Option<String>,
     #[serde(rename = "where")]
@@ -181,6 +184,12 @@ impl Template {
         let used: BTreeSet<&str> = saml.texts().flat_map(|text| names(text)).collect();
         let blanks = self.blanks.iter();
         blanks.filter(|one| used.contains(&*one.name)).collect()
+    }
+
+    /// What is done in the app once it is added to Hallkeep, where it is connected by SAML.
+    pub fn once_added(&self) -> Option<&str> {
+        let saml = self.saml().filter(|_| self.is_by_saml())?;
+        saml.once_added.as_deref()
     }
 
     /// What is said to whoever adds the app, where it has no page of its own that begins signing in. "My
