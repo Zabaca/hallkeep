@@ -2603,10 +2603,35 @@ async fn a_code_says_that_an_address_is_theirs_only_where_the_page_named_it() {
         JOIN organizations o ON o.id = m.organization_id WHERE m.address_said";
     assert_eq!(server.database.value(said).await, "northwind-dental");
 
+    // A link can lead through one that does not show it. That is not named on the page, and is told nothing
+    // when it writes the address after.
+    let away = "UPDATE memberships SET address = 'robin@example.com' WHERE organization_id =";
+    server.database.run(format!("{away} '{south}'")).await;
+    write(&mut browser, &server, "ann@example.com").await;
+    let through = format!("?through={south}");
+    let page = browser.get(&format!("/ways-in{through}")).await;
+    let (_, form) = page.body.split_once(">ann@example.com<").unwrap();
+    let (_, form) = form.split_once("/ways-in/addresses/").unwrap();
+    let (id, form) = form.split_once('"').unwrap();
+    let named = support::field(form.split_once("</form>").unwrap().0, "named");
+    assert_eq!(named.split(',').count(), 1, "{named}");
+    let path = format!("/ways-in/addresses/{id}{through}");
+    let sent = [("named", named.as_str())];
+    let code = browser.send_in(&path, &page.form_token(), &sent).await;
+    let digits = digits_sent(&mail, "ann@example.com").await;
+    let there = "UPDATE memberships SET address = 'ann@example.com' WHERE organization_id =";
+    server.database.run(format!("{there} '{south}'")).await;
+    let done = browser.fill_in(&code.onward(), &[("code", &digits)]).await;
+    assert!(
+        done.onward().contains("said=address-shown"),
+        "{}",
+        done.body
+    );
+    assert_eq!(server.database.value(said).await, "northwind-dental");
+
     // On the way through one of them they say it to that one, though the page names both.
     let both = "UPDATE memberships SET address = 'lee@example.com'";
     server.database.run(both).await;
-    let through = format!("?through={south}");
     let page = browser.get(&format!("/ways-in{through}")).await;
     let (_, form) = page.body.split_once(">lee@example.com<").unwrap();
     let (_, form) = form.split_once("/ways-in/addresses/").unwrap();

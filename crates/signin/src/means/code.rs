@@ -255,14 +255,13 @@ pub async fn verify<S: Storage>(
     let mut addresses = means.addresses.iter();
     let own = addresses.find(|one| one.id == id && !one.is_verified);
     let own = own.ok_or(Problem::from(&GONE))?;
-    let says_to: Vec<_> = match asked.through() {
-        Some(one) => vec![one],
-        None => {
-            let shown_by = own.shown_by.iter().map(|one| one.organization);
-            let named: BTreeSet<_> = named.ids().collect();
-            shown_by.filter(|one| named.contains(one)).collect()
-        }
-    };
+    let shown_by = own.shown_by.iter().map(|one| one.organization);
+    let named: BTreeSet<_> = named.ids().collect();
+    let mut says_to: Vec<_> = shown_by.filter(|one| named.contains(one)).collect();
+    // Anybody can write a link that leads through an organization, so that alone names none.
+    if let Some(one) = asked.through().filter(|one| says_to.contains(one)) {
+        says_to = vec![one];
+    }
     code_to_show(&app, &here, &full, &own.address, &asked, &says_to).await
 }
 
