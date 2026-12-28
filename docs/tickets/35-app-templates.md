@@ -69,7 +69,7 @@ What needs nothing of 32e: an app is added from its file by the command (`hallke
 **Measured:** `scripts/try-app` now adds each app by its name and address alone, and puts into it what the answer says. All ten tried apps signed in that way. One test adds Grafana by the API, the command, the tool and a file, and finds the four apps the same but for their names and ids.
 
 **Decided while building:**
-- An app is not tied to its template afterwards. A file that names one is read with the template of the server's version, so after an upgrade a plan can show a change that the template brought, and `hallkeep export` writes the app out in full.
+- A template counts when the app is made, and never after (changed after review). A file that names one for an app that is there changes nothing by it and compares nothing with it: the plan says so at the app, and names the line that would, when the blanks are for another address. Before, an unchanged file could change an app after an upgrade.
 - What is given beside a template counts before it, and passes the same rules.
 - `{app_url}` may be typed without `https://`. A whole address that was copied from the app, such as Google's redirect address, is taken letter for letter.
 

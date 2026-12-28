@@ -1173,6 +1173,7 @@ mod tests {
             email: None,
             sign_in: None,
             with: Vec::new(),
+            not_kept: Vec::new(),
         };
         let refused = Event::AppRefused {
             app: app(),

@@ -122,6 +122,11 @@ const FORMS: &[(&str, Leads)] = &[
     ("OidcAddresses::REVOCATION", Others),
     ("OidcAddresses::USERINFO", Others),
     ("OidcAddresses::INTROSPECTION", Others),
+    // From the app, for whoever is to sign in there. They come back to the app by a page whose policy is its own.
+    (
+        "/saml/{organization}/sign-in",
+        On("an answer by SAML goes to the app, which leads on to another host"),
+    ),
     // What there is not, on the pages.
     ("fallback async || Problem::NotFound", Here),
     ("method_not_allowed_fallback async || Problem::Method", Here),

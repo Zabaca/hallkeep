@@ -12,6 +12,10 @@ use crate::{
 
 /// How long a link from the machine itself is good for.
 pub const LINK_LASTS: Duration = Duration::hours(1);
+/// The same of the first letter to somebody whom a move from another login server brought, and who was never
+/// here. It comes when nobody waits for it, as an invitation does. Whoever has anything to say inside Hallkeep
+/// gets none: an admin does not come by a letter alone.
+pub const FIRST_LINK_LASTS: Duration = Duration::days(7);
 
 /// What setup made. The first two never change (ADR 0007).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,7 +85,7 @@ pub struct ToShow {
 pub struct HomeApp {
     pub id: AppId,
     pub title: String,
-    /// Where it is opened. Without one it is not on the page, once that has links (ticket 14).
+    /// Where it is opened: its own address, or one of ours for an app with SAML that has none.
     pub launch_address: Option<String>,
 }
 

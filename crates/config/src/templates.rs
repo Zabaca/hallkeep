@@ -5,6 +5,7 @@
 //! app is held to. A file of `templates/` is data: nothing in it is run.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::LazyLock;
 
 use hallkeep_core::OidcAddresses;
@@ -181,14 +182,14 @@ pub struct Own<'a> {
 }
 
 /// What to put where in the app.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct Told<'a> {
     pub place: String,
     pub place_address: Option<String>,
     pub settings: Vec<Enter<'a>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct Enter<'a> {
     /// As the app calls it.
     pub field: &'a str,
@@ -198,6 +199,23 @@ pub struct Enter<'a> {
     pub secret: bool,
     pub optional: bool,
     pub note: Option<&'a str>,
+}
+
+/// A value can hold the secret, so none is shown.
+impl fmt::Debug for Told<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = out.debug_struct("Told");
+        shown
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Enter<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = out.debug_struct("Enter");
+        shown.field("field", &self.field).finish_non_exhaustive()
+    }
 }
 
 static ALL: LazyLock<Vec<Template>> = LazyLock::new(|| {
@@ -307,12 +325,22 @@ impl Blank {
             let read = values::redirect_address(sent, public);
             return read.map_err(|why| self.wrong(why.detail));
         }
+        // With "https://" put before it, a half-written one would be an app at the host "https".
+        let host = sent.split(['/', ':']).next().unwrap_or_default();
+        let half = ["http", "https"]
+            .iter()
+            .any(|one| host.eq_ignore_ascii_case(one));
         let whole = match sent.contains("://") {
             true => sent.trim_end_matches('/').to_owned(),
+            false if half || sent.contains(":/") || sent.contains("//") => {
+                return Err(self.wrong(
+                    "This is not a whole address. Write it as https://, then the address.",
+                ));
+            }
             false => format!("https://{}", sent.trim_end_matches('/')),
         };
         // They stand in the app's settings, which are often a file that such a character would break.
-        if whole.contains(['"', '\'', '`', '<', '>', '{', '}', '|', '^']) {
+        if whole.contains(['"', '\'', '`', '<', '>', '{', '}', '|', '^', '\\']) {
             return Err(self.wrong("There is a character in this that no address of an app has."));
         }
         if whole.contains(['?', '#']) {

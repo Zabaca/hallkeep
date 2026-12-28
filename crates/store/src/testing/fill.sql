@@ -13,7 +13,7 @@ BEGIN
     LOOP
         SELECT string_agg(quote_ident(a.attname), ', '), string_agg(
             -- Whose a row is stays as it is, unless nothing else tells it from the others.
-            CASE WHEN a.attname IN ('kind', 'tried') OR a.attname IN ('organization_id', 'person_id')
+            CASE WHEN a.attname IN ('kind', 'tried', 'place') OR a.attname IN ('organization_id', 'person_id')
                     AND t NOT IN ('memberships', 'person_emails', 'subjects')
                     AND NOT i.alone
                     OR a.attname = 'organization_id' AND t = 'memberships' OR NOT i.is_unique
@@ -28,7 +28,8 @@ BEGIN
         INTO cols, vals
         FROM pg_attribute a JOIN pg_type y ON y.oid = a.atttypid
             JOIN pg_type b ON b.oid = CASE y.typtype WHEN 'd' THEN y.typbasetype ELSE y.oid END
-            CROSS JOIN LATERAL (SELECT count(*) > 0 OR a.attname = 'address' AND t = 'person_emails' AS is_unique,
+            CROSS JOIN LATERAL (SELECT count(*) > 0 OR a.attname = 'address' AND t = 'person_emails'
+                    OR a.attname = 'name_there' AS is_unique,
                 coalesce(bool_or(array_length(x.indkey::int2[], 1) = 1), false) AS alone
                 FROM pg_index x WHERE x.indrelid = a.attrelid AND x.indisunique
                     AND a.attnum = ANY (x.indkey)) i
