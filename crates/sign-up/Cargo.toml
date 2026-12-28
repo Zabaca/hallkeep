@@ -1,0 +1,15 @@
+[package]
+name = "hallkeep-sign-up"
+description = "What stands before a sign-up that anybody can make: the domains of throwaway addresses"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hallkeep-core.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

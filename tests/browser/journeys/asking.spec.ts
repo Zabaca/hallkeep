@@ -124,6 +124,28 @@ for (const { width, scheme } of WAYS) {
     );
     await robin.see("the-log");
 
+    // Another request, for a change of the rules: how they are stands beside how they would be, and a
+    // no can say why, which the agent reads.
+    const rules = await agent(line, "rules change --method passkey");
+    expect(rules.code, rules.said).toBe(9);
+    const second = /\/approvals\/[^/\s]+\/([0-9a-f-]{36})/.exec(rules.said)?.[1] ?? "";
+    await page.goto(home);
+    await robin.press(waits.getByRole("link", { name: "Read and answer" }));
+    await expect(page.getByRole("columnheader", { name: "Then" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "a passkey and a password" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sign-in rules in Settings" })).toBeVisible();
+    await robin.see("the-rules-now-and-then");
+    await robin.press(page.getByText("Say why, if you say no"));
+    const why = "Not before the front desk has passkeys.";
+    await robin.type(page.getByRole("textbox", { name: /^The agent reads this/ }), why);
+    await robin.see("a-no-with-its-reason");
+    await robin.press(page.getByRole("button", { name: "No, change nothing" }));
+    await expect(page.getByText(`Nothing was changed. In their words: ${why}`)).toBeVisible();
+    await robin.see("said-no");
+    const heard = await agent(line, `approval show ${second}`);
+    expect(heard.said).toMatch(new RegExp(`Why not, in their words +${why}`));
+    await robin.press(page.getByRole("link", { name: "Back to the console" }));
+
     // The key leaks. A new one, and the old one ended, by one press.
     await agents();
     await robin.press(

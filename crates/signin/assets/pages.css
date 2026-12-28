@@ -745,6 +745,46 @@ noscript .trouble {
   padding: var(--space-2) 0;
   font-size: var(--text);
 }
+/* Why somebody says no, which is never asked for. */
+.why-no summary {
+  width: fit-content;
+  padding: var(--space-2) 0;
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+  cursor: pointer;
+}
+.why-no label {
+  display: block;
+  margin-bottom: var(--space-2);
+}
+.why-no .in {
+  margin-bottom: var(--space-3);
+}
+/* The sign-in rules as they are beside how they would be. */
+.compared {
+  width: 100%;
+  max-width: 36rem;
+  margin-top: var(--space-5);
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.compared th,
+.compared td {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.compared thead th {
+  font-size: var(--text-small);
+}
+.compared tbody th {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--rule);
+}
+.compared ~ p {
+  margin-top: var(--space-3);
+}
 .answer.over {
   background: var(--sheet);
 }

@@ -32,6 +32,19 @@ describe("accentFor", () => {
     }
   });
 
+  test("it gives the cases that the server's sums give", async () => {
+    // The server draws the sign-in page by sums of its own (crates/look), so both read this file.
+    const file = new URL("../../../crates/look/cases/accent.json", import.meta.url);
+    const cases: { colour: string; shades?: AccentProperties; refused?: string }[] =
+      await Bun.file(file).json();
+    expect(cases.length).toBeGreaterThan(250);
+    for (const { colour, shades, refused } of cases) {
+      const result = accentFor(colour);
+      const got: unknown = result.ok ? result.properties : result.problem.code;
+      expect(got, colour).toEqual(shades ?? refused);
+    }
+  });
+
   test("the same colour is read from every way of writing it", () => {
     const forms = [
       "#f00",

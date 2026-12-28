@@ -394,13 +394,7 @@ fn is(known: &Known) -> Option<String> {
     match known.kind {
         KnownKind::App if !at.is_empty() => said.push(format!("leads to {}", listed(&at))),
         KnownKind::Person if !at.is_empty() => {
-            let is_shown = known.came.as_ref().is_none_or(|came| came.shown);
-            let doubt = if is_shown {
-                ""
-            } else {
-                ", which nothing here shows to be theirs"
-            };
-            said.push(format!("has the address {}{doubt}", listed(&at)));
+            said.push(format!("has the address {}", listed(&at)));
         }
         _ => {}
     }
@@ -427,7 +421,14 @@ fn is(known: &Known) -> Option<String> {
     said.extend(known.before.iter().map(|one| had("was called", one)));
     said.extend(known.was_at.iter().map(|one| had("had the address", one)));
     said.extend(known.came.iter().flat_map(came));
-    (!said.is_empty()).then(|| format!("{what} {}.", listed(&said)))
+    // A sentence of its own, after all that is said of them: it is what to stop at.
+    let shown = known.came.as_ref().is_none_or(|came| came.shown);
+    let doubt = if known.kind == KnownKind::Person && !at.is_empty() && !shown {
+        " Nothing here shows that this address is theirs, so it does not prove who they are."
+    } else {
+        ""
+    };
+    (!said.is_empty()).then(|| format!("{what} {}.{doubt}", listed(&said)))
 }
 
 fn losers(asked: &Asked) -> String {
@@ -1230,7 +1231,10 @@ mod tests {
         assert_eq!(folds.len(), 1);
         assert_eq!(folds[0].1.len(), 7);
         assert!(says[1].contains("invited by the agent"), "{says:?}");
-        assert!(says[2].contains("nothing here shows"), "{says:?}");
+        assert!(
+            says[2].contains("Nothing here shows that this address"),
+            "{says:?}"
+        );
     }
 
     #[test]

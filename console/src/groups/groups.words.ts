@@ -19,6 +19,8 @@ export const words = {
     form: "The new group",
     name: "What people call it",
     short: "Short name",
+    /** Before the group that has the short name that was asked for. */
+    there: "It is here:",
     shortHelp: "For commands and files: small letters, digits and hyphens.",
   },
   members: {
@@ -36,6 +38,7 @@ export const words = {
     already: "Already in it",
     put: "Put in",
     putting: "Putting in…",
+    notPut: (who: string, what: string) => `${who} was not put in: ${what}`,
   },
   apps: {
     title: "What it opens",

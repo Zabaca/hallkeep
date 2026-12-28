@@ -411,7 +411,17 @@ async fn settings_say_which_file_sets_them_and_whom_a_change_touches() {
         (&worse, &json!(0))
     );
     let told: Vec<_> = said.as_object().unwrap().keys().collect();
-    assert_eq!(told, ["joined_lately", "now", "people", "then", "worse"]);
+    assert_eq!(
+        told,
+        [
+            "address_not_said",
+            "joined_lately",
+            "now",
+            "people",
+            "then",
+            "worse"
+        ]
+    );
     let text = said.to_string();
     for theirs in ["example.com", &a.member.membership.to_string(), "Member"] {
         assert!(!text.contains(theirs), "{text}");
@@ -2233,6 +2243,23 @@ async fn whoever_asked_for_access_is_answered_once() {
     let told = api.post(&path(&own[0], "decline"), said, &admin).await;
     assert_eq!(told.good(), own[0]);
     assert_eq!(list(String::new()).await.len(), 0);
+}
+
+/// Whoever adds what is there is told which it is.
+#[tokio::test]
+async fn a_group_that_is_there_already_is_named() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let groups = "/api/v1/organizations/org-a/groups";
+    let made = json!({ "name": "night-shift", "title": "Night shift" });
+    api.post(groups, made.clone(), &admin).await.good();
+    let again = api.post(groups, made, &admin).await;
+    assert_eq!(again.problem(), "name_taken");
+    assert_eq!(again.json()["field"], "name");
+    assert_eq!(
+        again.json()["detail"],
+        "There is a group called night-shift already."
+    );
 }
 
 /// Nobody is called something that a reader does not see, by whichever field it is sent.
