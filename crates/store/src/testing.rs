@@ -8,7 +8,8 @@
 )]
 
 use std::str::FromStr;
-use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -121,9 +122,13 @@ const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 10 })
 pub async fn open(url: &str) -> Store {
     for _ in 0..10 {
         let options = setup::options(url).expect("the address is one of a database");
-        match Store::open_with(options, PATIENCE, setup::CONNECTIONS).await {
+        match Store::set_up(options, PATIENCE, setup::CONNECTIONS, setup::any_ring).await {
             Err(SetupError::Connect { .. }) => {}
-            opened => return opened.expect("the store opens on this database"),
+            opened => {
+                let (store, connection) = opened.expect("the store opens on this database");
+                closed_by_postgres(connection).await;
+                return store;
+            }
         }
     }
     panic!("the test server does not answer");
@@ -143,11 +148,23 @@ const SERVER: &str = "HALLKEEP_TEST_DATABASE_URL";
 /// leaves one behind fails. Where one test runs several cases at once, each with its own, they share a
 /// thread: give the databases back and drop them when all are done, or the first case to finish freezes
 /// the others halfway.
+///
+/// Whoever closes a connection first keeps its port for a while (30 s on macOS, which has 16,384 for all
+/// programs together), and thousands were closed in a minute. So what a test asks for again and again goes
+/// over one connection, and Postgres is the one that closes: by dropping the database while they are open.
 pub struct TestDatabase {
     server: PgConnectOptions,
     name: String,
     pool: PgPool,
+    /// The one behind the walls, while nobody uses it.
+    kept: Mutex<Option<PgConnection>>,
+    /// How many of those there were.
+    opened: AtomicU32,
+    is_gone: bool,
 }
+
+/// More connections behind the walls than any test needs to one database.
+const TOO_MANY: u32 = 50;
 
 impl TestDatabase {
     pub async fn create() -> Self {
@@ -168,18 +185,36 @@ impl TestDatabase {
         let server = server();
         let name = new_name();
         execute(&server, format!("CREATE DATABASE {name} {options}")).await?;
-        let pool = PgPool::connect_with(server.clone().database(&name))
-            .await
-            .expect("the new test database can be reached");
-        Ok(Self { server, name, pool })
+        // Most tests never ask it, so it connects when one does.
+        let pool = PgPool::connect_lazy_with(server.clone().database(&name));
+        Ok(Self {
+            server,
+            name,
+            pool,
+            kept: Mutex::default(),
+            opened: AtomicU32::default(),
+            is_gone: false,
+        })
     }
 
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
 
-    /// A connection behind the walls: it sees and changes the rows of every organization.
+    /// A connection behind the walls: it sees and changes the rows of every organization. Where it is asked
+    /// for again and again, give it back with [`Self::keep`].
     pub async fn superuser(&self) -> PgConnection {
+        let kept = self.kept.lock().expect("nobody panics with it").take();
+        if let Some(mut kept) = kept
+            // A test may have ended it, with others.
+            && kept.ping().await.is_ok()
+        {
+            return kept;
+        }
+        assert!(
+            self.opened.fetch_add(1, Ordering::Relaxed) < TOO_MANY,
+            "this test opens one connection after another: give them back with `keep`"
+        );
         let options = self.server.clone().database(&self.name);
         let mut connection = options.connect().await.expect("the database answers");
         connection
@@ -189,11 +224,20 @@ impl TestDatabase {
         connection
     }
 
-    /// Runs statements behind the walls, to set up what a test needs.
+    /// Gives back one from [`Self::superuser`], with nothing left on it, for whoever asks next.
+    pub async fn keep(&self, mut connection: PgConnection) {
+        if connection.execute(AS_IF_NEW).await.is_ok() {
+            *self.kept.lock().expect("nobody panics with it") = Some(connection);
+        }
+    }
+
+    /// Runs statements behind the walls, to set up what a test needs. A lock or a setting is over with them.
     pub async fn run(&self, sql: impl Into<String>) {
         let sql = sql.into();
-        let done = self.superuser().await.execute(AssertSqlSafe(sql)).await;
+        let mut db = self.superuser().await;
+        let done = db.execute(AssertSqlSafe(sql)).await;
         done.expect("the test's own statement runs");
+        self.keep(db).await;
     }
 
     /// Sets up one more outside login of this organization.
@@ -220,10 +264,12 @@ impl TestDatabase {
     /// The one value that a query finds behind the walls, as text.
     pub async fn value(&self, sql: impl Into<String>) -> String {
         let sql = format!("SELECT ({})::text", sql.into());
-        sqlx::query_scalar(AssertSqlSafe(sql))
-            .fetch_one(&mut self.superuser().await)
-            .await
-            .expect("the test's own query finds one value")
+        // The tables may be others the next time.
+        let query = sqlx::query_scalar(AssertSqlSafe(sql)).persistent(false);
+        let mut db = self.superuser().await;
+        let value = query.fetch_one(&mut db).await;
+        self.keep(db).await;
+        value.expect("the test's own query finds one value")
     }
 
     /// Waits until a statement in this database waits for what another has locked, so that a test
@@ -287,6 +333,11 @@ impl TestDatabase {
     }
 }
 
+/// What ends with a connection, for one that is kept. What it read and wrote is counted at once, too.
+const AS_IF_NEW: &str = "ROLLBACK; RESET SESSION AUTHORIZATION; RESET ALL; DISCARD TEMP;
+    SELECT pg_advisory_unlock_all(), pg_stat_force_next_flush();
+    SET search_path = hallkeep, pg_temp";
+
 /// Protects nothing: the login exists for one test, on a throwaway server.
 const PASSWORD: &str = "only-for-tests";
 
@@ -318,8 +369,13 @@ impl Drop for TestLogin {
     }
 }
 
-impl Drop for TestDatabase {
-    fn drop(&mut self) {
+impl TestDatabase {
+    /// Drops the database, for whoever has something to do after that. Without it, that is done when this
+    /// is dropped.
+    pub fn end(&mut self) {
+        if std::mem::replace(&mut self.is_gone, true) {
+            return;
+        }
         // FORCE, because the pool's connections and those of a program under test may still be open.
         let sql = format!("DROP DATABASE {} WITH (FORCE)", self.name);
         let dropped = execute_in_drop(&self.server, sql);
@@ -330,6 +386,12 @@ impl Drop for TestDatabase {
                 self.name
             );
         }
+    }
+}
+
+impl Drop for TestDatabase {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
@@ -363,7 +425,16 @@ fn execute_in_drop(server: &PgConnectOptions, sql: String) -> Result<(), String>
 async fn execute(server: &PgConnectOptions, sql: String) -> Result<(), sqlx::Error> {
     let mut connection = server.connect().await?;
     connection.execute(AssertSqlSafe(sql)).await?;
-    connection.close().await
+    closed_by_postgres(connection).await;
+    Ok(())
+}
+
+/// Has Postgres close it, and waits until it has, so that no port of ours is kept for it.
+async fn closed_by_postgres(mut connection: PgConnection) {
+    let itself = "SELECT pg_terminate_backend(pg_backend_pid())";
+    // Both fail, and the second one not before the connection is closed.
+    let _ = connection.execute(itself).await;
+    let _ = connection.ping().await;
 }
 
 #[cfg(test)]
@@ -420,6 +491,50 @@ mod tests {
         execute(&server, format!("DROP DATABASE {leftover} WITH (FORCE)"))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn what_a_test_asks_goes_over_one_connection_that_is_as_new_each_time() {
+        let database = TestDatabase::ready().await;
+        let first = database.value("SELECT pg_backend_pid()").await;
+        for _ in 0..2 * TOO_MANY {
+            database
+                .run("CREATE TEMPORARY TABLE here (); SET ROLE pg_monitor; SET jit = off; SELECT pg_advisory_lock(1)")
+                .await;
+        }
+        let left = "SELECT concat_ws(' ', pg_backend_pid(), current_user = session_user, current_setting('jit'),
+            to_regclass('pg_temp.here'), current_setting('search_path'),
+            (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()))";
+        let as_new = format!("{first} t on hallkeep, pg_temp 0");
+        assert_eq!(database.value(left).await, as_new);
+
+        // One that the test ended is not given out again.
+        let end = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = ";
+        execute(&server(), format!("{end}{first}")).await.unwrap();
+        assert_ne!(database.value("SELECT pg_backend_pid()").await, first);
+    }
+
+    #[tokio::test]
+    async fn a_test_that_opens_one_connection_after_another_fails() {
+        let test = tokio::spawn(async {
+            let database = TestDatabase::create().await;
+            for _ in 0..=TOO_MANY {
+                closed_by_postgres(database.superuser().await).await;
+            }
+        });
+        assert!(test.await.unwrap_err().is_panic());
+    }
+
+    #[tokio::test]
+    async fn postgres_closes_what_we_are_done_with() {
+        let database = TestDatabase::create().await;
+        closed_by_postgres(database.superuser().await).await;
+        let killed =
+            "SELECT sessions_killed FROM pg_stat_database WHERE datname = current_database()";
+        until("it is counted", async || {
+            database.value(killed).await == "1"
+        })
+        .await;
     }
 
     async fn exists(login: &str) -> bool {
