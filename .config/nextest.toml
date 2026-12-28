@@ -1,4 +1,16 @@
-# Only scripts/mutants uses nextest; `cargo test` runs the tests everywhere else.
+# scripts/check runs the tests with the default profile, and scripts/mutants with its own. Those that go
+# by the clock, and have the machine to themselves, are found by scripts/check.
+
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 10 }
+status-level = "slow"
+final-status-level = "slow"
+failure-output = "immediate-final"
+
+# This one compares how many get an answer meanwhile, so it runs alone.
+[[profile.default.overrides]]
+filter = "test(=others_are_answered_while_a_plan_is_worked_out)"
+threads-required = "num-test-threads"
 
 [profile.mutants]
 # One failing test is all that a mutant needs. Those already running are waited for: a test that is
