@@ -85,7 +85,7 @@ What needs nothing of 32e: an app is added from its file by the command (`hallke
 - The page of an app made this way does not ask for an address that the app shows: the template has given the ways back.
 - `needs_full_name` is set by `Template::app` for every way, so the console does nothing about it.
 
-## 35b-2. The ten with SAML, on paper (2026-12-28, nothing built yet)
+## 35b-2. The ten with SAML, on paper (2026-12-28)
 
 Branch `35-saml`, on 32e-4's first part. The pages named below were read on 2026-12-28, but where another day is given.
 
