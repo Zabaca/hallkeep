@@ -2201,6 +2201,40 @@ async fn a_file_is_done_when_nothing_of_it_is_left_to_do() {
     assert_eq!(place.server.database.value(kept).await, "0");
 }
 
+/// Two agents can ask for the same plan, and the answer to the first takes nothing from the second.
+#[tokio::test]
+async fn each_who_asked_for_a_file_is_told_that_it_is_done() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let by = Acting::operator(place.a.organization);
+    let (_, other) = place.key(&by, "another", Role::Admin).await;
+    let admins = [place.a.admin.membership, place.a.member.membership];
+    let text = format!("[roles]\nadmin = [\"{}\", \"{}\"]\n", admins[0], admins[1]);
+    let plan = json!({ "file": "main", "text": text });
+    let plan = place.post("/plans", plan, &agent).await;
+    let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+    let mut answering = place.signed_in(place.a.admin.person).await;
+    let mut asked = Vec::new();
+    for key in [&agent, &other] {
+        let one = place.post(&apply, json!({}), key).await;
+        assert_eq!(one.status, 202, "{}", one.body);
+        let page = answering.get(&one.page()).await;
+        asked.push((one, page, key));
+    }
+    assert_ne!(asked[0].0.page(), asked[1].0.page());
+    let url = format!("/api/v1/organizations/org-a{apply}");
+    let mut by_hand = place.signed_in(place.a.admin.person).await;
+    assert_eq!(by_hand.post(&url, &json!({})).await.status, 200);
+    let kept = "SELECT count(*) FROM plans WHERE wanted IS NOT NULL";
+    for (left, (one, page, key)) in ["1", "0"].into_iter().zip(&asked) {
+        answering.submit(&one.page(), sends(page, "yes")).await;
+        let id = one.body["approval"]["id"].as_str().unwrap();
+        let is = place.get(&format!("/approvals/{id}"), key).await;
+        assert_eq!(is["done_already"], true, "{is}");
+        assert_eq!(place.server.database.value(kept).await, left);
+    }
+}
+
 /// Many apps that there is little to say of take one line, and the one that has another name comes first.
 #[tokio::test]
 async fn what_there_is_little_to_say_of_is_put_together() {

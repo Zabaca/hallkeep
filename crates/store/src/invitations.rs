@@ -8,10 +8,10 @@ use hallkeep_core::{
     FullySignedIn, GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
     InvitationId, InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId,
     LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
-    Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy,
-    OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once, Opens, OrganizationId, Page,
-    Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending, SessionId, Sorted,
-    Thing, Through, ToJoin, highest, may_invite, still_invites, within_makers,
+    NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed,
+    NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once, Opens, OrganizationId,
+    Page, Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending, SessionId,
+    Sorted, Thing, Through, ToJoin, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -24,7 +24,7 @@ use crate::access::role;
 use crate::called::{Called, if_name_in};
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
-use crate::manage::{before, listed, missing, role_in, rows_of, sorted};
+use crate::manage::{Judged, before, listed, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::hold;
@@ -215,7 +215,8 @@ impl Invitations for Store {
             tx.confirm_before_ends().await?;
             sqlx::query(
                 "UPDATE memberships SET name = $3, address = $4, version = version + 1,
-                    changed_at = clock_timestamp(), changed_by_membership = $5, changed_by_agent = $6
+                    changed_at = clock_timestamp(), changed_by_membership = $5, changed_by_agent = $6,
+                    given_name = $7, family_name = $8
                 WHERE organization_id = $1 AND id = $2",
             )
             .bind(tx.organization())
@@ -224,6 +225,8 @@ impl Invitations for Store {
             .bind(&becomes.address)
             .bind(person)
             .bind(agent)
+            .bind(&becomes.given_name)
+            .bind(&becomes.family_name)
             .execute(tx.connection())
             .await?;
             let member = Named {
@@ -294,6 +297,7 @@ impl Invitations for Store {
             let verified_at = used.by_mail.then_some(now);
             let made = tx.join_as_new_person(&new.name, &used.address, verified_at, now);
             let membership = made.await?;
+            tx.set_name_parts(membership, &new.parts).await?;
             let mut tx = tx.as_person(new.id).await?;
             match &new.means {
                 NewMeans::Passkey(passkey) => tx.add_own_passkey(passkey, now).await?,
@@ -320,6 +324,7 @@ impl Invitations for Store {
         by: &FullySignedIn,
         keeps: &Keeps,
         passkey: Option<&NewPasskey>,
+        parts: &NameParts,
         now: OffsetDateTime,
     ) -> Result<Accepted> {
         let Some(invited) = self.said_by(link).await? else {
@@ -384,6 +389,9 @@ impl Invitations for Store {
                 }
                 None => joining.join_as(&name, &used.address).await?,
             };
+            // Also when they give none: what somebody who came back was called before stands beside another
+            // name now.
+            joining.set_name_parts(membership, parts).await?;
             let mut tx = joining.in_organization(id).await?;
             let member = Named {
                 id: membership,
@@ -1317,6 +1325,54 @@ impl Tx<InOrganization> {
     }
 }
 
+impl Tx<InOrganization> {
+    /// Changes somebody's first and last name and nothing else of them, as a file does. It is refused and
+    /// written down as a change of their name is.
+    pub(crate) async fn change_name_parts(
+        &mut self,
+        own: &Judged,
+        by: &Acting,
+        id: MembershipId,
+        change: &MemberChange,
+    ) -> Result<()> {
+        self.person_now(id).await?;
+        let was = self.person_here(id).await?;
+        if !own.reaches(highest(&was.roles)) {
+            return Err(NotAllowed::AboveOwnRole.into());
+        }
+        let (becomes, changes) = was.changed(change);
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let (person, agent) = match by.actor() {
+            Actor::Person(id) => (Some(id.as_uuid()), None),
+            Actor::Agent(id) => (None, Some(id.as_uuid())),
+            Actor::Operator | Actor::System => (None, None),
+        };
+        // It can be their own, as in a change of their name.
+        self.confirm_before_ends().await?;
+        sqlx::query(
+            "UPDATE memberships SET given_name = $3, family_name = $4, version = version + 1,
+                changed_at = clock_timestamp(), changed_by_membership = $5, changed_by_agent = $6
+            WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(&becomes.given_name)
+        .bind(&becomes.family_name)
+        .bind(person)
+        .bind(agent)
+        .execute(self.connection())
+        .await?;
+        let member = Named {
+            id,
+            name: becomes.name,
+        };
+        let event = Event::MemberChanged { member, changes };
+        self.record(by.actor(), &event).await
+    }
+}
+
 fn failed_letter(row: &PgRow) -> Result<FailedLetter> {
     let given_up_at: Option<OffsetDateTime> = row.try_get("letter_done_at")?;
     let next_at: Option<OffsetDateTime> = row.try_get("letter_next_at")?;
@@ -1556,6 +1612,23 @@ impl Tx<Joining> {
         Ok(id)
     }
 
+    /// What they said their first and last name are, or that they said neither.
+    async fn set_name_parts(&mut self, id: MembershipId, parts: &NameParts) -> Result<()> {
+        let (organization, person) = self.both();
+        sqlx::query(
+            "UPDATE memberships SET given_name = $4, family_name = $5
+            WHERE organization_id = $1 AND person_id = $2 AND id = $3",
+        )
+        .bind(organization)
+        .bind(person)
+        .bind(id.as_uuid())
+        .bind(&parts.given_name)
+        .bind(&parts.family_name)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// Begins one that has ended again. The database emptied it when it ended, so nothing is given back
     /// here, nor what another system knew them by. The apps know them by the same id as before. Whoever
     /// invited them wrote the address that they are shown with now, and they say by joining that it is theirs.
@@ -1605,7 +1678,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.did("end_invitation", done).await;
     let change = MemberChange {
         name: Some("Other".to_owned()),
-        address: None,
+        ..MemberChange::default()
     };
     let member = side.member.membership;
     let done = store.change_person(by, member, None, &change).await;
@@ -1652,7 +1725,8 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     };
     let done = store.join_as_new(new_link, &tests::person(), now).await;
     walk.did("join_as_new", accepted(done)).await;
-    let done = store.join(own_link, &full, &keeps, None, now).await;
+    let none = NameParts::default();
+    let done = store.join(own_link, &full, &keeps, None, &none, now).await;
     walk.did("join", accepted(done)).await;
 
     let done = hallkeep_core::Departures::end_membership(store, by, member, now).await;
@@ -1726,6 +1800,7 @@ mod tests {
         NewPerson {
             id,
             name: "Robin Vega".to_owned(),
+            parts: NameParts::default(),
             means: NewMeans::Passkey(passkey(id.as_uuid())),
         }
     }
@@ -1779,7 +1854,8 @@ mod tests {
         passkey: Option<&NewPasskey>,
     ) -> Result<Accepted> {
         let keeps = everything(store, link, by).await;
-        store.join(link, by, &keeps, passkey, now()).await
+        let none = NameParts::default();
+        store.join(link, by, &keeps, passkey, &none, now()).await
     }
 
     fn passkey(id: Uuid) -> NewPasskey {
@@ -1910,7 +1986,8 @@ mod tests {
             let new = store.join_as_new(link, &person(), at).await;
             assert_eq!(new, Ok(Accepted::LinkOver), "{why}");
             let keeps = Keeps::default();
-            let old = store.join(link, &signed_in, &keeps, None, at).await;
+            let none = NameParts::default();
+            let old = store.join(link, &signed_in, &keeps, None, &none, at).await;
             assert_eq!(old, Ok(Accepted::LinkOver), "{why}");
             assert_eq!(members(&fixture, a).await, "", "{why}");
         };
@@ -2154,8 +2231,8 @@ mod tests {
         let give = store.give_role(&operator, a.shared.membership, Role::Owner);
         give.await.unwrap();
         let change = MemberChange {
-            name: None,
             address: Some("admin@example.com".to_owned()),
+            ..MemberChange::default()
         };
         let changed = store.change_person(&admin, a.shared.membership, None, &change);
         assert_eq!(changed.await, Err(above.clone()));
@@ -2383,7 +2460,14 @@ mod tests {
                 let store = store.clone();
                 async move {
                     store
-                        .join(hash(3), &as_themselves, &keeps, None, now())
+                        .join(
+                            hash(3),
+                            &as_themselves,
+                            &keeps,
+                            None,
+                            &NameParts::default(),
+                            now(),
+                        )
                         .await
                 }
             };
@@ -2515,8 +2599,10 @@ mod tests {
         // And one that waits for them.
         invite(store, &operator, &new("robin@example.com", hash(3))).await;
         let called = MemberChange {
-            name: None,
+            given_name: Some(Some("Robin".to_owned())),
+            family_name: Some(Some("Stone".to_owned())),
             address: Some("ROBIN@example.com".to_owned()),
+            ..MemberChange::default()
         };
         store
             .change_person(&operator, robin.membership, None, &called)
@@ -2570,6 +2656,8 @@ mod tests {
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
         assert_eq!(is.address, "back@example.com");
+        // Nor the names that they had: they said neither when they came back.
+        assert_eq!((is.given_name, is.family_name), (None, None));
         // They say so by joining, though it is not the address that they had here before.
         let said = "SELECT address_said FROM memberships WHERE id = ";
         let said = format!("{said}'{}'", robin.membership);
@@ -3348,7 +3436,10 @@ mod tests {
                 Opens::Address { address, .. } => keeps.contains(&&**address),
                 _ => true,
             });
-            let joined = store.join(hash(number), &member, &keeps, None, now()).await;
+            let none = NameParts::default();
+            let joined = store
+                .join(hash(number), &member, &keeps, None, &none, now())
+                .await;
             assert_eq!(joined, Ok(Accepted::Joined));
         };
         let log = async || {
@@ -3493,7 +3584,10 @@ mod tests {
         ] {
             run(happens).await;
             let keeps = ticks(&seen, |_| true);
-            let joined = store.join(hash(1), &member, &keeps, None, now()).await;
+            let parts = NameParts::default();
+            let joined = store
+                .join(hash(1), &member, &keeps, None, &parts, now())
+                .await;
             assert_eq!(joined, Ok(Accepted::Unseen), "{happens}");
             assert_eq!(kinds().await, asks);
             seen = asked(store, hash(1), &member).await;
@@ -3506,9 +3600,12 @@ mod tests {
         // What is another person's makes no difference.
         let mut none = ticks(&seen, |_| false);
         none.mine.insert(format!("address-{}", Uuid::now_v7()));
-        let joined = store.join(hash(1), &member, &none, None, now()).await;
+        let parts = NameParts::default();
+        let joined = store
+            .join(hash(1), &member, &none, None, &parts, now())
+            .await;
         assert_eq!(joined, Ok(Accepted::Joined));
-        let left = "SELECT concat_ws(' ', (SELECT string_agg(name, ',') FROM passkeys WHERE person_id = $1),
+        let left ="SELECT concat_ws(' ', (SELECT string_agg(name, ',') FROM passkeys WHERE person_id = $1),
                 (SELECT count(*) FROM passwords WHERE person_id = $1),
                 (SELECT count(*) FROM second_steps WHERE person_id = $1),
                 (SELECT count(verified_at) FROM person_emails WHERE person_id = $1),
@@ -3590,7 +3687,10 @@ mod tests {
             assert_eq!(makes_one, what == "address", "{what}");
             let passkey = passkey(Uuid::now_v7());
             let with = makes_one.then_some(&passkey);
-            let joined = store.join(hash(number), &member, &keeps, with, now()).await;
+            let none = NameParts::default();
+            let joined = store
+                .join(hash(number), &member, &keeps, with, &none, now())
+                .await;
             assert_eq!(joined, Ok(Accepted::Joined), "{what}");
             // Where nothing was left, there is the one that they made to join.
             assert_eq!(what_is_left().await, left, "{what}");
@@ -3662,7 +3762,8 @@ mod tests {
             let member = member(session).await.unwrap();
             let joins = asked(store, link, &member).await;
             let keeps = ticks(&joins, |_| true);
-            let joined = store.join(link, &member, &keeps, None, now()).await;
+            let none = NameParts::default();
+            let joined = store.join(link, &member, &keeps, None, &none, now()).await;
             assert_eq!(joined, Ok(Accepted::Joined));
             joins.signed_in_elsewhere
         };
@@ -4036,7 +4137,10 @@ mod tests {
         let none = ticks(&asked(store, hash(1), &member).await, |one| {
             !is_address(one)
         });
-        let refused = store.join(hash(1), &member, &none, None, now()).await;
+        let parts = NameParts::default();
+        let refused = store
+            .join(hash(1), &member, &none, None, &parts, now())
+            .await;
         assert_eq!(refused, Ok(Accepted::NeedsPasskey));
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "true");
 
@@ -4048,7 +4152,7 @@ mod tests {
         );
         fixture.database.run(other).await;
         let passkey = passkey(person.as_uuid());
-        let joined = store.join(hash(1), &member, &none, Some(&passkey), now());
+        let joined = store.join(hash(1), &member, &none, Some(&passkey), &parts, now());
         assert_eq!(joined.await, Ok(Accepted::Joined));
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
         // Whoever got in elsewhere with that address is out, and whoever has just joined is not.
@@ -4130,7 +4234,10 @@ mod tests {
                 let joins = asked(store, hash(1), &member).await;
                 assert!(addresses(&joins).contains(&theirs));
                 let keeps = ticks(&joins, |one| !matches!(one, Opens::Address { .. }));
-                let joined = store.join(hash(1), &member, &keeps, None, now()).await;
+                let none = NameParts::default();
+                let joined = store
+                    .join(hash(1), &member, &keeps, None, &none, now())
+                    .await;
                 assert_eq!(joined, Ok(Accepted::Joined));
             } else {
                 assert_eq!(joined, Accepted::Joined);

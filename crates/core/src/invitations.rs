@@ -438,12 +438,21 @@ impl ToJoin {
     }
 }
 
+/// What somebody who joins says their first and last name are. None where they left it empty. Nothing of
+/// it is taken from their name, or from what another organization calls them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NameParts {
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
+}
+
 /// Somebody who signs in here for the first time.
 #[derive(Clone)]
 pub struct NewPerson {
     /// Made when their passkey was asked for, because the passkey holds it.
     pub id: PersonId,
     pub name: String,
+    pub parts: NameParts,
     pub means: NewMeans,
 }
 
@@ -465,10 +474,13 @@ pub enum Accepted {
     SignedOut,
 }
 
-/// What an organization shows of a person, to change. What is None stays as it is.
+/// What an organization shows of a person, to change. What is None stays as it is, and `Some(None)` takes a
+/// first or a last name away.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberChange {
     pub name: Option<String>,
+    pub given_name: Option<Option<String>>,
+    pub family_name: Option<Option<String>>,
     pub address: Option<String>,
 }
 
@@ -479,6 +491,8 @@ impl Member {
         let mut changes = Vec::new();
         let mut set = Setter(&mut changes);
         set.text("name", &mut becomes.name, &change.name);
+        set.maybe("given_name", &mut becomes.given_name, &change.given_name);
+        set.maybe("family_name", &mut becomes.family_name, &change.family_name);
         set.text("address", &mut becomes.address, &change.address);
         (becomes, changes)
     }
@@ -595,6 +609,7 @@ pub trait Invitations: Storage {
         by: &FullySignedIn,
         keeps: &Keeps,
         passkey: Option<&NewPasskey>,
+        parts: &NameParts,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Accepted, Self::Error>> + Send;
 }
@@ -909,6 +924,8 @@ mod tests {
         let member = Member {
             id: MembershipId::new(),
             name: "Robin".to_owned(),
+            given_name: None,
+            family_name: Some("Vega".to_owned()),
             address: "robin@example.com".to_owned(),
             external_id: None,
             version: 1,
@@ -920,17 +937,23 @@ mod tests {
         };
         let same = MemberChange {
             name: Some("Robin".to_owned()),
+            given_name: Some(None),
+            family_name: Some(Some("Vega".to_owned())),
             address: None,
         };
         assert_eq!(member.changed(&same), (member.clone(), vec![]));
         let (becomes, changes) = member.changed(&MemberChange {
             name: Some("Robin Vega".to_owned()),
+            given_name: Some(Some("Robin".to_owned())),
+            family_name: Some(None),
             address: Some("vega@example.com".to_owned()),
         });
         assert_eq!(becomes.name, "Robin Vega");
+        assert_eq!(becomes.given_name.as_deref(), Some("Robin"));
+        assert_eq!(becomes.family_name, None);
         assert_eq!(becomes.address, "vega@example.com");
         let fields: Vec<_> = changes.iter().map(|change| &*change.field).collect();
-        assert_eq!(fields, ["name", "address"]);
+        assert_eq!(fields, ["name", "given_name", "family_name", "address"]);
     }
 
     #[test]

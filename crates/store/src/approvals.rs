@@ -26,6 +26,7 @@ use crate::audit::stored;
 use crate::called::{Called, if_name_in, written};
 use crate::error::{Error, Result};
 use crate::manage::{each, id_and_name, listed, missing, role_in, rows_of};
+use crate::plans::WORKS_LONGEST;
 use crate::scope::{AsPerson, InOrganization, Tx};
 use crate::tokens::{Ended, Gives};
 
@@ -2202,7 +2203,7 @@ impl Approvals for Store {
         if over == Over::DoneIfSo {
             let waits = self.approval(by, id, OffsetDateTime::now_utc()).await?;
             if let Some(plan) = waits.asked.plan {
-                let is_done = self.leaves_nothing(by, plan).await?;
+                let is_done = self.leaves_nothing(by, plan, WORKS_LONGEST).await?;
                 over = if is_done {
                     Over::DoneAlready
                 } else {
@@ -2217,9 +2218,6 @@ impl Approvals for Store {
                 Over::DoneIfSo if !tx.is_so(&waits).await? => None,
                 Over::DoneAlready | Over::DoneIfSo => tx.done_in_log(&waits).await?,
             };
-            if let Some(plan) = waits.asked.plan {
-                tx.forget_applied(plan).await?;
-            }
             sqlx::query(
                 "UPDATE approvals SET outdated_at = now(), request = NULL, done_already = $3,
                     done_by_entry = $4
@@ -2232,6 +2230,9 @@ impl Approvals for Store {
             .bind(in_log.flatten())
             .execute(tx.connection())
             .await?;
+            if let Some(plan) = waits.asked.plan {
+                tx.forget_applied(plan).await?;
+            }
             Ok((tx, ()))
         })
         .await

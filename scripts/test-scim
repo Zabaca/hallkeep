@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Makes, changes and closes accounts over SCIM in a server that others wrote: scim2-server of python-scim,
+# which refuses what the standard does not allow. The same cases run against our stand-ins of real apps in
+# `cargo test`. Needs Docker. The server listens on this machine alone.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# 0.11.0
+server="ghcr.io/python-scim/scim2-server@sha256:c86949be9c8961a1abd353a33e07fcd1e50d8299c269d0e820055807b086d957"
+name="hallkeep-scim-server-$$"
+finish() {
+  local status=$?
+  if [ "$status" -ne 0 ]; then docker logs --tail 40 "$name" >&2 || true; fi
+  docker rm --force "$name" >/dev/null 2>&1 || true
+}
+trap finish EXIT
+
+# The first try can meet a registry that does not answer.
+docker pull --quiet "$server" >/dev/null || docker pull --quiet "$server" >/dev/null
+docker run --detach --name "$name" --publish 127.0.0.1::8080 "$server" \
+  --hostname 0.0.0.0 --port 8080 --bearer-token a-token-that-nobody-sees >/dev/null
+address="http://$(docker port "$name" 8080/tcp | head -n 1)"
+
+for _ in $(seq 60); do
+  if curl --silent --output /dev/null --max-time 2 "$address/Users"; then break; fi
+  sleep 0.5
+done
+HALLKEEP_SCIM_SERVER="$address" \
+  cargo test --quiet --locked --package hallkeep-scim --test cases -- --ignored

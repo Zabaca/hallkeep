@@ -1741,6 +1741,7 @@ async fn an_app_is_set_up_alone_until_somebody_has_it() {
         offline_access: false,
         outlasts_sign_out: false,
         tell_sign_out_address: None,
+        needs_full_name: false,
     };
     let app = store.add_app(&by, &new, None, now()).await.unwrap();
     let app = Ref::Id(app.into_inner().id);

@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type ReadList, readAgain, useInLists, useList, useRead } from "../api/read.ts";
+import { thingId } from "../app/areas.ts";
 import { Line, Lines } from "../app/Lines.tsx";
 import { Handle, Section } from "../app/Page.tsx";
+import { useOpen } from "../frame/use-open.ts";
 import { Field } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Name } from "../kit/Name.tsx";
@@ -11,6 +13,7 @@ import { ProblemView } from "../kit/ProblemView.tsx";
 import { byName } from "../lib/by-name.ts";
 import { type Problem, toProblem } from "../lib/problem.ts";
 import { More } from "../log/Happened.tsx";
+import { toName } from "../people/to-name.ts";
 import { words } from "./Who.words.ts";
 
 const PAUSE = 200;
@@ -23,9 +26,12 @@ export const Who = ({
   title,
   step,
   calm,
+  lacking,
 }: {
   app: string;
   title: string;
+  /** Who of those who may lacks a first or a last name, where the app needs them. */
+  lacking: Lacking;
   /** Whether something else waits for the reader first. */
   calm: boolean;
   /** Its number among the steps of a new app. */
@@ -104,6 +110,7 @@ export const Who = ({
           {access.load.state === "ready" && access.load.value.some((one) => one.group !== null) && (
             <Everyone of={opens} />
           )}
+          {lacking !== null && <Unnamed of={lacking} title={title} />}
         </>
       )}
       {may && access.load.state === "ready" && (
@@ -115,6 +122,39 @@ export const Who = ({
         />
       )}
     </Section>
+  );
+};
+
+type Lacking = Answer<"get", "/apps/{app}">["lacking_names"];
+
+/** Who lacks what the app needs, each with the way to where it is written. */
+const Unnamed = ({ of, title }: { of: NonNullable<Lacking>; title: string }) => {
+  const { show } = useOpen();
+  const write = (id: string) => () => {
+    toName.add(id);
+    show(thingId("person", id));
+  };
+  const more = of.total - of.people.length;
+  return (
+    <div role="status">
+      <p>
+        <b>{words.lacking.title(of.total, title)}</b>
+      </p>
+      <p>{words.lacking.detail}</p>
+      <Lines label={words.lacking.label}>
+        {of.people.map((one) => (
+          <Line key={one.id}>
+            <Name
+              kind="person"
+              name={one.name ?? ""}
+              thing={thingId("person", one.id)}
+              onOpen={write(one.id)}
+            />
+          </Line>
+        ))}
+      </Lines>
+      {more > 0 && <p className="soft">{words.lacking.more(more)}</p>}
+    </div>
   );
 };
 

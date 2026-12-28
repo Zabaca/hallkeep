@@ -167,6 +167,8 @@ mod tests {
             admin: Member {
                 id,
                 name: "Robin".to_owned(),
+                given_name: None,
+                family_name: None,
                 address: "robin@example.com".to_owned(),
                 external_id: None,
                 version: 1,

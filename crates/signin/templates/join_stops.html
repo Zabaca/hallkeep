@@ -1,5 +1,5 @@
 {% extends "door.html" %}
-{% macro same() %}<input type="hidden" name="session" value="{{ session }}">{% for name in &fields %}<input type="hidden" name="{{ name }}" value="yes">{% endfor %}{% endmacro %}
+{% macro same() %}<input type="hidden" name="session" value="{{ session }}">{% for name in &fields %}<input type="hidden" name="{{ name }}" value="yes">{% endfor %}<input type="hidden" name="given_name" value="{{ typed.given }}"><input type="hidden" name="family_name" value="{{ typed.family }}">{% endmacro %}
 {% block script %}{% include "times.html" %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}{% if stops.is_empty() %}Make a passkey to join{% else %}This stops working{% endif %}{% endblock %}
 {% block question %}{% if stops.is_empty() %}Make a passkey to join{% else %}This stops working{% endif %}{% endblock %}
