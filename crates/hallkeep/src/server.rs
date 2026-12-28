@@ -30,6 +30,7 @@ use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
 
+use crate::bodies::{self, Bodies};
 use crate::connections::{Answer, Connections, Impatient};
 use crate::outgoing::Outgoing;
 use crate::pages::Drawn;
@@ -120,6 +121,7 @@ pub fn router(
 
 fn limited(routes: Router, limit: Duration) -> Router {
     routes
+        .layer(from_fn_with_state(Bodies::default(), bodies::keep))
         .layer(from_fn_with_state(limit, limit_time))
         .layer(CatchPanicLayer::custom(panicked))
         .layer(from_fn(note))

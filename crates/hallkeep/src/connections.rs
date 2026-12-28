@@ -50,7 +50,7 @@ pub fn most_open() -> usize {
 }
 
 /// The address, or the /64 network of an IPv6 one, which one customer has to themselves.
-fn network(address: IpAddr) -> IpAddr {
+pub fn network(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
         IpAddr::V6(address) => IpAddr::V6((address.to_bits() >> 64 << 64).into()),
         address @ IpAddr::V4(_) => address,
