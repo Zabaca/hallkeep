@@ -6,11 +6,12 @@
 -- and none of those sees an organization. It stays small, since what has ended is removed. A row that was taken back
 -- says that the organization goes on.
 CREATE TABLE organization_ends (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id uuid NOT NULL REFERENCES organizations ON DELETE CASCADE,
     ended_at timestamptz NOT NULL,
-    taken_back_at timestamptz,
-    PRIMARY KEY (organization_id, ended_at)
+    taken_back_at timestamptz
 );
+CREATE INDEX organization_ends_of_one ON organization_ends (organization_id);
 CREATE UNIQUE INDEX organization_ends_once ON organization_ends (organization_id)
     WHERE taken_back_at IS NULL;
 ALTER TABLE organization_ends ENABLE ROW LEVEL SECURITY;
@@ -75,7 +76,8 @@ $$;
 -- at every organization. This ends the sign-ins of its people to the apps of others: they rested on an app being open
 -- here, and that is another ground from now on (0009), also when the organization is brought back.
 CREATE POLICY ending_changes ON app_organizations FOR UPDATE
-    USING (scope_purpose() = 'ending') WITH CHECK (scope_purpose() = 'ending');
+    USING (scope_purpose() = 'ending' AND served_organization_id = scope_organization())
+    WITH CHECK (scope_purpose() = 'ending' AND served_organization_id = scope_organization());
 
 CREATE FUNCTION end_with_organization() RETURNS trigger LANGUAGE plpgsql
     SET enable_seqscan = off SET jit = off AS $$

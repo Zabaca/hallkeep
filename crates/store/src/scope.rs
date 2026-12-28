@@ -1730,7 +1730,11 @@ mod tests {
                 Ok((tx, limits))
             });
             let expected = match system {
-                System::Operator | System::Signing | System::Jobs | System::Upkeep => "4s 15s",
+                System::Operator
+                | System::Signing
+                | System::Jobs
+                | System::Upkeep
+                | System::Removal => "4s 15s",
                 _ => "1s 2s",
             };
             assert_eq!(limits.await.as_deref(), Ok(expected), "{system:?}");
@@ -1756,7 +1760,11 @@ mod tests {
                 _ => "4s 15s",
             };
             let without = match system {
-                System::Operator | System::Signing | System::Jobs | System::Upkeep => "4s 15s",
+                System::Operator
+                | System::Signing
+                | System::Jobs
+                | System::Upkeep
+                | System::Removal => "4s 15s",
                 _ => "1s 2s",
             };
             for (person, expected) in [(a.member.person, short), (nobody, without)] {

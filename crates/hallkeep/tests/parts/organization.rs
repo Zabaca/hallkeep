@@ -9,6 +9,7 @@ PATCH  /api/v1/organizations/{organization}                               change
 GET    /api/v1/organizations/{organization}/rules                         read
 PATCH  /api/v1/organizations/{organization}/rules                         change_organization
 POST   /api/v1/organizations/{organization}/rules/touches                 change_organization
+POST   /api/v1/organizations/{organization}/end                           change_organization
 POST   /api/v1/organizations/{organization}/people/{person}/roles         manage_people
 DELETE /api/v1/organizations/{organization}/people/{person}/roles/{inside_role} manage_people
 GET    /api/v1/organizations/{organization}/apps/{app}/roles              read
