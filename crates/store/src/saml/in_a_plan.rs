@@ -11,8 +11,9 @@ use super::tests::{ANSWERS, add, admin, connection, key, new, now, shown, waits}
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::tests::agent;
-use crate::testing::{Fixture, Side};
+use crate::testing::{Fixture, Side, patient};
 use hallkeep_core::{Event, Failure, PlanFault, Role};
+use sqlx::{AssertSqlSafe, Executor};
 
 const ID: &str = "https://notes.example.com";
 
@@ -219,6 +220,57 @@ async fn an_app_with_ids_given_by_hand_keeps_its_own_in_a_plan() {
     set(None).await;
     let plan = store.make_plan(&by, &other, now()).await.unwrap();
     apply(store, &by, &plan).await.unwrap();
+}
+
+/// Refusal R44. So does a word of two accounts, which a plan says at its line before anything is done.
+#[tokio::test]
+async fn an_app_that_is_another_account_keeps_its_id_in_a_plan() {
+    let fixture = shown().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let by = admin(&fixture, a).await;
+    let mut notes = new("notes", connection(ID, ANSWERS));
+    let second = new("second", connection(ID, "https://notes.example.com/second"));
+    add(store, &by, &second).await.unwrap();
+    notes.another_account = true;
+    add(store, &by, &notes).await.unwrap();
+    let mut other = made(ANSWERS);
+    other.apps[0].saml.as_mut().unwrap().id = Some(at("https://other.example.com".to_owned()));
+    let refused = store.make_plan(&by, &other, now()).await;
+    let Err(Error::Management(Failure::Plan(PlanFailure::Misfits(faults)))) = refused else {
+        panic!("{refused:?}");
+    };
+    let why: Vec<_> = faults.first.iter().map(|fault| &fault.why).collect();
+    assert_eq!(why, [&Misfit::SamlIdFixed]);
+}
+
+/// Whoever is on their way in holds the sign-ins of the app first and the app after that, so a plan that waits
+/// for them holds nothing of the app yet. Otherwise each would wait for the other.
+#[tokio::test]
+async fn a_plan_that_waits_for_a_sign_in_holds_nothing_of_the_app() {
+    let fixture = shown().await;
+    let (store, a) = (patient(&fixture.store), &fixture.a);
+    let by = admin(&fixture, a).await;
+    let mut wanted = made("https://notes.example.com/aside");
+    let notes = new("notes", connection(ID, ANSWERS));
+    let id = add(&store, &by, &notes).await.unwrap().app.id;
+    // That is changed before how it is connected.
+    wanted.apps[0].title = Some("Renamed".to_owned());
+    let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
+
+    let mut comes = fixture.database.superuser().await;
+    let holds =
+        format!("BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('saml app {id}', 0))");
+    comes.execute(AssertSqlSafe(holds)).await.unwrap();
+    let applied = tokio::spawn({
+        let (store, by, plan) = (store.clone(), by.clone(), plan.clone());
+        async move { apply(&store, &by, &plan).await }
+    });
+    fixture.database.until_one_waits().await;
+    let app = format!("SELECT FROM apps WHERE id = '{id}' FOR UPDATE NOWAIT; COMMIT");
+    comes.execute(AssertSqlSafe(app)).await.unwrap();
+    applied.await.unwrap().unwrap();
+    let is = store.app(&by, &Ref::Id(id)).await.unwrap();
+    assert_eq!(is.title, "Renamed");
 }
 
 /// How many people it is about changes with everybody who signs in, so a plan says it as it is when it is done,
