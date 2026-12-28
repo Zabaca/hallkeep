@@ -164,7 +164,7 @@ An organization can be ended, brought back for 30 days, and is removed after the
 
 **What removes it.** `ending::TABLES` names every table with something of an organization, in the order in which rows can go. The program's upkeep takes 1,000 rows at a time and 2,000 at each go, and goes on at the next one. `a_new_table_that_is_not_in_the_list_is_found` goes red for a table that points at `organizations` and is not named. Should one be forgotten all the same, the last step is refused by the foreign key, and nothing is half gone without a word: the upkeep writes the error each time.
 
-**What it costs:** one more question for each transaction into an organization, by a key of an index. Not measured on the large database. Eight tables have no index that begins with the organization (`jobs`, `refresh_tokens`, `auth_codes`, `session_proofs`, `front_sessions`, `session_presence`, `app_organizations`, `kept_hosts`), so removing reads them whole.
+**What it costs:** one more question for each transaction into an organization, by a key of an index. Not measured on the large database. Eight tables have no index that begins with the organization (`jobs`, `refresh_tokens`, `auth_codes`, `session_proofs`, `front_sessions`, `session_presence`, `app_organizations`, `kept_hosts`), so removing reads them whole. The new walls also change what Postgres expects a look at a table to cost. With old counts the question for what goes for good with an app (`Tx::lost_with`) then read everybody here for each app; it looks up each person by id now, and a file with 1,000 people reads 3,270 rows whatever was counted.
 
 **What later tickets have to know**
 
