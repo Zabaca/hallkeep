@@ -33,6 +33,8 @@ pub struct Moving {
     pub left: Vec<Left>,
     /// How long authentik keeps its log, as it writes that.
     pub log_kept: String,
+    /// Whether a page there has people write something of their own that somebody's code may make an id of.
+    pub writes_attributes: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +48,9 @@ pub struct Person {
     pub changes_address: bool,
     /// The same of what they sign in as there, by which an app may know them.
     pub changes_login: bool,
+    /// The same of what they are called.
+    pub changes_name: bool,
+    pub made_at: OffsetDateTime,
     /// Whether their password is locked there. 2026.8 locks none.
     pub locked: bool,
     /// When their password was set there, or they were made when they have none. In the database it is
@@ -209,11 +214,15 @@ impl Access {
     }
 }
 
-/// Who changed their own details there.
+/// Who signed themselves up there, and who changed their own details.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OwnChanges {
     /// Each with the last time.
     pub last: BTreeMap<TheirPerson, OffsetDateTime>,
+    /// Those who were made by a page there, and wrote on it who they are.
+    pub signed_up: BTreeMap<TheirPerson, OffsetDateTime>,
+    /// Nothing is known of what was before. None when its log is empty and nobody can read how long it is kept.
+    pub since: Option<OffsetDateTime>,
     /// Since when, if there was more than was read.
     pub back_to: Option<OffsetDateTime>,
 }

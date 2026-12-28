@@ -21,6 +21,8 @@ fn person(number: i64) -> Person {
         changes_login: false,
         locked: false,
         password_set_at: None,
+        changes_name: false,
+        made_at: time::OffsetDateTime::UNIX_EPOCH,
         known_as: KnownAs {
             hashed: String::new(),
             number: TheirPerson(number),
@@ -64,6 +66,7 @@ fn there() -> (Moving, TheySay) {
         gates: Vec::new(),
         left: Vec::new(),
         log_kept: "days=365".to_owned(),
+        writes_attributes: false,
     };
     let said = TheySay {
         opens: BTreeMap::from([(wiki(), set([TheirPerson(1), TheirPerson(2)]))]),

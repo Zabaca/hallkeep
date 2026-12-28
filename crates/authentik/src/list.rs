@@ -6,15 +6,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use hallkeep_core::{
     AppComes, AskedAbout, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, LetPast,
     LoginThere, Meets, MoveList, PasswordThere, PersonComes, Stays, WhyLetter, WhyNoId, WhyNoIds,
-    WhyStays,
+    WhyShut, WhyStays,
 };
 
 use hallkeep_keys::can_check;
+use time::OffsetDateTime;
 
 use crate::{
-    About, App, Authentik, Connection, Database, Digits, Form, KnownBy, Moving, NotOpened, NotRead,
-    OwnChanges, Person, Proofs, Said, SecondStep, SignsIn, TheirApp, TheirPerson, Told, ToldTo,
-    Why, seen,
+    About, Access, App, Authentik, Condition, Connection, Database, Digits, Form, KnownBy, Moving,
+    NotOpened, NotRead, OwnChanges, Person, Proofs, Said, SecondStep, SignsIn, TheirApp,
+    TheirPerson, Told, ToldTo, Why, seen,
 };
 
 /// All that was read there, at one time.
@@ -94,11 +95,11 @@ impl Reading {
         let mut stay = Vec::new();
         for (id, person) in &self.moving.people {
             let id_there = person.known_as.uuid.to_string();
-            let meets = meets.get(&id_there).copied();
-            let (why, here) = match (self.stays(*id, person), meets) {
-                (Some(why), _) | (None, Some(Meets::Stays(why))) => (Some(why), HereAlready::No),
-                (None, Some(Meets::Here(here))) => (None, here),
-                (None, None) => (None, HereAlready::No),
+            let (why, here, address_here) = match (self.stays(*id, person), meets.get(&id_there)) {
+                (Some(why), _) => (Some(why), HereAlready::No, None),
+                (None, Some(Meets::Stays(why))) => (Some(*why), HereAlready::No, None),
+                (None, Some(Meets::Here { already, address })) => (None, *already, Some(address)),
+                (None, None) => (None, HereAlready::No, None),
             };
             match (why, &person.address) {
                 (None, Some(address)) => {
@@ -107,6 +108,9 @@ impl Reading {
                     let comes = PersonComes {
                         name: person.name.clone(),
                         address: address.clone(),
+                        address_here: address_here
+                            .filter(|here| !here.eq_ignore_ascii_case(address))
+                            .cloned(),
                         login: person.known_as.login.clone(),
                         ids: ids.collect(),
                         comes_in: self.comes_in(*id),
@@ -189,19 +193,49 @@ impl Reading {
     }
 
     fn changed_there(&self, people: &BTreeMap<String, PersonComes>) -> ChangedThere {
-        let last = self.changed.last.iter().filter_map(|(id, at)| {
+        let comes = |id: &TheirPerson| {
             let person = self.moving.people.get(id)?.known_as.uuid.to_string();
-            people
-                .contains_key(&person)
-                .then_some(ChangedOwn { person, at: *at })
-        });
-        let mut last: Vec<_> = last.collect();
-        last.sort_by(|a, b| (b.at, &a.person).cmp(&(a.at, &b.person)));
+            people.contains_key(&person).then_some(person)
+        };
+        let newest = |of: &BTreeMap<TheirPerson, OffsetDateTime>| {
+            let all = of.iter();
+            let all = all.filter_map(|(id, at)| Some((comes(id)?, *at)));
+            let mut all: Vec<_> = all.map(|(person, at)| ChangedOwn { person, at }).collect();
+            all.sort_by(|a, b| (b.at, &a.person).cmp(&(a.at, &b.person)));
+            all
+        };
+        let was_before = |id: &TheirPerson, person: &Person| {
+            !self.changed.signed_up.contains_key(id)
+                && self
+                    .changed
+                    .since
+                    .is_none_or(|since| person.made_at < since)
+        };
+        let before = self.moving.people.iter();
+        let before = before.filter(|(id, person)| was_before(id, person));
         ChangedThere {
             kept_for: self.moving.log_kept.clone(),
             back_to: self.changed.back_to,
-            people: last,
+            people: newest(&self.changed.last),
+            signed_up: newest(&self.changed.signed_up),
+            before: before.filter_map(|(id, _)| comes(id)).collect(),
         }
+    }
+
+    /// Whether an id made of what is written there of them can be one that they chose. What their address is, does
+    /// not count: whoever can write that does not come.
+    fn wrote_themselves(&self, id: TheirPerson, person: &Person) -> bool {
+        person.changes_login
+            || person.changes_name
+            || self.moving.writes_attributes
+            || self.changed.signed_up.contains_key(&id)
+    }
+
+    /// Whose id an app gets out of something that they can write.
+    fn written(&self, app: &App, told: Option<&Told>, id: TheirPerson, person: &Person) -> bool {
+        let by_code = told.is_some_and(|told| !told.otherwise.is_empty());
+        (by_code && self.wrote_themselves(id, person))
+            || (app.known_by == Some(KnownBy::Upn) && self.moving.writes_attributes)
     }
 
     fn let_past(&self) -> Vec<LetPast> {
@@ -238,22 +272,41 @@ impl Reading {
             Ok((ids, tells_login)) => (ids, tells_login),
             Err(why) => (IdsOf::Nobody(why), false),
         };
+        let here = app.access.who(&self.moving.groups);
+        let because = match &app.access {
+            Access::Nobody { because, .. } => &because[..],
+            _ => &[],
+        };
+        let shut = because.iter().map(|why| match why {
+            Condition::Flow { flow } => WhyShut::Flow(flow.clone()),
+            other => WhyShut::Other(other.to_string()),
+        });
         let mut comes = AppComes {
             app: id.0.clone(),
             name,
             title: app.title.clone(),
             open_there: opens.map_or(0, BTreeSet::len),
-            open_here: app
-                .access
-                .who(&self.moving.groups)
-                .iter()
+            open_here: here.iter().filter_map(come).count(),
+            only_there: opens
+                .into_iter()
+                .flatten()
+                .filter(|person| !here.contains(person))
                 .filter_map(come)
-                .count(),
+                .collect(),
+            shut: shut.collect(),
             ids,
             tells_login,
             without: BTreeMap::new(),
         };
-        comes.without = without(&list.ids_of(&comes));
+        let mut without = without(&list.ids_of(&comes));
+        let people = self.moving.people.iter();
+        for (_, person) in people.filter(|(id, one)| self.written(app, told, **id, one)) {
+            let person = person.known_as.uuid.to_string();
+            if list.ids_of(&comes).contains_key(person.as_str()) {
+                without.insert(person, WhyNoId::Written);
+            }
+        }
+        comes.without = without;
         comes
     }
 

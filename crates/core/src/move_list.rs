@@ -31,7 +31,10 @@ pub struct MoveList {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonComes {
     pub name: String,
+    /// The one there.
     pub address: String,
+    /// The one here, when they came before and it is another by now. Nothing takes the place of it.
+    pub address_here: Option<String>,
     /// What they sign in as there.
     pub login: String,
     /// What apps can know them by, by the kind of id. Only the kinds that some app uses.
@@ -136,6 +139,8 @@ pub enum WhyStays {
     SameLogin,
     AddressNotSaid,
     LeftHere,
+    /// An earlier run brought them, and their membership has ended since.
+    CameAndLeft,
     CameAsAnother,
 }
 
@@ -159,6 +164,7 @@ impl WhyStays {
                 "A member here has this address, and has not said that it is theirs."
             }
             Self::LeftHere => "It is the address of a member here who left.",
+            Self::CameAndLeft => "They came from there before, and have left here since.",
             Self::CameAsAnother => {
                 "The member here with this address came as somebody else before."
             }
@@ -180,6 +186,7 @@ impl WhyStays {
             Self::LeftHere => {
                 "If they are to come back, or if somebody else has it now, invite them here."
             }
+            Self::CameAndLeft => "Nothing, if they are gone. Otherwise invite them here.",
             Self::CameAsAnother => "See which of the two they are there, and disable the other.",
         }
     }
@@ -187,11 +194,14 @@ impl WhyStays {
     /// Whether it is settled there, and an invitation here in place of that would make them somebody new to the
     /// apps.
     pub fn is_mended_there(self) -> bool {
-        !matches!(self, Self::AddressNotSaid | Self::LeftHere)
+        !matches!(
+            self,
+            Self::AddressNotSaid | Self::LeftHere | Self::CameAndLeft
+        )
     }
 }
 
-/// Who changed their own details there, as far back as it is still known.
+/// Who wrote their own details there, as far back as it is still known.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedThere {
     /// For how long such changes are kept there, as it is set there.
@@ -201,6 +211,11 @@ pub struct ChangedThere {
     pub back_to: Option<OffsetDateTime>,
     /// Of those who come, each once with the last time. The newest first.
     pub people: Vec<ChangedOwn>,
+    /// Those of them who signed themselves up there, and so wrote their own address. The newest first.
+    pub signed_up: Vec<ChangedOwn>,
+    /// Those who come and were made there before anything is known. Nobody can tell of them whether they wrote
+    /// their own address.
+    pub before: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,11 +235,24 @@ pub struct AppComes {
     pub open_there: usize,
     /// Of those who come, once its file is applied.
     pub open_here: usize,
+    /// Those who come and could open it there, and cannot here.
+    pub only_there: Vec<String>,
+    /// Why nobody can open it here. Empty when somebody may.
+    pub shut: Vec<WhyShut>,
     pub ids: IdsOf,
     /// Whether it goes on being told what people signed in as there.
     pub tells_login: bool,
     /// Those of whom no id is kept, though they come. The app takes them for somebody new.
     pub without: BTreeMap<String, WhyNoId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyShut {
+    /// This flow there can turn people away on their way to it, and nobody has said yet that it may be left out.
+    Flow(String),
+    /// Another reason, to stand after "because".
+    Other(String),
 }
 
 /// By what an app knows people.
@@ -245,6 +273,9 @@ pub enum WhyNoId {
     /// Somebody else has the same, or one that differs only in capitals.
     Alike,
     Invalid,
+    /// It is made of something that they can write there, or wrote when they signed themselves up. So it may be
+    /// somebody else's.
+    Written,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,8 +369,12 @@ pub struct AskedAbout {
 
 /// Whom an organization finds when somebody would come. Whoever is new to it is not told of, also when their
 /// address is somebody's in another organization (R43).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Meets {
-    Here(HereAlready),
+    Here {
+        already: HereAlready,
+        /// The address that this organization has of them.
+        address: String,
+    },
     Stays(WhyStays),
 }

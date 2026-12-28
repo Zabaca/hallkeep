@@ -22,6 +22,8 @@ fn person(number: i64) -> Person {
         changes_login: false,
         locked: false,
         password_set_at: Some(DAY),
+        changes_name: false,
+        made_at: DAY - time::Duration::DAY,
         known_as: KnownAs {
             hashed: format!("hash-{number}"),
             number: TheirPerson(number),
@@ -86,6 +88,7 @@ fn reading(count: i64, known_by: KnownBy) -> Reading {
             gates: Vec::new(),
             left: Vec::new(),
             log_kept: "days=365".to_owned(),
+            writes_attributes: false,
         },
         said: Said {
             opens: BTreeMap::from([(wiki.clone(), opens)]),
@@ -100,6 +103,13 @@ fn password(hash: &str) -> Password {
         hash: Hash(hash.to_owned().into()),
         form: Form::of(hash).unwrap(),
         set_at: DAY,
+    }
+}
+
+fn member(address: &str) -> Meets {
+    Meets::Here {
+        already: HereAlready::Member,
+        address: address.to_owned(),
     }
 }
 
@@ -140,13 +150,22 @@ fn whoever_stays_behind_is_in_no_part_of_what_comes() {
 
     let meets = BTreeMap::from([
         (there(7), Meets::Stays(WhyStays::LeftHere)),
-        (there(8), Meets::Here(HereAlready::Member)),
+        (there(8), member("Kim@example.com")),
         // Whatever is said here of one who stays for something there.
-        (there(2), Meets::Here(HereAlready::Member)),
+        (there(2), member("person2@example.com")),
     ]);
     let list = reading.list("https://authentik.example.com", &meets, 90);
     assert!(list.people.keys().eq([&there(1), &there(8)]));
-    assert_eq!(list.people[&there(8)].here, HereAlready::Member);
+    let eighth = &list.people[&there(8)];
+    assert_eq!(eighth.here, HereAlready::Member);
+    // What is written there by now is not what stands here.
+    assert_eq!(
+        (&*eighth.address, eighth.address_here.as_deref()),
+        ("person8@example.com", Some("Kim@example.com"))
+    );
+    let meets = BTreeMap::from([(there(8), member("Person8@example.com"))]);
+    let same = reading.list("https://authentik.example.com", &meets, 90);
+    assert_eq!(same.people[&there(8)].address_here, None);
     let stay: Vec<_> = list
         .stay
         .iter()
@@ -169,6 +188,31 @@ fn whoever_stays_behind_is_in_no_part_of_what_comes() {
     assert_eq!((wiki.open_there, wiki.open_here), (2, 1));
     let changed: Vec<_> = list.changed.people.iter().map(|one| &one.person).collect();
     assert_eq!(changed, [&there(1), &there(8)]);
+}
+
+/// Refusal: nobody stands there as if it were known that an admin wrote their address, when nothing says so.
+#[test]
+fn whoever_signed_themselves_up_is_told_apart_and_so_is_whoever_nobody_knows_it_of() {
+    let mut reading = reading(5, KnownBy::Hashed);
+    of(&mut reading, 5).locked = true;
+    // The log begins now, and the last two were made later.
+    for number in [4, 5] {
+        of(&mut reading, number).made_at = DAY + time::Duration::DAY;
+    }
+    reading.changed.since = Some(DAY);
+    reading.changed.signed_up = BTreeMap::from([
+        (TheirPerson(1), DAY),
+        (TheirPerson(4), DAY + time::Duration::DAY),
+        (TheirPerson(5), DAY),
+    ]);
+    let changed = listed(&reading).changed;
+    let signed_up: Vec<_> = changed.signed_up.iter().map(|one| &one.person).collect();
+    assert_eq!(signed_up, [&there(4), &there(1)]);
+    assert_eq!(changed.before, [there(2), there(3)]);
+    // Nobody can say where it begins.
+    reading.changed.signed_up.clear();
+    reading.changed.since = None;
+    assert_eq!(listed(&reading).changed.before.len(), 4);
 }
 
 /// Refusal: no password comes alone when something was asked for beside it, nor one that is not checked here.
@@ -305,6 +349,78 @@ fn an_app_with_ids_of_its_own_keeps_what_it_was_told() {
         kept,
         BTreeMap::from([(&*there(1), "hash-1"), (&*there(2), "by-code")])
     );
+}
+
+/// Refusal: nobody gets another person's things in an app by an id that they could write for themselves, in what
+/// they sign in as, in their name or in anything else that somebody's code can read.
+#[test]
+fn an_id_that_code_makes_out_of_what_somebody_writes_is_not_kept() {
+    let by_code = |change: &dyn Fn(&mut Reading)| {
+        let mut reading = reading(3, KnownBy::Hashed);
+        let told = reading.told.values_mut().next().unwrap().as_mut().unwrap();
+        told.otherwise.insert(TheirPerson(1));
+        told.ids.insert(TheirPerson(1), "kim".to_owned());
+        change(&mut reading);
+        let wiki = listed(&reading).apps.remove(0);
+        wiki.without
+    };
+    let written = |who: &[i64]| {
+        let who = who.iter().map(|one| (there(*one), WhyNoId::Written));
+        who.collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(by_code(&|_| ()), written(&[]));
+    let login = by_code(&|reading| of(reading, 1).changes_login = true);
+    assert_eq!(login, written(&[1]));
+    // Also of whoever has the usual id: the code may ask what it likes.
+    let name = by_code(&|reading| of(reading, 2).changes_name = true);
+    assert_eq!(name, written(&[2]));
+    let signed_up = by_code(&|reading| {
+        reading.changed.signed_up.insert(TheirPerson(1), DAY);
+    });
+    assert_eq!(signed_up, written(&[1]));
+    let attribute = by_code(&|reading| reading.moving.writes_attributes = true);
+    assert_eq!(attribute, written(&[1, 2]));
+
+    // authentik itself makes this one out of an attribute.
+    let mut by_upn = reading(2, KnownBy::Upn);
+    assert_eq!(listed(&by_upn).apps[0].without, written(&[]));
+    by_upn.moving.writes_attributes = true;
+    assert_eq!(listed(&by_upn).apps[0].without, written(&[1, 2]));
+    // And this one out of nothing that anybody can write.
+    let mut hashed = reading(2, KnownBy::Hashed);
+    hashed.moving.writes_attributes = true;
+    of(&mut hashed, 1).changes_name = true;
+    assert_eq!(listed(&hashed).apps[0].without, written(&[]));
+}
+
+#[test]
+fn whoever_could_open_an_app_there_and_cannot_here_is_named_with_the_reason() {
+    let mut reading = reading(3, KnownBy::Hashed);
+    let wiki = TheirApp("wiki".to_owned());
+    let access = |reading: &mut Reading, access| {
+        reading.moving.apps.get_mut(&wiki).unwrap().access = access;
+    };
+    let one = Access::To([Holder::Person(TheirPerson(1))].into());
+    access(&mut reading, one);
+    let app = listed(&reading).apps.remove(0);
+    assert_eq!((app.only_there, app.shut), (vec![there(2)], vec![]));
+    let nobody = Access::Nobody {
+        because: vec![
+            Condition::Flow {
+                flow: "only-staff".to_owned(),
+            },
+            Condition::Ends,
+        ],
+        surely: BTreeSet::new(),
+    };
+    access(&mut reading, nobody);
+    let app = listed(&reading).apps.remove(0);
+    assert_eq!(app.only_there, [there(1), there(2)]);
+    let shut = [
+        WhyShut::Flow("only-staff".to_owned()),
+        WhyShut::Other("somebody's access to it ends by itself".to_owned()),
+    ];
+    assert_eq!(app.shut, shut);
 }
 
 #[test]

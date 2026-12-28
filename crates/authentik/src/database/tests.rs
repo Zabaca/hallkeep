@@ -159,6 +159,8 @@ impl There {
                 changes_login: false,
                 locked: false,
                 password_set_at: Some(moment()),
+                changes_name: false,
+                made_at: time::OffsetDateTime::UNIX_EPOCH,
                 known_as,
             };
             (TheirPerson(number), person)
@@ -172,6 +174,7 @@ impl There {
             gates: Vec::new(),
             left: Vec::new(),
             log_kept: "days=365".to_owned(),
+            writes_attributes: false,
         }
     }
 }
@@ -1101,6 +1104,7 @@ fn nobody() -> Moving {
         gates: Vec::new(),
         left: Vec::new(),
         log_kept: "days=365".to_owned(),
+        writes_attributes: false,
     }
 }
 

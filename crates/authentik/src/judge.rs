@@ -9,7 +9,9 @@ use hallkeep_config::values;
 use hallkeep_core::Holder;
 use uuid::Uuid;
 
-use crate::theirs::{Application, Attributes, Binding, Flow, OAuth2, StageBinding, Theirs, User};
+use crate::theirs::{
+    Application, Attributes, Binding, Flow, OAuth2, Prompt, StageBinding, Theirs, User,
+};
 use crate::{
     About, Access, App, Condition, Connection, Frozen, Gate, Group, KnownAs, KnownBy, Left, Moving,
     NotRead, Oidc, Person, Saml, TheirApp, TheirGroup, TheirPerson, Turns, Why, file, seen,
@@ -243,6 +245,9 @@ impl<'a> Judge<'a> {
         let changes_login = self.changes(settings.default_user_change_username, |attributes| {
             attributes.can_change_username.as_ref().map(counts)
         })?;
+        let changes_name = self.changes(settings.default_user_change_name, |attributes| {
+            attributes.can_change_name.as_ref().map(counts)
+        })?;
         for user in &self.theirs.users {
             let id = TheirPerson(user.pk);
             let about = About::Person(id);
@@ -284,6 +289,8 @@ impl<'a> Judge<'a> {
                 address,
                 changes_address: changes_address.of(user),
                 changes_login: changes_login.of(user),
+                changes_name: changes_name.of(user),
+                made_at: user.date_joined,
                 locked: user.password_locked,
                 password_set_at: user.password_change_date,
                 known_as: KnownAs {
@@ -423,6 +430,7 @@ impl<'a> Judge<'a> {
             gates: gates.into_values().collect(),
             left: self.left,
             log_kept: seen(&self.theirs.settings.event_retention),
+            writes_attributes: self.theirs.prompts.iter().any(Prompt::writes_attribute),
         })
     }
 

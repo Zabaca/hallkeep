@@ -66,14 +66,14 @@ fn version(version: &str) -> Response {
 }
 
 fn settings() -> Response {
-    Json(json!({ "avatars": "initials", "default_user_change_email": false, "default_user_change_username": false, "event_retention": "days=365", "flags": { "core_default_app_access": true } }))
+    Json(json!({ "avatars": "initials", "default_user_change_email": false, "default_user_change_username": false, "default_user_change_name": false, "event_retention": "days=365", "flags": { "core_default_app_access": true } }))
         .into_response()
 }
 
 fn person(number: i64) -> Value {
     json!({
         "pk": number, "uuid": uuid::Uuid::nil(), "uid": "x", "username": format!("person{number}"), "name": "",
-        "email": format!("person{number}@example.com"), "is_active": true, "type": "internal", "groups": [],
+        "email": format!("person{number}@example.com"), "is_active": true, "date_joined": "2026-01-01T09:00:00Z", "type": "internal", "groups": [],
         "attributes": {},
     })
 }
@@ -111,7 +111,7 @@ async fn an_empty_authentik_is_read() {
     let moving = authentik.read(&[]).await.unwrap();
     assert!(moving.people.is_empty() && moving.apps.is_empty());
     assert_eq!(moving.version, "2026.11.1");
-    assert_eq!(asked.load(Ordering::Relaxed), 25);
+    assert_eq!(asked.load(Ordering::Relaxed), 26);
 }
 
 /// Whatever rights it has: they do not say what is left out.
@@ -137,7 +137,7 @@ async fn a_setting_that_is_not_there_or_new_stops_it() {
     let with = |flags: Value| {
         empty_but(move |path, _| {
             (path == "admin/settings/").then(|| {
-                Json(json!({ "flags": flags, "default_user_change_email": false, "default_user_change_username": false, "event_retention": "days=365" })).into_response()
+                Json(json!({ "flags": flags, "default_user_change_email": false, "default_user_change_username": false, "default_user_change_name": false, "event_retention": "days=365" })).into_response()
             })
         })
     };
@@ -730,6 +730,19 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
             18,
             json!({ "email": "c@example.com", "created": true }),
         ),
+        // An admin who acts as somebody, and a program that somebody has.
+        event(
+            10,
+            json!({ "pk": 9, "on_behalf_of": { "pk": 4, "username": "x" } }),
+            17,
+            own.clone(),
+        ),
+        event(
+            11,
+            json!({ "pk": 8, "is_agent": true, "on_behalf_of": { "pk": 5 } }),
+            17,
+            own.clone(),
+        ),
         // Somebody who is not among those who come, and nobody.
         event(4, whose(9), 17, own.clone()),
         event(5, json!({}), 16, own.clone()),
@@ -744,7 +757,10 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
         let all = all.clone();
         empty_but(move |path, query| match path {
             "core/users/me/" => Some(me(me_asked.fetch_add(1, Ordering::Relaxed) < superuser_for)),
-            "core/users/" => Some(page(3, json!([person(1), person(2), person(3)]))),
+            "core/users/" => Some(page(5, (1..6).map(person).collect())),
+            "events/events/" if query == "ordering=created&page_size=1" => {
+                Some(page(9, json!([{ "created": "2026-11-05T09:00:00Z" }])))
+            }
             "events/events/" => {
                 assert!(query.contains("action=user_write") && query.contains("ordering=-created"));
                 let number: usize = query.rsplit("&page=").next().unwrap().parse().unwrap();
@@ -764,7 +780,16 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
         .iter()
         .map(|(who, at)| (who.0, at.day()))
         .collect();
-    assert_eq!((last, changed.back_to), (vec![(1, 20), (3, 1)], None));
+    let expected = vec![(1, 20), (3, 1), (4, 17)];
+    assert_eq!((last, changed.back_to), (expected, None));
+    let signed_up: Vec<_> = changed.signed_up.iter().collect();
+    assert_eq!(signed_up.len(), 1);
+    assert_eq!(
+        (*signed_up[0].0, signed_up[0].1.day()),
+        (TheirPerson(3), 18)
+    );
+    // Its log is kept for longer than it goes back.
+    assert_eq!(changed.since.unwrap().date().to_string(), "2026-11-05");
 
     // As far as it goes, and it says that there was more.
     let few = Limits {
@@ -775,10 +800,56 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
     let limited = Authentik::within(&at, Secret::new(TOKEN.to_owned()), false, few).unwrap();
     let changed = limited.changed_own(&moving).await.unwrap();
     let last: Vec<_> = changed.last.keys().map(|who| who.0).collect();
-    assert_eq!((last, changed.back_to.unwrap().day()), (vec![1], 2));
+    assert_eq!((last, changed.back_to.unwrap().day()), (vec![1, 4], 2));
+    assert_eq!(changed.since, changed.back_to);
 
     // Whoever is no superuser any more may be shown less of it.
     let (authentik, _) = server(answer(0)).await;
     let refused = authentik.changed_own(&moving).await;
     assert_eq!(refused, Err(NotRead::NeedsSuperuser));
+}
+
+/// Its log can hold an old entry though the others of that time are gone.
+#[tokio::test]
+async fn a_log_begins_where_it_is_kept_from() {
+    for (kept, oldest, days) in [
+        ("days=30", Some("2020-01-01T09:00:00Z"), Some(30)),
+        ("weeks=1;hours=48", None, Some(9)),
+        ("some=1", None, None),
+    ] {
+        let set = json!({
+            "default_user_change_email": false, "default_user_change_username": false,
+            "default_user_change_name": false, "event_retention": kept,
+            "flags": { "core_default_app_access": true },
+        });
+        let (authentik, _) = server(empty_but(move |path, query| match path {
+            "admin/settings/" => Some(Json(set.clone()).into_response()),
+            "events/events/" if query.starts_with("ordering=created") => {
+                let all: Vec<_> = oldest.iter().map(|at| json!({ "created": at })).collect();
+                Some(page(all.len(), json!(all)))
+            }
+            _ => None,
+        }))
+        .await;
+        let moving = authentik.read(&[]).await.unwrap();
+        let since = authentik.changed_own(&moving).await.unwrap().since;
+        let ago = since.map(|since| (OffsetDateTime::now_utc() - since).whole_days());
+        assert_eq!(ago, days, "{kept}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_where_people_write_more_than_who_they_are_is_known() {
+    for (field, writes) in [
+        ("attributes.settings.locale", false),
+        ("email", false),
+        ("attributes.upn", true),
+    ] {
+        let field = json!([{ "pk": uuid::Uuid::nil(), "field_key": field, "label": "x" }]);
+        let (authentik, _) = server(empty_but(move |path, _| {
+            (path == "stages/prompt/prompts/").then(|| page(1, field.clone()))
+        }))
+        .await;
+        assert_eq!(authentik.read(&[]).await.unwrap().writes_attributes, writes);
+    }
 }

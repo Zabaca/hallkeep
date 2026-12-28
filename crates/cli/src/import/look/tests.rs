@@ -13,6 +13,8 @@ fn person(number: i64) -> Person {
         changes_login: false,
         locked: false,
         password_set_at: None,
+        changes_name: false,
+        made_at: time::OffsetDateTime::UNIX_EPOCH,
         known_as: KnownAs {
             hashed: String::new(),
             number: TheirPerson(number),
@@ -100,6 +102,7 @@ fn there(title: &str) -> Seen {
             ]),
             gates: vec![gate],
             log_kept: "days=365".to_owned(),
+            writes_attributes: false,
             left: vec![
                 left(About::Person(TheirPerson(7)), "person7", Why::Disabled),
                 left(About::Person(TheirPerson(8)), title, Why::Disabled),
