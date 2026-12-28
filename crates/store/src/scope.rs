@@ -323,6 +323,8 @@ pub struct Tx<S> {
     pub(crate) entries: Vec<(Actor, Event)>,
     /// What it did so far, to judge in the end whether it has to wait for a person's word.
     pub(crate) watched: Watched,
+    /// The organization whose apps are told to look who can open them, once this is saved.
+    pub(crate) followed: Option<Uuid>,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -401,6 +403,7 @@ impl<S> Tx<S> {
             sends_mail: self.sends_mail,
             entries: self.entries,
             watched: self.watched,
+            followed: self.followed,
         }
     }
 
@@ -428,6 +431,7 @@ impl<S> Tx<S> {
             sends_mail: self.sends_mail,
             entries: self.entries,
             watched: self.watched,
+            followed: self.followed,
         })
     }
 
@@ -1050,6 +1054,7 @@ impl Store {
             sends_mail: self.sends_mail,
             entries: Vec::new(),
             watched: Watched::default(),
+            followed: None,
         })
     }
 }
