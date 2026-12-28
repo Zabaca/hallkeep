@@ -783,6 +783,7 @@ mod tests {
                 .begin(InOrganization::from(a.organization))
                 .await
                 .unwrap();
+            tx.follow_indexes().await.unwrap();
             let mut explained =
                 select_entries("EXPLAIN (ANALYZE) ", a.organization.as_uuid(), filter, page);
             let plan = explained.build_query_scalar::<String>();
@@ -1016,6 +1017,7 @@ mod tests {
                 let page = Page { after, limit };
                 let scope = InOrganization::from(a.organization);
                 let mut tx = fixture.store.begin(scope).await.unwrap();
+                tx.follow_indexes().await.unwrap();
                 let whose = a.organization.as_uuid();
                 let mut explained = select_entries("EXPLAIN (ANALYZE) ", whose, filter, page);
                 let plan = explained.build_query_scalar::<String>();

@@ -55,6 +55,8 @@ fn everyone(people: usize) -> Setup {
     for number in 0..people {
         let person = PersonThere {
             name: format!("Person {number}"),
+            given_name: None,
+            family_name: None,
             address: format!("p{number}@example.com"),
             roles: BTreeSet::new(),
             came_back: None,

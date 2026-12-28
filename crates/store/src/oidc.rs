@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::name_in;
+use crate::called::{name_in, name_part_in};
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::tries::ToNote;
@@ -631,6 +631,7 @@ impl Tx<AsPerson> {
     ) -> Result<Profile> {
         let row = sqlx::query(
             "SELECT coalesce(m.name::text, p.name::text) AS name,
+                m.given_name::text AS given_name, m.family_name::text AS family_name,
                 (SELECT subject FROM subjects WHERE organization_id = $2 AND person_id = p.id)
                     AS subject,
                 (SELECT e.address::text FROM person_emails e
@@ -650,6 +651,9 @@ impl Tx<AsPerson> {
         Ok(Profile {
             subject: row.try_get("subject")?,
             name: name_in(&row, "name")?,
+            // Only the organization that they come through says these, and nobody else does in its place.
+            given_name: name_part_in(&row, "given_name")?,
+            family_name: name_part_in(&row, "family_name")?,
             address: row.try_get("address")?,
         })
     }
@@ -1971,6 +1975,34 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(theirs.subject, None);
+    }
+
+    /// The first and last name are those of the organization that they come through, and no other's stand
+    /// in for them. What cannot be seen is none.
+    #[tokio::test]
+    async fn an_app_is_told_only_the_first_and_last_name_of_where_they_came_from() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let person = fixture.shared;
+        fixture
+            .database
+            .run(format!(
+                "UPDATE memberships SET given_name = 'Sam', family_name = U&'\\200B' WHERE id = '{}'",
+                b.shared.membership
+            ))
+            .await;
+        let told = async |through: Option<OrganizationId>| {
+            let told = store.as_person(person, |mut tx| async move {
+                let profile = tx.profile(a.organization, through).await?;
+                Ok((tx, profile))
+            });
+            let told = told.await.unwrap();
+            (told.given_name, told.family_name)
+        };
+        assert_eq!(told(Some(a.organization)).await, (None, None));
+        let sam = (Some("Sam".to_owned()), None);
+        assert_eq!(told(Some(b.organization)).await, sam);
+        assert_eq!(told(None).await, (None, None));
     }
 
     /// Someone in two organizations opens the same app of the first through each of them.

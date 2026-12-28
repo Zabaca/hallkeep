@@ -1142,8 +1142,8 @@ async fn whoever_changes_their_own_address_and_says_that_it_is_theirs_is_not_hel
                 "nobody@example.com"
             };
             let change = hallkeep_core::MemberChange {
-                name: None,
                 address: Some(address.to_owned()),
+                ..Default::default()
             };
             let written = copies[0].change_person(&by, me.membership, None, &change);
             written.await.unwrap();
