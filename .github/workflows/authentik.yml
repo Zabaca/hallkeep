@@ -10,6 +10,7 @@ on:
     paths:
       - 'crates/authentik/**'
       - '!crates/authentik/**.md'
+      - 'docs/moving/*.sql'
       - scripts/test-authentik
       - .github/workflows/authentik.yml
   workflow_dispatch:

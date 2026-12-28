@@ -61,6 +61,7 @@ END
 
   docker network create "$name" >/dev/null
   docker run --detach --name "$name-postgres" --network "$name" --tmpfs /var/lib/postgresql:size=1g \
+    --publish 127.0.0.1::5432 \
     --env POSTGRES_USER=authentik --env POSTGRES_DB=authentik --env POSTGRES_HOST_AUTH_METHOD=trust \
     "$postgres" -c fsync=off >/dev/null
   tries=0
@@ -75,6 +76,8 @@ END
   done
   HALLKEEP_TEST_AUTHENTIK="http://$(docker port "$name-server" 9000/tcp | head -n 1)"
   export HALLKEEP_TEST_AUTHENTIK
+  HALLKEEP_TEST_AUTHENTIK_DATABASE="postgres://authentik@$(docker port "$name-postgres" 5432/tcp | head -n 1)/authentik"
+  export HALLKEEP_TEST_AUTHENTIK_DATABASE
   # Its sign-in page is asked from inside, since nobody here has a password.
   export HALLKEEP_TEST_AUTHENTIK_SERVER="$name-server"
 

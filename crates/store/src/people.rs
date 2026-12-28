@@ -3,15 +3,15 @@
 use std::collections::{BTreeSet, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AppId, ByName, Event, GroupId, Invitation, InvitationId, LINK_LASTS, Lacking,
-    MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown, MembershipId, Mention,
-    Named, NewLink, OrganizationId, Page, Permission, PersonId, RecoveryUnderWay, Role, Sorted,
-    Thing, Through, Whoami, Words, plain_part,
+    Acting, Actor, AppId, ByName, Event, FIRST_LINK_LASTS, GroupId, Invitation, InvitationId,
+    LINK_LASTS, Lacking, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown,
+    MembershipId, Mention, Named, NewLink, OrganizationId, Page, Permission, PersonId,
+    RecoveryUnderWay, Role, Sorted, Thing, Through, Whoami, Words, plain_part,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
@@ -94,9 +94,10 @@ macro_rules! select_members {
                 ) AS roles,
                 (SELECT coalesce(jsonb_agg(jsonb_build_array(g.id, g.name, g.title)
                         ORDER BY g.name), '[]')
-                    FROM group_members i
-                    JOIN groups g ON g.organization_id = i.organization_id AND g.id = i.group_id
-                    WHERE i.organization_id = m.organization_id AND i.membership_id = m.id
+                    FROM (SELECT * FROM group_members WHERE membership_id = m.id OFFSET 0) i
+                    CROSS JOIN LATERAL (SELECT * FROM groups WHERE id = i.group_id OFFSET 0) g
+                    WHERE i.organization_id = m.organization_id
+                        AND g.organization_id = m.organization_id
                 ) AS groups
             FROM memberships m WHERE m.organization_id = $1 ",
             $($rest),*
@@ -528,6 +529,8 @@ impl Tx<InOrganization> {
     ) -> Result<Sorted<Member>> {
         let looked = Looked::for_words(filter.search.as_ref());
         let group = filter.group.map(GroupId::as_uuid);
+        // Planned anew for each question: what is asked for differs, and a connection keeps one plan for all,
+        // which reads everybody to find one address.
         let total = sqlx::query_scalar(concat!(
             "SELECT count(*) FROM memberships m WHERE m.organization_id = $1 AND ",
             members_like!()
@@ -539,8 +542,11 @@ impl Tx<InOrganization> {
         .bind(looked.typed)
         .bind(&looked.plain)
         .bind(&filter.called)
+        .persistent(false)
         .fetch_one(self.connection())
         .await?;
+        // For each person on the page a few rows are looked up.
+        self.only_by_index().await?;
         let after = page.after.as_ref();
         let rows = sqlx::query(select_members!(
             "AND ",
@@ -559,6 +565,7 @@ impl Tx<InOrganization> {
         .bind(after.map(|after| &after.address))
         .bind(after.map(|after| after.id))
         .bind(rows_of(page))
+        .persistent(false)
         .fetch_all(self.connection())
         .await?;
         sorted(rows, page.limit, total, read)
@@ -582,17 +589,33 @@ impl Tx<InOrganization> {
         if !is_here || !by.may(Permission::StartRecovery) {
             return Ok(MemberKnown::default());
         }
-        let recovery = self.recovery_under_way(id, now - LINK_LASTS).await?;
+        let recovery = self.recovery_under_way(id, now, LINK_LASTS).await?;
         Ok(MemberKnown { recovery })
     }
 
-    /// The last that was started here after this, unless it was stopped. It is told from the log, which says
-    /// nothing of what came of it.
+    /// The last that was started here within this time, unless it was stopped, and with the first letter to
+    /// somebody whom a move brought in as much more. It is told from the log, which says nothing of what came of
+    /// it.
     pub(crate) async fn recovery_under_way(
         &mut self,
         id: MembershipId,
-        after: OffsetDateTime,
+        now: OffsetDateTime,
+        within: Duration,
     ) -> Result<Option<RecoveryUnderWay>> {
+        let is_first: Option<bool> = sqlx::query_scalar(
+            "SELECT may_come_by_letter(person_id) FROM memberships
+            WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let lasts = if is_first == Some(true) {
+            FIRST_LINK_LASTS
+        } else {
+            LINK_LASTS
+        };
+        let after = now - within - (lasts - LINK_LASTS);
         let row = sqlx::query(
             "SELECT l.at, l.kind, CASE l.actor WHEN 'person' THEN l.actor_id END AS made_by_membership,
                 CASE l.actor WHEN 'agent' THEN l.actor_id END AS made_by_agent,
@@ -617,7 +640,7 @@ impl Tx<InOrganization> {
         Ok(Some(RecoveryUnderWay {
             started_at,
             by: made_by(&row)?,
-            until: started_at + LINK_LASTS,
+            until: started_at + lasts,
         }))
     }
 
@@ -880,6 +903,79 @@ mod tests {
             };
             let found = store.people(&by, &filter, &page(None, 10)).await.unwrap();
             assert_eq!(found.items.len(), 1, "{name:?}");
+        }
+    }
+
+    /// A page reads the groups of whoever is on it and no others, and an address that is looked for is found
+    /// by itself, also when the same connection was asked for all kinds of things before.
+    #[tokio::test]
+    async fn a_page_of_people_reads_the_groups_of_those_on_it() {
+        const TIMES: usize = 8;
+        for counts in [None, Some((0, 0, 2)), Some((0, 500, 200)), Some((3, 1, 1))] {
+            let mut fixture = Fixture::create().await;
+            let own = fixture.a.organization;
+            // Everybody is in 3 of 200 groups.
+            let fill = format!(
+                "INSERT INTO people (id, name)
+                    SELECT gen_random_uuid(), 'Many ' || n FROM generate_series(1, 3000) n;
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    SELECT gen_random_uuid(), '{own}', id, name,
+                        replace(lower(name), ' ', '-') || '@example.com'
+                    FROM people WHERE name LIKE 'Many %';
+                INSERT INTO groups (id, organization_id, name, title)
+                    SELECT gen_random_uuid(), '{own}', 'many-' || n, 'Many ' || n
+                    FROM generate_series(1, 200) n;
+                INSERT INTO group_members (organization_id, group_id, membership_id)
+                    SELECT '{own}', g.id, m.id
+                    FROM (SELECT id, row_number() OVER () AS n FROM memberships
+                        WHERE organization_id = '{own}' AND name LIKE 'Many %') m
+                    JOIN (SELECT id, row_number() OVER () AS n FROM groups
+                        WHERE organization_id = '{own}' AND name LIKE 'many-%') g
+                    ON g.n IN (m.n % 200 + 1, (m.n + 7) % 200 + 1, (m.n + 99) % 200 + 1)"
+            );
+            fixture.database.run(fill).await;
+            match counts {
+                Some((rows, pages, of_indexes)) => {
+                    fixture.count_as(rows, pages, of_indexes).await;
+                }
+                None => fixture.database.run("ANALYZE").await,
+            }
+            let by = Acting::operator(own);
+            let many = MemberFilter {
+                search: Some(Words(vec!["many".to_owned()])),
+                ..MemberFilter::default()
+            };
+            let one = MemberFilter {
+                address: Some("many-2999@example.com".to_owned()),
+                ..MemberFilter::default()
+            };
+            // Counting ends the connections, so what is asked after something else is asked in the same turn.
+            let mut read = Vec::new();
+            for then_one in [false, true] {
+                let of_groups = fixture.all_read_of("group%").await;
+                let everybody = fixture.all_read_of("memberships").await;
+                for _ in 0..TIMES {
+                    let found = fixture.store.people(&by, &many, &page(None, 10)).await;
+                    let found = found.unwrap();
+                    assert_eq!((found.items.len(), found.total), (10, 3000));
+                    assert!(found.items.iter().all(|one| one.groups.len() == 3));
+                }
+                for _ in 0..if then_one { TIMES } else { 0 } {
+                    let found = fixture.store.people(&by, &one, &page(None, 10)).await;
+                    assert_eq!(found.unwrap().total, 1);
+                }
+                let of_groups = fixture.all_read_of("group%").await - of_groups;
+                read.push((
+                    of_groups,
+                    fixture.all_read_of("memberships").await - everybody,
+                ));
+            }
+            let (of_groups, before) = read[0];
+            let everybody = read[1].1.saturating_sub(before);
+            let case = format!("counted as {counts:?}: {of_groups}, {everybody}");
+            // For each of the page and the one after it: 3 rows in each table, and as many looks.
+            assert!(of_groups < TIMES * 11 * 20, "{case}");
+            assert!(everybody < TIMES * 50, "{case}");
         }
     }
 
