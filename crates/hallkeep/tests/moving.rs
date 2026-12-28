@@ -278,7 +278,31 @@ async fn whoever_still_is_as_the_owner_read_them_comes_with_what_they_had() {
     let members =
         "members = [\"person1@example.com\", \"person2@example.com\", \"person3@example.com\"]";
     assert!(text.contains(members), "{text}");
-    assert!(folder.join("app-wiki.toml").exists());
+    let alone = "UPDATE organizations SET agents_need_approval = false";
+    there.server.database.run(alone).await;
+    let (_, key) = support::run(&there.server.database, &["key", "create", "--owner"]);
+    let key = key
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("hk_key_"));
+    let key = key.unwrap().to_owned();
+    for file in ["groups.toml", "app-wiki.toml"] {
+        let file = folder.join(file).display().to_string();
+        let types = |words: &[&str]| {
+            let mut command = support::command(&there.server.database, words);
+            command.env("HALLKEEP_SERVER", &there.server.base);
+            let done = command.env("HALLKEEP_KEY", &key).output().unwrap();
+            let said = [done.stdout, done.stderr].concat();
+            let said = String::from_utf8(said).unwrap();
+            assert!(done.status.success(), "{said}");
+            said
+        };
+        let planned = types(&["plan", &file]);
+        let plan = planned.trim().rsplit(' ').next().unwrap().to_owned();
+        types(&["apply", &plan]);
+    }
+    let in_it = "SELECT count(*) FROM group_members";
+    assert_eq!(there.value(in_it).await, "3");
     // Again: they are here, no file is written over, and one that is gone comes back.
     std::fs::write(&groups, "# Mine").unwrap();
     std::fs::remove_file(folder.join("app-wiki.toml")).unwrap();
