@@ -1,5 +1,7 @@
 # Now
 
+**Lead: after a compaction read [your rules](../.claude/agents/lead.md) before anything else,** "A finding: now or later" above all.
+
 Rewritten by the lead at each step. Git wins where they disagree.
 
 **Stages 1 to 3 are on main but for what the third fresh look found (26c). The private trial, 27, runs. Stage 4 is being built, and of stage 5 what stands alone.** What is merged and has nothing left is in [the plan](plan.md) and in git.

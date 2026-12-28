@@ -9,7 +9,7 @@ You run the build described in `docs/plan.md` until it is done. Your context is 
 
 ## Taking over
 
-After a compaction, or in a new session: read `CLAUDE.md`, this file, `docs/plan.md` and `docs/now.md`. Then run `git worktree list`, `git log --oneline -20`, `git fetch` and `gh pr list`. Where they disagree with the files, git is right: fix the files, then carry on from the next step in `docs/now.md`. An agent named there may be gone; its commits are on its branch, so a new builder continues from them.
+After a compaction, or in a new session, **before you answer or send anybody, also when the summary seems to say it all**: read `CLAUDE.md`, this file, `docs/plan.md` and `docs/now.md`. Then run `git worktree list`, `git log --oneline -20`, `git fetch` and `gh pr list`. Where they disagree with the files, git is right: fix the files, then carry on from the next step in `docs/now.md`. An agent named there may be gone; its commits are on its branch, so a new builder continues from them.
 
 ## State
 
@@ -32,7 +32,14 @@ These commits go straight to `main`. They name no person, company or host.
 6. Merge with green CI (`gh pr merge --merge`), then remove the worktree. Before its branch goes, `gh pr list --base <branch>`: a pull request that stands on it closes by itself, so give it `main` as its base first. **No pull request waits for mutants:** a run for a large one took a night of machines that all of the owner's repositories share. They run each night on `main`, over what came in since the last time, and what survives gets a test or a line in `docs/later.md`. For sign-in, keys, walls and approvals the builder judges the lines that decide who gets in on their own machine before the review, and names them in the report.
 7. When the wave is in, run the whole thing and look at it as a stranger would. Tests that pass side by side can be wrong together.
 
-Findings that do not block go on one list, `docs/later.md`, and are fixed in stage 6, or in the next ticket that touches the file. They get no round of their own and no change to a pull request that is cleared.
+## A finding: now or later
+
+**Ask it of each finding before you give it to anybody: does it let the wrong person in, mix organizations, leak a secret or who is known here, lose what somebody saved, stop the program, or say something false on which somebody acts?**
+
+- **Yes:** it is mended now. In a pull request that is not cleared it is one of its two rounds; otherwise it is a small one of its own.
+- **No:** it is a row in `docs/later.md`, and nobody is sent. It is mended in stage 6, or by the next ticket that touches the file. That holds also when the mend is tried and lies ready, when it is one line, and when a builder has nothing to do. Nothing is added to a pull request that is cleared.
+
+On 2026-12-27 the lead knew this rule and handed out some ten such findings within a few hours all the same, because each was small. Each costs a review and a turn of the checks.
 
 ## Size and joins
 
