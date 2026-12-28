@@ -197,9 +197,13 @@ mod field {
     pub const PLAIN_JSON: &str = "provisioning.plain_json";
 }
 
-/// The host of an address with the way of asking and the port. None for what cannot be asked.
+/// The host of an address with the way of asking and the port. None for what cannot be asked, or has a name and
+/// a password in it: those would stand in the log.
 fn origin(address: &str) -> Option<Origin> {
     let address = Url::parse(address).ok()?;
+    if !address.username().is_empty() || address.password().is_some() {
+        return None;
+    }
     Some(address.origin()).filter(Origin::is_tuple)
 }
 
@@ -558,6 +562,9 @@ mod tests {
             "mailto:robin@example.com",
             "https://",
             "?",
+            "https://robin:sesame@app.example.com/scim",
+            "https://robin@app.example.com/scim",
+            "https://:sesame@app.example.com/scim",
         ] {
             for was in [None, Some(&was)] {
                 let refused = to(none, token()).apply(was);
