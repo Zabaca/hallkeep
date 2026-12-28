@@ -52,11 +52,11 @@ The program has to say who it is by a document on its own site (a Client ID Meta
 
 | Tool | What it does | Changes something |
 |---|---|---|
-| `what_is_here` | shows apps, groups, people, invitations, keys, rules, what waits, or the setup as a file, all of it or a part | |
+| `what_is_here` | shows apps, groups, people, invitations, keys, rules, what waits, the setup as a file, all of it or a part, or the apps that Hallkeep knows how to connect | |
 | `who_can_use` | says who can open an app and why, or why someone cannot | |
 | `explain_sign_in` | says why somebody did not get into an app, and what mends it | |
 | `search_log` | finds what happened and who did it | |
-| `add_app` | adds an app and answers with what to enter in its settings | yes |
+| `add_app` | adds an app and answers with what to enter in its settings; for one that Hallkeep knows, such as Grafana, by its name and address | yes |
 | `give_access`, `end_access` | for one group or one person | yes |
 | `give_role` | gives one person a role inside Hallkeep, or takes it. An admin's or an owner's waits for a person | yes |
 | `invite_person` | invites somebody by a letter. To be handed the link waits for a person | yes |

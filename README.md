@@ -94,6 +94,8 @@ target/debug/hallkeep person invite sam@example.com --group staff
 target/debug/hallkeep audit
 ```
 
+For an app that Hallkeep knows, `hallkeep app add --template grafana --blank app_url=https://grafana.example.com` says what to put where, in that app's own words (`hallkeep app templates` lists them).
+
 `app add` prints what the app's own settings page asks for. An app that takes the address of its login server and finds the rest itself needs only that, the client id and the secret.
 
 A letter brings Sam the link when Hallkeep has a mail server. Without one, add `--hand-me-the-link`: a key could let itself in with it, so the command prints a page where you say yes first, and the link to pass on.
