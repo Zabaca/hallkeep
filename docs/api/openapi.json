@@ -104,6 +104,33 @@
         ],
         "type": "object"
       },
+      "AccessGiven": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Access"
+          },
+          {
+            "properties": {
+              "lacking_names": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LackingNames",
+                    "description": "Who here lacks a first or a last name that the app needs, of all who may open it. Null when it\nneeds none, and when nobody lacks one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "lacking_names"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Access that was just given."
+      },
       "AccessList": {
         "description": "Part of a list.",
         "properties": {
@@ -562,6 +589,11 @@
             "example": "grafana-prod",
             "type": "string"
           },
+          "needs_full_name": {
+            "description": "Whether it needs a first and a last name of each person. Whoever lacks one is let in all the same,\nand is named where the app is shown and where access is given.",
+            "example": false,
+            "type": "boolean"
+          },
           "oidc": {
             "$ref": "#/components/schemas/Oidc"
           },
@@ -584,6 +616,7 @@
           "version",
           "grants",
           "launch_address",
+          "needs_full_name",
           "created_at",
           "oidc"
         ],
@@ -1141,6 +1174,10 @@
             "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
             "type": "string"
           },
+          "needs_full_name": {
+            "description": "Whether it needs a first and a last name of each person, so that whoever lacks one is named.\nWithout this, false.",
+            "type": "boolean"
+          },
           "oidc": {
             "$ref": "#/components/schemas/OidcToAdd"
           },
@@ -1183,6 +1220,10 @@
             "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
             "type": "string"
           },
+          "needs_full_name": {
+            "description": "Whether it needs a first and a last name of each person, so that whoever lacks one is named.",
+            "type": "boolean"
+          },
           "oidc": {
             "$ref": "#/components/schemas/OidcToChange"
           },
@@ -1217,6 +1258,17 @@
           },
           {
             "properties": {
+              "lacking_names": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LackingNames",
+                    "description": "Who here lacks a first or a last name that the app needs. Null when it needs none, when nobody\nhere who may open it lacks one, and when it takes too long to find out."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "set_by_file": {
                 "description": "The configuration file that sets this. Null when none does.",
                 "example": "hallkeep.toml",
@@ -1239,6 +1291,7 @@
             },
             "required": [
               "sign_ins",
+              "lacking_names",
               "set_by_file"
             ],
             "type": "object"
@@ -3476,6 +3529,30 @@
         ],
         "type": "object"
       },
+      "LackingNames": {
+        "description": "Those of this organization who may open an app that needs a first and a last name, and lack one. They\nare let in all the same: what happens then is for the app to decide. Each is given theirs with\n`PATCH` on `people/{person}`.",
+        "properties": {
+          "people": {
+            "description": "The first of them by name, at most 20.",
+            "items": {
+              "$ref": "#/components/schemas/Who"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "How many there are. Only people of this organization are counted and named, also for an app that\nis open to others.",
+            "example": 1,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "people"
+        ],
+        "type": "object"
+      },
       "Letter": {
         "description": "A letter on its way.",
         "properties": {
@@ -4469,6 +4546,22 @@
               "null"
             ]
           },
+          "family_name": {
+            "description": "Their last name, as the first.",
+            "example": "Vega",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "given_name": {
+            "description": "Their first name, for apps that take the first and the last name apart. Null when nobody said it:\nnothing is taken from the name.",
+            "example": "Robin",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/Short"
@@ -4498,7 +4591,7 @@
             "type": "array"
           },
           "version": {
-            "description": "Goes up with each change of the name or the address. Send it as `If-Match` with a change that\nrests on what you read.",
+            "description": "Goes up with each change of a name or of the address. Send it as `If-Match` with a change that\nrests on what you read.",
             "example": 1,
             "format": "int64",
             "type": "integer"
@@ -4507,6 +4600,8 @@
         "required": [
           "id",
           "name",
+          "given_name",
+          "family_name",
           "address",
           "external_id",
           "version",
@@ -4706,6 +4801,8 @@
       "PersonToChange": {
         "description": "What to change of a person.",
         "example": {
+          "family_name": "Vega",
+          "given_name": "Robin",
           "name": "Robin Vega"
         },
         "properties": {
@@ -4713,6 +4810,22 @@
             "description": "Apps are told it once the person has shown that it is theirs, and until then they are told none.\nA domain in another alphabet is kept and shown as `xn--`.",
             "maxLength": 254,
             "type": "string"
+          },
+          "family_name": {
+            "description": "Their last name, as the first.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "given_name": {
+            "description": "Their first name, for apps that take the first and the last name apart. With null or empty text\nthey have none.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "It is what apps are told when somebody comes to them through this organization.",
@@ -6318,6 +6431,15 @@
                     "title": "Staff"
                   },
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "lacking_names": {
+                    "people": [
+                      {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      }
+                    ],
+                    "total": 1
+                  },
                   "person": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "Robin Vega"
@@ -6325,7 +6447,7 @@
                   "role": null
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/Access"
+                  "$ref": "#/components/schemas/AccessGiven"
                 }
               }
             },
@@ -6361,6 +6483,15 @@
                     "title": "Staff"
                   },
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "lacking_names": {
+                    "people": [
+                      {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      }
+                    ],
+                    "total": 1
+                  },
                   "person": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "Robin Vega"
@@ -6368,7 +6499,7 @@
                   "role": null
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/Access"
+                  "$ref": "#/components/schemas/AccessGiven"
                 }
               }
             },
@@ -7600,6 +7731,7 @@
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "launch_address": "https://grafana.example.com/",
                       "name": "grafana-prod",
+                      "needs_full_name": false,
                       "oidc": {
                         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "front_check_address": null,
@@ -7699,6 +7831,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
+                  "needs_full_name": false,
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -7786,6 +7919,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
+                  "needs_full_name": false,
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -8138,6 +8272,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
+                  "needs_full_name": false,
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "front_check_address": null,
@@ -8259,8 +8394,18 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "lacking_names": {
+                    "people": [
+                      {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      }
+                    ],
+                    "total": 1
+                  },
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
+                  "needs_full_name": false,
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -8402,8 +8547,18 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "lacking_names": {
+                    "people": [
+                      {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      }
+                    ],
+                    "total": 1
+                  },
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
+                  "needs_full_name": false,
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -10438,6 +10593,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
+                  "needs_full_name": false,
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -11884,6 +12040,8 @@
                       },
                       "ended_at": null,
                       "external_id": "e-1042",
+                      "family_name": "Vega",
+                      "given_name": "Robin",
                       "groups": [
                         {
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -11969,6 +12127,8 @@
                   },
                   "ended_at": null,
                   "external_id": "e-1042",
+                  "family_name": "Vega",
+                  "given_name": "Robin",
                   "groups": [
                     {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -12105,6 +12265,8 @@
                   },
                   "ended_at": null,
                   "external_id": "e-1042",
+                  "family_name": "Vega",
+                  "given_name": "Robin",
                   "groups": [
                     {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -14363,6 +14525,8 @@
                       },
                       "ended_at": null,
                       "external_id": "e-1042",
+                      "family_name": "Vega",
+                      "given_name": "Robin",
                       "groups": [
                         {
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -14630,6 +14794,8 @@
                   },
                   "ended_at": null,
                   "external_id": "e-1042",
+                  "family_name": "Vega",
+                  "given_name": "Robin",
                   "groups": [
                     {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -14714,6 +14880,8 @@
           "content": {
             "application/json": {
               "example": {
+                "family_name": "Vega",
+                "given_name": "Robin",
                 "name": "Robin Vega"
               },
               "schema": {
@@ -14739,6 +14907,8 @@
                   },
                   "ended_at": null,
                   "external_id": "e-1042",
+                  "family_name": "Vega",
+                  "given_name": "Robin",
                   "groups": [
                     {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -15369,6 +15539,8 @@
                   },
                   "ended_at": null,
                   "external_id": "e-1042",
+                  "family_name": "Vega",
+                  "given_name": "Robin",
                   "groups": [
                     {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -15505,6 +15677,8 @@
                   },
                   "ended_at": null,
                   "external_id": "e-1042",
+                  "family_name": "Vega",
+                  "given_name": "Robin",
                   "groups": [
                     {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

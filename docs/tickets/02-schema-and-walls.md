@@ -68,7 +68,7 @@ Built 2026-12-23. `Store::open` sets a database up and refuses a role that skips
 - *The audit log* is kept 400 days, or 30 to 3660 as the organization says, and the database refuses to remove younger entries even for a superuser.
 - *Rules that hold for a superuser too:* an issuer and the id an app knows a person by never change, and memberships and organizations are not removed.
 - *A sealed value has no column for its ring key,* because ticket 03a's sealed values name it themselves.
-- *Postgres 16 or later.*
+- *Postgres 16 or later.* Since migration 0025 it is 18 or later.
 
 **Left, for later tickets**
 

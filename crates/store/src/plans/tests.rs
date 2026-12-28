@@ -762,6 +762,22 @@ async fn a_plan_that_is_only_tried_leaves_nothing() {
     assert_eq!(store.would_wait(&by, small.id, now()).await, Ok(None));
 }
 
+/// When there was no time to see whether something of it is left to do, nobody is told that there is.
+#[tokio::test]
+async fn a_file_that_could_not_be_worked_out_again_waits_on() {
+    let fixture = unmanaged().await;
+    let store = &fixture.store;
+    let by = Acting::operator(fixture.a.organization);
+    let plan = plan(&fixture, &titled("New")).await;
+    let waits = "UPDATE plans SET waits_until = now() + interval '1 day'";
+    fixture.database.run(waits).await;
+    store.apply_plan(&by, plan.id, now()).await.unwrap();
+    let in_no_time = store.leaves_nothing(&by, plan.id, Duration::ZERO).await;
+    assert_eq!(in_no_time, Err(PlanFailure::TooLong.into()));
+    let in_time = store.leaves_nothing(&by, plan.id, WORKS_LONGEST).await;
+    assert_eq!(in_time, Ok(true));
+}
+
 /// Refusal (R27): a plan is applied once, however many do it at the same moment.
 #[tokio::test]
 async fn of_50_who_apply_one_plan_at_once_one_does() {

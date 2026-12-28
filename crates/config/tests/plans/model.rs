@@ -20,6 +20,8 @@ pub fn nothing() -> Setup {
         };
         let person = PersonThere {
             name: name.to_uppercase(),
+            given_name: None,
+            family_name: None,
             address: format!("{name}@example.com"),
             roles,
             came_back: None,
@@ -254,6 +256,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                 grants: 0,
                 created_at: NOW,
                 launch_address: new.launch_address,
+                needs_full_name: new.needs_full_name,
                 oidc: OidcConnection {
                     client_id: id.to_string(),
                     public: new.secret.is_none(),
@@ -369,6 +372,16 @@ fn one_step(is: &mut Setup, step: &Step) {
             assert!(is.people.get_mut(&person).unwrap().roles.remove(&role));
         }
         Step::ChangeRules(change) => is.rules = is.rules.changed(&change).unwrap().0,
+        Step::ChangePerson(id, change) => {
+            assert!(change.name.is_none() && change.address.is_none());
+            let person = is.people.get_mut(&id).unwrap();
+            if let Some(part) = change.given_name {
+                person.given_name = part;
+            }
+            if let Some(part) = change.family_name {
+                person.family_name = part;
+            }
+        }
     }
 }
 

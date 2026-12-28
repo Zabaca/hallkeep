@@ -908,10 +908,30 @@ mod tests {
                 CASE public.dice(5) WHEN 0 THEN now() END
             FROM public.chance c, organizations o WHERE public.dice(3) > 0";
 
-    /// The function of the database that asked one person after the other, in a statement for each, says the
-    /// same as the one statement for all, by whatever way Postgres comes to the answer.
+    /// The same answer by a superuser, whom no wall stops, so that nothing depends on when a scope is set.
+    const WITHOUT_WALLS: &str = "SELECT has, count(*) FROM (SELECT ARRAY[
+            m.person_id IN (SELECT person_id FROM hallkeep.passkeys
+                WHERE passkey_domain = (SELECT passkey_domain FROM hallkeep.issuers)),
+            m.person_id IN (SELECT person_id FROM hallkeep.passwords),
+            m.person_id IN (SELECT person_id FROM hallkeep.second_steps
+                WHERE kind = 'totp' AND confirmed_at IS NOT NULL),
+            m.person_id IN (SELECT person_id FROM hallkeep.person_emails WHERE verified_at IS NOT NULL),
+            m.person_id IN (SELECT person_id FROM hallkeep.person_emails WHERE verified_at IS NULL)
+                OR m.person_id IN (SELECT o.person_id FROM hallkeep.memberships o
+                    LEFT JOIN hallkeep.person_emails e
+                        ON e.person_id = o.person_id AND e.address_key = o.address_key
+                    WHERE o.ended_at IS NULL AND e.id IS NULL)
+            ] AS has
+            FROM hallkeep.memberships m
+            WHERE m.organization_id = $1 AND m.ended_at IS NULL
+                AND greatest(m.created_at, m.came_back_at) <= $2
+        ) t GROUP BY 1 ORDER BY 1";
+
+    /// The statement sets the scope of one person after the other while it runs, and Postgres does not promise
+    /// in which order it does what. So by whatever way it comes to the answer, that is compared with the
+    /// truth. The control is the same statement with `EXISTS`, which Postgres may work out once for all.
     #[tokio::test]
-    async fn one_statement_says_of_all_what_one_for_each_said() {
+    async fn one_statement_says_of_all_what_is_true_of_each() {
         type Answers = Vec<(Vec<bool>, i64)>;
         const WAYS: [&str; 10] = [
             "seqscan",
@@ -926,9 +946,13 @@ mod tests {
             "sort",
         ];
         let rounds = std::env::var("HALLKEEP_ROUNDS").map_or(3, |rounds| rounds.parse().unwrap());
-        let mut kinds = BTreeSet::new();
+        let once_for_all =
+            WHAT_MEMBERS_HAVE.replace("(SELECT count(*) > 0 FROM", "EXISTS (SELECT FROM");
+        assert_ne!(once_for_all, WHAT_MEMBERS_HAVE);
+        let (mut kinds, mut control_is_wrong) = (BTreeSet::new(), 0);
         for round in 0..rounds {
             let fixture = Fixture::create().await;
+            let mut superuser = fixture.database.superuser().await;
             let seed = fixture.database.value("SELECT random()").await;
             let fill = format!("SELECT setseed({seed}); {BY_CHANCE}");
             fixture.database.run(fill).await;
@@ -941,38 +965,40 @@ mod tests {
                     let scope = InOrganization::from(side.organization);
                     let mut tx = fixture.store.begin(scope).await.unwrap();
                     let joined_by = now() - time::Duration::days(i64::try_from(without).unwrap());
-                    let before: Answers = sqlx::query_as(
-                        "SELECT ARRAY[passkey, password, second_step, address, not_shown], count(*)
-                        FROM what_members_have($1) GROUP BY 1 ORDER BY 1",
-                    )
-                    .bind(joined_by)
-                    .fetch_all(tx.connection())
-                    .await
-                    .unwrap();
+                    let truth: Answers = sqlx::query_as(WITHOUT_WALLS)
+                        .bind(side.organization.as_uuid())
+                        .bind(joined_by)
+                        .fetch_all(&mut superuser)
+                        .await
+                        .unwrap();
                     if let Some(way) = WAYS.get(without) {
                         let off = format!("SET LOCAL enable_{way} = off");
                         let off = sqlx::AssertSqlSafe(off);
                         tx.connection().execute(off).await.unwrap();
                     }
-                    let mut after: Answers = sqlx::query_as(WHAT_MEMBERS_HAVE)
-                        .bind(side.organization.as_uuid())
-                        .bind(joined_by)
-                        .fetch_all(tx.connection())
-                        .await
-                        .unwrap();
-                    after.sort_unstable();
-                    assert_eq!(
-                        after,
-                        before,
-                        "seed {seed}, without {:?}",
-                        WAYS.get(without)
-                    );
-                    kinds.extend(after.into_iter().map(|(has, _)| has));
+                    let mut say = async |statement: &str| {
+                        let mut said: Answers = sqlx::query_as(sqlx::AssertSqlSafe(statement))
+                            .bind(side.organization.as_uuid())
+                            .bind(joined_by)
+                            .fetch_all(tx.connection())
+                            .await
+                            .unwrap();
+                        // Each finds the scope that the store asks from.
+                        tx.come_back().await.unwrap();
+                        said.sort_unstable();
+                        said
+                    };
+                    let said = say(WHAT_MEMBERS_HAVE).await;
+                    let without = WAYS.get(without);
+                    assert_eq!(said, truth, "seed {seed}, without {without:?}");
+                    control_is_wrong += u32::from(say(&once_for_all).await != truth);
+                    kinds.extend(said.into_iter().map(|(has, _)| has));
                 }
             }
         }
         // Of the 32 there can be, all but a few that are rare.
         assert!(kinds.len() > 20, "{kinds:?}");
+        assert!(control_is_wrong > 0, "this comparison notices nothing");
     }
 
     /// Counts the statements that Postgres says it has done, also those within a function.

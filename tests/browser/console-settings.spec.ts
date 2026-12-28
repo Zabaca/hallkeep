@@ -260,6 +260,38 @@ for (const lost of [true, false]) {
   });
 }
 
+test("an answer takes the cursor from nobody who types a password by then", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/settings?open=setting.mail`);
+  const sender = page.getByLabel("Which address do letters come from?");
+  const password = page.getByLabel("Password of that login");
+  await page.getByLabel("Which mail server?").fill("localhost");
+  await sender.fill("nobody");
+  let answer = () => {};
+  const held = new Promise<void>((done) => {
+    answer = done;
+  });
+  await page.route("**/organizations/*/mail", async (route) => {
+    if (route.request().method() === "PATCH") await held;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await password.focus();
+  await page.keyboard.type("seven green");
+  answer();
+  await expect(sender).toHaveAttribute("aria-invalid", "true");
+  await page.keyboard.type(" boats");
+  await expect(password).toHaveValue("seven green boats");
+  await expect(sender).toHaveValue("nobody");
+  // Whoever waits for the answer is led to what is wrong.
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(sender).toBeFocused();
+});
+
 test("a test letter that goes is said to have been taken", async ({ page, context }) => {
   // A mail server of the organization's own on this machine, which the operator allows.
   const hallkeep = await Hallkeep.start({ HALLKEEP_OUTGOING_NETWORKS: "127.0.0.0/8,::1/128" });
