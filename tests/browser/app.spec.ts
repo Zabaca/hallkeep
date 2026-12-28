@@ -102,7 +102,6 @@ test("with a look, the sign-in page takes its colour and reads in either theme",
         const found = (await new AxeBuilder({ page }).analyze()).violations;
         expect(found, `${colour} in ${colorScheme}`).toEqual([]);
       }
-      }
     }
   });
 });
