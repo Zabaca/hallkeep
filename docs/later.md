@@ -173,3 +173,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No, then yes, then the same asked again: the page tells of the no and not of the yes since | True, but half | PR 165 |
 | The newest 200 noes are read for all agents of a list together: with 1,000 of another agent the list says nothing where the approval itself tells of the no | It takes more than 200 noes within about 8 days | PR 165 |
 | 200 noes to plans with 900 roles each make a look at the approvals take 3 to 11 s (debug build, busy machine) against 50 to 80 ms | 200 noes by hand to very large plans; 1,000 small ones make no difference | PR 165 |
+| No test goes red when a key keeps only the logins that still stand, though the comment at `outside_logins_of` promises the others too (his trial: `zz_off_is_kept`) | It is right as it stands | PR 154 |
