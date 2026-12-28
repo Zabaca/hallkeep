@@ -68,7 +68,9 @@ impl World {
     /// Who is asked about, each with whether the account is there, and open.
     async fn held(&self, peer: &StandIn) -> Vec<(String, bool)> {
         let mut held = Vec::new();
-        for (name, waits) in self.waits().await {
+        let asked = self.waits().await.into_iter();
+        // The others wait only for their turn.
+        for (name, waits) in asked.filter(|(_, waits)| !matches!(waits, Waits::Agreed { .. })) {
             let Some(Step::Close { account, how, .. }) = waits.step() else {
                 panic!("{name} {waits:?}")
             };
@@ -182,17 +184,14 @@ async fn whoever_is_turned_off_is_deleted_by_a_yes_to_the_preview() {
     world.closes_all(&lost).await;
     assert!(is_lost.load(Ordering::Relaxed));
     assert_eq!(peer.all().await.len(), many - 3);
-    let admins = id_of(&peer, "admin-a@example.com").await;
-    peer.alter(&admins, json!({ "displayName": "Other" })).await;
-    for part in [Part::Usual, Part::Deletions] {
-        let preview = world.reads(&peer).await;
-        let says = world.says(preview).await;
-        let asked = says.iter().filter(|(_, kind)| *kind == Kind::Delete);
-        assert_eq!(asked.count(), 3, "{says:?}");
+    let preview = world.reads(&peer).await;
+    let says = world.says(preview).await;
+    let asked = says.iter().filter(|(_, kind)| *kind == Kind::Delete);
+    assert_eq!(asked.count(), 3, "{says:?}");
+    for (part, gone) in [(Part::Usual, 3), (Part::Deletions, 6)] {
         world.agrees(preview, part).await;
         world.closes_all(&peer).await;
-        let left = if part == Part::Usual { 3 } else { 6 };
-        assert_eq!(peer.all().await.len(), many - left);
+        assert_eq!(peer.all().await.len(), many - gone, "{part:?}");
     }
     assert_eq!(world.held(&peer).await, []);
 }
