@@ -6,6 +6,7 @@ pub mod names;
 mod read;
 mod schema;
 pub mod shape;
+pub mod templates;
 pub mod values;
 pub mod write;
 
