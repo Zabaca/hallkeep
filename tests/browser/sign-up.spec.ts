@@ -78,7 +78,11 @@ test("somebody new signs up by keyboard alone, with what goes wrong read out", a
   await page.keyboard.press("Enter");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByLabel("Your name")).toBeFocused();
+  // Nor does the button for a passkey ask the device for one before there is a name.
+  await page.getByRole("button", { name: "Sign up with a passkey" }).press("Enter");
+  await expect(page.getByLabel("Your name")).toHaveAccessibleDescription("Fill this in.");
   await looksRight(page, "name-wrong");
+  await page.getByLabel("Your name").focus();
   await page.keyboard.type("Sam Ito");
   await page.keyboard.press("Enter");
   await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
@@ -105,6 +109,68 @@ test("whoever is invited as the owner reads that, and is it once they have signe
   await expect(page.getByText("You are invited to Customers of Wiki, as its owner.")).toBeVisible();
   await looksRight(page, "invited");
   await page.getByLabel("Your name").fill("Sam Ito");
-  await page.getByRole("button", { name: "Join" }).click();
+  await page.getByRole("button", { name: "Join", exact: true }).click();
   await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+});
+
+test("somebody new makes a passkey at the last step, and signs in with it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  await letPeopleSignUp(hallkeep, page);
+  await page.context().clearCookies();
+  await page.goto(app.address);
+  await page.getByRole("link", { name: "Sign up" }).click();
+  await page.getByLabel("Your email address").fill(SAM);
+  await page.keyboard.press("Enter");
+  await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(SAM));
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Your name").fill("Sam Ito");
+  await page.getByRole("button", { name: "Sign up with a passkey" }).press("Enter");
+  await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+  const made = await hallkeep.database`SELECT count(*)::int AS made FROM passkeys k
+    JOIN people p ON p.id = k.person_id WHERE p.name = 'Sam Ito'`;
+  expect(made[0]?.made).toBe(1);
+});
+
+test("somebody signed in signs up as who they are, from the page that turned them away", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.slow();
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  await letPeopleSignUp(hallkeep, page);
+  await hallkeep.database`DELETE FROM access`;
+  await hallkeep.database`UPDATE person_emails SET verified_at = NULL`;
+
+  await page.goto(app.address);
+  await expect(heading(page)).toHaveText("You do not have access to Wiki");
+  await looksRight(page, "turned-away");
+  await page.getByRole("link", { name: "Sign up to Wiki" }).press("Enter");
+  await expect(heading(page)).toHaveText("First show that an address is yours");
+  await looksRight(page, "none-shown");
+  await hallkeep.database`UPDATE person_emails SET verified_at = now()`;
+  await hallkeep.database`INSERT INTO person_emails (id, person_id, address, verified_at)
+    SELECT gen_random_uuid(), id, 'vega@example.com', now() FROM people`;
+  await page.reload();
+  await expect(heading(page)).toHaveText("Which address is it?");
+  await looksRight(page, "which-address");
+  await page.getByRole("link", { name: "robin@example.com" }).press("Enter");
+  await expect(heading(page)).toHaveText("Sign up to Wiki as Robin Vega?");
+  await looksRight(page, "known");
+  await page.getByText("I am not Robin Vega").press("Enter");
+  await looksRight(page, "known-not-them");
+  await page.getByRole("button", { name: "Sign up as Robin Vega" }).press("Enter");
+  await expect(page.getByText("Hello Robin Vega, on the first page.")).toBeVisible();
+
+  // The app's own button, when they have it already.
+  await page.goto(`${app.address}`);
+  await expect(page.getByText("Hello Robin Vega, on the first page.")).toBeVisible();
 });

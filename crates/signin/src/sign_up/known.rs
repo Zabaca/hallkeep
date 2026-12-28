@@ -7,8 +7,8 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Accepted, Decision, FullySignedIn, Keeps, NameParts, NewPasskey, OwnAddress, PersonId, Session,
-    SignedUp, SignsUp, SignsUpTo, TakesPeople, ToSignUp, Try, WhoSignsUp, decide_access,
+    Accepted, Decision, FullySignedIn, Keeps, NameParts, NewPasskey, OwnAddress, PersonId, Reason,
+    Session, SignedUp, SignsUp, SignsUpTo, TakesPeople, ToSignUp, Try, WhoSignsUp, decide_access,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -167,7 +167,12 @@ impl<S: Storage> App<S> {
         };
         let (person, app) = (session.person, takes.app.id);
         let decided = decide_access(&self.storage, person, app, None, session.id, now()).await;
-        if let Decision::Granted(_) | Decision::Choose(_) = decided.map_err(Problem::stored::<S>)? {
+        let is_open = match decided.map_err(Problem::stored::<S>)? {
+            Decision::Granted(_) | Decision::Choose(_) => true,
+            // It is theirs, and on the way there they are asked for what is missing.
+            Decision::Refused(refused) => matches!(refused.reason, Reason::ProofMissing(_)),
+        };
+        if is_open {
             return self.in_already(here, asked, takes, true).await.map(Err);
         }
         let full = match who_is_fresh(self, here).await? {

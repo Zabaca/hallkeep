@@ -174,6 +174,25 @@ test("signing up leads on to the app, and the digits alone do for whoever is kno
   await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
 });
 
+test("somebody signed in signs up as who they are, and it leads on to the app", async ({
+  hallkeep,
+  page,
+}) => {
+  const app = await begin(hallkeep, page, ["passkey"]);
+  const signUp = `${hallkeep.address}/api/v1/organizations/northwind-dental/apps/wiki/sign-up`;
+  const on = await page.request.post(signUp, {
+    headers: { origin: hallkeep.address },
+    data: { owner: ROBIN },
+  });
+  expect(on.ok(), await on.text()).toBe(true);
+  hallkeep.run("access", "remove", ...ACCESS);
+  await page.goto(app.address);
+  await follow(page, "Sign up to Wiki");
+  await expect(page.getByText("You are invited to Customers of Wiki, as its owner.")).toBeVisible();
+  await press(page, "Sign up as Robin Vega");
+  await expect(hello(page)).toBeVisible();
+});
+
 test("showing an address leads on to an app that asks for no more", async ({ hallkeep, page }) => {
   const app = await begin(hallkeep, page, ["password"]);
   await hallkeep.database`UPDATE person_emails SET verified_at = NULL`;

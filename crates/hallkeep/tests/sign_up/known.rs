@@ -1,0 +1,549 @@
+//! Signing up as somebody who is signed in, with a passkey, and by an app's own button (ticket 41, part 2).
+
+use serde_json::json;
+
+use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST};
+use crate::{HERE, KIM, NOT_OPEN, OPS, Place, THERE};
+
+const ROBIN: &str = "robin@example.com";
+const JOIN: &str = "/sign-up/as-i-am/join";
+const ELSE: &str = "You cannot sign up with this address";
+
+/// What a page sends with the button of this form, without what somebody fills in.
+fn sent_by(page: &Page, action: &str) -> Vec<(String, String)> {
+    let mark = format!("action=\"{ISSUER}{action}\"");
+    let (_, form) = page
+        .body
+        .split_once(&mark)
+        .unwrap_or_else(|| panic!("no {action} in {}", page.body));
+    let form = form.split("</form>").next().unwrap();
+    let hidden = form.split("<input type=\"hidden\" name=\"").skip(1);
+    hidden
+        .map(|one| {
+            let (name, rest) = one.split_once("\" value=\"").unwrap();
+            (name.to_owned(), rest.split('"').next().unwrap().to_owned())
+        })
+        .collect()
+}
+
+/// The names of the boxes, with what each is about.
+fn boxes(page: &Page) -> Vec<(String, String)> {
+    let all = page.body.split("<input type=\"checkbox\" name=\"").skip(1);
+    all.map(|one| {
+        let (name, rest) = one.split_once('"').unwrap();
+        let (_, what) = rest.split_once("<b class=\"address\">").unwrap();
+        (
+            name.to_owned(),
+            what.split("</b>").next().unwrap().to_owned(),
+        )
+    })
+    .collect()
+}
+
+async fn send(browser: &mut Browser, action: &str, fields: &[(String, String)]) -> Page {
+    let mut url = reqwest::Url::parse(ISSUER).unwrap();
+    url.query_pairs_mut().extend_pairs(fields);
+    browser
+        .submit(action, url.query().unwrap().to_owned())
+        .await
+}
+
+/// Presses the button to sign up, with these boxes ticked.
+async fn press(browser: &mut Browser, page: &Page, ticks: impl Fn(&str) -> bool) -> Page {
+    let mut fields = sent_by(page, JOIN);
+    let ticked = boxes(page).into_iter().filter(|one| ticks(&one.1));
+    fields.extend(ticked.map(|(name, _)| (name, "yes".to_owned())));
+    send(browser, JOIN, &fields).await
+}
+
+impl Place {
+    /// With the app open to whoever signs up, and the address of the owner shown to be theirs.
+    async fn with_robin() -> Self {
+        let place = Self::open().await;
+        place
+            .run("UPDATE person_emails SET verified_at = now()")
+            .await;
+        place
+    }
+
+    /// Robin opens the app, is turned away and takes the button there.
+    async fn robin_signs_up(&mut self) -> String {
+        let mut robin = self.owner.clone();
+        let refused = self.opens_notes(&mut robin).await;
+        self.owner = robin;
+        assert!(refused.starts_with("/no-access?"), "{refused}");
+        let page = self.owner.get(&refused).await;
+        let to = refused.replace("/no-access?", "/sign-up?");
+        let link = format!("<a class=\"b yes\" href=\"{ISSUER}{to}\">Sign up to Notes</a>");
+        assert!(page.body.contains(&link), "{}", page.body);
+        // One button leads on, and asking an admin is there beside it.
+        assert_eq!(page.body.matches("class=\"b yes\"").count(), 1);
+        assert!(page.body.contains("Ask for access"), "{}", page.body);
+        to
+    }
+
+    async fn asks_to_sign_up(&self, browser: &mut Browser, prompt: &str) -> Page {
+        let app = self.value("SELECT md5('notes')::uuid").await;
+        let asked = format!(
+            "/oauth/authorize?client_id={app}&redirect_uri=https%3A%2F%2Fnotes.example.com%2Fcallback\
+            &response_type=code&scope=openid+email&state=s&nonce=n&code_challenge_method=S256\
+            &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&prompt={prompt}"
+        );
+        browser.get(&asked).await
+    }
+}
+
+const PEOPLE: &str = "SELECT count(*) FROM people";
+
+#[tokio::test]
+async fn somebody_signed_in_signs_up_as_who_they_are() {
+    let mut place = Place::with_robin().await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    for says in [
+        "Sign up to Notes as Robin Vega?",
+        "Customers of Notes will show <b class=\"address\">robin@example.com</b> as yours.",
+        "Northwind Dental sees who here uses Notes.",
+        "I am not Robin Vega",
+    ] {
+        assert!(page.body.contains(says), "{says}: {}", page.body);
+    }
+    // Looking at it signs nobody up.
+    assert_eq!(place.value(THERE).await, "");
+    let on = press(&mut place.owner, &page, |_| true).await.onward();
+    assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
+    assert_eq!(place.value(THERE).await, "robin@example.com true");
+    assert_eq!(place.value(PEOPLE).await, "1");
+    // No letter was needed, and from now on there is nothing to sign up for.
+    let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
+    assert_eq!(place.value(letters).await, "0");
+    let mut robin = place.owner.clone();
+    let to = place.asks_to_sign_up(&mut robin, "create").await.onward();
+    let page = robin.get(&to).await;
+    assert!(
+        page.body.contains("You have Notes already"),
+        "{}",
+        page.body
+    );
+    // Whoever is new uses the same browser: the page for an address, and nothing of who is signed in.
+    let page = robin.get(&format!("{to}&new")).await;
+    assert!(page.body.contains("Your email address"), "{}", page.body);
+    assert!(!page.body.contains("Robin"), "{}", page.body);
+}
+
+/// What the page holds is of one person and one sign-in.
+#[tokio::test]
+async fn nobody_is_signed_up_by_a_page_that_is_not_theirs() {
+    let mut place = Place::with_robin().await;
+    place
+        .run(
+            "SET session_replication_role = replica;
+            INSERT INTO people (id, name) VALUES (md5('kim')::uuid, 'Kim');
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (md5('kim')::uuid, md5('kim')::uuid, 'kim@example.com', now())",
+        )
+        .await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    let mut fields = sent_by(&page, JOIN);
+    let change = |fields: &mut Vec<(String, String)>, name: &str, value: &str| {
+        let one = fields.iter_mut().find(|one| one.0 == name).unwrap();
+        value.clone_into(&mut one.1);
+    };
+    // Another session than the one that is here.
+    let session = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f";
+    change(&mut fields, "session", session);
+    let other = send(&mut place.owner, JOIN, &fields).await;
+    assert_eq!(other.status, 409, "{}", other.body);
+    assert!(other.body.contains("Who is signed in here has changed"));
+
+    // An address of somebody else is no address of theirs, and nothing says whose it is.
+    let mut fields = sent_by(&page, JOIN);
+    let kims = place.value("SELECT md5('kim')::uuid").await;
+    change(&mut fields, "with", &kims);
+    let other = send(&mut place.owner, JOIN, &fields).await;
+    assert!(
+        other.body.contains("Which address is it?"),
+        "{}",
+        other.body
+    );
+    assert!(!other.body.contains(KIM), "{}", other.body);
+    let other = place.owner.get(&format!("{to}&with={kims}")).await;
+    assert!(!other.body.contains(KIM), "{}", other.body);
+
+    // Nobody is signed in, and the form is one of this server's all the same.
+    let mut nobody = place.server.browser();
+    let sign_in = place.opens_notes(&mut nobody).await;
+    let form = nobody.get(&sign_in).await.form_token();
+    let mut fields = sent_by(&page, JOIN);
+    change(&mut fields, "form", &form);
+    let request = sign_in.split_once("request=").unwrap().1;
+    change(&mut fields, "request", request);
+    let sent = send(&mut nobody, JOIN, &fields).await;
+    assert!(sent.onward().starts_with("/sign-in?"));
+
+    // They signed in too long ago. The page says no more than their name, and its button signs in again.
+    place
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE session_proofs SET proven_at = now() - interval '16 minutes'",
+        )
+        .await;
+    let old = place.owner.get(&to).await;
+    assert!(old.body.contains("Sign in again first"), "{}", old.body);
+    assert!(old.body.contains("then=sign-up"), "{}", old.body);
+    assert!(!old.body.contains(ROBIN), "{}", old.body);
+    let sent = press(&mut place.owner, &page, |_| true).await;
+    assert!(sent.body.contains("Sign in again first"), "{}", sent.body);
+    assert_eq!(place.value(THERE).await, "");
+}
+
+/// Each of these happens while the page is open.
+#[tokio::test]
+async fn nobody_known_gets_in_by_what_was_so_a_moment_ago() {
+    let mut place = Place::with_robin().await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    let sign_up = format!("{HERE}/apps/notes/sign-up");
+    assert_eq!(place.owner.delete(&sign_up).await.status, 200);
+    let refused = press(&mut place.owner, &page, |_| true).await;
+    assert_eq!(refused.status, 404);
+    assert!(refused.body.contains(NOT_OPEN), "{}", refused.body);
+    assert_eq!(place.owner.get(&to).await.status, 404);
+    assert_eq!(place.owner.post(&sign_up, &json!({})).await.status, 200);
+
+    // The address does not count as theirs any more.
+    let counts = |at: &str| format!("UPDATE person_emails SET verified_at = {at}");
+    place.run(&counts("NULL")).await;
+    let refused = press(&mut place.owner, &page, |_| true).await;
+    let says = "First show that an address is yours";
+    assert!(refused.body.contains(says), "{}", refused.body);
+    place.run(&counts("now()")).await;
+
+    // Another gets in as them since, which they were not asked about.
+    let asks = "UPDATE organizations SET rules = '{\"methods\":[\"passkey\",\"email_code\"],\"second_step\":false}'";
+    place.run(asks).await;
+    let more = "INSERT INTO person_emails (id, person_id, address, verified_at)
+        SELECT md5('more')::uuid, id, 'vega@example.com', now() FROM people";
+    let before = place.owner.get(&to).await;
+    place.run(more).await;
+    let new = press(&mut place.owner, &before, |_| true).await;
+    assert_eq!(new.status, 409, "{}", new.body);
+    assert!(new.body.contains("Something here is new"), "{}", new.body);
+    assert_eq!(place.value(THERE).await, "");
+    // What they do not tick stops working, and that is said before it does.
+    let stops = press(&mut place.owner, &new, |_| false).await;
+    assert!(stops.body.contains("This stops working"), "{}", stops.body);
+    assert_eq!(place.value(THERE).await, "");
+    let fields = sent_by(&stops, JOIN);
+    assert!(fields.iter().any(|one| one.0 == "sure"), "{fields:?}");
+    let on = send(&mut place.owner, JOIN, &fields).await.onward();
+    assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
+    assert_eq!(place.value(THERE).await, "robin@example.com true");
+    let left = "SELECT string_agg(address, ' ') FROM person_emails WHERE verified_at IS NOT NULL";
+    assert_eq!(place.value(left).await, ROBIN);
+}
+
+#[tokio::test]
+async fn whoever_has_several_addresses_says_which_and_whoever_has_none_shows_one() {
+    let mut place = Place::with_robin().await;
+    place
+        .run(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT md5('more')::uuid, id, 'vega@example.com', now() FROM people;
+            INSERT INTO person_emails (id, person_id, address)
+                SELECT md5('not')::uuid, id, 'not.shown@example.com' FROM people",
+        )
+        .await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    assert!(page.body.contains("Which address is it?"), "{}", page.body);
+    for (address, is_there) in [
+        (ROBIN, true),
+        ("vega@example.com", true),
+        ("not.shown@example.com", false),
+    ] {
+        assert_eq!(page.body.contains(address), is_there, "{}", page.body);
+    }
+    let not_shown = place.value("SELECT md5('not')::uuid").await;
+    let page = place.owner.get(&format!("{to}&with={not_shown}")).await;
+    assert!(page.body.contains("Which address is it?"), "{}", page.body);
+    let more = place.value("SELECT md5('more')::uuid").await;
+    let page = place.owner.get(&format!("{to}&with={more}")).await;
+    let on = press(&mut place.owner, &page, |_| true).await.onward();
+    assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
+    assert_eq!(place.value(THERE).await, "vega@example.com true");
+
+    let mut place = Place::open().await;
+    place
+        .run("UPDATE person_emails SET verified_at = NULL")
+        .await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    let says = "First show that an address is yours";
+    assert!(page.body.contains(says), "{}", page.body);
+    assert!(!page.body.contains(ROBIN), "{}", page.body);
+    // They show it on the page about their own, and come back.
+    let request = to.split_once('?').unwrap().1;
+    let shows = format!("/ways-in?{request}&then=sign-up");
+    let link = format!("{ISSUER}{}", shows.replace('&', "&#38;"));
+    assert!(page.body.contains(&link), "{}", page.body);
+    let page = place.owner.get(&shows).await;
+    let id = place.value("SELECT id FROM person_emails").await;
+    let action = format!("/ways-in/addresses/{id}");
+    let fields = sent_by(&page, &action);
+    let digits_at = send(&mut place.owner, &action, &fields).await.onward();
+    let digits = place.digits(ROBIN, 0).await;
+    let back = place
+        .owner
+        .fill_in(&digits_at, &[("code", &digits)])
+        .await
+        .onward();
+    assert_eq!(back, to);
+    let page = place.owner.get(&back).await;
+    let on = press(&mut place.owner, &page, |_| true).await.onward();
+    assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
+}
+
+#[tokio::test]
+async fn whoever_belongs_there_or_was_ended_there_reads_so() {
+    let mut place = Place::with_robin().await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    press(&mut place.owner, &page, |_| true).await.onward();
+    // Their access is taken, and they stay.
+    place
+        .run(
+            "SET session_replication_role = replica;
+            DELETE FROM access",
+        )
+        .await;
+    let there = place.owner.get(&to).await;
+    assert!(
+        there.body.contains("You belong there already"),
+        "{}",
+        there.body
+    );
+    let asks = to.replace("/sign-up?", "/no-access?");
+    assert!(there.body.contains(&asks), "{}", there.body);
+    let again = press(&mut place.owner, &page, |_| true).await;
+    assert!(again.body.contains("You belong there already"));
+
+    place
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE memberships m SET ended_at = now() FROM organizations o
+                WHERE o.id = m.organization_id AND o.title = 'Customers of Notes'",
+        )
+        .await;
+    for page in [
+        place.owner.get(&to).await,
+        press(&mut place.owner, &page, |_| true).await,
+    ] {
+        assert_eq!(page.status, 409, "{}", page.body);
+        assert!(page.body.contains(ELSE), "{}", page.body);
+    }
+    assert_eq!(place.value(THERE).await, "robin@example.com false");
+}
+
+/// An invitation that is open to their address says what they are there.
+#[tokio::test]
+async fn somebody_signed_in_is_what_their_invitation_says() {
+    let mut place = Place::with_robin().await;
+    let theirs = format!("UPDATE person_emails SET address = '{OPS}'");
+    place.run(&theirs).await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    let says = "You are invited to Customers of Notes, as its owner.";
+    assert!(page.body.contains(says), "{}", page.body);
+    let on = press(&mut place.owner, &page, |_| true).await.onward();
+    assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
+    assert_eq!(place.value(THERE).await, "ops@example.com true owner");
+}
+
+/// They take a place in the line where all wait who sign up there, as somebody new does.
+#[tokio::test]
+async fn whoever_is_known_counts_for_their_network_too() {
+    let mut place = Place::with_robin().await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    let mut other = place.server.browser();
+    let name = place.to_the_name(&mut other, KIM, 0).await;
+    other.fill_in(&name, &[("name", "Kim")]).await.onward();
+    place
+        .run("UPDATE tries SET held_until = now() + interval '10 minutes' WHERE kind = 'sign_up'")
+        .await;
+    let held = press(&mut place.owner, &page, |_| true).await;
+    assert_eq!(held.status, 429, "{}", held.body);
+    assert_eq!(place.value(THERE).await, "kim@example.com true");
+}
+
+#[tokio::test]
+async fn an_apps_own_button_leads_straight_to_signing_up() {
+    let mut place = Place::with_robin().await;
+    let mut there = place.server.browser();
+    let to = place.asks_to_sign_up(&mut there, "create").await.onward();
+    assert!(to.starts_with("/sign-up?request="), "{to}");
+    let digits_at = there.fill_in(&to, &[("address", KIM)]).await.onward();
+    let digits = place.digits(KIM, 0).await;
+    let name = there
+        .fill_in(&digits_at, &[("code", &digits)])
+        .await
+        .onward();
+    // They are not led there again on the way back.
+    let on = there.fill_in(&name, &[("name", "Kim")]).await.onward();
+    assert!(Place::is_opened(&mut there, &on).await, "{on}");
+    // Nor is anybody let in without a word who is there already: the app wanted them to sign up.
+    let again = place.asks_to_sign_up(&mut there, "create").await.onward();
+    let page = there.get(&again).await;
+    assert!(page.body.contains("You have Notes already"));
+    let on = again.replace("/sign-up?", "/oauth/continue?");
+    assert!(page.body.contains(&on), "{}", page.body);
+    assert!(Place::is_opened(&mut there, &on).await, "{on}");
+
+    // Somebody who is signed in and has it not is asked as who they are.
+    let mut robin = place.owner.clone();
+    let to = place.asks_to_sign_up(&mut robin, "create").await.onward();
+    let page = robin.get(&to).await;
+    assert!(page.body.contains("as Robin Vega?"), "{}", page.body);
+
+    // Beside another value it is refused, and the app is told.
+    for beside in ["create+login", "none+create"] {
+        let page = place.asks_to_sign_up(&mut there, beside).await;
+        let to = page.header("location");
+        assert!(to.contains("error=invalid_request"), "{to}");
+    }
+    // An app that takes nobody has no such page.
+    let sign_up = format!("{HERE}/apps/notes/sign-up");
+    assert_eq!(place.owner.delete(&sign_up).await.status, 200);
+    let to = place.asks_to_sign_up(&mut there, "create").await.onward();
+    let page = there.get(&to).await;
+    assert_eq!(page.status, 404);
+    assert!(page.body.contains(NOT_OPEN), "{}", page.body);
+}
+
+#[tokio::test]
+async fn somebody_new_makes_a_passkey_at_the_last_step() {
+    let place = Place::open().await;
+    let mut there = place.server.browser();
+    let name = place.to_the_name(&mut there, KIM, 0).await;
+    let page = there.get(&name).await;
+    // Without the script the button says so, and what they typed stays.
+    let typed = [("name", "Kim"), ("passkey", "yes")];
+    let lost = there.press_without_script(&page, &typed).await;
+    assert!(lost.body.contains(SCRIPT_LOST), "{}", lost.body);
+    assert!(lost.body.contains("value=\"Kim\""), "{}", lost.body);
+    assert_eq!(place.value(THERE).await, "");
+
+    let request = name.split_once("request=").unwrap().1;
+    let fields = json!({ "request": request, "name": "Kim", "given_name": "Kim" });
+    let form = page.form_token();
+    let path = name.split('?').next().unwrap();
+    let nameless = json!({ "form": form, "data": { "request": request, "name": " " } });
+    let nameless = there.post(&format!("{path}/start"), &nameless).await;
+    assert_eq!(nameless.status, 422, "{}", nameless.body);
+
+    let mut passkey = Passkey::new();
+    let (form, asked) = there.start(&name, fields.clone()).await;
+    let made = passkey.make(&asked["options"]);
+    // The answer is good for the digits that it was asked with, and for no others.
+    let to = format!("/sign-up?request={request}");
+    let sam = "sam@example.com";
+    let second = there.fill_in(&to, &[("address", sam)]).await.onward();
+    let digits = place.digits(sam, 0).await;
+    let second = there.fill_in(&second, &[("code", &digits)]).await.onward();
+    let wrong = there.finish(&second, &form, &asked, made.clone()).await;
+    assert_eq!(wrong.code(), "passkey_step_over", "{}", wrong.body);
+    let once = there.finish(&name, &form, &asked, made).await;
+    assert_eq!(once.code(), "passkey_step_over", "{}", once.body);
+    assert_eq!(place.value(THERE).await, "");
+
+    let done = there.make(&name, fields, &mut passkey).await;
+    let on = done.onward();
+    assert!(Place::is_opened(&mut there, &on).await, "{on}");
+    assert_eq!(place.value(THERE).await, "kim@example.com true");
+    assert_eq!(
+        place
+            .value("SELECT count(*) FROM people WHERE name = 'Kim'")
+            .await,
+        "1"
+    );
+    // From then on it signs them in.
+    let mut later = place.server.browser();
+    let sign_in = place.opens_notes(&mut later).await;
+    let on = later.sign_in(&sign_in, &mut passkey).await.onward();
+    assert!(Place::is_opened(&mut later, &on).await, "{on}");
+}
+
+/// The organization of those who sign up takes a passkey alone, and Robin has only a password.
+#[tokio::test]
+async fn whoever_needs_a_passkey_there_makes_one_on_the_way() {
+    let place = Place::with_robin().await;
+    place
+        .run("SET session_replication_role = replica; DELETE FROM passkeys")
+        .await;
+    let mut kim = place.server.browser();
+    let name = place.to_the_name(&mut kim, KIM, 0).await;
+    let called = json!({ "name": "Kim" });
+    kim.make(&name, called, &mut Passkey::new()).await.onward();
+    let rules = |methods: &str, whose: &str| {
+        format!(
+            "UPDATE organizations SET rules = '{{\"methods\":[{methods}],\"second_step\":false}}'
+                WHERE title = '{whose}'"
+        )
+    };
+    let both = rules("\"passkey\",\"email_code\"", "Northwind Dental");
+    place.run(&both).await;
+    place.run(&rules("\"passkey\"", "Customers of Notes")).await;
+    let mut robin = place.server.browser();
+    let sign_in = place.opens_notes(&mut robin).await;
+    let code = sign_in.replace("/sign-in?", "/sign-in/code?");
+    let digits_at = robin.fill_in(&code, &[("address", ROBIN)]).await.onward();
+    let digits = place.digits(ROBIN, 0).await;
+    let on = robin.fill_in(&digits_at, &[("code", &digits)]).await;
+    let refused = robin.get(&on.onward()).await.onward();
+    let to = refused.replace("/no-access?", "/sign-up?");
+    let page = robin.get(&to).await;
+    let says = "lets people in with a passkey, and you have none yet";
+    assert!(page.body.contains(says), "{}", page.body);
+    let fields = sent_by(&page, "/sign-up/as-i-am");
+    let lost = robin
+        .press_without_script(&page, &[("given_name", "Robin")])
+        .await;
+    assert!(lost.body.contains(SCRIPT_LOST), "{}", lost.body);
+    // The button of a page that needs none does not do without it.
+    let without = send(&mut robin, JOIN, &fields).await;
+    assert_eq!(without.status, 200, "{}", without.body);
+    assert_eq!(place.value(THERE).await, "kim@example.com true");
+
+    let data: serde_json::Map<_, _> = fields
+        .iter()
+        .map(|(name, value)| (name.clone(), json!(value)))
+        .collect();
+    let form = page.form_token();
+    let sent = json!({ "form": form, "data": data });
+    let begin = async |robin: &mut Browser| {
+        let asked = robin.post("/sign-up/as-i-am/start", &sent).await;
+        assert_eq!(asked.status, 200, "{}", asked.body);
+        let asked = asked.json();
+        let made = Passkey::new().make(&asked["options"]);
+        (asked, made)
+    };
+    // Whoever has the browser by then is somebody else.
+    let (asked, made) = begin(&mut robin).await;
+    let mut other = robin.clone();
+    other.cookies.insert(
+        crate::SESSION.to_owned(),
+        kim.cookies[crate::SESSION].clone(),
+    );
+    let done = other.finish("/sign-up/as-i-am", &form, &asked, made).await;
+    assert_eq!(done.code(), "signed_in_as_someone_else", "{}", done.body);
+    assert_eq!(place.value(THERE).await, "kim@example.com true");
+    let (asked, made) = begin(&mut robin).await;
+    let done = robin.finish("/sign-up/as-i-am", &form, &asked, made).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let there = "kim@example.com true; robin@example.com true";
+    assert_eq!(place.value(THERE).await, there);
+    assert_eq!(place.value("SELECT count(*) FROM passkeys").await, "2");
+}
