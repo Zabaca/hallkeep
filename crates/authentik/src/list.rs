@@ -251,8 +251,9 @@ impl Reading {
         };
         let before = self.moving.people.iter();
         let before = before.filter(|(id, person)| self.was_before(**id, person));
-        let logins = self.moving.people.keys();
-        let logins = logins.filter(|id| self.wrote_login(**id));
+        let logins = self.moving.people.iter();
+        let logins = logins.filter(|(id, person)| self.wrote_login(**id, person));
+        let logins = logins.map(|(id, _)| id);
         ChangedThere {
             since: self.changed.since,
             logins: logins.filter_map(comes).collect(),
@@ -273,9 +274,11 @@ impl Reading {
         self.changed.wrote.get(&id).copied().unwrap_or_default()
     }
 
-    /// Or may have.
-    fn wrote_login(&self, id: TheirPerson) -> bool {
-        self.changed.signed_up.contains_key(&id) || self.wrote(id).login != ByLog::Same
+    /// Or may have, for all that the log tells.
+    fn wrote_login(&self, id: TheirPerson, person: &Person) -> bool {
+        self.changed.signed_up.contains_key(&id)
+            || self.wrote(id).login != ByLog::Same
+            || self.was_before(id, person)
     }
 
     /// Whether the id that an app has of them can be one that they chose. It counts who can write what it is made
@@ -297,6 +300,11 @@ impl Reading {
                 }
                 // Whether somebody can write it now is asked for the whole app: `ids`.
                 Some(KnownBy::Login) => (signed_up, wrote.login),
+                // That it is theirs is what an owner says of each address. So it is kept, and whoever wrote it is
+                // named at the app too.
+                Some(KnownBy::Address) if signed_up || wrote.address != ByLog::Same => {
+                    return Chose::NobodyKnows;
+                }
                 _ => return Chose::No,
             }
         };

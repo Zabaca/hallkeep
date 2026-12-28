@@ -369,7 +369,18 @@ async fn who_changed_their_own_details(
     assert_eq!(changed.wrote[&ids[18].1], Wrote::default());
     assert!(changed.last.is_empty(), "{changed:?}");
     let before = OffsetDateTime::now_utc() - Duration::MINUTE;
+    let its_name = &moving.people[&ids[16].1].name;
     authentik.renames_themselves("person016", "Written by themselves", "");
+    let with_it = reader.read(&[]).await.unwrap();
+    let changed = reader.changed_own(&with_it).await.unwrap();
+    assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
+    // An admin gives them back what they had, and then it is nothing that they wrote.
+    authentik.rename(ids[16].1.0, its_name).await;
+    let put_back = reader.read(&[]).await.unwrap();
+    let changed = reader.changed_own(&put_back).await.unwrap();
+    assert_eq!(changed.wrote[&ids[16].1], Wrote::default());
+    authentik.rename(ids[16].1.0, "Written by themselves").await;
+    let moving = reader.read(&[]).await.unwrap();
     let changed = reader.changed_own(&moving).await.unwrap();
     assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
     assert!(changed.last[&ids[16].1] > before, "{changed:?}");
@@ -384,6 +395,7 @@ async fn who_changed_their_own_details(
 
     // The one it was done to, and not the admin who did it.
     authentik.renames_themselves("person017", "Written as them", "akadmin");
+    let moving = reader.read(&[]).await.unwrap();
     let changed = reader.changed_own(&moving).await.unwrap();
     let last: Vec<_> = changed.last.keys().collect();
     assert_eq!(last, [&ids[16].1, &ids[17].1], "{changed:?}");

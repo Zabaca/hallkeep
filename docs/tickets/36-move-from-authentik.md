@@ -409,9 +409,9 @@ The guess was 1,500 lines. With the page, the list, who has not come and the let
 
   | What the log has | Their id |
   |---|---|
-  | Two times that they saved differ, or what they saved differs from what was before | None |
+  | They have by now what they had before their first save | Kept, and nothing is said |
+  | Otherwise, two times that they saved differ, or what they saved differs from what was before | None |
   | They saved it, and nothing tells what was before | Kept, and named for the owner to say, as with whoever was made before the log |
-  | It was the same before | Kept, and nothing is said |
 
   What was before: every `login` has what they signed in as and their address, and whoever saves something has signed in. What they are called is in an entry by somebody else about them (`model_created`, `model_updated`). Of an attribute nothing tells it. *Seen in both releases:* `user_write` is left out when nothing changed; the difference itself (`diff`) comes only with a licence, and not for a page of one's own.
 - *An app that knows people by an id nobody writes and is also told what they sign in as keeps its ids.* By its own setup authentik tells that to nearly every app, so otherwise a company that signed itself up would lose everything everywhere. Whoever wrote theirs is marked in the list of what the apps are told, to be looked at before the yes.
@@ -510,6 +510,12 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - *Somebody who signed themselves up on a page without `upn`* keeps the id of an app that knows people by it: the log has what was on that page.
 - *"In 1 app everybody finds their own things again"* no longer stands over an app that nobody who comes can open here.
 
+- *What the second reader of 36d-1 found last* (PR 167), which had to be in before anybody can be brought:
+  - Bringing somebody keeps what they sign in as there for good, and an app can be told it. So whoever may have written theirs is marked "Look at this before you say yes", and stands first in the list of the names. That is also whoever was made before the log begins, and it is said as well for an app of which it is not settled yet whether it is told the name.
+  - At an app that knows people by their address, whoever wrote their address themselves is named beside it. The id is kept, because whose an address is is just what the owner says.
+  - "Everybody else finds their own things again" does not stand where somebody is in doubt.
+  - All that is marked is in the print, so a yes is to the marks too.
+- *Whoever wrote something else and has by now what they had before* is as if they had written nothing, also when an admin put it back. A sign-in before their first save tells it. Where none does, they start from nothing as before: safe, and a loss. A sign-in that failed tells nothing, since its name is what somebody typed.
 - *A yes counts for the page of the same version alone.* The list has the number of its page (`MoveList::PAGE`), one more whenever the page names more before a yes. A page of 36d-1 has none: it is not shown any more, and brings nobody.
 - *A brought password that is used in the moment in which it ends* stays (from `docs/later.md`, found at PR 148).
 

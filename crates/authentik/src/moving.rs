@@ -245,6 +245,7 @@ pub enum ByLog {
 pub struct Wrote {
     /// What they sign in as there.
     pub login: ByLog,
+    pub address: ByLog,
     /// The attribute `upn`.
     pub upn: ByLog,
     /// The most of all that somebody's code can read, these two among it.

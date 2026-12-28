@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 
 use crate::client::{AT_ONCE, Authentik, PAGE};
 use crate::theirs::{Event, Field, Oldest, Page};
-use crate::{ByLog, Moving, NotRead, OwnChanges, TheirPerson, Wrote};
+use crate::{ByLog, Moving, NotRead, OwnChanges, Person, TheirPerson, Wrote};
 
 /// Right before somebody's page is in the log, what it did to them is, with the new name.
 const SAME_MOMENT: time::Duration = time::Duration::seconds(10);
@@ -64,10 +64,25 @@ impl Before {
     }
 }
 
-fn by_log(field: &Field, saves: &[Save], before: &Before) -> ByLog {
+/// What they have now.
+fn now<'a>(field: &Field, person: &'a Person) -> Option<&'a str> {
+    match field {
+        Field::Login => Some(&person.known_as.login),
+        Field::Address => Some(&person.known_as.address),
+        Field::Name => Some(&person.name),
+        Field::Attribute(_) => None,
+    }
+}
+
+fn by_log(field: &Field, saves: &[Save], before: &Before, person: &Person) -> ByLog {
     let mut made = saves.iter().filter(|save| save.made_them);
     if made.any(|save| save.wrote.get(field).is_some_and(|wrote| wrote != "")) {
         return ByLog::Changed;
+    }
+    let was = before.of(field);
+    if was.is_some() && was == now(field, person) {
+        // Also when they wrote something else in between, and it was put back.
+        return ByLog::Same;
     }
     let mut wrote = saves.iter().filter_map(|save| save.wrote.get(field));
     let Some(one) = wrote.next() else {
@@ -76,7 +91,7 @@ fn by_log(field: &Field, saves: &[Save], before: &Before) -> ByLog {
     if wrote.any(|other| other != one) {
         return ByLog::Changed;
     }
-    match before.of(field) {
+    match was {
         Some(before) if one.as_str() == Some(before) => ByLog::Same,
         Some(_) => ByLog::Changed,
         None => ByLog::NobodyKnows,
@@ -128,7 +143,9 @@ impl Authentik {
             let before = if changed.signed_up.contains_key(person) {
                 Before::default()
             } else {
-                self.had_before(*person, saves).await?
+                let login = moving.people.get(person);
+                let login = login.map(|one| one.known_as.login.as_str());
+                self.had_before(*person, login, saves).await?
             };
             Ok::<_, NotRead>((*person, before))
         });
@@ -137,12 +154,13 @@ impl Authentik {
             .try_collect()
             .await?;
         for (person, before) in &before {
-            let Some(saves) = saves.get(person) else {
+            let (Some(saves), Some(is)) = (saves.get(person), moving.people.get(person)) else {
                 continue;
             };
-            let of = |field| by_log(&field, saves, before);
+            let of = |field| by_log(&field, saves, before, is);
             let login = of(Field::Login);
-            let details = login.max(of(Field::Name)).max(of(Field::Address));
+            let address = of(Field::Address);
+            let details = login.max(of(Field::Name)).max(address);
             let last = saves.iter().map(|save| save.at).max();
             if let Some(last) = last.filter(|_| details != ByLog::Same)
                 && !changed.signed_up.contains_key(person)
@@ -150,9 +168,10 @@ impl Authentik {
                 changed.last.insert(*person, last);
             }
             let fields: BTreeSet<_> = saves.iter().flat_map(|save| save.wrote.keys()).collect();
-            let any = fields.iter().map(|field| by_log(field, saves, before));
+            let any = fields.iter().map(|field| by_log(field, saves, before, is));
             let wrote = Wrote {
                 login,
+                address,
                 upn: of(Field::upn()),
                 any: any.max().unwrap_or_default(),
             };
@@ -162,9 +181,14 @@ impl Authentik {
         Ok(changed)
     }
 
-    /// Whoever saves something has signed in before, and that is in the log with what they signed in as and with
+    /// Whoever saves something has got in before, and that is in the log with what they signed in as and with
     /// their address. What they were called stands where somebody else made or changed them.
-    async fn had_before(&self, person: TheirPerson, saves: &[Save]) -> Result<Before, NotRead> {
+    async fn had_before(
+        &self,
+        person: TheirPerson,
+        login: Option<&str>,
+        saves: &[Save],
+    ) -> Result<Before, NotRead> {
         let mut had = Before::default();
         let Some(first) = saves.iter().min_by_key(|save| save.at) else {
             return Ok(had);
@@ -175,13 +199,21 @@ impl Authentik {
                 && event.created < first.at
         };
         let wrote = |field: &Field| first.wrote.get(field).and_then(Value::as_str);
-        // By what they are called now, and if there is none, they were called something else, and it is looked for
-        // by their address.
-        for (field, by) in [(Field::Login, "username"), (Field::Address, "search")] {
-            let Some(wrote) = wrote(&field).filter(|wrote| !wrote.is_empty()) else {
+        // By what they wrote. If there is none, they were called something else: what they are called now, or
+        // it is looked for by their address.
+        let mut asked = None;
+        for (by, value) in [
+            ("username", wrote(&Field::Login)),
+            ("username", login),
+            ("search", wrote(&Field::Address)),
+        ] {
+            let Some(value) = value.filter(|value| !value.is_empty() && asked != Some(*value))
+            else {
                 continue;
             };
-            let query = [("action", "login"), (by, wrote), ("ordering", "created")];
+            asked = Some(value);
+            // Of a sign-in that failed the name is what somebody typed, whoever that was.
+            let query = [("action", "login"), (by, value), ("ordering", "created")];
             let all = self.each_event(&query, |event| {
                 if theirs(event) {
                     had.login.clone_from(&event.user.username);

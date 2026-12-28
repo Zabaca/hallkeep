@@ -456,8 +456,38 @@ fn an_id_that_somebody_may_have_written_is_shown_and_comes_before_the_yes() {
         "goes on being person3 there",
         "may have written that themselves",
     ];
-    assert_eq!(logins.names[3].more, more);
-    assert_eq!(logins.names[2].more.len(), 1);
+    // They come first, before whoever has nothing to be looked at.
+    assert_eq!(logins.names[0].more, more);
+    assert_eq!(logins.names[1].more.len(), 1);
+    // It is not settled yet whether the app is told it. It is copied with the yes all the same.
+    for why in [WhyNoIds::LoginCanChange, WhyNoIds::LoginNotTold] {
+        list.apps[0].ids = IdsOf::Nobody(why);
+        list.apps[0].tells_login = false;
+        let read = read_with_mail(&list);
+        let logins = of(&read, "logins-unsettled");
+        assert_eq!(logins.names.len(), 1);
+        assert_eq!(logins.names[0].name, "Person 3");
+        assert!(logins.then[0].contains("so may Wiki"));
+        assert_eq!(logins.mark, Some(Mark::BeforeYes));
+    }
+    list.changed.logins.clear();
+    let read = read_with_mail(&list);
+    assert!(
+        read.marked()
+            .iter()
+            .all(|one| !one.contains("before you say yes"))
+    );
+}
+
+/// Of whoever is named as unsure nobody says that they find their own.
+#[test]
+fn everybody_else_finds_their_own_only_where_nobody_is_in_doubt() {
+    let mut list = list(4);
+    list.apps[0].without = [(id(0), WhyNoId::Written)].into();
+    let says = |list: &MoveList| of(&read_with_mail(list), "without-wiki").then.concat();
+    assert!(says(&list).contains("Everybody else finds their own things again."));
+    list.apps[0].nobody_knows = vec![id(1)];
+    assert!(!says(&list).contains("Everybody else"));
 }
 
 /// Refusal: nobody is said to lose what they do not have.

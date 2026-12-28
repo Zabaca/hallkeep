@@ -242,3 +242,60 @@ fn the_one<'a>(
         )
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use hallkeep_core::{AppComes, ChangedThere, IdsOf, WhyNoId};
+
+    use super::*;
+
+    /// Refusal: a yes is to what the page marks as well. To a page that marks less it is no yes to this one.
+    #[test]
+    fn whatever_the_page_marks_is_in_the_print() {
+        let list = || MoveList {
+            page: MoveList::PAGE,
+            from: "https://authentik.example.com".to_owned(),
+            release: "2026.11.1".to_owned(),
+            people: BTreeMap::new(),
+            stay: Vec::new(),
+            owners_wait: Vec::new(),
+            changed: ChangedThere::default(),
+            apps: vec![AppComes {
+                app: "wiki".to_owned(),
+                name: None,
+                title: "Wiki".to_owned(),
+                open_there: 1,
+                open_here: 1,
+                only_there: Vec::new(),
+                closed_to: Vec::new(),
+                shut: Vec::new(),
+                ids: IdsOf::Kind("user_username".to_owned()),
+                tells_login: false,
+                without: BTreeMap::new(),
+                lose_nothing: BTreeSet::new(),
+                nobody_knows: Vec::new(),
+            }],
+            let_past: Vec::new(),
+            unused_days: 90,
+            login: None,
+        };
+        let who = || "7".to_owned();
+        let changes: [&dyn Fn(&mut MoveList); 6] = [
+            &|_| {},
+            &|list| list.page += 1,
+            &|list| list.changed.logins = [who()].into(),
+            &|list| list.apps[0].tells_login = true,
+            &|list| list.apps[0].nobody_knows = vec![who()],
+            &|list| list.apps[0].without = [(who(), WhyNoId::Written)].into(),
+        ];
+        let prints = changes.iter().map(|change| {
+            let mut list = list();
+            change(&mut list);
+            written(&list).unwrap().1
+        });
+        let prints: BTreeSet<_> = prints.collect();
+        assert_eq!(prints.len(), changes.len());
+    }
+}

@@ -277,7 +277,7 @@ pub struct ChangedThere {
     /// Those who come and were made there before anything is known. Nobody can tell of them whether they wrote
     /// their own address.
     pub before: Vec<String>,
-    /// Those who come and wrote what they sign in as there themselves, or saved a page that had it.
+    /// Those who come and wrote what they sign in as there themselves, or of whom nobody can tell.
     pub logins: BTreeSet<String>,
 }
 
@@ -312,7 +312,8 @@ pub struct AppComes {
     pub without: BTreeMap<String, WhyNoId>,
     /// Those of `without` who cannot open it there, so that they have nothing in it.
     pub lose_nothing: BTreeSet<String>,
-    /// Those whose id is kept though nobody can tell whether they wrote it there themselves. An owner has to.
+    /// Those whose id is kept though they may have written it there themselves. An owner has to say whether it is
+    /// theirs.
     pub nobody_knows: Vec<String>,
 }
 

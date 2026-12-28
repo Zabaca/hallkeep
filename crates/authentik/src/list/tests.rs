@@ -433,6 +433,7 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
     let none = Wrote::default();
     assert_eq!(kept(KnownBy::Upn, false, none, true).0, "kept");
     assert_eq!(kept(KnownBy::Login, false, none, true).0, "no id");
+    assert_eq!(kept(KnownBy::Address, false, none, true).0, "named");
     assert_eq!(kept(KnownBy::Hashed, true, none, true).0, "no id");
     for (by_log, is) in [
         (ByLog::Changed, "no id"),
@@ -458,6 +459,13 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
         assert_eq!(wrote(KnownBy::Login, false, any), ("kept", false));
         assert_eq!(wrote(KnownBy::Upn, false, login), ("kept", told));
         assert_eq!(wrote(KnownBy::Hashed, false, login), ("kept", told));
+        // An owner says of each address that it is theirs, so it is kept. Whoever wrote it is named at the app too.
+        let address = Wrote {
+            address: by_log,
+            ..any
+        };
+        let named = if told { "named" } else { "kept" };
+        assert_eq!(wrote(KnownBy::Address, false, address), (named, false));
     }
 }
 
@@ -476,6 +484,17 @@ fn an_id_from_before_the_log_begins_is_kept_and_named() {
         let app = &list.apps[0];
         let kept = list.ids_of(app);
         assert!(app.nobody_knows.iter().all(|one| kept.contains_key(&**one)));
+        // An app that is told what they sign in as is told it of whoever nobody knows, whatever it knows them by.
+        assert_eq!(
+            list.changed.logins.contains(&there(1)),
+            !list.changed.before.is_empty()
+        );
+        assert!(
+            list.changed
+                .before
+                .iter()
+                .all(|one| list.changed.logins.contains(one))
+        );
         app.nobody_knows.clone()
     };
     let by_code = |reading: &mut Reading| {

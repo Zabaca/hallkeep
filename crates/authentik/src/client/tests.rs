@@ -808,11 +808,23 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
     assert_eq!(last, expected);
     // One saved time alone does not say whether it was so before.
     let (same, nobody, changes) = (ByLog::Same, ByLog::NobodyKnows, ByLog::Changed);
-    let wrote = |login, upn, any| Wrote { login, upn, any };
+    let wrote = |login, upn, any| Wrote {
+        login,
+        // Whoever saved the one in this test saved the other with it.
+        address: login,
+        upn,
+        any,
+    };
     let expected = [
         (TheirPerson(1), wrote(nobody, same, nobody)),
         (TheirPerson(2), wrote(same, nobody, nobody)),
-        (TheirPerson(3), wrote(same, same, changes)),
+        (
+            TheirPerson(3),
+            Wrote {
+                address: changes,
+                ..wrote(same, same, changes)
+            },
+        ),
         (TheirPerson(4), wrote(nobody, nobody, nobody)),
     ];
     assert_eq!(changed.wrote, BTreeMap::from(expected));
@@ -874,6 +886,7 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
         )
     };
     let known = async |all: Vec<Value>| {
+        let all_of_them = json!(all).to_string();
         let (authentik, _) = server(empty_but(move |path, query| {
             let has = |part: &str| query.contains(part);
             match path {
@@ -885,7 +898,8 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
                         if has("context_model_pk=1") {
                             action.starts_with("model_")
                         } else if has("action=login") {
-                            action == "login"
+                            // More than was asked for, as another release could answer.
+                            action.starts_with("login")
                                 && (has("search=") || has(&format!("username={login}&")))
                         } else {
                             !has("action=user_write") || action == "user_write"
@@ -908,13 +922,37 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
         let wrote = changed.wrote[&TheirPerson(1)];
         // Nothing is said of whoever changed nothing.
         let is_named = !changed.last.is_empty() || !changed.signed_up.is_empty();
-        assert_eq!(is_named, wrote.any != ByLog::Same);
+        // An attribute is in no list of who changed their details, and counts at the apps alone.
+        let has_attribute = all_of_them.contains("badge");
+        assert_eq!(is_named, wrote.any != ByLog::Same && !has_attribute);
         (wrote.login, wrote.any)
     };
     let (same, nobody, changes) = (ByLog::Same, ByLog::NobodyKnows, ByLog::Changed);
     let made = || named(1, 9, "Kim", 1);
     let all_the_same = vec![made(), signs_in(2, 1, "kim", 2), save(3, 3, "kim", "Kim")];
     assert_eq!(known(all_the_same).await, (same, same));
+    // They wrote another, and it was put back: what they have was not theirs to write.
+    let put_back = || {
+        vec![
+            made(),
+            signs_in(2, 1, "person1", 2),
+            save(3, 3, "boss", "Kim"),
+        ]
+    };
+    assert_eq!(known(put_back()).await, (same, same));
+    let mut both = put_back();
+    both[2]["context"]["email"] = json!("boss@example.com");
+    assert_eq!(known(both).await, (same, same));
+    // Somebody typed that name and did not get in. It says nothing of who they were.
+    let mut failed = signs_in(2, 1, "kim", 2);
+    failed["action"] = json!("login_failed");
+    let failed = vec![made(), failed, save(3, 3, "kim", "Kim")];
+    assert_eq!(known(failed).await, (nobody, nobody));
+    // What stands beside the language is none of it.
+    let mut beside = save(3, 3, "kim", "Kim");
+    beside["context"]["attributes"]["settings"]["badge"] = json!("7");
+    let beside = vec![made(), signs_in(2, 1, "kim", 2), beside];
+    assert_eq!(known(beside).await, (same, nobody));
     // Whoever made themselves wrote all of it, also when they saved the same later.
     let mut signs_up = save(2, 2, "kim", "Kim");
     signs_up["context"]["created"] = json!(true);
