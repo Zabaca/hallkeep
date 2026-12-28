@@ -1744,7 +1744,16 @@ fn two_apps_with_one_id_have_no_address_in_common() {
     // Two that both are new.
     let both = at("notes", "a") + &at("others", "a");
     let told = faults(&by_saml(), &wanted(&both));
-    assert!(!told.is_empty(), "{told:?}");
+    assert_eq!(
+        told,
+        [taken(3, "notes", "others"), taken(6, "others", "notes")]
+    );
+    // Or removes it.
+    let mut was = by_saml();
+    was.marks
+        .insert(Mark::App(of(&was, "wiki").app.id), "a.toml".to_owned());
+    let in_its_place = removing(&at("notes", "wiki"));
+    assert_eq!(faults(&was, &in_its_place), [taken(3, "notes", "wiki")]);
     let is = apply(&by_saml(), &wanted(&at("notes", "notes")));
     assert_eq!(of(&is, "notes").app.saml().unwrap().addresses.len(), 1);
 }

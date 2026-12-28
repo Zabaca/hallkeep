@@ -77,6 +77,7 @@ pub fn work_out(
         named: BTreeSet::new(),
         seen: BTreeMap::new(),
         looked: BTreeSet::new(),
+        answered_at: Vec::new(),
         faults: Misfits::default(),
         room: Room(Some(MOST_SAID)),
         effort,
@@ -113,6 +114,7 @@ pub fn work_out(
         }
     }
     work.hosts();
+    work.answer_addresses();
     work.same_ids();
     for app in &wanted.opened_apps {
         work.opened_app(app);
@@ -157,6 +159,8 @@ struct Work<'a> {
     seen: BTreeMap<String, String>,
     /// The groups and the apps that were looked at already.
     looked: BTreeSet<Mark>,
+    /// The apps with SAML that get another id or address, and where the file says so.
+    answered_at: Vec<(AppId, Spot, String)>,
     faults: Misfits,
     /// What is left of what the plan can say.
     room: Room,
@@ -1324,28 +1328,44 @@ impl Work<'_> {
         if !is_new_id && is_at {
             return;
         }
-        // Each step is done by itself, so an address that another app gives up in the same plan is still taken.
-        self.goes_on(self.is.apps.len());
-        let there = self.is.apps.iter().filter(|(other, _)| **other != id);
-        let both = there.flat_map(|(other, there)| [Some(there), self.was.apps.get(other)]);
-        let own = both.flatten().filter_map(|there| there.own.as_ref());
-        let taken = own.into_iter().find(|own| {
-            let other = own.app.saml().filter(|other| other.id == is.id);
-            other.is_some_and(|other| {
-                is.addresses
-                    .iter()
-                    .any(|one| other.has_address(&one.address))
-            })
-        });
-        if let Some(other) = taken.map(|own| own.app.name.clone()) {
-            let spot = saml.addresses.as_ref().map(|one| one.spot);
-            let spot = spot.or(saml.id.as_ref().map(|one| one.spot));
-            let spot = spot.unwrap_or(saml.spot);
-            self.fault(
-                spot,
-                &format!("{at}.addresses"),
-                Misfit::SamlAddressTaken(other),
-            );
+        let spot = saml.addresses.as_ref().map(|one| one.spot);
+        let spot = spot.or(saml.id.as_ref().map(|one| one.spot));
+        let spot = spot.unwrap_or(saml.spot);
+        self.answered_at.push((id, spot, format!("{at}.addresses")));
+    }
+
+    /// Two apps with one id have no address in common. Each step is done by itself, so what another app gives up
+    /// in the same plan, or goes with, is still taken.
+    fn answer_addresses(&mut self) {
+        let mut held: HashMap<(&str, &str), Vec<(AppId, &str)>> = HashMap::new();
+        for apps in [&self.is.apps, &self.was.apps] {
+            for (id, there) in apps {
+                let own = there.own.as_ref();
+                let Some(saml) = own.and_then(|own| own.app.saml()) else {
+                    continue;
+                };
+                self.effort.spend(1 + saml.addresses.len());
+                for one in &saml.addresses {
+                    let who = held.entry((&saml.id, &one.address)).or_default();
+                    who.push((*id, &there.row.name.name));
+                }
+            }
+        }
+        let mut taken = Vec::new();
+        for (id, spot, at) in std::mem::take(&mut self.answered_at) {
+            let own = self.is.apps.get(&id).and_then(|there| there.own.as_ref());
+            let Some(saml) = own.and_then(|own| own.app.saml()) else {
+                continue;
+            };
+            let mut addresses = saml.addresses.iter();
+            let by = addresses.find_map(|one| {
+                let mut who = held.get(&(&*saml.id, &*one.address))?.iter();
+                who.find(|(other, _)| *other != id)
+            });
+            taken.extend(by.map(|(_, name)| (spot, at, (*name).to_owned())));
+        }
+        for (spot, at, by) in taken {
+            self.fault(spot, &at, Misfit::SamlAddressTaken(by));
         }
     }
 
@@ -1360,7 +1380,7 @@ impl Work<'_> {
                 apps.push((*id, &there.row.name.title));
             }
         }
-        let mut told = Vec::new();
+        let mut told: HashMap<&str, Vec<String>> = HashMap::new();
         for step in &self.steps {
             let (id, saml_id) = match step {
                 Step::AddSamlApp(id, new) if !new.another_account => (id, &new.connection.id),
@@ -1372,20 +1392,17 @@ impl Work<'_> {
             };
             let others = by_id.get(saml_id.as_str()).into_iter().flatten();
             let others = others.filter(|(other, _)| other != id);
-            let titles: Vec<_> = others.map(|(_, title)| (*title).to_owned()).collect();
-            let name = self
-                .is
-                .apps
-                .get(id)
-                .map(|there| there.row.name.name.clone());
-            told.extend(name.map(|name| (name, titles)));
-        }
-        for (name, titles) in told {
-            self.room.take(bytes(&titles));
-            let mut saml = self.tells.saml.iter_mut();
-            if let Some(one) = saml.find(|one| one.name == name) {
-                one.does.same_id = titles;
+            let size = others.clone().map(|(_, title)| AROUND + title.len()).sum();
+            // Each of many apps with one id would name all the others.
+            if !self.room.take(size) {
+                return;
             }
+            let titles = others.map(|(_, title)| (*title).to_owned()).collect();
+            let app = self.is.apps.get(id);
+            told.extend(app.map(|there| (&*there.row.name.name, titles)));
+        }
+        for one in &mut self.tells.saml {
+            one.does.same_id = told.remove(&*one.name).unwrap_or_default();
         }
     }
 

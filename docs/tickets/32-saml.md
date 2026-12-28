@@ -378,6 +378,8 @@ Built 2026-12-28, on part one. No migration.
 - **`another_account` is a change of its own in the plan** (`saml.another_account`), so whoever reads it sees that it is said. Once applied, the file cannot say it later, and the note then names the change by itself.
 - **An address that moves between two apps with one id takes two plans.** Each step is done by itself, so the plan names the app that still has it.
 
+**Found on the way:** a yes to an agent's plan that made the organization's first key for SAML did nothing, since that key has another id each time and so the change was never the one that was shown. The key now counts among what is made (`Event::made`), and `approvals::an_app_with_saml_from_a_file_is_made_by_a_persons_yes` holds it.
+
 **Tried:** the model of `config` with files by chance that have apps with SAML (`any_file`), against Postgres (`saml::in_a_plan`), and through the API from export to export (`api::parts::plans`).
 
 **Not checked:** a real app from a file (32h). The mutants.
