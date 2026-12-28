@@ -125,9 +125,8 @@ impl Tx<InOrganization> {
                     AND s.membership_id = k.membership_id AND s.step ->> 'kind' = ANY ($4)
                 WHERE k.organization_id = $1 AND k.app_id = $2
                 ORDER BY k.membership_id FOR NO KEY UPDATE OF k)
-            UPDATE app_accounts SET wanted = wanted + 1
-            WHERE organization_id = $1 AND app_id = $2
-                AND membership_id IN (SELECT membership_id FROM these)",
+            UPDATE app_accounts k SET wanted = k.wanted + 1 FROM these
+            WHERE k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = these.membership_id",
         )
         .bind(self.organization())
         .bind(app.as_uuid())

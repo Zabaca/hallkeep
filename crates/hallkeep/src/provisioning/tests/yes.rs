@@ -883,7 +883,8 @@ async fn one_bad_page_stops_no_app_that_is_on() {
             } else {
                 let later = store.look_again_later(a.organization, a.app).await;
                 later.unwrap();
-                let is_time = "UPDATE jobs SET next_at = now() WHERE kind = 'read_accounts'";
+                let is_time = "UPDATE jobs SET next_at = now()
+                    WHERE kind = 'read_accounts' AND key NOT LIKE '% each night'";
                 world.run(is_time).await;
             }
             let way = Way::new(&peer, async |at, _| bad.clone().filter(|_| at == 1));
@@ -891,7 +892,7 @@ async fn one_bad_page_stops_no_app_that_is_on() {
             assert_eq!(way.asked.load(Ordering::Relaxed), 3, "{what}");
             assert_eq!(world.stopped().await, "on", "{what}");
             let trouble = "SELECT last_error IS NOT NULL FROM jobs WHERE kind = 'read_accounts'
-                AND done_at IS NULL";
+                AND done_at IS NULL AND key NOT LIKE '% each night'";
             assert_eq!(world.value(trouble).await, "true", "{what}");
             let under_way = world.look().await.under_way;
             let trouble = under_way.and_then(|one| one.trouble);
@@ -1208,6 +1209,10 @@ async fn what_differs_at_night_is_put_right_only_where_that_is_turned_on() {
         if puts_right {
             world.run("UPDATE provisioning SET puts_right = true").await;
         }
+        // Somebody who only wants to see it changes nothing by that.
+        world.reads(&peer).await;
+        world.works(&peer).await;
+        assert_eq!(peer.all().await, before);
         world
             .run("UPDATE jobs SET next_at = now() WHERE key LIKE '% each night'")
             .await;
