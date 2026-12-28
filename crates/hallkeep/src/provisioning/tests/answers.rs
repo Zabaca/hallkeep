@@ -244,6 +244,10 @@ async fn one_yes_is_for_what_is_alike() {
         ..shareds.clone()
     };
     assert_eq!(world.yes_to(&[&mixed]).await, old);
+    // One of two does not wait, so the other gets no yes either.
+    let mut nobodys = shareds.clone();
+    nobodys.member.id = hallkeep_core::MembershipId::new();
+    assert_eq!(world.yes_to(&[&shareds, &nobodys]).await, old);
 
     // Office is the address of somebody here by now.
     let names = "UPDATE app_accounts k SET waits = jsonb_set(waits, '{step,change,strange,0,of}',
