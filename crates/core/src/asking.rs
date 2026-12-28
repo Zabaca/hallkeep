@@ -43,9 +43,19 @@ pub struct AskedFor {
     pub no: Option<No>,
     /// When they were given access while they waited, by whoever gave it and whichever way.
     pub yes: Option<OffsetDateTime>,
-    /// The organization that the app had named when they asked. Then only that it opens through that one is
-    /// a yes.
-    pub named: Option<OrganizationId>,
+    /// The organizations that apps had named when they asked. Then only that it opens through one of these is
+    /// a yes. Empty when they asked without a name.
+    pub named: Vec<OrganizationId>,
+    /// Those that this asking is of: the named ones, or else those that it was passed on to. None while it
+    /// is on its way to each of theirs.
+    pub of: Option<Vec<OrganizationId>>,
+}
+
+impl AskedFor {
+    /// Whether the organization is one that was asked.
+    pub fn is_of(&self, organization: OrganizationId) -> bool {
+        self.of.as_ref().is_none_or(|of| of.contains(&organization))
+    }
 }
 
 /// The answer no. When several organizations could have said yes, it is there once each of them has not.
@@ -236,14 +246,14 @@ pub trait Asks: Storage {
     /// Notes that they ask, unless they wait already, may not yet, or wait for too many. It looks at nothing
     /// else and says nothing of it, so whoever asks learns nothing from the answer, nor from how long it
     /// takes. `title` is what they were shown, and `named` the organization that the app had named. With one,
-    /// they can ask also when the app is open to them through another.
+    /// they can ask also when the app is open to them through another, or they wait for others alone.
     fn ask_for_access(
         &self,
         person: PersonId,
         app: AppId,
         title: &str,
         why: Option<&str>,
-        named: Option<OrganizationId>,
+        named: &[OrganizationId],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
@@ -320,7 +330,8 @@ mod tests {
             asked_at,
             no: no.map(|at| No { at, reason: None }),
             yes: None,
-            named: None,
+            named: Vec::new(),
+            of: None,
         }
     }
 

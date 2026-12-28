@@ -114,17 +114,17 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 
 **An app can name the organization** (`organization`, the id of the claim), also with `prompt=none`. Without it the person is asked as before, with what they last came through first (`last_chosen`, migration 0056, theirs alone).
 
-- One that is not theirs, is none, does not have the app or that they left answer alike, loud and quiet. For the quiet one the same is also written for each, so it takes as long. That costs one thing: the log of an organization that somebody left does not show an app asking for it with them.
+- One that is not theirs, is none, does not have the app or that they left answer alike, loud and quiet. For the quiet one the same is also written for each, so it takes as long. That costs one thing: with `prompt=none`, the log of an organization that somebody left does not show an app asking for it with them. By the page it does, as before.
 - The app's word goes before `through` in the address of a page of ours, which a person can write.
 - Recorded at every code that is issued, not only after a choice, so it is the one that they last used there.
 
 **After the first review.** Where the app names the organization, that is the one that is asked and judged.
 
-- Asking for access goes to that one alone (`asked_access.named`, in 0056), and only that the app opens through it is a yes: on the page that turned them away, on the page of their apps and in the letter. The address of that page says `only=1`, which a person can write and which changes what they alone are shown and whom they ask.
+- Asking for access goes to that one alone, and only that the app opens through a named one is a yes: on the page that turned them away, on the page of their apps and in the letter (`asked_access.named`, in 0056). "You asked" counts for the organizations that were asked (`asked_of`), each of theirs when they asked without a name; at another that is named they can ask, and what was asked before is still waited for and not sent twice. What admins see and are written is as before. The address of that page says `only=1`, which a person can write and which changes what they alone are shown and whom they ask.
 - A test sign-in (`/oauth/try`) with `organization` says what would come of that request: whether it would get in, and what the app would be told of them in that one. Of one that is not theirs it tells nothing.
 
 **Not done, and weak.**
 
-- Somebody who asked without a name, or in another organization, and still waits, reads "You asked" where the app now names one that was not asked.
+- One row holds all that somebody waits for at an app, so its 30 days start over when they ask one more organization: "You asked" can stand up to 30 days longer than the first request does there. Asked on two, the page of their apps has one line.
 - SAML's page that asks does not put the last one first.
 - A row of `last_chosen` stays when its app or organization is gone. It puts nothing first.

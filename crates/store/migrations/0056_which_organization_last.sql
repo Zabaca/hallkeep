@@ -19,16 +19,19 @@ CREATE POLICY person ON last_chosen USING (person_id = scope_person());
 -- Asking for access where the app names the organization -----------------------------------------
 
 ALTER TABLE asked_access
-    -- The organization that the app had named when they asked. What they wait for is then that it opens through
-    -- that one. That it opens through another of theirs is no yes to it, or the page would lead them round in a
-    -- circle. No foreign key: an app can name what there is none of.
-    ADD COLUMN named uuid;
+    -- The organizations that an app had named when they asked, or that were asked before it named one. What they
+    -- wait for is then that it opens through one of these: that it opens through another of theirs is no yes to
+    -- it, or the page would lead them round in a circle. NULL when they asked without a name, and then each of
+    -- theirs counts. No foreign key: an app can name what there is none of.
+    ADD COLUMN named uuid[],
+    -- Those that it was passed on to. NULL until it is.
+    ADD COLUMN asked_of uuid[];
 
 CREATE OR REPLACE FUNCTION say_yes(own uuid, member uuid, person uuid, app uuid) RETURNS void LANGUAGE sql AS $$
     WITH said AS (
         UPDATE hallkeep.asked_access q SET yes_at = now()
         WHERE q.person_id = person AND q.app_id = app AND num_nonnulls(q.answered_at, q.yes_at) = 0
-            AND q.expires_at - interval '7 days' > now() AND (q.named IS NULL OR q.named = own)
+            AND q.expires_at - interval '7 days' > now() AND (q.named IS NULL OR own = ANY(q.named))
         RETURNING q.id)
     INSERT INTO hallkeep.jobs (id, organization_id, kind, data, key)
     SELECT gen_random_uuid(), own, 'tell_answer',
@@ -36,12 +39,12 @@ CREATE OR REPLACE FUNCTION say_yes(own uuid, member uuid, person uuid, app uuid)
     FROM said s
 $$;
 
--- Opening it through another organization leaves what was asked of the named one.
+-- Opening it through another organization leaves what was asked of the named ones.
 CREATE OR REPLACE FUNCTION opened_after_asking() RETURNS trigger LANGUAGE plpgsql
 SET enable_seqscan = off SET jit = off AS $$
 BEGIN
     DELETE FROM hallkeep.asked_access WHERE person_id = NEW.person_id AND app_id = NEW.app_id
-        AND (named IS NULL OR named = NEW.organization_id);
+        AND (named IS NULL OR NEW.organization_id = ANY(named));
     RETURN NULL;
 END
 $$;

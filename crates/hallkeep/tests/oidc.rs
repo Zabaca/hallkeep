@@ -2502,6 +2502,100 @@ async fn access_is_asked_for_in_the_organization_that_the_app_names() {
     app.code(&browser.get(&format!("/oauth{link}")).await);
 }
 
+/// "You asked" stands where the one that the app names was asked, and at another they can ask.
+#[tokio::test]
+async fn what_was_asked_of_others_is_not_waited_for_in_a_named_organization() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let north = "SELECT id FROM organizations WHERE name <> 'southwind'";
+    let north = server.database.value(north).await;
+    server.database.run("DELETE FROM access").await;
+    let waits = |organization: &str| {
+        format!(
+            "SELECT coalesce(string_agg(id::text, ','), '') FROM access_requests
+            WHERE organization_id = '{organization}'"
+        )
+    };
+    // Where asking led them, after they asked there.
+    let ask = async |browser: &mut Browser, organization: &str| {
+        let asks = app.asking(&[("organization", organization)]);
+        let to = browser.get(&asks).await.onward();
+        let page = browser.get(&to).await;
+        assert!(page.body.contains("Ask for access"), "{}", page.body);
+        let (_, asked) = to.split_once('?').unwrap();
+        let form = format!("form={}&{asked}", page.form_token());
+        browser.submit("/no-access/ask", form).await;
+        to
+    };
+    let at_south = ask(&mut browser, &south).await;
+    until("south is asked", async || {
+        !server.database.value(&waits(&south)).await.is_empty()
+    })
+    .await;
+    let first = server.database.value(&waits(&south)).await;
+    assert_eq!(server.database.value(&waits(&north)).await, "");
+
+    let at_north = ask(&mut browser, &north).await;
+    until("north is asked", async || {
+        !server.database.value(&waits(&north)).await.is_empty()
+    })
+    .await;
+    // South is not asked a second time, and both are waited for.
+    assert_eq!(server.database.value(&waits(&south)).await, first);
+    for to in [&at_south, &at_north] {
+        let page = browser.get(to).await;
+        assert!(
+            page.body.contains("You asked for <b>Wiki</b>"),
+            "{}",
+            page.body
+        );
+    }
+
+    // Asked without a name, it is asked of each that they are in then, and not of one that they join later.
+    server
+        .database
+        .run("DELETE FROM asked_access; DELETE FROM access_requests")
+        .await;
+    let chooses = browser.get(&app.asking(&[])).await.onward();
+    let page = browser.get(&chooses).await;
+    let (_, asked) = chooses.split_once('?').unwrap();
+    let form = format!("form={}&{asked}", page.form_token());
+    browser.submit("/no-access/ask", form).await;
+    until("both are asked", async || {
+        let both = "SELECT count(*) FROM access_requests";
+        server.database.value(both).await == "2"
+    })
+    .await;
+    server
+        .database
+        .run(
+            "INSERT INTO organizations (id, name, title)
+            VALUES (gen_random_uuid(), 'westwind', 'Westwind');
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
+            FROM organizations o, people p WHERE o.name = 'westwind';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE o.name = 'westwind'",
+        )
+        .await;
+    let page = browser.get(&at_south).await;
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+    let west = "SELECT id FROM organizations WHERE name = 'westwind'";
+    let west = server.database.value(west).await;
+    ask(&mut browser, &west).await;
+    until("west is asked", async || {
+        !server.database.value(&waits(&west)).await.is_empty()
+    })
+    .await;
+}
+
 /// What they last came through is first where they are asked, for them alone. They are asked all the same.
 #[tokio::test]
 async fn what_someone_last_came_through_is_offered_first() {

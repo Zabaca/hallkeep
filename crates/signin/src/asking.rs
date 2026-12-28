@@ -160,7 +160,7 @@ pub async fn ask<S: Storage>(
                 wanted.id,
                 &wanted.title,
                 why.as_deref(),
-                asked.named(),
+                asked.named().as_slice(),
                 now,
             )
             .await;
@@ -197,7 +197,7 @@ pub async fn ask_again<S: Storage>(
     if let Some(before) = before.filter(|one| may_ask(&all, one.app, now)) {
         let noted =
             app.storage
-                .ask_for_access(person, before.app, &before.title, None, before.named, now);
+                .ask_for_access(person, before.app, &before.title, None, &before.named, now);
         noted.await.map_err(Problem::stored::<S>)?;
     }
     Ok(back)
