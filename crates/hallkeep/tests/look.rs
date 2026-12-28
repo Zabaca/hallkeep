@@ -86,6 +86,11 @@ async fn a_colour_that_cannot_be_read_and_a_link_that_is_not_safe_are_refused() 
             "privacy_address",
             "https://example.com\\@elsewhere.example.net/",
         ),
+        // A browser reads another host than the one that is written.
+        ("help_address", "https://example.com%2eevil.example.net/"),
+        ("help_address", "https://exampIe.com/help"),
+        ("terms_address", "https://EXAMPLE.com/terms"),
+        ("privacy_address", "https://0x7f.1/privacy"),
         ("privacy_address", &long),
     ] {
         let said = owner.patch(LOOK, &json!({ part: sent })).await;
@@ -345,6 +350,96 @@ async fn an_agent_changes_where_a_sign_in_page_links_only_with_a_persons_yes() {
     assert_eq!(status, 200, "{said}");
     let page = guest.get("/sign-in").await;
     assert!(!page.body.contains("example.com/terms"), "{}", page.body);
+}
+
+/// What an agent asks for an app waits as what it asks for the organization does.
+#[tokio::test]
+async fn an_agent_changes_where_the_pages_of_an_app_link_only_with_a_persons_yes() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    app(&mut owner, "Wiki").await;
+    let of = "/api/v1/organizations/northwind-dental/apps/wiki/look";
+    let key = json!({ "agent": "helper-agent", "role": "admin", "expires_in_days": 5 });
+    let made = owner
+        .post("/api/v1/organizations/northwind-dental/keys", &key)
+        .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let key = made.json()["secret"].as_str().unwrap().to_owned();
+    let http = reqwest::Client::new();
+    let asks = async |look: Value| {
+        let request = http.request(Method::PATCH, format!("{}{of}", server.base));
+        let answer = request.bearer_auth(&key).json(&look).send().await.unwrap();
+        (
+            answer.status().as_u16(),
+            answer.json::<Value>().await.unwrap(),
+        )
+    };
+    for part in ["help_address", "terms_address", "privacy_address"] {
+        let (status, said) = asks(json!({ "colour": "#1a7f64", part: TERMS })).await;
+        assert_eq!(status, 202, "{part}: {said}");
+        assert_eq!(said["approval"]["risks"], json!(["changes_sign_in_page"]));
+    }
+    // Nothing of what waits is there, the colour that came with it neither.
+    let is = owner.get(of).await.json();
+    for part in ["colour", "help_address", "terms_address", "privacy_address"] {
+        assert_eq!(is["set"][part], Value::Null, "{part}");
+    }
+}
+
+#[tokio::test]
+async fn an_apps_own_stands_over_its_organizations_part_by_part() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let wiki = app(&mut owner, "Wiki").await;
+    let organization = json!({ "colour": "#1a7f64", "help_address": HELP, "terms_address": TERMS });
+    set(&mut owner, LOOK, organization).await;
+    let of = "/api/v1/organizations/northwind-dental/apps/wiki/look";
+    let own = "https://wiki.example.com/help";
+    set(
+        &mut owner,
+        of,
+        json!({ "colour": "#990000", "help_address": own }),
+    )
+    .await;
+    let shown = owner.get(of).await.json()["shown"].clone();
+    assert_eq!(shown["colour"], "#990000");
+    assert_eq!(shown["help_address"], own);
+    assert_eq!(shown["terms_address"], TERMS);
+    let mut browser = server.browser();
+    let id = pending(&server, &mut browser, Some(wiki)).await;
+    let page = browser.get(&format!("/sign-in?request={id}")).await;
+    for part in ["/look/990000.css", own, "example.com/terms"] {
+        assert!(page.body.contains(part), "{part}: {}", page.body);
+    }
+    for part in ["/look/1a7f64.css", HELP] {
+        assert!(!page.body.contains(part), "{part}: {}", page.body);
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_rests_on_an_old_look_is_refused() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let key = json!({ "agent": "helper-agent", "role": "admin", "expires_in_days": 5 });
+    let made = owner
+        .post("/api/v1/organizations/northwind-dental/keys", &key)
+        .await;
+    let key = made.json()["secret"].as_str().unwrap().to_owned();
+    let was = owner.get(LOOK).await.json()["version"].as_i64().unwrap();
+    set(&mut owner, LOOK, json!({ "colour": "#1a7f64" })).await;
+    let http = reqwest::Client::new();
+    for (version, status) in [(was, 412), (was + 1, 200)] {
+        let request = http.request(Method::PATCH, format!("{}{LOOK}", server.base));
+        let request = request
+            .bearer_auth(&key)
+            .header("if-match", format!("\"{version}\""));
+        let answer = request
+            .json(&json!({ "colour": "#990000" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), status, "{version}");
+    }
 }
 
 fn shows_nothing_of_a_sheet(page: &Page) {

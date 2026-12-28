@@ -36,7 +36,8 @@ pub enum LookCommand {
         /// The app whose look, by its short name or its id. Without it, the organization's
         #[arg(long, value_name = "APP")]
         app: Option<String>,
-        /// The one colour, such as "#1a7f64"
+        /// The one colour, such as "#1a7f64". It fills the side of the page where people answer; what
+        /// stands on it, buttons too, is drawn so that it can be read
         #[arg(long)]
         colour: Option<String>,
         /// Where somebody who cannot get in asks for help, beginning with https://

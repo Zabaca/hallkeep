@@ -203,8 +203,25 @@ pub fn link_address(sent: &str) -> Read<String> {
             "Leave out what is before the @.",
         );
     }
-    if authority.is_empty() || Url::parse(sent).is_err() {
+    let (false, Ok(url)) = (authority.is_empty(), Url::parse(sent)) else {
         return wrong("This is not a whole address.", WHOLE);
+    };
+    // Whoever agrees to a link reads it as it is written, so a browser has to read it the same: not
+    // "%2e" for a dot, and no capital i that looks like an l.
+    let written = match authority.split_once(']') {
+        Some((in_brackets, _)) => &authority[..=in_brackets.len()],
+        None => authority
+            .split_once(':')
+            .map_or(authority, |(host, _)| host),
+    };
+    let read = url.host_str().unwrap_or_default();
+    if written != read {
+        return wrong(
+            format!(
+                "A browser reads the host of this as \"{read}\", which is not how it is written."
+            ),
+            "Write the host as a browser reads it, so that whoever agrees to the link sees where it leads.",
+        );
     }
     Ok(sent.to_owned())
 }
