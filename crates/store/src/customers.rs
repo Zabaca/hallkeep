@@ -12,7 +12,7 @@ use sqlx::types::Json;
 use time::{Duration, OffsetDateTime};
 
 use crate::Store;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, Taken};
 use crate::invitations::{Brings, Settles, To};
 use crate::manage::mention;
 use crate::scope::{Anywhere, AsPerson, InOrganization, System, Tx};
@@ -199,6 +199,8 @@ impl Customers for Store {
             }
         };
         match done {
+            // Somebody else has shown at the same moment that it is theirs.
+            Err(Error::Taken(Taken::Address)) => Ok(SignedUp::Not(Accepted::IsKnown)),
             // They signed out meanwhile, or were disabled.
             Err(Error::NotAllowed(NotAllowed::Permission)) => {
                 Ok(SignedUp::Not(Accepted::SignedOut))
@@ -949,6 +951,45 @@ mod tests {
         let gone = known(store, a.app, &another(), &theirs, address).await;
         assert_eq!(gone, Ok(SignedUp::Not(Accepted::SignedOut)));
         assert_eq!(all(&fixture).await, before);
+    }
+
+    #[tokio::test]
+    async fn an_address_is_signed_up_with_once_however_many_try_at_once() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let there = SignsUpTo::Customer(made(store, &by, a.app, 1).await);
+        let new = another();
+        for (round, address) in ["robin@example.com", "kim@example.com", "sam@example.com"]
+            .into_iter()
+            .enumerate()
+        {
+            let before = "SELECT count(*) FROM organizations";
+            let before: usize = fixture.database.value(before).await.parse().unwrap();
+            let all = tokio::join!(
+                stranger(store, a.app, &there, address),
+                stranger(store, a.app, &new, address),
+                stranger(store, a.app, &new, address),
+                stranger(store, a.app, &there, address),
+            );
+            let all = [all.0, all.1, all.2, all.3];
+            let joined: Vec<_> = all
+                .iter()
+                .filter_map(|came| match came {
+                    SignedUp::Joined(id) => Some(*id),
+                    came => {
+                        assert_eq!(*came, SignedUp::Not(Accepted::IsKnown), "{round}");
+                        None
+                    }
+                })
+                .collect();
+            let [id] = joined[..] else { panic!("{all:?}") };
+            // Nor is an organization left over by whoever came too late.
+            let is_new = SignsUpTo::Customer(id) != there;
+            let after = "SELECT count(*) FROM organizations";
+            let after: usize = fixture.database.value(after).await.parse().unwrap();
+            assert_eq!(after - before, usize::from(is_new));
+        }
     }
 
     #[tokio::test]
