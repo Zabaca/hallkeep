@@ -96,6 +96,7 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
     let approval = json!({
         "id": ID, "state": "waits", "agent": who, "on_word_of": who, "stopped_by": who, "needs_role": "admin",
         "done_already": true, "done_by": who, "reason": ORDERS,
+        "said_no_before": { "at": ORDERS, "by": who, "reason": ORDERS, "times": 2 },
         "says": [says], "page": format!("https://login.example.com/{ORDERS}"), "expires_at": ORDERS,
     });
     let note = json!({ "code": "x", "detail": says, "fix": says });
@@ -939,4 +940,26 @@ fn why_somebody_said_no_is_told_as_their_words() {
     );
     let silent = json!({ "state": "refused", "reason": null });
     assert!(waiting(&silent).get("why_not_in_their_words").is_none());
+
+    // That the same was refused before is said with the change that waits, and in the list of those.
+    let no = json!({ "at": "2027-01-10T09:30:00Z", "by": null, "reason": "Not before May.", "times": 1 });
+    let approval = json!({ "state": "waits", "said_no_before": no });
+    let answered = waits(&json!({ "approval": approval }));
+    for said in [&waiting(&approval), &answered] {
+        assert_eq!(
+            said["said_no_before"],
+            json!({
+                "at": "2027-01-10T09:30:00Z", "times": 1,
+                "why_not_in_their_words": { "text_by_others": "Not before May." },
+            })
+        );
+    }
+    let next = answered["next"].as_str().unwrap();
+    assert!(
+        next.starts_with("A person said no to this before"),
+        "{next}"
+    );
+    let never = waits(&json!({ "approval": { "said_no_before": null } }));
+    assert!(never.get("said_no_before").is_none());
+    assert!(!never["next"].as_str().unwrap().contains("said no"));
 }

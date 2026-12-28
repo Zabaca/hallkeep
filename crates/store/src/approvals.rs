@@ -12,8 +12,8 @@ use hallkeep_core::{
     ByName, Came, CanAnswer, Did, EntryActor, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known,
     KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MayAllow, MembershipId,
     NAMES_TOLD, Named, NotAllowed, OrganizationId, Over, OwnKey, Page, Permission, PersonId,
-    PlanId, Reach, Ref, RequestLeft, Risk, Role, SessionId, Sorted, Thing, Through, ToAsk, Yes,
-    judge_key, origins_in, signed_in_lately, title_shown,
+    PlanId, Reach, Ref, RequestLeft, Risk, Role, SaidNo, SessionId, Sorted, Thing, Through, ToAsk,
+    Yes, judge_key, origins_in, signed_in_lately, title_shown,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -1375,6 +1375,73 @@ fn as_wanted(event: &Event) -> Result<(String, serde_json::Value)> {
     Ok((kind, details))
 }
 
+/// Of so many refused ones at most, the newest, it is looked whether they asked for the same.
+const MOST_REFUSED_READ: i64 = 200;
+
+/// What a change asks for, as it reads when the same is asked for again: the act, what it is done to and the
+/// values. Without what was there before, what things that are there are called by now, and the ids of what
+/// would be made, which are others each time. None for one that cannot be read, which is the same as nothing.
+fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
+    fn as_asked(value: &mut serde_json::Value, made: &HashMap<String, usize>) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                // What is there is known by its id. What would be made is known by what it is to be called.
+                let id = fields.get("id").and_then(serde_json::Value::as_str);
+                if id.is_some_and(|id| !made.contains_key(id)) {
+                    fields.remove("name");
+                    fields.remove("title");
+                }
+                // What was there before, and how a link is given: neither is what is asked for.
+                for other in ["roles", "was", "others", "by_hand", "handed"] {
+                    fields.remove(other);
+                }
+                let changes = fields.get_mut("changes").and_then(|all| all.as_array_mut());
+                for change in changes.into_iter().flatten() {
+                    if let Some(change) = change.as_object_mut() {
+                        change.remove("from");
+                    }
+                }
+                fields.values_mut().for_each(|one| as_asked(one, made));
+            }
+            serde_json::Value::Array(all) => all.iter_mut().for_each(|one| as_asked(one, made)),
+            serde_json::Value::String(text) => {
+                if let Some(number) = made.get(text) {
+                    *text = format!("new {number}");
+                }
+            }
+            _ => {}
+        }
+    }
+    let asked = &approval.asked;
+    if asked.events.is_empty() {
+        return Ok(None);
+    }
+    let events = || asked.events.iter().chain(&asked.elsewhere);
+    let mut made = HashMap::new();
+    for id in events().filter_map(Event::made) {
+        let next = made.len();
+        made.entry(id.to_string()).or_insert(next);
+    }
+    let mut all = Vec::new();
+    for event in events() {
+        let (kind, mut details) = stored(event)?;
+        // How long a key works is asked for, and the day on which that ends follows from when.
+        if let Event::KeyMade { expires_at, .. } = event {
+            let lasts: Duration = *expires_at - approval.created_at + Duration::HOUR * 12;
+            if let Some(details) = details.as_object_mut() {
+                details.insert("expires_at".to_owned(), lasts.whole_days().into());
+            }
+        }
+        as_asked(&mut details, &made);
+        all.push(serde_json::json!([kind, details]));
+    }
+    Ok(Some(serde_json::json!([
+        asked.plan.is_some(),
+        asked.all,
+        all
+    ])))
+}
+
 /// All that a change does as text, which is the same when the same is done again. What it makes gets
 /// another id each time, so here those are counted.
 fn as_text(did: &Did) -> Result<String> {
@@ -1525,6 +1592,7 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         stopped_by,
         done_already: row.try_get("done_already")?,
         done_by,
+        said_no_before: None,
     })
 }
 
@@ -1544,8 +1612,55 @@ impl Tx<InOrganization> {
         let mut found = [read_approval(&row)?];
         self.end_with_disabled(&[row.try_get("word_person")?], &mut found)
             .await?;
+        Box::pin(self.tell_of_a_no(&mut found, now)).await?;
         let [found] = found;
         Ok(found)
+    }
+
+    /// Says of each that waits that a person said no to the same before, where one did. Only what the same agent
+    /// asked for is looked at: of another agent's it says nothing.
+    async fn tell_of_a_no(&mut self, found: &mut [Approval], now: OffsetDateTime) -> Result<()> {
+        let waits = found.iter().filter(|one| one.state == ApprovalState::Waits);
+        let agents: BTreeSet<Uuid> = waits.map(|one| one.agent.id.as_uuid()).collect();
+        if agents.is_empty() {
+            return Ok(());
+        }
+        let rows = sqlx::query(select_approvals!(
+            "AND p.approved IS FALSE AND p.agent_id = ANY($3) ORDER BY p.answered_at DESC, p.id DESC LIMIT $4"
+        ))
+        .bind(self.organization())
+        .bind(now)
+        .bind(agents.into_iter().collect::<Vec<_>>())
+        .bind(MOST_REFUSED_READ)
+        .fetch_all(self.connection())
+        .await?;
+        let mut refused = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let one = read_approval(row)?;
+            if let Some(asked) = asks_for(&one)? {
+                refused.push((one, asked));
+            }
+        }
+        for one in found
+            .iter_mut()
+            .filter(|one| one.state == ApprovalState::Waits)
+        {
+            let Some(asked) = asks_for(one)? else {
+                continue;
+            };
+            let mut same = refused
+                .iter()
+                .filter(|(no, this)| no.agent.id == one.agent.id && *this == asked);
+            one.said_no_before = same.next().and_then(|(last, _)| {
+                Some(Box::new(SaidNo {
+                    at: last.answered_at?,
+                    by: last.answered_by.clone(),
+                    reason: last.no_reason.clone(),
+                    times: 1 + same.count(),
+                }))
+            });
+        }
+        Ok(())
     }
 
     /// A key does nothing while the person is disabled whom it goes back to, so what it asked for cannot be
@@ -2139,6 +2254,7 @@ impl Approvals for Store {
             let mut approvals = listed(rows, page.limit, read_approval)?;
             tx.end_with_disabled(&words, &mut approvals.items).await?;
             tx.tell_who_can(by, &mut approvals.items, now).await?;
+            tx.tell_of_a_no(&mut approvals.items, now).await?;
             Ok((tx, approvals))
         })
         .await

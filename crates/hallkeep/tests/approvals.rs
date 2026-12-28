@@ -821,6 +821,142 @@ async fn a_no_can_say_why_and_whoever_asked_hears_it() {
 }
 
 #[tokio::test]
+async fn whoever_asks_again_for_what_was_refused_is_told_of_the_no_and_so_is_whoever_answers() {
+    let place = Place::new().await;
+    let operator = Acting::operator(place.a.organization);
+    let agent = place.agent(Role::Admin).await;
+    let other_key = place.key(&operator, "ops-admin", Role::Admin).await.1;
+    let other_agent = place.key(&operator, "bystander", Role::Admin).await.1;
+    place.make_admin(place.a.shared.membership.as_uuid()).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let mut second = place.signed_in(place.a.shared.person).await;
+    let refuse = async |browser: &mut Browser, path: &str, reason: &str| {
+        let page = browser.get(path).await;
+        let no = format!("form={}&answer=no&reason={reason}", page.form_token());
+        assert_eq!(browser.submit(path, no).await.status, 303);
+    };
+    let before = |said: &Said| said.body["approval"]["said_no_before"].clone();
+    let plain = "Nothing was changed yet. A person has to allow this first: \
+                 an admin or an owner of the organization.";
+
+    // A key that lasts so long: the day on which it ends is another one at each asking.
+    let key =
+        |days: u16| json!({ "agent": "wiki-agent", "role": "admin", "expires_in_days": days });
+    let asked = place.post("/keys", key(7), &agent).await;
+    assert_eq!(before(&asked), Value::Null);
+    assert_eq!(asked.body["detail"], plain);
+    refuse(&mut admin, &asked.page(), "Not+yet").await;
+
+    // Any key of the same agent asks for the same, and the no is told to it and on the page.
+    let again = place.post("/keys", key(7), &other_key).await;
+    let no = before(&again);
+    assert_eq!(
+        (&no["times"], &no["reason"]),
+        (&json!(1), &json!("Not yet")),
+        "{}",
+        again.body
+    );
+    assert!(no["at"].is_string() && no["by"]["id"] == json!(place.a.admin.membership.as_uuid()));
+    assert_eq!(
+        again.body["detail"],
+        format!(
+            "{plain} A person said no to the same request before. It is asked again all the same."
+        )
+    );
+    let one = format!(
+        "/approvals/{}",
+        again.body["approval"]["id"].as_str().unwrap()
+    );
+    assert_eq!(place.get(&one, &agent).await["said_no_before"], no);
+    let listed = place.get("/approvals?waiting=true", &agent).await;
+    assert_eq!(listed["items"][0]["said_no_before"], no, "{listed}");
+    let own = admin.get(&again.page()).await.body;
+    assert!(
+        own.contains("You said no to the same request just now.")
+            && own.contains("The reason then: <q>Not yet</q>"),
+        "{own}"
+    );
+    let theirs = second.get(&again.page()).await.body;
+    assert!(
+        theirs.contains(" said no to the same request just now.") && !theirs.contains("You said"),
+        "{theirs}"
+    );
+
+    // Said again without why: that is the last time, and it is counted.
+    refuse(&mut second, &again.page(), "").await;
+    let third = place.post("/keys", key(7), &agent).await;
+    let no = before(&third);
+    assert_eq!(
+        (&no["times"], &no["reason"], &no["by"]["id"]),
+        (
+            &json!(2),
+            &Value::Null,
+            &json!(place.a.shared.membership.as_uuid())
+        ),
+        "{}",
+        third.body
+    );
+    let page = admin.get(&third.page()).await.body;
+    assert!(
+        page.contains("It was refused 2 times in all.") && !page.contains("The reason then"),
+        "{page}"
+    );
+
+    // Other values, another act, and another agent: nothing is said of the no.
+    let longer = place.post("/keys", key(14), &agent).await;
+    assert_eq!(before(&longer), Value::Null, "{}", longer.body);
+    let member = place.a.member.membership.as_uuid();
+    let roles = format!("/people/{member}/roles");
+    let another = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    assert_eq!(before(&another), Value::Null, "{}", another.body);
+    let not_theirs = place.post("/keys", key(7), &other_agent).await;
+    assert_eq!(before(&not_theirs), Value::Null, "{}", not_theirs.body);
+    assert_eq!(not_theirs.body["detail"], plain);
+    let page = admin.get(&not_theirs.page()).await.body;
+    assert!(!page.contains("said no"), "{page}");
+
+    // The same goes for how everyone signs in, and for whom somebody invites, with a link of its own each time.
+    let invite = |who: &str| json!({ "address": who, "role": "admin" });
+    let asks = [
+        (Method::PATCH, "/rules", json!({ "second_step": false })),
+        (Method::POST, "/invitations", invite("new@example.com")),
+    ];
+    for (method, path, body) in asks {
+        let asked = place
+            .ask(method.clone(), path, Some(body.clone()), &agent)
+            .await;
+        assert_eq!(before(&asked), Value::Null, "{}", asked.body);
+        refuse(&mut admin, &asked.page(), "No").await;
+        let again = place.ask(method, path, Some(body), &other_key).await;
+        assert_eq!(before(&again)["times"], 1, "{}", again.body);
+    }
+    // Whatever somebody is called by now, it is the same person.
+    let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    refuse(&mut admin, &asked.page(), "No").await;
+    let renamed = format!("UPDATE memberships SET name = 'Somebody else' WHERE id = '{member}'");
+    place.server.database.run(renamed).await;
+    let again = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    assert!(before(&again)["times"].is_u64(), "{}", again.body);
+
+    let someone_else = place
+        .post("/invitations", invite("other@example.com"), &agent)
+        .await;
+    assert_eq!(before(&someone_else), Value::Null, "{}", someone_else.body);
+
+    // Nothing is refused by it: a yes is as good as ever, and what is answered says no more of it.
+    assert_eq!(answers(&mut admin, &third.page(), "yes").await.status, 303);
+    let one = format!(
+        "/approvals/{}",
+        third.body["approval"]["id"].as_str().unwrap()
+    );
+    let done = place.get(&one, &agent).await;
+    assert_eq!(
+        (&done["state"], &done["said_no_before"]),
+        (&json!("approved"), &Value::Null)
+    );
+}
+
+#[tokio::test]
 async fn a_change_of_the_rules_is_shown_beside_how_they_are() {
     let place = Place::new().await;
     let agent = place.agent(Role::Admin).await;

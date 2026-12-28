@@ -137,6 +137,26 @@ fn state(approval: &Value) -> String {
     }
 }
 
+/// That a person said no to the same before, as lines of what there is to know.
+pub(crate) fn said_no_before(approval: &Value) -> Vec<(&'static str, String)> {
+    let Some(no) = approval.get("said_no_before").filter(|no| no.is_object()) else {
+        return Vec::new();
+    };
+    let by = text(no, "/by/name");
+    let by = if by.is_empty() { "a person" } else { &by };
+    let often = match no["times"].as_u64() {
+        Some(times @ 2..) => format!(", and {times} times in all"),
+        _ => String::new(),
+    };
+    let at = time(no, "/at");
+    let mut lines = vec![("Refused before", format!("{by} said no at {at}{often}"))];
+    let why = text(no, "/reason");
+    if !why.is_empty() {
+        lines.push(("The reason then, in their words", why));
+    }
+    lines
+}
+
 fn one(approval: &Value) -> String {
     let says = items(approval, "/says").iter();
     let says: Vec<_> = says.map(|one| text(one, "")).collect();
@@ -146,6 +166,7 @@ fn one(approval: &Value) -> String {
         // Typed by a person, and said as that: what reads this may be an agent.
         about.push(("Why not, in their words", why));
     }
+    about.extend(said_no_before(approval));
     about.extend([
         ("Asked by", text(approval, "/agent/name")),
         ("On the word of", text(approval, "/on_word_of/name")),

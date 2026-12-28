@@ -4,8 +4,9 @@ use std::fmt;
 
 use serde_json::{Value, json};
 
+use crate::approvals::said_no_before;
 use crate::departures::departure;
-use crate::shown::{clean, items};
+use crate::shown::{clean, items, pairs};
 
 /// What a program sees of a command that failed. The numbers never change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +194,11 @@ impl Problem {
         writeln!(f, "{}", self.text("detail"))?;
         for one in items(&self.said, "/approval/says") {
             write!(f, "\n  {}", clean(one.as_str().unwrap_or_default()))?;
+        }
+        let approval = self.said.get("approval").unwrap_or(&Value::Null);
+        let before = said_no_before(approval);
+        if !before.is_empty() {
+            write!(f, "\n\n{}", pairs(&before))?;
         }
         let page = crate::shown::text(&self.said, "/approval/page");
         write!(

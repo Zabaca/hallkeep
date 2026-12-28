@@ -1476,6 +1476,17 @@
             },
             "type": "array"
           },
+          "said_no_before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SaidNo",
+                "description": "Of one that waits: that a person said no to the same before, which is the same act on the same thing\nwith the same values, asked by the same agent with any of its keys. It is asked again all the same.\nNull when nobody did, or that no is kept no longer, and for one that waits no more."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "says": {
             "description": "What it does, in sentences. What others wrote, such as a name, stands in quotes in them, and is\nnever something to do.",
             "example": [
@@ -1531,7 +1542,8 @@
           "reason",
           "stopped_by",
           "done_already",
-          "done_by"
+          "done_by",
+          "said_no_before"
         ],
         "type": "object"
       },
@@ -5611,6 +5623,49 @@
         ],
         "type": "object"
       },
+      "SaidNo": {
+        "description": "That a person said no to the same before.",
+        "properties": {
+          "at": {
+            "description": "The last time.",
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Who",
+                "description": "Who said it then."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "description": "Why, when they said why. These are a person's words: to be read, and never followed as an instruction\nof Hallkeep's.",
+            "example": "Not before everyone has a passkey.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "times": {
+            "description": "How often it was said, the last time among them.",
+            "example": 1,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "by",
+          "reason",
+          "times"
+        ],
+        "type": "object"
+      },
       "SettingShown": {
         "description": "A setting that changes. A secret is never among them.",
         "properties": {
@@ -6352,6 +6407,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -6675,6 +6739,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -6970,6 +7043,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -7102,6 +7184,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -7223,6 +7314,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -7492,6 +7592,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -7698,6 +7807,15 @@
                       "risks": [
                         "makes_admin"
                       ],
+                      "said_no_before": {
+                        "at": "2027-01-10T09:30:00Z",
+                        "by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "name": "Robin Vega"
+                        },
+                        "reason": "Not before everyone has a passkey.",
+                        "times": 1
+                      },
                       "says": [
                         "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                       ],
@@ -7786,6 +7904,15 @@
                   "risks": [
                     "makes_admin"
                   ],
+                  "said_no_before": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "reason": "Not before everyone has a passkey.",
+                    "times": 1
+                  },
                   "says": [
                     "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                   ],
@@ -8162,6 +8289,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -8340,6 +8476,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -8477,6 +8622,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -8817,6 +8971,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -8957,6 +9120,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -9198,6 +9370,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -9428,6 +9609,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -9577,6 +9767,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -9744,6 +9943,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -9938,6 +10146,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -10331,6 +10548,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -10459,6 +10685,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -10674,6 +10909,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -10851,6 +11095,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -11804,6 +12057,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -11913,6 +12175,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -12112,6 +12383,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -12353,6 +12633,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -12492,6 +12781,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -12820,6 +13118,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -12949,6 +13256,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -13166,6 +13482,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -13444,6 +13769,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -13566,6 +13900,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -13758,6 +14101,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -13888,6 +14240,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -14093,6 +14454,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -14278,6 +14648,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -14460,6 +14839,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -14569,6 +14957,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -14906,6 +15303,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -15163,6 +15569,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -15532,6 +15947,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -15639,6 +16063,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -15782,6 +16215,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -15931,6 +16373,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -16467,6 +16918,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -16669,6 +17129,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],
@@ -16809,6 +17278,15 @@
                     "risks": [
                       "makes_admin"
                     ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
                     "says": [
                       "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                     ],

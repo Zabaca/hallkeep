@@ -961,6 +961,22 @@ pub struct Approval {
     pub done_already: bool,
     /// Who did it meanwhile, as they were called then. None when the audit log does not say that one alone did.
     pub done_by: Option<EntryActor>,
+    /// Of one that waits: that a person said no to the same before. Nothing is refused by it.
+    pub said_no_before: Option<Box<SaidNo>>,
+}
+
+/// That a person said no to what an agent asks for again: the same act on the same thing with the same values,
+/// asked by the same agent with any of its keys. It is known for as long as that no is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaidNo {
+    /// The last time.
+    pub at: OffsetDateTime,
+    /// Who said it then.
+    pub by: Option<Named<MembershipId>>,
+    /// Why, when they said why, in their own words.
+    pub reason: Option<String>,
+    /// How often it was said, the last time among them.
+    pub times: usize,
 }
 
 /// What whoever reads an approval can do about it, by the check that their yes goes through.
