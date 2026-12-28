@@ -169,6 +169,19 @@ impl Connections for Store {
             .await
     }
 
+    async fn last_chosen(&self, person: PersonId, app: AppId) -> Result<Option<OrganizationId>> {
+        self.as_person(person, |mut tx| async move {
+            let sql = "SELECT chosen FROM last_chosen WHERE person_id = $1 AND app_id = $2";
+            let chosen: Option<Uuid> = sqlx::query_scalar(sql)
+                .bind(person.as_uuid())
+                .bind(app.as_uuid())
+                .fetch_optional(tx.connection())
+                .await?;
+            Ok((tx, chosen.map(OrganizationId::from_uuid)))
+        })
+        .await
+    }
+
     async fn is_origin_of_an_app(&self, origin: &str) -> Result<bool> {
         let origin = origin.to_owned();
         let is = self.together(|store| &store.pages.origins, origin, Self::origins);
@@ -216,6 +229,8 @@ impl Connections for Store {
             let (session, sid) = session.ok_or(Error::Reference)?;
             tx.create_subject(granted.app_owner()).await?;
             tx.create_code(granted, session, code).await?;
+            tx.came_through(granted.app().id, granted.place().organization)
+                .await?;
             let event = Event::AppOpened {
                 app: granted.app().clone(),
                 scopes: code.scopes.clone(),
@@ -713,6 +728,21 @@ impl Tx<AsPerson> {
         .execute(self.connection())
         .await
         .map_err(Error::of_a_sign_in)?;
+        Ok(())
+    }
+
+    /// For the next time that they are asked which organization to open the app through.
+    async fn came_through(&mut self, app: AppId, organization: OrganizationId) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO last_chosen (person_id, app_id, chosen) VALUES ($1, $2, $3)
+            ON CONFLICT (person_id, app_id) DO UPDATE SET chosen = EXCLUDED.chosen
+                WHERE last_chosen.chosen <> EXCLUDED.chosen",
+        )
+        .bind(self.person())
+        .bind(app.as_uuid())
+        .bind(organization.as_uuid())
+        .execute(self.connection())
+        .await?;
         Ok(())
     }
 

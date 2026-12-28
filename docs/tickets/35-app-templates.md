@@ -211,8 +211,22 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 - How an app is connected is under Advanced on its page. What both pages need is in `console/src/apps/saml`.
 - Our own words on these pages do not say SAML; an app's own menu and field names do, where they are quoted.
 - **Walked** in Chromium, Firefox, WebKit and by keyboard, at a phone's width and a desk's, light and dark. **Not tried with any app:** all stay `read`.
-- **After the first reading, the order:** every sign-in from an app is refused until it is added here, so the page, `hallkeep app templates` and the agents' `what_is_here` say first that nothing is tested, confirmed or required there before. What is done in the app last is `once_added` in its template, said once it is added. Access is asked for where it can be given: at the last step, and after.
+- **After the first reading, the order:** every sign-in from an app is refused until it is added here, so the page, `hallkeep app templates` and the agents' `what_is_here` say first that nothing is tested, confirmed or required there before. What is done in the app last is `once_added` in its template, said once it is added. Access is asked for where it can be given: at the last step, and after. It can be days until the last thing is done, so the add page has it too, as a third section, for whoever comes back in another tab.
 - The page says what the server says: that another app has the id, with the way to say that it is another account; what a file that was read asks for; and why one is refused.
+
+### Result, part 4 (2026-12-28): files
+
+- A file of settings adds an app with SAML by `template` and `blanks`, through the function that the command and the API go by. What a table `saml` says beside them counts before the template, setting by setting. **The template counts when the app is made and never after,** as for one with OpenID Connect.
+- What is filled in is held by the server to the checks of a connection that is written out, and told at `blanks`.
+- A setting of OpenID Connect beside such a template is refused where it stands, and so is a table `saml` beside a template that connects by OpenID Connect.
+- **Not in a plan:** what the template says has to be so in the app first (`first`), and that "My apps" may not open one that has no page to begin at. The command and `hallkeep app templates NAME` say them.
+- **GitLab's SAML way is `ready`,** by what was tried with it. A GitLab by template is still connected by OpenID Connect.
+- **Joining by address:** the setting by which GitLab gives an account to whoever has its address is warned of before any setting is read, and its note begins with leaving it out. An OpenID Connect way has a `first` for that. Portainer, Proxmox VE, Tailscale, Cloudflare, Google Workspace, Immich and Vaultwarden say what becomes of an old account when an address goes to somebody new.
+- **A plan that was to add an app of a template is done already only when that app is there as the template would have made it.** A template says nothing of an app that is there, so an app of the name that somebody added by hand while the plan waited was called done. It now counts as a change since the plan was made. For OpenID Connect too.
+- **The kind of name** of a template stands only where the file leaves unsaid where names come from, or says the same place. A plan that takes another kind says which, also when it is the usual one.
+- **After `apply`,** the note of new apps with SAML sends whoever reads it to the template, for what has to be so in the app first. It no longer says that most apps take the metadata address. An agent's `apply_plan` says that a person still has to set the apps up.
+- **Not held by a test of a real template:** `needs_full_name` from a SAML template, which none of them asks for; a test turns it on by hand.
+- **Left for after part 3:** the console drops `first` once an app is added.
 
 ## Build
 

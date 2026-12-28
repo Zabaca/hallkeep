@@ -571,6 +571,40 @@ async fn an_app_that_was_changed_meanwhile_is_answered_as_it_is_now() {
     assert_eq!(browser.get(&going_on).await.onward(), sign_in);
 }
 
+/// What a page of ours still has to know is asked before the sign-in is saved. Whoever is told that it did not work can
+/// send the same request again: once it is saved, that is over.
+#[tokio::test]
+async fn a_sign_in_that_a_page_could_not_be_made_for_can_be_tried_again() {
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let mut browser = server.browser();
+    let page = through_sign_in(&mut browser, &mut passkey, &app.asking("", "")).await;
+    app.answer(&page);
+    let before = count(&server, "app_sessions").await;
+
+    // Only the question whose the app is cannot be answered.
+    let fails = "CREATE FUNCTION fails() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
+            IF current_query() LIKE 'SELECT organization_id, id FROM apps WHERE id = ANY%' THEN
+                RAISE EXCEPTION 'on purpose' USING ERRCODE = 'query_canceled';
+            END IF;
+            RETURN true;
+        END $$;
+        CREATE POLICY fails ON apps AS RESTRICTIVE FOR SELECT USING (fails())";
+    server.database.run(fails).await;
+    let asked = app.asking("", "");
+    let quietly = app.asking("IsPassive=\"true\"", "");
+    for path in [&asked, &quietly] {
+        let page = browser.get(path).await;
+        assert_eq!(page.status, 503, "{}", page.body);
+    }
+    assert_eq!(count(&server, "app_sessions").await, before);
+
+    server.database.run("DROP POLICY fails ON apps").await;
+    app.answer(&browser.get(&asked).await);
+    app.answer(&browser.get(&quietly).await);
+}
+
 /// An app that asks for no page gets an answer whatever happens, and it is no name.
 #[tokio::test]
 async fn an_app_that_wants_no_page_is_told_that_nobody_came() {
