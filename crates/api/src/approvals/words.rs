@@ -1150,6 +1150,7 @@ mod tests {
             not_known: 0,
             alone_at: Vec::new(),
             about: BTreeSet::new(),
+            names_given: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,
