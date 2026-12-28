@@ -747,14 +747,22 @@ fn in_their_apps(list: &MoveList) -> Chapter {
             let who = ids.keys().copied().collect();
             logins.entry(who).or_default().push(title);
         }
-        if let IdsOf::Nobody(why @ (WhyNoIds::NotConnected | WhyNoIds::NobodyOpensIt)) = app.ids {
+        // Where code makes the ids, only those are kept that it made, and it was asked for whoever can open it.
+        let is_opened_by_none = match &app.ids {
+            IdsOf::Nobody(why) => *why == WhyNoIds::NobodyOpensIt,
+            _ => ids.is_empty() && app.without.is_empty(),
+        };
+        let left_out = if is_opened_by_none {
+            Some("nobody who comes can open it today")
+        } else if app.ids == IdsOf::Nobody(WhyNoIds::NotConnected) {
+            Some("it is only a link, or signs people in by a way that does not work here")
+        } else {
+            None
+        };
+        if let Some(why) = left_out {
             not_in_it.push(Line {
                 name: title.clone(),
-                more: vec![match why {
-                    WhyNoIds::NobodyOpensIt => "nobody can open it today".to_owned(),
-                    _ => "it is only a link, or signs people in by a way that does not work here"
-                        .to_owned(),
-                }],
+                more: vec![why.to_owned()],
                 ..Line::default()
             });
             continue;

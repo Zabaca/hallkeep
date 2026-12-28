@@ -337,6 +337,8 @@ fn an_app_that_takes_people_for_new_ones_is_not_among_those_that_know_them() {
     other("Link", &|app| {
         app.ids = IdsOf::Nobody(WhyNoIds::NotConnected);
     });
+    // By code, and nobody who comes was among those whom it was asked for.
+    other("Till", &|app| app.ids = IdsOf::Each(BTreeMap::new()));
     let read = read_with_mail(&list);
     assert_eq!(
         says(&read.first),
@@ -347,7 +349,7 @@ fn an_app_that_takes_people_for_new_ones_is_not_among_those_that_know_them() {
     );
     assert_eq!(
         keys(&read, APPS),
-        [("apps", 1), ("without-notes", 2), ("", 0), ("not-in-it", 1)]
+        [("apps", 1), ("without-notes", 2), ("", 0), ("not-in-it", 2)]
     );
     assert_eq!(
         read.better_first().unwrap(),
