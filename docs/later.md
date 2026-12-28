@@ -308,3 +308,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | When an app stops deleting accounts and turns them off while a leaver's job runs, the question about deleting stays until a yes, though turning off needs none. The account is named | Ask anew by the new setting | PR 172 |
 | A new field in `SamlAttribute` that a question for an app does not name is seen by neither the compiler nor the test, and a new kind of name would read "a name of no stated kind" | Give the test's plain app one attribute and one certificate; no `_` in `set_up_as` | PR 194 |
 | The question for an app with SAML that has 20 addresses says the one on another host in the middle of a long sentence | The hosts first, or the one that differs from the rest | PR 194 |
+| The heading "Sign in to open TITLE" has no edge between our words and the title; the line below it has | Leave the title out where it is longer than a name is, or give it the same ground | PR 190 |
