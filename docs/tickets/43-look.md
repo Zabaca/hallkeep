@@ -56,3 +56,111 @@ The crate `crates/look`, two sums with no database and no requests.
 - Pictures wait for one another: a hundred of the worst from one admin hold up everybody else's for some 27 s. One organization waits for itself, not for the others.
 - `--on-accent-soft` on `--accent-hover` can fall to 3.77 to 1. Nothing puts the two together today, and nothing may.
 - A photo from a phone lies on its side when its EXIF turn is dropped with the rest: turn it first. Colour profiles are dropped; say so beside the field.
+
+## The plan (2026-12-28, on paper; nothing built)
+
+Where this differs from "Build" above or from ticket 40's row, this is the proposal and the difference is named under "For the lead".
+
+**One rule carries it.** A sign-in page has two sides. Where somebody types, presses, or reads that something is wrong is the answer side. **Nothing of a look is ever there but the colour,** and Hallkeep's sums choose what is written on it. A picture, a line and links stand on the question side only, in boxes of a fixed size.
+
+### What somebody sees
+
+```
+ question side                           answer side (the colour)
+ [picture, at most 240 x 72]             [ Use your passkey        ]
+ Northwind Dental                        [ Another way             ]
+ Sign in to open Notes
+ | Northwind Dental says
+ | Welcome back. Lost? Ask the front desk.
+ Help . Terms . Privacy
+ Not expecting this page? Close it. Nothing has been sent to Notes.
+ Notes asked for this sign-in. It is Northwind Dental's, at login.example.com.
+```
+
+At 360 px the question side stands above the answer side, so the last line is right over the buttons. The picture is at most 48 px high there.
+
+| Look | What is different |
+|---|---|
+| None | Today's page, with the last line added |
+| A usual one | A picture, the colour, a line, links |
+| An ugly one: white or neon, a picture of 1024 x 1024 that shows a form, 120 capitals | The picture is a stamp of 72 px that nobody can type into. The text on the colour still reads. A white colour has no edge against a light page; the buttons keep their borders. The line is in a quoted bar under "... says" |
+| Dark | The same colour in both. The dark picture when there is one, else the light one |
+
+**The line that says whose sign-in this is** is Hallkeep's own words and the last thing on the question side: the app, the organization that owns it, and the address of this server. With no app: "This is the sign-in at login.example.com." No look comes after it, and what is before it has a fixed size. So:
+
+- **A name that says "Hallkeep":** there is no name of its own in a look. The page shows the organization's title and the app's, which are what the log, the console and every approval show, under the rule for lookalikes. The last line has this server's address, which no title can be.
+- **A line that reads like one of our errors:** our errors are boxes on the answer side. The line is on the other, quoted, under the organization's name. It is one line of at most 120 characters, without hidden marks and without anything that could be a link (`could_be_a_link`).
+- **A picture that shows a form:** 72 px high, on the side where nothing is typed, with `alt=""`.
+
+### Which page takes whose look
+
+| Page | Look |
+|---|---|
+| Sign in and its steps (passkey, password, code, second step, choose an organization), going on, no access, sign out asked by an app, the SAML answer, a test sign-in | The app's, field by field over its owner's. A customer's own look is never shown on a maker's app |
+| Sign in with no app | The only organization's. With several, none |
+| Invitation and join | The inviting organization's |
+| My apps | The person's organization's when they belong to one, else none |
+| How you sign in, "I cannot get in" and what follows, approvals, letting an agent in, setup, every error page | **None, ever.** They decide about Hallkeep itself, and an error is never framed by somebody's picture |
+
+The pages are made by the server, so nobody sees a page before it knows its app. A request that is over or was begun in another browser is drawn as a sign-in with no app. An unknown `client_id` gives an error page, which is plain.
+
+### How it reaches the page
+
+- **Colour:** `<link rel="stylesheet" href="/assets/{version}/look/1a7f64.css">`, after `tokens.css`. The sheet is a sum on the colour in its address (`accent_for`): no database, no walls, kept for ever.
+- **Pictures:** `<picture>` with a `prefers-color-scheme` source, from `/look/picture/{organization}/{hash}.png`, with `width` and `height` so that nothing jumps. `image/png`, `nosniff`, `default-src 'none'`. A browser may keep it for a day; after a change the page names another address. A picture that no look names any more is removed with that change, and its address says 404.
+- **Policy:** the sign-in pages gain `img-src 'self'`. Nothing inline, as before.
+- **Cost:** nothing without a look. With one, a sheet of some 300 bytes and a picture of at most 200 KB, each fetched once. Measured in 43c and 43d.
+
+### Setting it
+
+Simple: picture and colour. Under "Advanced": dark picture, line, addresses for help, terms and privacy. An app's look is set by who may change the app, the organization's by its admins.
+
+| By | How |
+|---|---|
+| API | `GET`/`PATCH /organization/look` and `/apps/{app}/look` (colour, line, `help_address`, `terms_address`, `privacy_address`); for an app also what is shown after the two are put together. `PUT`/`DELETE .../look/picture` and `.../look/picture-dark`, the file as the body, at most 512 KB |
+| Command | `hallkeep look show [--app NAME]`, `hallkeep look set [--app NAME] --colour C --picture FILE ...`, `hallkeep look clear [--app NAME] colour` |
+| File | `[organization.look]` and `[apps.NAME.look]`: colour, line, addresses. **No pictures,** and applying a file never touches one |
+| Agent | `plan_changes` for what a file holds, the command for pictures |
+
+An address is `https`, without a name or password in it. A colour is kept as `#rrggbb`. Each upload is read on a thread that may block, one at a time for each organization before it waits for the one turn of the program, and an organization has a limit on uploads an hour. A JPEG, PNG or WebP with an EXIF turn is turned before the EXIF is dropped.
+
+**What waits for a person when an agent does it** (a new risk, `changes_sign_in_page`): a picture, the line or an address that is set or changed. The approval shows the old and the new picture, the line and the whole addresses. A colour does not wait, since it cannot say anything, and neither does taking something away. As with every risk, a person who does it themselves has to have signed in just now.
+
+### Tables (migration 0054)
+
+`looks` (organization, app or none; colour, line, three addresses, two hashes; one for each pair) and `pictures` (organization, hash, PNG, width, height). `organizations.look` goes. Written by the organization that owns it. Read one at a time: with the app (`find_app`), by a member of the organization, and with an invitation; no purpose lists them across organizations.
+
+### Tests that have to be looked at anew
+
+- The last line is on every door page, so all journeys in three browsers and the one without script run anew; words that now stand twice break selectors.
+- New: six looks, over every page that takes one, light and dark, at 360 and 1280 px: axe finds nothing; with the worst look the passkey button is on the first screen at 360 x 740; nothing of a look is inside the answer side; a page that takes none has none. Pictures of them for the owner.
+- The policy of every page, held again: nothing inline, pictures from here alone.
+- The conformance suite runs without a look and should not notice.
+
+### R59
+
+A picture that is broken, huge or another kind, SVG among them; a colour that cannot be read; an address that is not `https` or has a password in it; a line with a link, hidden marks or a second line; anything of a look but the colour on the answer side; a door page without the line that says whose sign-in it is; a look on an error or approval page; a look of another organization changed, or listed; an agent changing what a page shows without a person.
+
+### The cut
+
+| Part | What | Lines, about |
+|---|---|---|
+| **43b** | The last line on the door pages. No data | 250 |
+| **43c** | Migration 0054; colour and the three addresses by API and command; the sheet; the links; the approval for addresses. **41 gets terms and privacy here** | 1,400 |
+| **43d** | Pictures: upload by API and command, the EXIF turn, the limits, serving, `img-src`, the pages, the approval page | 1,300 |
+| **43e** | The line of text; the file and its export; agents | 900 |
+| **43f** | Console: the form, "Advanced", a small view at phone width that follows the form (the colour at once, a picture once it is saved), and what is lost of a colour profile | 1,200 |
+| **43g** | Letters: the organization's name and colour, no picture; the six looks and their pictures | 500 |
+
+Each can go to `main` alone. A second language is not in it.
+
+### For the lead
+
+1. **No name in a look** (the ticket and 40 have one). A second name beside the title is what a lie is made of, and whoever wants another writes the title.
+2. **A kept picture is at most 200 KB,** not 1 MB as 43a has it: everybody who signs in loads it. A logo of 1024 px is well under.
+3. **No pictures in files.**
+4. **A colour never has to be moved** (43a), so nobody is told that it was.
+5. **Letters take no picture:** one from our address would tell when a letter is read, and one inside each letter adds up to 200 KB to it.
+6. **41** should read `terms_address` and `privacy_address` from the look and keep no columns of its own for them (40's row for 41 has them too). What somebody agreed to is 41's.
+7. **42's customer console in the app's look** can read what is shown for an app that is open to the organization; it is on the sign-in page for anybody anyway.
+8. **Lengths:** organization and app titles may be 200 characters, so the last line can be long. It is not a look's doing and it stays whole.
