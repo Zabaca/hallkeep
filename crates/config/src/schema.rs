@@ -7,6 +7,8 @@ use crate::values::{MOST_ADDRESSES, MOST_NETWORKS};
 
 const NAME: &str = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$";
 const ID: &str = "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$";
+/// An address or an id.
+const PERSON: &str = "@|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$";
 
 /// It says less than `hallkeep check`, which knows more than a schema can say.
 pub fn schema() -> Value {
@@ -58,7 +60,11 @@ fn takes(takes: Takes, at: &str) -> Value {
     match takes {
         Takes::Table => section(at),
         Takes::Named => {
-            let names = if at == "opened_apps" { ID } else { NAME };
+            let names = match at {
+                "opened_apps" => ID,
+                "people" => PERSON,
+                _ => NAME,
+            };
             json!({
                 "type": "object",
                 "patternProperties": { names: section(&format!("{at}.*")) },

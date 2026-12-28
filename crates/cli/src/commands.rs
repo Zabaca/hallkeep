@@ -234,6 +234,10 @@ pub enum AppCommand {
         /// logout
         #[arg(long = "tell-sign-out", value_name = "ADDRESS")]
         tell_sign_out_address: Option<String>,
+        /// Say that the app needs a first and a last name of each person, so that whoever lacks one is
+        /// named
+        #[arg(long)]
+        needs_full_name: bool,
         #[command(flatten)]
         once: Once,
     },
@@ -326,6 +330,9 @@ pub struct AppToChange {
     /// Where to tell the app that someone signed out. With empty text it is no longer told
     #[arg(long = "tell-sign-out", value_name = "ADDRESS")]
     pub tell_sign_out_address: Option<String>,
+    /// Whether it needs a first and a last name of each person, so that whoever lacks one is named
+    #[arg(long, value_name = "true|false")]
+    pub needs_full_name: Option<bool>,
     #[command(flatten)]
     pub version: Version,
 }

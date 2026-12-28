@@ -61,3 +61,5 @@ No fault in Hallkeep showed. One thing for whoever plans next: its access tokens
 ## Done when
 
 Each of the containers above is connected by its template alone, by a script that uses only what the page says. An agent adds one through MCP by name.
+
+**From 35c:** a template cannot say that an app needs a first and a last name (`needs_full_name`), since nothing ties an app to its template. The picker sets it when the app is made.

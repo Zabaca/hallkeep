@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+# joins docs/refusals.md three ways, row by row and then word by word; run inside a worktree with a merge under way
+import subprocess,re,sys,tempfile,os
+f='docs/refusals.md'
+def show(n): return subprocess.run(['git','show',f':{n}:{f}'],capture_output=True,text=True,check=True).stdout.split('\n')
+key=lambda l:(re.match(r'\| (R\d+) \|',l) or [None,None])[1]
+base,ours,theirs=[show(n) for n in (1,2,3)]
+B,O,T=[{key(l):l for l in x if key(l)} for x in (base,ours,theirs)]
+def words(b,o,t):
+    fs=[]
+    for x in (o,b,t):
+        h=tempfile.NamedTemporaryFile('w',delete=False); h.write('\n'.join(x.split(' '))+'\n'); h.close(); fs.append(h.name)
+    r=subprocess.run(['git','merge-file','-p',*fs],capture_output=True,text=True); [os.unlink(x) for x in fs]
+    if r.returncode: return None
+    return ' '.join(r.stdout.rstrip('\n').split('\n'))
+out={}; bad=[]
+for k in sorted(set(O)|set(T),key=lambda k:int(k[1:])):
+    b,o,t=B.get(k),O.get(k),T.get(k)
+    if o==t or t==b or t is None: out[k]=o
+    elif o==b or o is None: out[k]=t
+    else:
+        out[k]=words(b or '',o,t)
+        if out[k] is None: bad.append(k)
+if bad: sys.exit('by hand: '+' '.join(bad))
+rest=lambda x:[l if not key(l) else None for l in x]
+strip=lambda x:[l for l in x if not key(l)]
+sb,so,st=map(strip,(base,ours,theirs))
+frame=ours if st==sb or so==st else theirs if so==sb else sys.exit('text around the rows changed on both sides')
+i=[n for n,l in enumerate(frame) if key(l)]
+open(f,'w').write('\n'.join(frame[:i[0]]+[out[k] for k in out]+[l for l in frame[i[0]:] if not key(l)]))
+print('joined',len(out),'rows; both changed:',[k for k in out if k in B and O.get(k)!=B[k] and T.get(k)!=B[k] and O.get(k)!=T.get(k)])

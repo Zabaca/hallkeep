@@ -25,6 +25,7 @@ macro_rules! select_apps {
                 c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
                 c.profile_in_id_token,
                 a.launch_address, c.offline_access, c.outlasts_sign_out, c.tell_sign_out_address,
+                a.needs_full_name,
                 (SELECT f.host FROM front_checks f
                     WHERE f.organization_id = a.organization_id AND f.app_id = a.id) AS front_host,
                 (SELECT count(*) FROM access g
@@ -47,6 +48,7 @@ pub(crate) fn read_app(row: &PgRow) -> Result<App> {
         grants: row.try_get("grants")?,
         created_at: row.try_get("created_at")?,
         launch_address: row.try_get("launch_address")?,
+        needs_full_name: row.try_get("needs_full_name")?,
         oidc: OidcConnection {
             client_id: row.try_get("client_id")?,
             public: row.try_get("public")?,
@@ -228,6 +230,18 @@ impl Tx<InOrganization> {
             (app, new.launch_address.clone())
         });
         self.create_app_rows(&rows).await?;
+        let needing = new.iter().filter(|(_, new)| new.needs_full_name);
+        let needing: Vec<_> = needing.map(|(id, _)| id.as_uuid()).collect();
+        if !needing.is_empty() {
+            sqlx::query(
+                "UPDATE apps SET needs_full_name = true
+                WHERE organization_id = $1 AND id = ANY ($2)",
+            )
+            .bind(self.organization())
+            .bind(&needing)
+            .execute(self.connection())
+            .await?;
+        }
         let ids: Vec<_> = new.iter().map(|(id, _)| id.as_uuid()).collect();
         let new: Vec<_> = new.iter().map(|(_, new)| *new).collect();
         // A list of lists has to be even in Postgres, so each of these comes as JSON.
@@ -279,7 +293,7 @@ impl Tx<InOrganization> {
         sqlx::query(
             "UPDATE apps SET title = $3, version = version + 1, launch_address = $6,
                 disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END,
-                refresh_since = CASE WHEN $7 THEN $5 ELSE refresh_since END
+                refresh_since = CASE WHEN $7 THEN $5 ELSE refresh_since END, needs_full_name = $8
             WHERE organization_id = $1 AND id = $2",
         )
         .bind(self.organization())
@@ -289,6 +303,7 @@ impl Tx<InOrganization> {
         .bind(now)
         .bind(&app.launch_address)
         .bind(app.oidc.offline_access && !was.oidc.offline_access)
+        .bind(app.needs_full_name)
         .execute(self.connection())
         .await?;
         if app.oidc == was.oidc {
