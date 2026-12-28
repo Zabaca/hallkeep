@@ -2129,6 +2129,8 @@ mod tests {
         // What holds others, and what is said of the apps before it, which the store finds: see
         // `whoever_is_asked_about_a_new_app_reads_all_that_the_yes_makes`.
         tried.extend(["connection", "addresses", "naming", "another_account"]);
+        // The name of the template that it is made from is no setting: nothing hangs on it.
+        tried.insert("template");
         assert_eq!(has, tried);
         for (setting, other) in others {
             let mut app = plain.clone();
