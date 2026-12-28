@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
+    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
+    Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
     SamlAppBefore, SamlAppNow, SamlIdHolder, by_others,
 };
 use time::{OffsetDateTime, UtcOffset};
@@ -92,6 +92,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             format!("Send people who open {} elsewhere", short(&app.title))
         }
         Event::AppSecretMade { app } => format!("Give {} another secret", short(&app.title)),
+        Event::AppRemoved { app, .. } => format!("Remove {} for good", short(&app.title)),
         Event::ProxyKeyMade { app } => {
             format!("Give the proxy of {} another key", short(&app.title))
         }
@@ -121,7 +122,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             {
                 format!("Let {app} be the same as an app before it")
             } else {
-                format!("Let {app} be taken for another app")
+                format!("Let {app} get its answers at the server of another app")
             }
         }
         Event::MemberChanged { member: one, .. } => {
@@ -462,7 +463,7 @@ fn elsewhere(event: &Event) -> Option<String> {
             of(organization),
             of(app)
         ),
-        Event::AppRemoved { app } => format!(
+        Event::AppRemoved { app, .. } => format!(
             "The other organizations that use the app {} lose it too.",
             of(app)
         ),
@@ -620,6 +621,34 @@ fn shall(event: &Event, asked: &Asked) -> String {
     )
 }
 
+/// What nobody can make again once the app is gone.
+fn lost(for_good: &ForGood) -> String {
+    let ForGood {
+        ids,
+        saml,
+        accounts,
+    } = *for_good;
+    let mut said = String::new();
+    if ids > 0 {
+        let known = count(ids, "person is", "people are");
+        said.push_str(&format!(
+            " {known} known there by an id of their own, which nobody can make again."
+        ));
+    }
+    if saml {
+        said.push_str(
+            " What was set up in it for SAML goes for good: its addresses and its certificates.",
+        );
+    }
+    if accounts > 0 {
+        let people = count(accounts, "person", "people");
+        said.push_str(&format!(
+            " What is known of the accounts of {people} in it goes for good, with each yes that was given to them. Hallkeep closes none of them after that, also not for people who have left."
+        ));
+    }
+    said
+}
+
 /// What a change does, before it is done.
 fn will(event: &Event, known: &[Known]) -> String {
     let person = |one: &Named<MembershipId>| with_address(who(one), one, known);
@@ -660,9 +689,11 @@ fn will(event: &Event, known: &[Known]) -> String {
             format!("Take {} out of the group {}.", person(member), of(group))
         }
         Event::AppAdded { app } => format!("Add the app {}.", of(app)),
-        Event::AppRemoved { app } => {
-            format!("Remove the app {}, with all access to it.", of(app))
-        }
+        Event::AppRemoved { app, for_good } => format!(
+            "Remove the app {}, with all access to it.{}",
+            of(app),
+            lost(for_good)
+        ),
         Event::AppChanged { app, changes } => match changes.as_slice() {
             [only] if only.field == "enabled" && only.to == "false" => {
                 format!("Turn off the app {}, so nobody can open it.", of(app))
@@ -981,12 +1012,26 @@ fn will(event: &Event, known: &[Known]) -> String {
                         "The two counted as two accounts, and do not with this address: whoever has a name there is the same person at this one."
                     }
                     SamlAccount::AnotherId => {
-                        "A service that does not look at whom an answer is for would take whoever comes from here for the one with that name there."
+                        "Where one service is behind both and does not look at whom an answer is for, it takes whoever comes from here for the one with that name there."
+                    }
+                };
+                let whose = match (is_same(one), one.now) {
+                    (true, _) => of(&one.app),
+                    (false, SamlAppNow::Removed) => {
+                        format!(
+                            "Another app, {}, got its answers at the same server. It",
+                            of(&one.app)
+                        )
+                    }
+                    (false, _) => {
+                        format!(
+                            "Another app, {}, gets or got its answers at the same server. It",
+                            of(&one.app)
+                        )
                     }
                 };
                 text += &format!(
-                    " {} {now}{with_id}, {knows} {people} and {tells} {}. It has sent people to {}{gets}. {account}",
-                    of(&one.app),
+                    " {whose} {now}{with_id}, {knows} {people} and {tells} {}. It has sent people to {}{gets}. {account}",
                     told(&one.attributes),
                     list(&all)
                 );
@@ -1105,6 +1150,7 @@ mod tests {
             not_known: 0,
             alone_at: Vec::new(),
             about: BTreeSet::new(),
+            names_given: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -1492,12 +1538,12 @@ mod tests {
         let other = shared(&[], vec![taken]);
         assert_eq!(
             in_short(&other, Risk::ChangesWhoIsWho, &[]),
-            "Let \"Wiki\" be taken for another app"
+            "Let \"Wiki\" get its answers at the server of another app"
         );
         assert_eq!(
             will(&other, &[]),
             format!(
-                "{begins} \"Notes\" (wiki) is still there with the id \"https://wiki.example.com/id\", knows 2 people and tells nothing more of people. It has sent people to \"{old}\". A service that does not look at whom an answer is for would take whoever comes from here for the one with that name there."
+                "{begins} Another app, \"Notes\" (wiki), gets or got its answers at the same server. It is still there with the id \"https://wiki.example.com/id\", knows 2 people and tells nothing more of people. It has sent people to \"{old}\". Where one service is behind both and does not look at whom an answer is for, it takes whoever comes from here for the one with that name there."
             )
         );
         let itself = Event::SamlIdShared {
@@ -1527,7 +1573,33 @@ mod tests {
         };
         let here = "https://wiki.example.com/saml";
         let there = "https://wiki.example.com/two";
+        let removed = |ids, saml, accounts| Event::AppRemoved {
+            app: app("Wiki"),
+            for_good: ForGood {
+                ids,
+                saml,
+                accounts,
+            },
+        };
         for (event, risk, short, words) in [
+            (
+                removed(37, false, 0),
+                Risk::LosesForGood,
+                "Remove \"Wiki\" for good",
+                "Remove the app \"Wiki\" (wiki), with all access to it. 37 people are known there by an id of their own, which nobody can make again.",
+            ),
+            (
+                removed(0, false, 3),
+                Risk::LosesForGood,
+                "Remove \"Wiki\" for good",
+                "Remove the app \"Wiki\" (wiki), with all access to it. What is known of the accounts of 3 people in it goes for good, with each yes that was given to them. Hallkeep closes none of them after that, also not for people who have left.",
+            ),
+            (
+                removed(1, true, 0),
+                Risk::LosesForGood,
+                "Remove \"Wiki\" for good",
+                "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. What was set up in it for SAML goes for good: its addresses and its certificates.",
+            ),
             (
                 changed("provisioning.closing", "deactivate", "delete"),
                 Risk::ChangesAppAccounts,

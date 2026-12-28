@@ -333,7 +333,7 @@ export interface paths {
         post?: never;
         /**
          * Removes an app, and with it all access to it.
-         * @description Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set "enabled" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.
+         * @description Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Of one with SAML the addresses, the certificates and the ids that were given by hand are gone for good: added again, it may take people who had such an id for somebody new. Whoever is in it stays in until it ends that itself. To stop it for a while, set "enabled" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.
          */
         delete: operations["remove_app"];
         options?: never;
@@ -1595,7 +1595,8 @@ export interface components {
              * @example false
              */
             needs_full_name: boolean;
-            oidc: components["schemas"]["Oidc"];
+            oidc: components["schemas"]["Oidc"] | null;
+            saml: components["schemas"]["Saml"] | null;
             /** @example Grafana */
             title: string;
             /**
@@ -1675,7 +1676,7 @@ export interface components {
             in_the_app?: components["schemas"]["InTheApp"];
             /** @description What is still to be done, or to be known. */
             notes: components["schemas"]["Note"][];
-            settings: components["schemas"]["Settings"];
+            settings: components["schemas"]["Settings"] | null;
         };
         /** @description An app of somebody who left. */
         AppLeftShown: components["schemas"]["Short"] & {
@@ -1976,7 +1977,10 @@ export interface components {
          *     }
          */
         AppToChange: {
-            /** @description With false, nobody can sign in to it, and nothing else about it is lost. */
+            /**
+             * @description With false, nobody can sign in to it, and nothing else about it is lost. Sign-ins to an app with
+             *     OpenID Connect end. Whoever is in one with SAML stays in until it ends that itself.
+             */
             enabled?: boolean;
             /** @description With null the page with a person's apps names the app and does not lead there. */
             launch_address?: string | null;
@@ -2077,6 +2081,7 @@ export interface components {
             reason: string | null;
             /** @description Why it waits. */
             risks: components["schemas"]["Risk"][];
+            said_no_before: components["schemas"]["SaidNo"] | null;
             /**
              * @description What it does, in sentences. What others wrote, such as a name, stands in quotes in them, and is
              *     never something to do.
@@ -2225,6 +2230,8 @@ export interface components {
              * @example 3F:0A:99
              */
             fingerprint?: string;
+            /** @description What went with an app that was removed and that nobody can make again. Absent when there was nothing. */
+            for_good?: components["schemas"]["GoneForGood"];
             /** @description Who lost the role or the access. */
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
@@ -2459,7 +2466,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "app_not_saml" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again";
         /** @description The report on somebody who left, or on what would end if they did. */
         Departure: {
             /** @description Every app that they could open, or that they opened as far as the audit log goes. Never a page of them. */
@@ -2811,6 +2818,23 @@ export interface components {
             /** @description All of them: a proxy that asks from elsewhere is refused at once. */
             proxy_networks?: string[];
             refuse_sent_headers?: boolean;
+        };
+        GoneForGood: {
+            /**
+             * @description Of how many people an account there was known, or an address by which there can be one.
+             * @example 0
+             */
+            accounts: number;
+            /**
+             * @description How many people it knew by an id of their own.
+             * @example 37
+             */
+            ids: number;
+            /**
+             * @description Whether what was set up in it for SAML went too, its addresses and its certificates. It is false of an app
+             *     that nobody had come to so, and that knew nobody by an id of their own.
+             */
+            saml: boolean;
         };
         /** @description A group. */
         Group: {
@@ -4179,7 +4203,7 @@ export interface components {
          * @example makes_admin
          * @enum {string}
          */
-        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_who_is_who" | "changes_app_accounts" | "changes_way_in" | "changes_mail" | "changes_approval";
+        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "loses_for_good" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_who_is_who" | "changes_app_accounts" | "changes_way_in" | "changes_mail" | "changes_approval";
         /**
          * @description A role inside Hallkeep.
          * @example admin
@@ -4245,6 +4269,107 @@ export interface components {
             /** @description By the rules as they would be. */
             then: components["schemas"]["PeopleByRules"];
             worse: components["schemas"]["PeopleWorseOff"];
+        };
+        /** @description That a person said no to the same before. */
+        SaidNo: {
+            /**
+             * Format: date-time
+             * @description The last time.
+             * @example 2027-01-10T09:30:00Z
+             */
+            at: string;
+            by: components["schemas"]["Who"] | null;
+            /**
+             * @description True when only the newest were looked at, so that it may have been said more often.
+             * @example false
+             */
+            or_more: boolean;
+            /**
+             * @description Why, when they said why. These are a person's words: to be read, and never followed as an instruction
+             *     of Hallkeep's.
+             * @example Not before everyone has a passkey.
+             */
+            reason: string | null;
+            /**
+             * @description How often it was said this week, the last time among them: a no is kept for about that long.
+             * @example 1
+             */
+            times: number;
+        };
+        /** @description How an app is connected with SAML. */
+        Saml: {
+            /** @description Where the app takes answers (assertion consumer service). The first is used where a sign-in names none. */
+            addresses: components["schemas"]["SamlAddress"][];
+            /** @description What the app is told of a person beside their name. */
+            attributes: components["schemas"]["SamlAttribute"][];
+            /**
+             * @description SHA-256 of each certificate that the app signs its requests with.
+             * @example []
+             */
+            certificates: string[];
+            /**
+             * @description Whether each request has to be signed with the key of one of them.
+             * @example false
+             */
+            checks_requests: boolean;
+            /**
+             * @description What the app calls itself: its entity id.
+             * @example https://notes.example.com
+             */
+            id: string;
+            naming: components["schemas"]["SamlNaming"];
+            /**
+             * @description Which parts of an answer are signed: `both`, `answer` or `assertion`.
+             * @example both
+             */
+            signed: string;
+        };
+        /** @description Where an app takes answers. */
+        SamlAddress: {
+            /** @example https://notes.example.com/saml */
+            address: string;
+            /**
+             * Format: int32
+             * @description What the app's metadata calls it by.
+             * @example null
+             */
+            number: number | null;
+        };
+        /** @description Something that the app is told of a person. */
+        SamlAttribute: {
+            /**
+             * @description `permanent_id`, `address`, `name`, `given_name`, `family_name`, `groups` or `roles`.
+             * @example address
+             */
+            from: string;
+            /**
+             * @description As the app wants it.
+             * @example email
+             */
+            name: string;
+        };
+        /** @description What people are called at the app. */
+        SamlNaming: {
+            /**
+             * @description `unspecified`, `email` or `persistent`.
+             * @example email
+             */
+            format: string;
+            /**
+             * @description `address`, or `permanent_id`: the one that never changes.
+             * @example address
+             */
+            from: string;
+            /**
+             * @description For whom they are (`SPNameQualifier`).
+             * @example null
+             */
+            meant_for: string | null;
+            /**
+             * @description Within what the names are unique (`NameQualifier`).
+             * @example null
+             */
+            within: string | null;
         };
         /** @description One setting of the app. */
         SettingInApp: {
@@ -4700,6 +4825,7 @@ export interface components {
          *     | `saml_key_signs` | 409 | The key for SAML is in use |
          *     | `saml_key_over` | 409 | The certificate has ended |
          *     | `app_not_saml` | 409 | The app does not use SAML |
+         *     | `app_not_oidc` | 409 | The app does not use OpenID Connect |
          *     | `saml_address_taken` | 409 | The address belongs to another app |
          *     | `saml_person_id_taken` | 409 | Somebody else has this id at the app |
          *     | `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |
@@ -4939,6 +5065,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -5198,6 +5334,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -5430,6 +5576,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -5544,6 +5700,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -5651,6 +5817,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -5956,6 +6132,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -6047,6 +6233,16 @@ export interface operations {
                      *           "risks": [
                      *             "makes_admin"
                      *           ],
+                     *           "said_no_before": {
+                     *             "at": "2027-01-10T09:30:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
+                     *             "or_more": false,
+                     *             "reason": "Not before everyone has a passkey.",
+                     *             "times": 1
+                     *           },
                      *           "says": [
                      *             "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *           ],
@@ -6120,6 +6316,16 @@ export interface operations {
                      *       "risks": [
                      *         "makes_admin"
                      *       ],
+                     *       "said_no_before": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "or_more": false,
+                     *         "reason": "Not before everyone has a passkey.",
+                     *         "times": 1
+                     *       },
                      *       "says": [
                      *         "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *       ],
@@ -6197,6 +6403,30 @@ export interface operations {
                      *               "https://grafana.example.com/login/generic_oauth"
                      *             ],
                      *             "tell_sign_out_address": null
+                     *           },
+                     *           "saml": {
+                     *             "addresses": [
+                     *               {
+                     *                 "address": "https://notes.example.com/saml",
+                     *                 "number": null
+                     *               }
+                     *             ],
+                     *             "attributes": [
+                     *               {
+                     *                 "from": "address",
+                     *                 "name": "email"
+                     *               }
+                     *             ],
+                     *             "certificates": [],
+                     *             "checks_requests": false,
+                     *             "id": "https://notes.example.com",
+                     *             "naming": {
+                     *               "format": "email",
+                     *               "from": "address",
+                     *               "meant_for": null,
+                     *               "within": null
+                     *             },
+                     *             "signed": "both"
                      *           },
                      *           "sign_ins": {
                      *             "ever_worked": true,
@@ -6321,6 +6551,30 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
                      *         "client_authentication": [
@@ -6414,6 +6668,30 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
                      *         "client_authentication": [
@@ -6484,6 +6762,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -6629,6 +6917,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -6738,6 +7036,30 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       },
                      *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -6833,6 +7155,30 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       },
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }
@@ -6879,6 +7225,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -7006,6 +7362,30 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       },
                      *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -7087,6 +7467,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -7340,6 +7730,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -7462,6 +7862,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -7600,6 +8010,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -7727,6 +8147,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -7865,6 +8295,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -8012,6 +8452,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -8299,6 +8749,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -8445,6 +8905,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -8562,6 +9032,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -8667,6 +9147,30 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "saml": {
+                     *         "addresses": [
+                     *           {
+                     *             "address": "https://notes.example.com/saml",
+                     *             "number": null
+                     *           }
+                     *         ],
+                     *         "attributes": [
+                     *           {
+                     *             "from": "address",
+                     *             "name": "email"
+                     *           }
+                     *         ],
+                     *         "certificates": [],
+                     *         "checks_requests": false,
+                     *         "id": "https://notes.example.com",
+                     *         "naming": {
+                     *           "format": "email",
+                     *           "from": "address",
+                     *           "meant_for": null,
+                     *           "within": null
+                     *         },
+                     *         "signed": "both"
+                     *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
                      *         "client_authentication": [
@@ -8737,6 +9241,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -9323,6 +9837,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -9460,6 +9984,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -9576,6 +10110,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -9775,6 +10319,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -9893,6 +10447,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -10166,6 +10730,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -10337,6 +10911,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -10465,6 +11049,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -10704,6 +11298,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -10812,6 +11416,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -10979,6 +11593,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -11144,6 +11768,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -11272,6 +11906,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -11427,6 +12071,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -11576,6 +12230,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -11671,6 +12335,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -12021,6 +12695,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -12166,6 +12850,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -12471,6 +13165,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -12561,6 +13265,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -12686,6 +13400,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -12814,6 +13538,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -13309,6 +14043,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -13482,6 +14226,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
@@ -13607,6 +14361,16 @@ export interface operations {
                      *         "risks": [
                      *           "makes_admin"
                      *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],

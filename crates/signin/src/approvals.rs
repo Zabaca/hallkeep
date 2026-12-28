@@ -186,6 +186,8 @@ struct ApprovalPage {
     trouble: Option<(String, String)>,
     /// The reason that was typed with a no that was not taken, so that it is not typed again.
     typed: String,
+    /// Of one that waits and was refused before: who said no and when, and why in their words.
+    no_before: Option<(String, Option<String>)>,
     now: OffsetDateTime,
 }
 
@@ -385,6 +387,23 @@ impl<S: Storage> App<S> {
             notes: vec![not.fix],
         });
         let compared = approver.compared(&seen.by, &approval).await;
+        let no_before = approval.said_no_before.as_deref().map(|no| {
+            let who = match &no.by {
+                Some(by) if is_them(&by.id) => "You",
+                Some(by) => &by.name,
+                None => "Someone",
+            };
+            let more = if no.or_more { " or more" } else { "" };
+            let often = match no.times {
+                1 => String::new(),
+                times => format!(" It was refused {times} times{more} this week."),
+            };
+            let said = format!(
+                "{who} said no to the same request {}.{often}",
+                ago(now - no.at)
+            );
+            (said, no.reason.clone())
+        });
         let path = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
         show(&ApprovalPage {
             frame: Frame::of(here),
@@ -399,6 +418,7 @@ impl<S: Storage> App<S> {
             about_them,
             trouble,
             typed,
+            no_before,
             now,
         })
     }

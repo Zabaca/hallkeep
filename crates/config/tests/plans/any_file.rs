@@ -234,7 +234,11 @@ fn signs_in_by(there: &AppThere) -> String {
         let from = (&check.proxy_networks, check.refuse_sent_headers);
         (&check.host, from, there.proxy_key)
     });
-    format!("{:?} {:?} {front_check:?}", own.app.oidc, own.secret)
+    format!(
+        "{:?} {:?} {front_check:?}",
+        own.app.oidc().unwrap(),
+        own.secret
+    )
 }
 
 /// Whether an app is on. Nobody loses one that is off, though the access to it goes.
@@ -443,7 +447,7 @@ fn stops_something(was: &hallkeep_core::Setup, is: &hallkeep_core::Setup) -> boo
         let checks = (&was.front_check, &is.front_check);
         let refuses = matches!(checks, (Some(was), Some(is))
             if is.check.refuse_sent_headers && !was.check.refuse_sent_headers);
-        let (was, is) = (&was.app.oidc, &is.app.oidc);
+        let (was, is) = (was.app.oidc().unwrap(), is.app.oidc().unwrap());
         let kept = |was: &[String], is: &[String]| was.iter().all(|one| is.contains(one));
         refuses
             || !kept(&was.redirect_addresses, &is.redirect_addresses)

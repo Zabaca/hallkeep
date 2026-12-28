@@ -392,7 +392,11 @@ async fn another_passkey_is_added_by_someone_who_just_signed_in() {
     let answer = stranger.post("/passkeys/new/start", &sent).await;
     assert_eq!(answer.code(), "sign_in_again");
     let organization = server.database.value("SELECT id FROM organizations").await;
-    let by = SignedInBy::OutsideLogin(organization.parse().unwrap());
+    let login = server
+        .database
+        .outside_login(organization.parse().unwrap())
+        .await;
+    let by = SignedInBy::OutsideLogin(login);
     adopt(&server, &mut browser, &first.handle, by).await;
     assert_eq!(browser.get("/apps").await.status, 200);
     let to = browser.get("/passkeys/new").await.onward();

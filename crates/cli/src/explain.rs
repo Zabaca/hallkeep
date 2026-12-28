@@ -154,6 +154,15 @@ fn trial(app: &Value, sent: Option<&str>) -> Result<Value, Problem> {
         Problem::usage("value_wrong", detail.to_owned(), fix)
     };
     let (title, client_id) = (text(app, "/title"), text(app, "/settings/client_id"));
+    if app.get("oidc").is_some_and(Value::is_null) {
+        return Err(Problem::usage(
+            "app_not_oidc",
+            format!(
+                "{title} signs people in with SAML, and only an app with OpenID Connect can be tried."
+            ),
+            "Open the app itself. What went wrong is in \"hallkeep audit list\".",
+        ));
+    }
     let mut link = Url::parse(&text(app, "/settings/issuer"))
         .map_err(|_| broken("The server gave no address of its own."))?;
     link.set_path("/oauth/try");
