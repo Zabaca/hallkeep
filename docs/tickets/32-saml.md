@@ -24,7 +24,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 | **32e-3 Metadata, people's ids and the command** | The app's metadata, pasted or fetched through `outgoing.rs`, shown before it is saved. The ids that people have at an app from before. Adding, changing and all of this by the command. `add_saml_app.rs` goes | the same files | none | 800 |
 | **32e-4 Files** | Files, plans and exports, so that no way in lacks a setting that another has. "Do not hold this app to what it asks for" | the connection in `config`, `plans.rs` | 0034 | 1,200 |
 | **32f Explaining and trying** (18) | Each refusal of `crates/saml` has its step, its reason and its fix; trying shows the name id and the attributes | `explain_saml.rs` in `core`, `store` and `api` | 0035 | 900 |
-| **32g Console** | Adding an app, its page, changing the certificate, the line on Home | `console/src/apps/saml` | none | 1,200 |
+| **32g Console** | Adding an app, its page, changing the certificate, the line on Home. Cut in five under "32g on paper" | `console/src/apps/saml` | none | 1,200 |
 | **32h Judges** | SimpleSAMLphp, mod_auth_mellon and GitLab, whole, once now and then weekly; GitHub's rules as its pages say them. Stage 6 runs the same against the image of a release | `tests/saml`, a weekly job | none | 500 |
 
 32f, 32g and 32h can be built side by side.
@@ -438,3 +438,311 @@ Built 2026-12-28, on 32e-2.
 **Not checked:** the metadata of a real service at its address (32h). The printed commands in PowerShell itself; a Unix shell reads them in a test. The mutants of the new files.
 
 **Left:** for 32e-4 what the table says. A person's id at an app is in no file; it is said for one person at a time.
+
+## 32g on paper
+
+Written 2026-12-28, before anything was built. It stands on the page that adds the ten apps of a template (`35-saml-console`) and on explaining and trying (32f). Names in the drawings are made up.
+
+**What somebody can do today** in the console: add an app of a template, see how it is connected, turn it off, remove it. An app that nobody has a template for, a change, somebody's id from before and another certificate need the command.
+
+**Three rules carry it**
+
+- **What Hallkeep cannot see, it says.** By SAML no app tells whether it let somebody in, or which certificate it has. No page says "it works".
+- **Before a yes stands what it does to people,** in numbers where the API has them. The check (`saml/check`) says it, not the console.
+- **The word SAML stands where somebody has to find it in the app or choose by it:** the picker, the title of this form, Advanced. Everywhere else the pages speak of signing in.
+
+### Adding an app that nobody has a template for
+
+The picker gets a line under "Any app with OpenID Connect": **"Any app with SAML"**, "For an app that asks for a certificate, an ACS URL or an entity ID." Whoever searches for a name that is not known is offered both.
+
+The order is that of the templates, since many apps show their own values only once they have ours. Nothing has to be done in it: the second part can be filled first.
+
+```
+ Add an app with SAML                                  Choose another app
+
+ 1. Put these into the app
+ Look in its settings for single sign-on, SSO or SAML. Many ask for one
+ address and find the rest there:
+   Metadata address    https://login.example.com/saml/0193...     [Copy]
+ v It asks for them one at a time
+   Entity ID, issuer   https://login.example.com/saml/0193...     [Copy]
+   Sign-in address     https://login.example.com/saml/.../sign-in [Copy]
+   Certificate         -----BEGIN CERTIFICATE-----  [Copy] [Save as a file]
+ Does it show you nothing of its own until these are in? Then begin here.
+
+ 2. Tell Hallkeep about the app
+ What you type here is kept while you are in the app.
+   What is it called?            [ Notes                                ]
+   Its metadata: the link, or the text of the file
+                                 [ https://notes.example.com/saml/meta  ]
+                                 [ Read it ]
+   No metadata? Type these two. The app shows them beside its SAML settings.
+   What the app calls itself     [                                      ]
+     Also called entity ID, audience or issuer.
+   Where it takes answers        [                                      ]
+     Also called ACS URL or reply URL.                    + Another address
+   What does it know people by?
+     (o) Their email address. Most apps do.
+     ( ) An ID that never changes. For an app that asks for "persistent".
+     This decides who somebody is there. Changed later, the app takes them
+     for somebody new.
+   Who can use it?               [x] Me, Kim   [ ] Clinic managers
+ > Advanced   6 settings, all as usual
+ [ Add Notes ]   Cancel
+```
+
+**After "Read it"** the fields are filled, stay open to be changed, and above them stands what was found, in sentences:
+
+```
+ Read from notes.example.com. Nothing is saved yet.
+   It calls itself https://notes.example.com.
+   People are sent to https://notes.example.com/saml, with who they are.
+     Look at this address: is it your app?
+   It asks for an email address.
+   It says that it signs its requests. Hallkeep does not check that unless
+   you say so under Advanced.
+```
+
+| What can be there instead | What it says |
+|---|---|
+| It does not say which kind of name it wants, or wants one that Hallkeep does not make | The note of the API (`saml_name_format_not_said`, `_not_made`): what happens then, and what to set in the app |
+| The link cannot be read | Why, and "Open it yourself and paste what is there, or type the two values below." What was typed stays |
+| What was pasted is Hallkeep's own metadata, or its own address or id stands in a field | "This is Hallkeep's own. The app has one like it: that one belongs here." Those are the two that people mix up |
+| Another app is at that address already (`saml_address_taken`) | "Notes is here already." with a link to its page |
+
+**The id is there already.** Asked when metadata was read, and when a typed id is that of another app. Until it is answered nothing is sent, and neither answer is chosen beforehand:
+
+```
+ Slack calls itself the same: https://slack.com. Which is it?
+   ( ) The same account. Whoever has a name in one is the same person in
+       the other.
+   ( ) Another account there, with people of its own, such as a second
+       workspace. This cannot be taken back.
+```
+
+**Advanced,** the same six in the page of the app: what else it is told of people (as usual their address as `email` and their name as `name`, since some apps refuse an answer that says nothing more than who it is), which parts of the answer are signed, whether its requests have to be signed, whether people get in also where it asks for more than they have, where people open it, its short name.
+
+**Then its page opens,** with "Notes is added. Now try it."
+
+### The page of an app that is there
+
+```
+ Notes                                                  notes.example.com
+ Nobody has been sent to Notes yet.
+ [ Open Notes ]   See what Notes would be told of you
+
+ > Put these into Notes                      what stands in part 1 above
+ Who can use it            Only you, so far.            Let someone in ...
+ > Was somebody in Notes before?             2 people have the ID they had
+ What happened lately
+ > Advanced                                  14 settings, 1 not the usual
+```
+
+**The first line says the state,** and never more than is known:
+
+| When | It says |
+|---|---|
+| Nobody yet | "Nobody has been sent to Notes yet." |
+| Somebody was | "Kim was last sent to Notes, today at 10:12. Only Notes knows whether it let them in." |
+| The last one was stopped here | "The last sign-in to Notes stopped here, today at 10:12." with why and what mends it, as 32f explains it. This line has the colour |
+| Another certificate since | "Nobody has been sent to Notes since it got the new certificate." |
+| Off | As every app |
+
+"See what Notes would be told of you" is the page of 32f (`/saml/ORGANIZATION/try/APP`). It sends nothing.
+
+**Advanced,** first what is changed most:
+
+```
+ How Notes is connected (SAML)
+   What it calls itself          https://notes.example.com
+   Where it takes answers        1  https://notes.example.com/saml     Remove
+                                 + Another address
+   What it knows people by       Their email address                   Change
+   What else it is told          email   from  their address           Remove
+                                 name    from  their name              Remove
+                                 + Something else
+   What is signed                Both the answer and what it says of the person
+   [ ] Its requests have to be signed
+       Only for an app that sends them by redirect. Slack, for one, posts
+       them: with this on, nobody would get in.
+       Its certificates          none                        + A certificate
+   [ ] People get in also where it asks for more than they have
+       For an app that cannot be told to ask for less. If it asks for a
+       second step, people get in without one, unless your own rules ask.
+   Read its metadata again ...   fills this form, and saves nothing
+ [ See what this does ]
+ What every app has              as it is today, and at the end off and remove
+```
+
+- **Fields of ours stay the same as in adding,** one component for both. Whoever may not change apps reads the list as it is now.
+- **Rare ones** (the number of an address, "within" and "meant for" of a name) stand behind "More about this" at their line, open when they are set.
+- **"Another account there"** is a line under what it calls itself: "Slack 2 calls itself the same, and it was said that they are two accounts." or, when it was not said, the offer to say so.
+- **Told by an attribute:** an app that finds people by one of its attributes takes nothing from an ID from before. The page says it beside "What else it is told" as soon as somebody has such an ID.
+
+**"See what this does"** asks the check and shows corrections. Only then is there a button that saves, and it says what it will do:
+
+```
+ What it knows people by      -Their email address-   An ID that never changes
+ 14 people whom Notes knows would be called something else there from now on.
+ Notes may take them for somebody new, or for whoever has that name already.
+ 2 people keep the ID that they were given by hand.
+ [x] I have looked at who is in Notes
+ [ Yes, call people by an ID that never changes ]   Leave it as it is
+```
+
+```
+ Where it takes answers       -https://notes.example.com/saml-
+                               https://notes.example.net/saml
+ The word ends for 2 apps that they are other accounts. 14 people have a
+ name that somebody else has there, and each waits until somebody says
+ whose it is.
+ [ ] It still is another account there
+ [ Yes, send people to notes.example.net ]
+```
+
+A change that does nothing to people has the corrections and the button, without a tick. An id that cannot be changed (`saml_id_fixed`) says why and what to do first.
+
+### Somebody was there before
+
+An app knows people by a name, so whoever was in it under another one is somebody new after the change. This stands under who can use it, closed until it is wanted, on the page of every app with SAML.
+
+```
+ Was somebody in Notes before?
+ Notes knows people by their email address. Whoever was in it under another
+ name keeps what they have there only if Hallkeep says that name.
+   Robin Reyes      robin.r        Take it away
+   Sam Okoye        s.okoye@old.example.com       Take it away
+ Who?               [ Alex            ]
+ Their ID in Notes  [ alex.k          ]   As Notes shows it, letter for letter.
+ [ Give Alex this ID ]
+```
+
+| What the API answers | What stands there |
+|---|---|
+| Nothing against it | Before the yes: "Hallkeep has never heard of alex.k. Look in Notes whose it is: Alex gets in as that person, with all that they may do there." |
+| It was somebody's (`saml_person_id_was_taken`) | "alex.k was Robin Reyes's in Notes. Alex gets in as whoever Notes knows by it." and "Yes, give Alex what was Robin's". Sent again with `was`. All who had it are named |
+| It is somebody's here (`saml_person_id_taken`) | Whose, with a link, and "Take it from them first." |
+| Somebody's of another organization (`saml_person_id_elsewhere`) | "Somebody whom you cannot see has this ID in Notes, so nobody here can be given it." On an app that others use it also says that their admins cannot do this yet |
+
+**Taking it away** says what they are called from then on. Whoever has left stays in the list and is marked so.
+
+**Stopped because of a name** (`saml_name_refused`): counted among what stopped people lately, found by the number that somebody quotes, and explained with two ways on. "It is the same person" opens this form filled in. "It is somebody else" opens it empty, for an ID of their own.
+
+### Changing the certificate
+
+There are two, and people mix them up. **The app's own,** with which it signs its requests, is under Advanced on its page: add the new one, and remove the old one once the app uses it. **Ours,** which every app trusts, is a line in Settings, "The certificate that apps trust", once there is one.
+
+**Today all apps change at once.** Most apps hold one certificate. So with five of them, from the moment of the change nobody gets in to any until somebody has been in the settings of each. The proposal is a small change below the console (32g-4), so that **each app changes by itself:** Hallkeep begins to use the new key, and every app that is there stays with the old one until somebody says that it has the new certificate.
+
+```
+ Settings, The certificate that apps trust
+ It is good until 28 December 2031.
+   5 apps trust it: Figma, Linear, Notes, Slack, Zoom
+   Fingerprint 3F:A2:...                          [Copy] [Save as a file]
+ Change it when it ends soon, or when somebody may have the key.
+ [ Make a new certificate ]        Nobody notices: each app stays with the
+                                   old one until you change it.
+ Somebody may have the key ...
+```
+
+```
+ 2 of 5 apps use the new certificate
+   Figma    the new one, since today at 10:12              Back to the old one
+   Linear   the new one, since today at 10:20              Back to the old one
+   Notes    the old one                                    [ Change Notes ]
+   Slack    the old one                                    [ Change Slack ]
+   Zoom     the old one. Nobody can use it                 [ Change Zoom ]
+ An app that is added now gets the new one.
+ The old one ends on 9 February 2027.
+```
+
+```
+ Change Slack
+ 1. Stay signed in to Slack as its admin, in another window, until you have
+    tried it.
+ 2. Put this certificate into Slack.                 [Copy] [Save as a file]
+      It takes two: put it beside the old one. Nobody is shut out.
+      It takes one: put it in place of the old one. From then until step 3
+      nobody new gets in. Whoever is in stays in.
+      It read the metadata address: it may have the new one already. Look.
+ 3. [ Slack has it: use the new one ]
+ 4. Open Slack, and see that it lets you in.   It does not: back to the old one
+```
+
+**When all have changed:** "All 5 apps use the new certificate. Take the old one out of each app that has both, then end it here." The button is "Yes, end the old one", with "There is no way back to it."
+
+**Somebody may have the key.** Whoever has it can come in to an app as anybody, for as long as the app trusts the old certificate. Ending the key here does not stop that, and the page says so first:
+
+```
+ Somebody may have the key
+ With it they can sign in to these apps as anybody, until the old certificate
+ is out of the app. Only you can take it out, in each app:
+   Figma, Linear, Notes, Slack, Zoom
+ [x] I know that nobody gets in to these 5 until each has the new one
+ [ Yes, change all 5 now and end the old key ]
+```
+
+After it the list above stands there, with "Take the old certificate out of Slack" at each until somebody ticks it. The ticks are kept in this browser only, and the page says that.
+
+**The old key does not open** (`saml_key_closed`): nobody gets in as it is, so this is the same page, without the question about somebody else.
+
+**On Home,** among what is to do, for whoever may change apps, with a link to the page:
+
+| When | It says |
+|---|---|
+| 60 days before the end | "The certificate that 5 apps trust ends on 9 February 2027. From then on, those that look at the date let nobody in." |
+| A change that was begun, 7 days later | "3 apps still use the old certificate." |
+| The key does not open | "Nobody can sign in to 5 apps: the key that they trust does not open." |
+
+### What waits for a yes
+
+Whoever does it by hand signs in again first, where the table under "In parts" says that it waits. The console has that window already. What an agent asks for stands on Home and on the approval page, as today.
+
+| New here | An agent waits |
+|---|---|
+| Begin with a new key, every app staying with the old one | never: it changes nothing for anybody |
+| One app uses the new certificate, or goes back | as soon as somebody was given it |
+| All at once | as today: when any was given to somebody |
+| End the old key while an app still uses it | refused, with which ones they are. "All at once" is the way |
+
+### What is missing below the console
+
+| What | For | Lines, about |
+|---|---|---|
+| `GET /apps?saml_id=` | The question about another account when the id was typed | 40 |
+| `other_accounts` in an app's `saml` | Of which others it was said | 60 |
+| `saml_connections.signs_with_former`; `apps_stay` with `POST /saml/keys/{key}/sign`; `saml.key` (`active`, `former`) in an app's change; the same by the command; the log and the approval | Each app by itself | 500, and a migration |
+
+A file does not say which key an app has: it is a step on the way and not how things are to be.
+
+### The cut
+
+Lines are without tests and are guesses. Each part can go to `main` alone.
+
+| Part | What | Needs | Lines, about |
+|---|---|---|---|
+| **32g-1 Adding** | The picker's line, the form, metadata, the question about another account, `saml_id` | `35-saml-console` | 800 |
+| **32g-2 The page** | Its first line, Advanced as a form, "See what this does", the app's own certificates, `other_accounts` | 32g-1, 32f | 1,200 |
+| **32g-3 Somebody was there before** | The list and its form, a refused name in what happened and under a number | 32g-2 | 700 |
+| **32g-4 Each app by itself** | The key of an app, by the API and the command. No console | nothing; can be built now | 500 |
+| **32g-5 The certificate** | The line in Settings, the page, Home | 32g-4, 32g-2 | 900 |
+
+The ticket's row says 1,200 for all. This is about 4,100: the page of the ten did not have to change anything, and changing is most of this.
+
+**Taken from `35-saml-console`,** with no second one made: `EnterThere`, `TheirSide` with `theirs.ts`, `BySaml` as the page that is extended, and from `adding.tsx` who can use it. `AddBySaml` stays for templates. From the kit: `Advanced`, `Values`, `Form`, `Confirm`, `CopyButton`, and the corrections of a plan.
+
+### Tests that come first
+
+- In a browser, against the running program and the app that python3-saml makes: added from its metadata, from its address and by hand, and the same person gets in each time.
+- Each row of the tables above that the API can answer is seen in the page once. The sentence is the API's where it has one.
+- Nothing is saved by reading metadata, by "See what this does" or by leaving the page.
+- Two apps, one certificate each: the first is changed, and a person gets in to both before, between and after. The same for the way back. An app that still has the old one keeps the old key from being ended.
+- An admin of an organization that the app is only open to sees neither the connection nor anybody's ID.
+- 360 px, light and dark, the keyboard alone, axe.
+
+### For the lead
+
+1. **Each app by itself (32g-4)** is more than the ticket asked for, and needs a number for a migration. Without it, 32g-5 has one button for all, with the names of the apps that let nobody in until each was changed. I would build it: with more than two apps the other way is an outage that somebody has to plan for a night.
+2. **After a theft** the ticket says that the old key is to be ended at once, since the metadata names it. That is right and not enough: the apps go on trusting it. The page above says that first.
+3. **The question about another account has no usual answer.** Both are common (a second workspace, a second address of one), and each wrong one hurts: "another account" said of the same one lets somebody in under a name that is somebody else's there, and cannot be taken back; "the same" said of another one keeps people waiting whose names meet.
+4. **What an app is told as usual** differs from the API, which tells nothing unless asked. The console sends `email` and `name`, as the template `any-saml` does, and shows it under Advanced.
