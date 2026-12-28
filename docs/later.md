@@ -210,3 +210,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `saml_names_changed` counts people with an id of their own when only its kind changes, and says "called something else" | The id is the same, its kind is another | PR 169 |
 | `hallkeep app remove --for-good` agrees to whatever is there when it is typed: a kind that came after the first message goes without a word, and "was removed" does not say what went | The log says it. Say it in the success message | PR 170 |
 | The approval page and the command do not say that whoever is in an app with SAML stays in when it is removed | The dialog and a plan's line do | PR 170 |
+| Unfinished requests: keep a part of the room for what comes with a key or a session that was already checked | Signing in is never touched by the limit; only long requests share it | PR 176 |
+| The code `took_too_long` says two things since the limit for unfinished requests: "may or may not have been done", and nothing was changed. The console then puts "Look whether it was done before you try again" under it, and the command ends with 1 and not 8 (try later); the answer has `Retry-After` in the header but no `retry_after` in the body | A code of its own mends both. It errs to the safe side | PR 176 |
+| README, "Long requests": say that behind a proxy that was not named everybody shares the room of one address | Words | PR 176 |
+| No test goes red when `is_all_there` says yes to a request that was ended just before | The code is right | PR 176 |
