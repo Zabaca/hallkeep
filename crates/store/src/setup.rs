@@ -266,6 +266,7 @@ impl Store {
             reading: lane(others),
             changing: lane(others),
             turns: Arc::default(),
+            signing_up: Arc::default(),
             callers: Arc::new(Turns::with(half(judging))),
             known: Arc::default(),
             readers: Arc::new(Turns::with(half(others))),
