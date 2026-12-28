@@ -23,7 +23,13 @@ const OF_OIDC = [
   "keys_address",
   "sign_out_address",
 ];
-const OF_SAML = ["saml_sso_address", "saml_issuer", "saml_certificate", "saml_metadata_address"];
+const OF_SAML = [
+  "saml_sso_address",
+  "saml_issuer",
+  "saml_certificate",
+  "saml_certificate_base64",
+  "saml_metadata_address",
+];
 
 // The claims of crates/oidc/src/claims.rs.
 const CLAIMS = [
@@ -57,22 +63,38 @@ const texts = (value: Json, at = ""): [string, string][] => {
   return Object.entries(value).flatMap(([key, one]) => texts(one, `${at}/${key}`));
 };
 
-/** Names that only look like addresses: what SAML calls its attributes and formats. */
-const isName = (at: string) => /\/(attributes\/\d+\/name|name_id\/format)$/.test(at);
+/** Names that only look like addresses: what SAML calls its attributes. */
+const isName = (at: string) => /\/attributes\/\d+\/name$/.test(at);
 
 /** A name of WebFinger that any text may say, since an app asks for it letter for letter. */
 const ISSUER_REL = "http://openid.net/specs/connect/1.0/issuer";
 
 /** Where a text has to be an address and nothing else. */
 const isAddress = (at: string) =>
-  /\/(redirect_addresses|logout_addresses)\/\d+$|\/tell_sign_out_address$|\/where\/address$|\/app\/\w+$/.test(at) &&
-  !at.endsWith("/app/entity_id");
+  /\/(redirect_addresses|logout_addresses|add\/addresses)\/\d+$|\/(tell_sign_out|launch|metadata|where\/)_?address$/.test(at);
 
 /** Hallkeep's own values that are a whole address. */
 const ADDRESSES = [...OF_OIDC.filter((name) => !name.startsWith("client_")), "saml_sso_address", "saml_metadata_address"];
 
 /** What would make a value in a host name lead to another host. */
 const LEADS_AWAY = ["a/b", "a@b", "a?b", "a#b", "a\\b", "a b", "a%2fb"];
+
+/** What would be more than one label of a host name, or only look like one. */
+const MORE_THAN_A_LABEL = ["a.b", "a:1", "a%2eb", "\u0430b"];
+
+/** What would make a value in a path lead to another path. */
+const LEAVES_THE_PATH = ["a/b", "..", ".", "a?b", "a#b", "a\\b", "a%2fb"];
+
+/** Whether the blank is all of every text that it stands in, such as what an app calls itself. */
+const isAlwaysWhole = (file: Json, name: string) =>
+  texts(file.connections).every(([, text]) => !text.includes(`{${name}}`) || text === `{${name}}`);
+
+/** Whether the blank is one label of a host name, with more of the name after it. */
+const isALabel = (text: string, name: string) => new RegExp(`https://[^/\\s"']*\\{${name}\\}\\.`).test(text);
+
+/** Whether the blank stands in the path of an address that the template begins. */
+const inPath = (text: string, name: string) =>
+  new RegExp(`https://[^/\\s"']+/[^\\s"']*\\{${name}\\}`).test(text);
 
 /** Whether the blank stands where a host name is: after https:// and before a path, or as a front check's host. */
 const inHost = (at: string, text: string, name: string) =>
@@ -110,17 +132,29 @@ export function problems(fileName: string, file: Json): string[] {
     }
   });
   for (const name of blanks) if (!filled.has(name)) say(`blank "${name}" is used nowhere`);
-  for (const { name, example, pattern } of f.blanks) {
+  for (const { name, example, pattern, several, usual } of f.blanks) {
     if (example.includes("://") && !/^https:\/\/([a-z0-9-]+\.)*example\.(com|org)(:\d+)?(\/|$)/.test(example)) {
       say(`a blank's example has to be at example.com, not ${example}`);
     }
+    const stands = texts(f.connections);
     if (pattern !== undefined) {
       const fitting = new RegExp(pattern);
+      const letsThrough = (values: string[]) => {
+        const lets = values.filter((value) => fitting.test(value));
+        if (lets.length > 0) say(`blank "${name}": its pattern lets ${lets.join(", ")} through`);
+      };
       if (!fitting.test(example)) say(`blank "${name}": its example does not match its pattern`);
-      const lets = LEADS_AWAY.filter((value) => fitting.test(value));
-      if (lets.length > 0) say(`blank "${name}": its pattern lets ${lets.join(", ")} through`);
-    } else if (texts(f).some(([at, text]) => inHost(at, text, name))) {
+      if (usual !== undefined && !fitting.test(usual)) say(`blank "${name}": its usual value does not match its pattern`);
+      if (!isAlwaysWhole(f, name)) letsThrough(LEADS_AWAY);
+      if (stands.some(([, text]) => isALabel(text, name))) letsThrough(MORE_THAN_A_LABEL);
+      if (stands.some(([, text]) => inPath(text, name))) letsThrough(LEAVES_THE_PATH);
+    } else if (stands.some(([at, text]) => inHost(at, text, name))) {
       say(`blank "${name}" stands in a host name, and has no pattern`);
+    } else if (stands.some(([, text]) => inPath(text, name))) {
+      say(`blank "${name}" stands in a path, and has no pattern`);
+    }
+    if (several && stands.some(([at, text]) => text.includes(`{${name}}`) && !/\/add\/addresses\/\d+$/.test(at))) {
+      say(`blank "${name}" takes several addresses, and so stands among the addresses alone`);
     }
   }
 

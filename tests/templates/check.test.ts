@@ -126,20 +126,72 @@ for (const [what, said, change] of refused) {
   });
 }
 
+const saml = (): Template => ({
+  type: "saml",
+  hallkeep: "ready",
+  add: {
+    id: "{app_url}/saml",
+    addresses: ["{app_url}/saml/acs"],
+    naming: { format: "email", from: "address" },
+    attributes: [{ name: "http://schemas.example.com/claims/email", from: "address" }],
+  },
+  where: { text: "Settings." },
+  settings: [{ field: "Certificate", value: "{saml_certificate_base64}" }],
+  from: ["docs"],
+});
+
 test("a SAML name that looks like an address is a name", () => {
   const file = good();
-  file.connections.push({
-    type: "saml",
-    hallkeep: "not_yet",
-    why: "Hallkeep does not sign in by SAML yet.",
-    app: { acs_address: "{app_url}/saml" },
-    attributes: [{ name: "http://schemas.example.com/claims/email", value: "email", required: true }],
-    where: { text: "Settings." },
-    settings: [{ field: "Sign-in address", value: "{saml_sso_address}" }],
-    from: ["docs"],
-  });
+  file.connections.push(saml());
   expect(problems("wiki", file)).toEqual([]);
 });
+
+const refusedOfSaml: [string, RegExp, (file: Template, saml: Template) => void][] = [
+  ["a ready app that says nothing of what Hallkeep is told", /add/, (_, c) => delete c.add],
+  ["a ready app without an attribute", /fewer than 1/, (_, c) => (c.add.attributes = [])],
+  ["groups told to an app unasked", /allowed values/, (_, c) => (c.add.attributes[0].from = "groups")],
+  ["roles told to an app unasked", /allowed values/, (_, c) => (c.add.attributes[0].from = "roles")],
+  ["an answer signed in part", /additional properties/, (_, c) => (c.add.signed = "answer")],
+  ["a way past what Hallkeep checks", /additional properties/, (_, c) => (c.add.answers_anyway = true)],
+  ["not ready without saying why", /why/, (_, c) => (c.hallkeep = "no")],
+  ["an address over http", /http:\/\//, (_, c) => (c.add.addresses = ["http://wiki.example.com/acs"])],
+  [
+    "an address that is no address",
+    /neither https nor begins with a blank/,
+    (_, c) => (c.add.addresses = ["wiki.example.com/acs"]),
+  ],
+  [
+    "a whole address that goes on as another host",
+    /only \/ or nothing/,
+    (_, c) => (c.add.addresses = ["{app_url}.evil.example.net/acs"]),
+  ],
+  ["a label of a host that can hold a dot", /lets a\.b/, (file, c) => {
+    file.blanks.push({ name: "team", title: "Team", find: "In it.", example: "northwind", pattern: "^[a-z.]+$" });
+    c.add.addresses = ["https://{team}.example.com/acs"];
+  }],
+  ["a blank in a path without a pattern", /in a path, and has no pattern/, (file, c) => {
+    file.blanks.push({ name: "team", title: "Team", find: "In it.", example: "northwind" });
+    c.add.addresses = ["https://example.com/orgs/{team}/acs"];
+  }],
+  ["a blank in a path that can leave it", /lets \.\./, (file, c) => {
+    file.blanks.push({ name: "team", title: "Team", find: "In it.", example: "northwind", pattern: "^[a-z.]+$" });
+    c.add.addresses = ["https://example.com/orgs/{team}/acs"];
+  }],
+  ["several addresses where one goes", /among the addresses alone/, (file, c) => {
+    file.blanks.push({ name: "more", title: "More", find: "In it.", example: "x", several: true });
+    c.add.id = "{more}";
+  }],
+];
+
+for (const [what, said, change] of refusedOfSaml) {
+  test(`refused of SAML: ${what}`, () => {
+    const file = good();
+    const connection = saml();
+    change(file, connection);
+    file.connections.push(connection);
+    expect(problems("wiki", file).join("\n")).toMatch(said);
+  });
+}
 
 test("a blank in a host with a pattern is taken", () => {
   const file = good();
@@ -159,4 +211,8 @@ test("a template asks of Hallkeep only what the API takes when an app is added",
   const api = Object.keys(read("docs/api/openapi.json").components.schemas.OidcToAdd.properties);
   const ours = Object.keys(read("templates/schema.json").$defs.oidc.properties.add.properties);
   expect(ours.filter((field) => !api.includes(field))).toEqual([]);
+  // For SAML the same, but for the page where signing in begins, which every app has.
+  const saml = Object.keys(read("docs/api/openapi.json").components.schemas.SamlToAdd.properties);
+  const told = Object.keys(read("templates/schema.json").$defs.saml.properties.add.properties);
+  expect(told.filter((field) => !saml.includes(field) && field !== "launch_address")).toEqual([]);
 });
