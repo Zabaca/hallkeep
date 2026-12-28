@@ -138,6 +138,12 @@ const APP_SHOWN: Ask = |store, known| {
     })
 };
 const ONLY_LOOK: Ask = |store, _| Box::pin(async move { assert!(store.only_look().await.is_ok()) });
+const PICTURE: Ask = |store, _| {
+    Box::pin(async move {
+        let nobody = hallkeep_core::OrganizationId::new();
+        assert_eq!(store.picture(nobody, &"0".repeat(64)).await, Ok(None));
+    })
+};
 const INVITATION: Ask = |store, _| {
     let now = OffsetDateTime::now_utc();
     Box::pin(async move { assert_eq!(store.invited(made_up(), now).await, Ok(None)) })
@@ -456,6 +462,7 @@ const HELD: &[(&str, Held)] = &[
     ),
     ("looks::apps_shown", Together(&[APP_SHOWN])),
     ("looks::only_looks", Together(&[ONLY_LOOK])),
+    ("looks::pictures", Together(&[PICTURE])),
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
