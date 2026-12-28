@@ -34,5 +34,7 @@ export const words = {
     detail: "They are let in all the same. Open each one to write them.",
     label: "Who lacks a first or a last name",
     more: (n: number) => `And ${n} more.`,
+    notLookedUp:
+      "Who lacks a first or a last name could not be looked up. Load the page again to see.",
   },
 } as const;

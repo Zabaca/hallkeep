@@ -12,7 +12,7 @@
 - **Off is right for most:** an ID token goes through the browser's hands in some apps and lands in logs, and userinfo gives the same.
 - **`email_verified` says the truth** as userinfo says it. An address that nobody has shown to be theirs is never called verified.
 - **A test sign-in says it.** When an app takes the code and the token and never asks userinfo, the explainer names this setting as what to try. It does not say that this is the fault, since it cannot know.
-- **No `preferred_username`.** Hallkeep has no user names. One made from the address would be the same for two people at two domains, and an app that goes by it would let one in as the other. The templates name the app's own setting for it.
+- **No `preferred_username`.** Hallkeep has no user names. One made from the address would be the same for two people at two domains, and an app that goes by it would let one in as the other. The templates name the app's own setting for it. **One exception, decided 2026-12-27 for ticket 36:** an app that is moved in from authentik was told a name there, and knows people by it. Without it everybody gets a second app account. That name is not made up here: it was theirs in that app already, and nobody else had it. So it goes only to an app that was told it there, only of those who came with it, each once in the organization and never given to anybody else, also after they left, and nobody changes it here. So nobody can get in as another by it, which is what the rule above is for.
 - **No scheme without a dot for 1Password** in this ticket. Any program on a device can claim such a scheme.
 
 ## Done when

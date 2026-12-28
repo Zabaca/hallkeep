@@ -399,16 +399,48 @@ impl Authentik {
         }
     }
 
-    /// What an app is told of somebody: the id that it knows them by.
-    pub async fn told(&self, app: &str, person: i64) -> String {
+    /// Has code of ours decide what an app is told: one id for all, and what they are called.
+    pub async fn tell_by_code(&self, app: &str) {
+        let code =
+            "return {\"sub\": \"one-for-all\", \"preferred_username\": request.user.username}";
+        let mapping = json!({ "name": "By code", "scope_name": "openid", "expression": code });
+        let mapping = self.make("propertymappings/provider/scope/", mapping).await;
         let app = self.get(&format!("core/applications/{app}/")).await;
-        let path = format!(
-            "providers/oauth2/{}/preview_user/?for_user={person}",
-            app["provider"]
+        let path = format!("providers/oauth2/{}/", app["provider"]);
+        let told = json!({ "property_mappings": [mapping["pk"]] });
+        self.change(&path, told).await;
+    }
+
+    pub async fn set_attributes(&self, group: &str, attributes: Value) {
+        let group = self.get(&format!("core/groups/?name={group}")).await["results"][0].clone();
+        let path = format!("core/groups/{}/", group["pk"].as_str().unwrap());
+        self.change(&path, json!({ "attributes": attributes }))
+            .await;
+    }
+
+    async fn change(&self, path: &str, to: Value) {
+        let request = self.request(Method::PATCH, path).json(&to);
+        let status = request.send().await.unwrap().status();
+        assert!(status.is_success(), "{path} with {to}: {status}");
+    }
+
+    /// To four people. Nobody here has a phone or a key to make them with.
+    pub fn give_second_steps(&self) {
+        let said = inside(
+            "from authentik.core.models import User\n\
+            from authentik.stages.authenticator_email.models import AuthenticatorEmailStage, EmailDevice\n\
+            from authentik.stages.authenticator_static.models import StaticDevice\n\
+            from authentik.stages.authenticator_totp.models import TOTPDevice\n\
+            from authentik.stages.authenticator_webauthn.models import WebAuthnDevice\n\
+            who = lambda login: User.objects.get(username=login)\n\
+            TOTPDevice.objects.create(user=who('person010'), name='phone', confirmed=True)\n\
+            StaticDevice.objects.create(user=who('person010'), name='codes', confirmed=True)\n\
+            WebAuthnDevice.objects.create(user=who('person011'), name='key', confirmed=True, credential_id='x', public_key='x', sign_count=0, rp_id='authentik.example.com')\n\
+            EmailDevice.objects.create(user=who('person012'), name='mail', confirmed=True, email='person012@example.com', stage=AuthenticatorEmailStage.objects.create(name='mail'))\n\
+            TOTPDevice.objects.create(user=who('person013'), name='phone', confirmed=False)\n\
+            print('GIVEN')",
         );
-        let told = self.get(&path).await;
-        let sub = &told["preview"]["sub"];
-        sub.as_str().map_or_else(|| sub.to_string(), str::to_owned)
+        assert!(said.lines().any(|line| line == "GIVEN"), "{said}");
     }
 
     async fn add(&self, app: &App, groups: &BTreeMap<&str, Value>, people: &[Person], ids: &[i64]) {

@@ -1,6 +1,6 @@
 # App templates
 
-What Hallkeep knows about connecting one well-known product: one JSON file for each in [`apps/`](apps), in the shape of [`schema.json`](schema.json). Nothing reads them yet: the picker, `hallkeep app add --template` and the docs pages are the rest of [ticket 35](../docs/tickets/35-app-templates.md).
+What Hallkeep knows about connecting one well-known product: one JSON file for each in [`apps/`](apps), in the shape of [`schema.json`](schema.json). `hallkeep import authentik look` reads from them where an app has its issuer, client id and secret, for whoever [moves in](../docs/moving/README.md). The picker, `hallkeep app add --template` and the docs pages are the rest of [ticket 35](../docs/tickets/35-app-templates.md).
 
 A file says, in the order in which somebody needs it:
 

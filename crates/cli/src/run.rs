@@ -16,7 +16,9 @@ use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
-use crate::{approvals, asking, config_files, explain, front_check, mcp, organization, people};
+use crate::{
+    approvals, asking, config_files, explain, front_check, import, mcp, organization, people,
+};
 
 pub(crate) const ALL: usize = usize::MAX;
 
@@ -48,6 +50,8 @@ pub async fn run<M: Args>(
         profile(place, command, variable, &profiles).await?
     } else if let Command::ConfigFiles(command) = command {
         config_files::run(command, variable, &profiles).await?
+    } else if let Command::Import(command) = command {
+        import::run(command, variable, &profiles).await?
     } else if let Command::Approvals(Approvals::Mcp { .. }) = command {
         let server = Server::meet(&place.find(variable, &profiles)?).await?;
         return mcp::run(server).await.map(|()| String::new());
@@ -80,10 +84,11 @@ pub async fn run<M: Args>(
 
 async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
     match command {
-        // The last two are handled by `run`, and may have no server to ask.
-        Command::Whoami { .. } | Command::Profile { .. } | Command::ConfigFiles(_) => {
-            Ok(Said::new(server.me.clone(), whoami))
-        }
+        // The last three are handled by `run`, and may have no server to ask.
+        Command::Whoami { .. }
+        | Command::Profile { .. }
+        | Command::ConfigFiles(_)
+        | Command::Import(_) => Ok(Said::new(server.me.clone(), whoami)),
         Command::App { command, .. } => app(server, command).await,
         Command::Access { command, .. } => access(server, command).await,
         Command::Group { command, .. } => group(server, command).await,
@@ -460,8 +465,12 @@ fn app_shown(app: &Value) -> String {
     format!("{}{}", in_full(app, &begins), lacking_names(app))
 }
 
-/// Who here lacks a first or a last name that the app needs, with how to write them.
+/// Who here lacks a first or a last name that the app needs, with how to write them, or that this could not
+/// be looked up.
 fn lacking_names(said: &Value) -> String {
+    if flag(said, "/lacking_names_not_looked_up") {
+        return "\n\nWho lacks a first or a last name that it needs could not be looked up, so this does not say that nobody does.\nLook again with \"hallkeep app show\".".to_owned();
+    }
     let total = said.pointer("/lacking_names/total").and_then(Value::as_u64);
     let Some(total) = total else {
         return String::new();
