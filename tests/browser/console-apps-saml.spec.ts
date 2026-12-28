@@ -45,7 +45,7 @@ test("the page of an app with SAML says how it is connected and changes what eve
 
   await app.getByRole("button", { name: "Remove Handbook" }).click();
   await expect(asks).not.toContainText("secret");
-  await expect(asks).toContainText("the IDs by which it knows people");
+  await expect(asks).toContainText("the IDs that were given by hand are gone for good");
   await page.getByRole("button", { name: "Yes, remove Handbook" }).click();
   await expect(page.getByRole("button", { name: /^App Handbook/ })).toHaveCount(0);
   wiki.stop();

@@ -13,7 +13,7 @@ use crate::problem::{Code, Problem};
 pub const STAY_IN: &str = "Whoever is in it already stays in until it ends that itself: an app with SAML is told nothing.";
 
 /// What removing it takes for good.
-pub const GONE: &str = "Its addresses, its certificates and the ids by which it knows people are gone for good, also those that were given by hand. Added again it starts anew, and may take people for somebody new.";
+pub const GONE: &str = "Its addresses, its certificates and the ids that were given by hand are gone for good. Added again, it may take people who had such an id for somebody new.";
 
 /// How an app is connected with SAML.
 #[derive(Serialize, ToSchema)]

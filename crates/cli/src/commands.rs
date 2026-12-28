@@ -282,8 +282,8 @@ pub enum AppCommand {
         id: String,
     },
     /// Remove an app, and all access to it. Added again, one with OpenID Connect gets another client id and
-    /// secret. Of one with SAML its addresses, its certificates and the ids by which it knows people are gone
-    /// for good, also those given by hand, and it may take people for somebody new
+    /// secret. Of one with SAML the addresses, the certificates and the ids that were given by hand are gone
+    /// for good: added again, it may take people who had such an id for somebody new
     Remove {
         /// Its short name or its id
         app: String,

@@ -39,6 +39,7 @@ export const BySaml = ({
         app={app.id}
         title={app.title}
         lacking={app.lacking_names}
+        notLookedUp={app.lacking_names_not_looked_up}
         step={undefined}
         calm={false}
       />

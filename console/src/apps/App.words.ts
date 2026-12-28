@@ -30,7 +30,7 @@ export const words = {
     access: "All access to it that was given.",
     secrets: "Its client ID and secret. Added again, it gets new ones, which go into it anew.",
     /** The two of one that uses SAML. */
-    saml: "Its connection by SAML, for good: its addresses, its certificates and the IDs by which it knows people, also those that were given by hand. Added again, it starts anew and may take people for somebody new.",
+    saml: "Its addresses, its certificates and the IDs that were given by hand are gone for good. Added again, it may take people who had such an ID for somebody new.",
     staysIn: (app: string) =>
       `Whoever is in ${app} now stays in until it ends that itself, or somebody ends it there.`,
     front: "Its front check: the proxy is refused, and nobody reaches the app through it.",

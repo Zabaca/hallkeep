@@ -82,7 +82,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppShown>(),
             remove,
         )
-        .more("Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Of one with SAML its addresses, its certificates and the ids by which it knows people are gone for good, also those that were given by hand: added again it starts anew, and may take people for somebody new, and whoever is in it stays in until it ends that itself. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .more("Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Of one with SAML the addresses, the certificates and the ids that were given by hand are gone for good: added again, it may take people who had such an id for somebody new. Whoever is in it stays in until it ends that itself. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
         .versioned(),
         Route::inside(
             Method::POST,
