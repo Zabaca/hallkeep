@@ -1145,33 +1145,6 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await
     }
 
-    /// An invitation at the address of a member whose membership ends now. They were in when it was made, or came in
-    /// beside it, as by signing up. It would bring them back without anybody having said so since.
-    pub(crate) async fn end_those_of(
-        &mut self,
-        by: &Acting,
-        member: MembershipId,
-        now: OffsetDateTime,
-    ) -> Result<()> {
-        let open: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT i.id FROM invitations i
-            JOIN memberships m ON m.organization_id = i.organization_id AND m.address_key = i.address_key
-            WHERE i.organization_id = $1 AND m.id = $2
-                AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > $3
-            ORDER BY i.id",
-        )
-        .bind(self.organization())
-        .bind(member.as_uuid())
-        .bind(now)
-        .fetch_all(self.connection())
-        .await?;
-        for id in open {
-            let was = self.invitation(InvitationId::from_uuid(id), now).await?;
-            self.end_one(by, &was, now).await?;
-        }
-        Ok(())
-    }
-
     /// A letter that waits is not sent any more. One that is being sent goes, with a link that does not
     /// work.
     async fn send_no_more(&mut self, letter: Option<JobId>, now: OffsetDateTime) -> Result<()> {

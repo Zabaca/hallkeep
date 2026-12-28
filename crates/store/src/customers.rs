@@ -1045,8 +1045,9 @@ mod tests {
         assert_eq!(named("nobody@example.com").await, not_theirs);
 
         // Nor by a customer of their own, which makes them somebody new.
-        let own = stranger(store, a.app, &another(), address).await;
-        assert!(matches!(own, SignedUp::Joined(_)));
+        let SignedUp::Joined(own) = stranger(store, a.app, &another(), address).await else {
+            panic!("they signed up for one of their own");
+        };
         let person = "SELECT person_id FROM person_emails
             WHERE address = 'robin@example.com' AND verified_at IS NOT NULL";
         let person = PersonId::from_uuid(value(person.to_owned()).await.parse().unwrap());
@@ -1063,6 +1064,15 @@ mod tests {
         let back = store.sign_up(&signs(a.app, &to, address, who), now()).await;
         assert_eq!(back, Ok(SignedUp::HasLeft));
         assert_eq!(all(&fixture).await, before);
+
+        // Nor once that is over too, and they are somebody new for the second time.
+        let over = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = now() WHERE organization_id = '{own}'"
+        );
+        fixture.database.run(over).await;
+        let back = stranger(store, a.app, &to, address).await;
+        assert_eq!(back, SignedUp::HasLeft);
     }
 
     /// Refusal: an invitation that was open beside a sign-up does not bring back whoever was ended since. One that is

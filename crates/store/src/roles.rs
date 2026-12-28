@@ -109,7 +109,6 @@ impl Tx<InOrganization> {
         self.ask_as(whom.person, hold(whom.person)).await?;
         // Before it ends, since whoever left has nothing any more.
         let has = self.what_ends(by, &whom, Done::Ends).await?;
-        self.end_those_of(by, id, now).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
