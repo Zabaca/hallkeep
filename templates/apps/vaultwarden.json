@@ -58,7 +58,7 @@
       "from": ["sso"]
     },
     {
-      "text": "Somebody whose account has the same verified address is joined to it the first time (SSO_SIGNUPS_MATCH_EMAIL, on unless changed).",
+      "text": "Somebody whose account has the same verified address is joined to it the first time (SSO_SIGNUPS_MATCH_EMAIL, on unless changed). An account that was never joined goes to whoever has the address next.",
       "from": ["sso"]
     }
   ],
