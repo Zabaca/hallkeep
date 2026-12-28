@@ -58,6 +58,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Connecting an app that gets its accounts from Hallkeep shows first what would happen, and one yes does the plain part of it: making, changing, turning off, and taking over an account whose every address is that person's. Deleting, an id from elsewhere or a strange address is agreed to apart, up to 100 of a kind; an account with somebody else's address one at a time | For whoever comes from another login system, a few more presses | 33 |
 | `hallkeep app remove` stops when something would go that nobody can make again (ids from before, SAML that people came by, whose account is whose), says what, and wants `--for-good` | One more word for whoever means it, and a script has to know it | 31 |
 | Where closing an account in an app means deleting it, whoever leaves is deleted there at once; when more than 10 would go within a day (or a fifth of them, if at least 3), the rest are only turned off and wait for a person | A large leaving takes one more yes; without it, a group removed by mistake would delete everybody's things in that app for good | 33 |
+| Moving from authentik, an app's own id for a person comes along only where that person could not have written what it is made of; an app that is told a login, a name or an attribute its owner can change knows nobody again, and the page says so before the yes | authentik lets people change their name by default, so this is often so: those people start anew in that app, and nobody gets in as somebody else | 36 |
 
 ## Done when
 
