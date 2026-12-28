@@ -4,7 +4,7 @@
 use hallkeep_config::values::{NO_EVERYONE, means_everyone};
 use hallkeep_core::{
     About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
-    PlanFault, Role, Spot, Tells, There, as_seen, by_others, is_unseen,
+    PlanFault, Role, Spot, Tells, TemplateLeft, There, as_seen, by_others, is_unseen,
 };
 
 use crate::problem::{Code, Fault};
@@ -313,6 +313,31 @@ pub fn of_waiting(needs: Option<Role>) -> Note {
     )
 }
 
+/// Said once at an app that is there and names a template.
+fn template_left(app: &TemplateLeft) -> Note {
+    let title = named(&app.title);
+    let (detail, fix) = match &app.elsewhere {
+        None => (
+            format!("{title} is there already, so its template changes nothing."),
+            "Write into the file what it is to keep.".to_owned(),
+        ),
+        Some(addresses) => {
+            let quoted: Vec<_> = addresses.iter().map(|one| format!("{one:?}")).collect();
+            (
+                format!(
+                    "{title} is there already, so its template changes nothing, and neither do the blanks, which are for an address that it sends nobody back to."
+                ),
+                format!(
+                    "To change where it sends people back to, write redirect_addresses = [{}] under [apps.{}].",
+                    quoted.join(", "),
+                    app.name
+                ),
+            )
+        }
+    };
+    Note::new("template_left", detail, fix)
+}
+
 /// What was forgotten for new apps, once for all of them, however many a file sets up.
 pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
     // With one, the request to send is whole.
@@ -325,7 +350,7 @@ pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
         &tells.without_secret,
         &tells.without_proxy_key,
     );
-    let mut notes = Vec::new();
+    let mut notes: Vec<_> = tells.templates_left.iter().map(template_left).collect();
     if !access.is_empty() {
         notes.push(Note::new(
             "nobody_can_open",

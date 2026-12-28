@@ -1532,6 +1532,17 @@ fn a_file_sets_nothing_of_openid_connect_for_an_app_with_saml() {
     }
 }
 
+/// A template of an app that is there says nothing of it, and where one with SAML leads no file can change.
+#[test]
+fn a_template_is_left_out_for_an_app_with_saml() {
+    let text = "[apps.wiki]\ntemplate = \"grafana\"\nblanks = { app_url = \"wiki.example.com\" }";
+    let tells = plan(&by_saml(), &wanted(text)).tells;
+    assert_eq!(tells.changes, []);
+    let left: Vec<_> = tells.templates_left.iter().collect();
+    assert_eq!(left.len(), 1);
+    assert_eq!((left[0].name.as_str(), &left[0].elsewhere), ("wiki", &None));
+}
+
 /// What every app has is set by a file, and what the server writes of it changes nothing and says why there
 /// is no more.
 #[test]

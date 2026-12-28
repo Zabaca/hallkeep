@@ -10,8 +10,8 @@ use super::opens::openings;
 use super::{
     About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
     KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, Outlasting, OwnApp, People,
-    PlanEntry, PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, There, Wanted,
-    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
+    PlanEntry, PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, TemplateLeft, There,
+    Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
     WantedOrganization, WantedPerson, WantedRole, WantedRules, Who,
 };
 use crate::manage::Setter;
@@ -1064,7 +1064,7 @@ impl Work<'_> {
         let at = place_of_app(&wanted.name);
         let id = match found {
             Found::New(id) => {
-                self.new_app(wanted, id, &at);
+                self.new_app(&wanted.when_made(), id, &at);
                 id
             }
             Found::There(id) => {
@@ -1247,6 +1247,19 @@ impl Work<'_> {
             return;
         }
         let public = oidc.is_some_and(|oidc| oidc.public);
+        if let Some(of) = &wanted.of_template {
+            // One with SAML has no addresses that a file could change.
+            let there = oidc.map(|oidc| &oidc.redirect_addresses);
+            let made = of.redirect_addresses.as_ref().map(|list| &list.is);
+            let elsewhere = made.zip(there).filter(|(made, there)| {
+                wanted.redirect_addresses.is_none() && !made.iter().any(|one| there.contains(one))
+            });
+            self.tells.templates_left.push(TemplateLeft {
+                name: wanted.name.clone(),
+                title: app.title.clone(),
+                elsewhere: elsewhere.map(|(made, _)| made.clone()),
+            });
+        }
         if let Some(asked) = wanted.public.as_ref().filter(|asked| asked.is != public) {
             let at = format!("{at}.public");
             self.fault(asked.spot, &at, Misfit::PublicNeverChanges);

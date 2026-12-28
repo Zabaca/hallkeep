@@ -197,8 +197,17 @@ pub struct Once {
 pub enum AppCommand {
     /// Add an app. Prints what its own settings page asks for, with the secret, once.
     Add {
-        /// Its short name, for commands and files, such as grafana-prod
-        name: String,
+        /// Its short name, for commands and files, such as grafana-prod. Without it, the template's
+        #[arg(required_unless_present = "template")]
+        name: Option<String>,
+        /// An app that Hallkeep knows, from "hallkeep app templates". It says the rest, and what you
+        /// give here counts before it
+        #[arg(long, value_name = "NAME")]
+        template: Option<String>,
+        /// What the template asks for, such as app_url=https://grafana.example.com. Repeat it for
+        /// more
+        #[arg(long = "blank", value_name = "NAME=VALUE", requires = "template")]
+        blanks: Vec<String>,
         /// What people read, such as "Grafana". Without it, the name
         #[arg(long)]
         title: Option<String>,
@@ -247,6 +256,8 @@ pub enum AppCommand {
     },
     /// List the apps.
     List,
+    /// List the apps that Hallkeep knows how to connect, with what each asks for.
+    Templates,
     /// Show one app, with what its own settings page asks for, but for the secret.
     Show {
         /// Its short name or its id
