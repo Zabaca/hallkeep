@@ -39,6 +39,10 @@ COPY --from=build /hallkeep/target/release/hallkeep /usr/local/bin/hallkeep
 # A volume that is mounted here belongs to the same person as this folder.
 COPY --from=build --chown=65532:65532 /key-ring /var/lib/hallkeep
 USER 65532:65532
+# The C library keeps what is freed for each thread by itself, up to eight times as many as there are processors.
+# After ten exports of 38,000 people that was half of all memory. With one heap for all, signing in and
+# the front check take as long (docs/numbers.md, "Memory").
+ENV MALLOC_ARENA_MAX=1
 # In a container, 127.0.0.1 is the container itself.
 ENV HALLKEEP_LISTEN=0.0.0.0:8080
 EXPOSE 8080

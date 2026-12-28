@@ -6,7 +6,7 @@ Each cell is the time in the middle of nine, in milliseconds, and the rows that 
 
 Postgres plans by what it counted. **Counted**: just now. **Not yet**: nothing was counted, as right after a large import. **Old**: it goes by the counts of the small database.
 
-What is too long or goes too far, and why, is in [ticket 40](tickets/40-contract-for-stage-5.md), under 40c. Not measured: a disk that is cold, and making a plan from a file. The front check is asked by somebody who is turned away on the large one for want of a second step, so a request that it lets through is not measured there. The call with an agent's key looks the key up twice, and a request does it once.
+What is too long or goes too far, and why, is in [ticket 40](tickets/40-contract-for-stage-5.md), under 40c. Not measured: a disk that is cold, and how long making a plan from a file takes. The front check is asked by somebody who is turned away on the large one for want of a second step, so a request that it lets through is not measured there. The call with an agent's key looks the key up twice, and a request does it once.
 
 ## Who gets in
 
@@ -125,3 +125,30 @@ It is the same with counts that are missing or old. In a small database a person
 | sweep: the log, again | 9.4 / 1,470 | 194.6 / 448,500 | 493.9 / 448,500 | 251.8 / 448,500 |
 | sweep: the log read further | 3.6 / 0 | 5.6 / 0 | 5.2 / 0 | 9.7 / 0 |
 | sweep: salts | 5.1 / 0 | 3.3 / 0 | 3.8 / 0 | 3.6 / 0 |
+
+## Memory
+
+What the image holds (2026-12-28), with an organization of 38,352 people, 400 groups and 640 apps, asked by agents with keys, on Linux with 28 processors. The most that it held at any moment, in MB, with the program's own files. At rest it is 35. Each was measured once.
+
+| | One | Ten at once | Ten, without `MALLOC_ARENA_MAX=1` |
+|---|---|---|---|
+| Export (8 MB) | not by itself | 92 | 172 |
+| Plan of a file of 75 bytes | 81 | 117 | 236 |
+| Plan of 1 MiB that changes nothing | not by itself | 115 | 246 |
+| Plan of 1 MiB: a new group of everybody and a new app for it | 155 | 238, one or two answered and the rest told to come again | 382 |
+| A file of 1 MiB made to be hard to read (tables in tables), refused | 562 | 570 | not measured |
+
+Ten at once are not ten times one, since one file of an organization is worked on at a time. Of different organizations two are read or planned at once, and four applied. So two of the last kind can come together, from two organizations.
+
+**It comes to rest.** 500 exports one after another held 92 at most and 76 at the end, 500 plans of the small file 88 and 62; from the first 50 on the most did not grow. Without the setting 249 and 250, and about as much stayed taken. With `MALLOC_ARENA_MAX=2` it was 144 and 132.
+
+**Signing in gets no slower by it.** Two copies at the same moment on the same database, one with the setting and one without, each with 4 processors and 50 at once: 20,000 questions of the front check that let somebody through, and 2,000 sign-ins with a passkey from the page to the session, three times each. The 95th percentile in ms:
+
+| | Without | With |
+|---|---|---|
+| Front check | 177, 159, 200 | 175, 162, 202 |
+| Sign-in with a passkey | 400, 551, 1795 | 424, 544, 1803 |
+
+The machine was busy with other work (a load of 27 to 46 on 28 processors), which is why the two ran side by side: what is to be compared is each pair and not the times. In the slow third round 39 of the 2,000 sign-ins without the setting and 18 with it were told to wait, as whoever tries too often is.
+
+**While somebody exports 38,000 people again and again without a pause, it does.** Then all threads wait for the one heap: in five such pairs the front check took 6 to 15 % longer at the 95th percentile, and signing in between 18 % less and 67 % longer. Two heaps were hardly better, so it is one.

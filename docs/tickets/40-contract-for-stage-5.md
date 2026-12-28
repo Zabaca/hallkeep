@@ -126,7 +126,7 @@ To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a c
 | ~~Who cannot open an app~~ | **Mended**: 0.25 s and 95,000 rows. It took about 1 s and read 5.6 million | when nobody is left out it goes through all people in batches, and in each batch reads what was given to the groups of each person, and that is the same group for all |
 | ~~How sign-ins to 50 apps went~~ | **Mended**: 0.03 to 0.07 s and 51,000 rows. It took 0.7 to 1.2 s and read 325,000, and with old counts it was refused | all open sign-ins of each app are read along `app_sessions_open_of_app` to find a few, twice |
 | ~~Lists of people~~ | **Mended**, as far as it takes no index: 30 to 80 ms for each page where it took 65 to 110, 6 for an address, and up to 160 for a group of everybody until Postgres has counted | each page counts everybody (`count(*)`), and a search by name looks at every name |
-| The whole organization in the program's memory | 38,000 people at once, 0.25 s | `Setup` is one value with everybody in it, for a file and for each plan |
+| ~~The whole organization in the program's memory~~ | **Halved, and what is left stays** (2026-12-28, below): 90 MB for exports where it was 172 | `Setup` is one value with everybody in it, for a file and for each plan. Half of it was what the C library keeps for each thread |
 | ~~Somebody in 300 organizations~~ | **Left as it is** (decided 2026-12-28, below): 15 to 20 ms for each decision, against 3 | The statement of `decide_access` collects the roles inside Hallkeep, the groups and the access for all 300 (14,000 rows) |
 
 The first page of keys (0.9 s) was the same fault as each request with a key, and is mended in 40a.
@@ -159,3 +159,7 @@ Not measured: a cold disk, making a plan from a file.
 | And access only where the app was given to anybody | 6.5 ms | 13 ms |
 
 Most of what can be had, 6 ms, is in leaving out the roles inside. Then "no roles" could also mean "not asked", in the decision about who gets in, and somebody would one day take the one for the other. That is not worth 6 to 9 ms for one person who belongs to very many organizations.
+
+**Result, last row (2026-12-28):** the image sets `MALLOC_ARENA_MAX=1`, so ten exports of 38,000 people at once take 92 MB and not 172, and 500 one after another no more than that. Signing in at 50 at once gets no slower, except while somebody exports so many without a pause ([numbers.md](../numbers.md#memory)). That the rows and what is made of them are held at the same time stays as it is, for 52.
+
+**An export could not be planned again** when it was longer than the 1 MiB that a plan takes, and the export, the command and the API said that it could. This organization's has 7.3 MB. They say so now, and how to split it. `plans::size::an_export_that_is_too_long_says_how_to_plan_it` does what it says and finds that nothing changes. The limit was not raised: the text takes 183 ms to read, but what a file can be made to take grows with it, and that is 555 MB for 1 MiB already (tables in tables, about 1 KB for each two bytes) and 4.4 GB for 8. Raising it needs a count of what is in a file before it is read, which would also lower what 1 MiB can take today.
