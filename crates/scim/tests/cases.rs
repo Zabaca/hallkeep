@@ -233,7 +233,7 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
     for (person, (_, step)) in people.iter_mut().zip(&first.steps) {
         // The same alone as in the whole list.
         assert_eq!(app.look_up(peer, person, NOW).await.unwrap(), *step);
-        let taken = app.take(peer, person, step, NOW).await;
+        let taken = take(&app, peer, person, step).await;
         if matches!(step, Step::Unclear(_)) {
             assert_eq!(taken, Err(Fault::Unclear));
             continue;
@@ -369,7 +369,7 @@ async fn a_closed_account_opens_again(peer: &impl Peer, ways: &Ways) {
     // Somebody else gets the address: their account is another one only where the app allows it.
     let next = has(ROBIN, "Robin Roy");
     let step = app.look_up(peer, &next, NOW).await.unwrap();
-    let taken = app.take(peer, &next, &step, NOW).await;
+    let taken = take(&app, peer, &next, &step).await;
     assert_eq!(taken.is_err(), matches!(step, Step::Unclear(_)));
     let all = peer.all().await;
     if ways.closed_holds_address {
@@ -395,7 +395,7 @@ async fn a_closed_account_opens_again(peer: &impl Peer, ways: &Ways) {
 async fn what_was_seen_before_is_not_done_blindly(peer: &impl Peer, ways: &Ways) {
     let app = app(peer, ways, Closing::Deactivate);
     let look = async |person: &Person| app.look_up(peer, person, NOW).await.unwrap();
-    let take = async |person: &Person, step: &Step| app.take(peer, person, step, NOW).await;
+    let take = async |person: &Person, step: &Step| take(&app, peer, person, step).await;
 
     // Somebody made the account in the app meanwhile.
     let robin = has(ROBIN, "Robin Vega");

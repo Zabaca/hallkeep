@@ -223,7 +223,7 @@ async fn nobody_is_called_closed_whose_account_is_open() {
                 let looked = app.look_up(&lies, &gone, NOW).await;
                 assert_ne!(looked, Ok(Step::Nothing), "{case}");
 
-                let done = app.take(&lies, &gone, &well, NOW).await;
+                let done = take(&app, &lies, &gone, &well).await;
                 if done.is_ok() {
                     said += 1;
                     assert!(!is_in().await, "{case}");
@@ -314,7 +314,7 @@ async fn nobody_is_made_beside_an_account_that_a_list_may_leave_out() {
     let Should::Have(profile) = robin.should.clone() else {
         panic!("they should have one")
     };
-    let made = app.take(&lies, &robin, &Step::Make(profile), NOW).await;
+    let made = take(&app, &lies, &robin, &Step::Make(profile)).await;
     assert_eq!(made, Err(Fault::NotSure));
     assert_eq!(peer.writes(), 0);
 }
@@ -354,7 +354,7 @@ async fn an_account_that_is_somebody_elses_by_now_is_not_touched() {
                 old.put_there(with(account(KIM, "Kim Lee"), was)).await;
                 let step = app.look_up(&old, &person, NOW).await.unwrap();
                 assert!(step.account().is_some(), "{step:?}");
-                let taken = app.take(&peer, &person, &step, NOW).await;
+                let taken = take(&app, &peer, &person, &step).await;
                 assert_eq!(taken, Err(Fault::Different));
             }
             assert_eq!((peer.writes(), peer.all().await), (0, before));
@@ -373,15 +373,15 @@ async fn a_match_is_read_again_before_it_is_taken() {
         let mut step = app.look_up(&peer, &robin, NOW).await.unwrap();
         if ways.external_ids == ExternalIds::Kept {
             // Such an app is told our id, and that is no match yet.
-            app.take(&peer, &robin, &step, NOW).await.unwrap();
+            take(&app, &peer, &robin, &step).await.unwrap();
             step = app.look_up(&peer, &robin, NOW).await.unwrap();
         }
         assert!(matches!(step, Step::Matched { .. }), "{step:?}");
-        let taken = app.take(&peer, &robin, &step, NOW).await.unwrap();
+        let taken = take(&app, &peer, &robin, &step).await.unwrap();
         assert_eq!(taken.unwrap().id.as_str(), a1);
         let kims = with(account(KIM, "Kim Lee"), json!({ "externalId": null }));
         peer.alter(&a1, kims).await;
-        let taken = app.take(&peer, &robin, &step, NOW).await;
+        let taken = take(&app, &peer, &robin, &step).await;
         assert_eq!(taken, Err(Fault::Different), "{ways:?}");
     }
 }
@@ -515,7 +515,7 @@ async fn a_second_account_with_our_id_is_seen_and_in_any_capitals() {
                     .1,
                 step
             );
-            app.take(&peer, &gone, &step, NOW).await.unwrap();
+            take(&app, &peer, &gone, &step).await.unwrap();
             assert!(open_ids(&peer.all().await).is_empty());
             peer.alter(&open, json!({ "active": true })).await;
         }

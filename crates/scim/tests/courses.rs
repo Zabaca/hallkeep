@@ -307,7 +307,7 @@ impl World {
                     .take_over(&self.peer, &person, account, &others, NOW);
                 done.await.map(Some)
             }
-            None => self.app.take(&self.peer, &person, step, NOW).await,
+            None => take(&self.app, &self.peer, &person, step).await,
         };
         let after = self.peer.all().await;
         // One that somebody else shows by now is theirs no more, unless it was read just now.
@@ -319,7 +319,9 @@ impl World {
 
         match done {
             Ok(there) => {
-                person.known_as.extend(said);
+                if let Some(read) = read {
+                    person = person.after_a_yes_to(read);
+                }
                 if let Some(there) = there {
                     // An account of the app belongs to one person here.
                     for other in &mut self.people {

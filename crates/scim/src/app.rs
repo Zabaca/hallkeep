@@ -91,6 +91,11 @@ impl Listing {
         self.is_over && self.unread() == 0
     }
 
+    /// Whether as many were read as the app says there are, from one page at least.
+    fn has_all(&self) -> bool {
+        self.pages > 0 && self.unread() == 0
+    }
+
     /// How many are missing, for all that is known.
     fn unread(&self) -> usize {
         self.unfit.max(self.total.saturating_sub(self.ids.len()))
@@ -194,9 +199,15 @@ impl App {
     ) -> Result<(), Fault> {
         while !listing.is_over {
             let address = self.list_address(listing.filter.as_deref(), listing.sent + 1, PAGE)?;
-            let answer = self
-                .ask(sends, Method::Get, address, None, Asked::List, now)
-                .await?;
+            let answer = self.send(sends, Method::Get, address, None).await?;
+            // Some apps know no page after the last one.
+            if matches!(answer.status, 400 | 404) && listing.has_all() {
+                listing.is_over = true;
+                break;
+            }
+            if let Some(fault) = reading::fault(&answer, Asked::List, now) {
+                return Err(fault);
+            }
             listing.add(reading::page(&answer.body, &self.token)?)?;
         }
         Ok(())

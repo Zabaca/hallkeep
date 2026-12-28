@@ -175,6 +175,7 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
         id: MembershipId::from_uuid(PERSON),
         account: None,
         known_as: vec![ADDRESS.to_owned()],
+        other_id: None,
         should,
     };
     let mut listing = Listing::new();
@@ -215,7 +216,9 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
             }
             person.account = Some(account.id.clone());
         }
-        if let Ok(Some(after)) = app.take(sends, &person, &step, now).await {
+        if let Ok(taken) = app.take(sends, &person, &step, now).await
+            && let Some(after) = taken.account
+        {
             is_fit(&after);
             // One that was made is known by our id, where the app keeps it.
             let is_kept = app.ways().external_ids != ExternalIds::NotKept;
@@ -298,6 +301,7 @@ mod tests {
             id: MembershipId::from_uuid(PERSON),
             account: None,
             known_as: Vec::new(),
+            other_id: None,
             should: Should::HaveNone,
         };
         let preview = app.preview(&[person], &listing).unwrap();

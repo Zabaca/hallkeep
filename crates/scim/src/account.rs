@@ -71,7 +71,30 @@ pub struct Person {
     /// can give its id to somebody else, and then none of these fits it any more. Nothing of it is sent.
     #[serde(default)]
     pub known_as: Vec<String>,
+    /// The id from somewhere else that this account has, where a person said yes to it and the app never takes
+    /// ours in its place ([`ExternalIds::KeptAsMade`](crate::ExternalIds::KeptAsMade)). With that id the
+    /// account counts as one without any. With another one it does not.
+    #[serde(default)]
+    pub other_id: Option<String>,
     pub should: Should,
+}
+
+impl Person {
+    /// The person as they are to be kept once somebody has said yes to this account for them, as they read it
+    /// then: its id, its addresses and its user name, and the id from somewhere else that is in it.
+    pub fn after_a_yes_to(&self, account: &AppAccount) -> Self {
+        let mut person = self.clone();
+        let names = account.addresses.iter().chain([&account.user_name]);
+        for name in names.filter(|name| !name.is_empty()) {
+            if !person.known_as.contains(name) {
+                person.known_as.push(name.clone());
+            }
+        }
+        person.account = Some(account.id.clone());
+        let is_ours = |id: &&String| matching::is_ours(id, self);
+        person.other_id = account.external_id.clone().filter(|id| !is_ours(&id));
+        person
+    }
 }
 
 impl fmt::Debug for Person {

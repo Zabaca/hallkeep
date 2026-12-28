@@ -41,20 +41,29 @@ fn is_still(step: &Step, now: &Step) -> bool {
     now == *step
 }
 
+/// What there is after a step was taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// The account as the app has it now, whose id the caller keeps. None is there for somebody who should
+    /// have none.
+    pub account: Option<AppAccount>,
+    /// The account as it was right before. An address can have come into it since the step was worked out,
+    /// and a report on somebody who left says that. None where there was none.
+    pub before: Option<AppAccount>,
+}
+
 impl App {
     /// Does what a step says for this person, if it still says that. [`Fault::Different`] means that it
     /// would be another step by now.
     ///
-    /// It gives back the account as the app has it afterwards, whose id the caller keeps. None is there for
-    /// somebody who should have none. A step that was taken before, by a program that was stopped in the
-    /// middle, is taken as done.
+    /// A step that was taken before, by a program that was stopped in the middle, is taken as done.
     pub async fn take(
         &self,
         sends: &impl Sends,
         person: &Person,
         step: &Step,
         now: OffsetDateTime,
-    ) -> Result<Option<AppAccount>, Fault> {
+    ) -> Result<Taken, Fault> {
         match step {
             Step::Matched { account, by, .. } => {
                 let there = self.read_again(sends, person, account, now).await?;
@@ -64,22 +73,28 @@ impl App {
                         account: is,
                         by: now,
                         ..
-                    } if now == *by && is_as_seen(now, account, &is) => Ok(Some(is)),
+                    } if now == *by && is_as_seen(now, account, &is) => Ok(Taken {
+                        account: Some(is),
+                        before: Some(there),
+                    }),
                     _ => Err(Fault::Different),
                 }
             }
-            Step::Nothing => Ok(None),
+            Step::Nothing => Ok(Taken {
+                account: None,
+                before: None,
+            }),
             Step::Unclear(Unclear::LeftOut | Unclear::NoLongerFits(_)) => Err(Fault::NotSure),
             Step::Unclear(_) => Err(Fault::Unclear),
-            Step::Make(profile) => self.make(sends, person, profile, now).await.map(Some),
-            Step::Change { account, .. } => self
-                .change(sends, person, step, account, now)
-                .await
-                .map(Some),
-            Step::Close { account, .. } => self
-                .close(sends, person, step, account, now)
-                .await
-                .map(|()| None),
+            Step::Make(profile) => Ok(Taken {
+                account: Some(self.make(sends, person, profile, now).await?),
+                before: None,
+            }),
+            Step::Change { account, .. } => self.change(sends, person, step, account, now).await,
+            Step::Close { account, .. } => Ok(Taken {
+                account: None,
+                before: self.close(sends, person, step, account, now).await?,
+            }),
         }
     }
 
@@ -91,6 +106,9 @@ impl App {
     /// `others` are all others who work here, as for [`App::beside`]. When the id in it is ours for one of
     /// them, or the account is just as much theirs, nothing is sent. Whoever has left is not among them, so
     /// that their id gives way. Nothing is sent either for a person who has an account with our id already.
+    ///
+    /// An app that keeps an id as it was made keeps the other one. There the caller keeps the yes, which is
+    /// [`Person::after_a_yes_to`] the account as it was seen, and the account counts as theirs by that.
     pub async fn take_over(
         &self,
         sends: &impl Sends,
@@ -106,9 +124,11 @@ impl App {
         if self.beside(person, &asked, others) != asked {
             return Err(Fault::Different);
         }
-        // Where our id cannot take its place, the account would go on saying that it is somebody else's.
-        if self.ways().external_ids != ExternalIds::Kept {
-            return Err(Fault::Unclear);
+        match self.ways().external_ids {
+            ExternalIds::Kept => {}
+            ExternalIds::KeptAsMade => return self.take_as_it_is(sends, person, seen, now).await,
+            // No id in such an app says whose an account is, so none is in the way.
+            ExternalIds::NotKept => return Err(Fault::Unclear),
         }
         match self.look_up(sends, person, now).await? {
             Step::Unclear(Unclear::AnotherId(there)) if there == *seen => {}
@@ -134,6 +154,28 @@ impl App {
             return Ok(after);
         }
         Err(fault.unwrap_or(Fault::NotSure))
+    }
+
+    /// The same where our id cannot take the place of the other one: by the yes alone.
+    async fn take_as_it_is(
+        &self,
+        sends: &impl Sends,
+        person: &Person,
+        seen: &AppAccount,
+        now: OffsetDateTime,
+    ) -> Result<AppAccount, Fault> {
+        let person = &person.after_a_yes_to(seen);
+        let step = self.look_up(sends, person, now).await?;
+        let there = step.account().ok_or(Fault::Different)?;
+        // Done before, when nobody was there any more to hear of it.
+        let is_done = matches!(step, Step::Matched { .. })
+            && there.id == seen.id
+            && !matching::has_new_address(person, seen, there);
+        if there != seen && !is_done {
+            return Err(Fault::Different);
+        }
+        let taken = self.take(sends, person, &step, now).await?;
+        taken.account.ok_or(Fault::Different)
     }
 
     async fn make(
@@ -216,7 +258,7 @@ impl App {
         step: &Step,
         seen: &AppAccount,
         now: OffsetDateTime,
-    ) -> Result<AppAccount, Fault> {
+    ) -> Result<Taken, Fault> {
         let Should::Have(profile) = &person.should else {
             return Err(Fault::Different);
         };
@@ -225,10 +267,17 @@ impl App {
         };
         let there = self.read_again(sends, person, seen, now).await?;
         let there = there.ok_or(Fault::Different)?;
+        let before = there.account.clone();
+        let done = |account| {
+            Ok(Taken {
+                account: Some(account),
+                before: Some(before.clone()),
+            })
+        };
         match self.step_now(person, &there.account) {
             // Done before, when nobody was there any more to hear of it.
             Step::Matched { account, .. } if !matching::has_new_address(person, seen, &account) => {
-                return Ok(account);
+                return done(account);
             }
             now if is_still(step, &now) => {}
             _ => return Err(Fault::Different),
@@ -249,7 +298,7 @@ impl App {
                 Err(Fault::Different)
             }
             (Step::Matched { account, .. }, _) | (Step::Change { account, .. }, None) => {
-                Ok(account)
+                done(account)
             }
             (Step::Change { .. }, Some(fault)) => Err(fault),
             _ => Err(Fault::Different),
@@ -263,17 +312,18 @@ impl App {
         step: &Step,
         seen: &AppAccount,
         now: OffsetDateTime,
-    ) -> Result<(), Fault> {
+    ) -> Result<Option<AppAccount>, Fault> {
         // A yes to closing is none to deleting.
         let is_agreed = matches!(step, Step::Close { how, .. } if *how == self.closing());
         if person.should != Should::HaveNone || !is_agreed {
             return Err(Fault::Different);
         }
         let Some(there) = self.read_again(sends, person, seen, now).await? else {
-            return Ok(());
+            return Ok(None);
         };
-        if !there.account.is_open {
-            return Ok(());
+        let before = there.account.clone();
+        if !before.is_open {
+            return Ok(Some(before));
         }
         // Whose it is has to be the same. What else changed about it is no reason to leave it open, but what
         // is deleted does not come back, so then no address may have come into it either.
@@ -300,7 +350,7 @@ impl App {
         match after {
             // An app that says yes and does nothing leaves somebody in who should be out.
             Some(after) if after.is_open => Err(fault.unwrap_or(Fault::StillOpen)),
-            _ => Ok(()),
+            _ => Ok(Some(before)),
         }
     }
 

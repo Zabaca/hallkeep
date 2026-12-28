@@ -41,7 +41,10 @@ pub fn whose(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
     let was_theirs = person.account.as_ref() == Some(&account.id);
     let is_led_to = was_theirs || has_their_address(person, account, ways);
     let says = account.external_id.as_ref();
-    let says = says.filter(|_| ways.external_ids != ExternalIds::NotKept);
+    // Somebody read an id that stays in there for good, and said that the account is theirs all the same.
+    let is_agreed = ways.external_ids == ExternalIds::KeptAsMade && was_theirs;
+    let is_known = |id: &String| is_agreed && person.other_id.as_ref() == Some(id);
+    let says = says.filter(|id| ways.external_ids != ExternalIds::NotKept && !is_known(id));
     match says {
         Some(id) if is_ours(id, person) => Whose::Theirs(By::ExternalId),
         _ if !is_led_to => Whose::NotTheirs,

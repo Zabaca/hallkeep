@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_core::MembershipId;
 use hallkeep_scim::{
-    Answer, App, Changes, Closing, ExternalIds, Fault, Listing, Method, NotSent, Person, Preview,
-    Profile, Request, Sends, Should, Step, Token, Ways,
+    Answer, App, AppAccount, Changes, Closing, ExternalIds, Fault, Listing, Method, NotSent,
+    Person, Preview, Profile, Request, Sends, Should, Step, Token, Ways,
 };
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -587,10 +587,21 @@ pub async fn broken<P: Peer>(
     (way.asked.load(Ordering::Relaxed), done)
 }
 
+/// Takes a step, and gives the account that there is afterwards.
+pub async fn take(
+    app: &App,
+    sends: &impl Sends,
+    person: &Person,
+    step: &Step,
+) -> Result<Option<AppAccount>, Fault> {
+    let taken = app.take(sends, person, step, NOW).await?;
+    Ok(taken.account)
+}
+
 /// What 33 does for one person when something about them changed.
 pub async fn job(app: &App, sends: &impl Sends, person: &Person) -> Result<Step, Fault> {
     let step = app.look_up(sends, person, NOW).await?;
-    app.take(sends, person, &step, NOW).await?;
+    take(app, sends, person, &step).await?;
     Ok(step)
 }
 
@@ -604,6 +615,7 @@ pub fn has(address: &str, name: &str) -> Person {
         id: MembershipId::new(),
         account: None,
         known_as: Vec::new(),
+        other_id: None,
         should: Should::Have(Profile {
             address: address.to_owned(),
             name: name.to_owned(),

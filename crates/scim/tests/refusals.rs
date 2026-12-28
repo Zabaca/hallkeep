@@ -83,6 +83,49 @@ async fn steps(there: &[Value], people: &[Person], ways: &Ways) -> (Vec<Step>, P
     (steps, whole)
 }
 
+/// Some apps answer with an error past their last page. It is the end when as many came as the app says,
+/// and otherwise nobody knows who is missing.
+#[tokio::test]
+async fn an_error_past_the_last_page_is_the_end_when_all_are_there() {
+    let nobody = |n: usize| json!({ "id": n.to_string() });
+    let whole = Ok(());
+    for (total, status, expected) in [
+        (3, 400, whole),
+        (3, 404, whole),
+        (4, 400, Err(Fault::NotScim)),
+        (4, 404, Err(Fault::NotScim)),
+        // These say something else than that there is no such page.
+        (3, 401, Err(Fault::TokenRefused)),
+        (3, 403, Err(Fault::NotAllowed)),
+        (3, 500, Err(Fault::NoAnswer)),
+        (3, 302, Err(Fault::Redirect)),
+    ] {
+        let ends = says(|before, _| match before {
+            0 => list(total, &[nobody(0), nobody(1)]),
+            1 => list(total, &[nobody(2)]),
+            _ => plain(status, &json!({})),
+        });
+        let mut listing = Listing::new();
+        let read = usual().read_on(&ends, &mut listing, NOW).await;
+        assert_eq!(read, expected, "{total} {status}");
+        assert_eq!(listing.is_whole(), expected.is_ok(), "{total} {status}");
+        assert_eq!(ends.asked.load(Ordering::Relaxed), 3);
+    }
+    // One account in it does not read, so it is not known who that is.
+    let unfit = says(|before, _| match before {
+        0 => list(2, &[nobody(0), json!({ "id": "" })]),
+        _ => plain(400, &json!({})),
+    });
+    let read = usual().read_on(&unfit, &mut Listing::new(), NOW).await;
+    assert_eq!(read, Err(Fault::NotScim));
+    // Where nothing came at all, nothing there speaks SCIM.
+    for status in [400, 404] {
+        let nothing = says(|_, _| plain(status, &json!({})));
+        let read = usual().read_on(&nothing, &mut Listing::new(), NOW).await;
+        assert_eq!(read, Err(Fault::NotScim));
+    }
+}
+
 #[tokio::test]
 async fn a_list_that_never_ends_is_given_up_on() {
     let nobody = |n: usize| json!({ "id": n.to_string() });
@@ -326,10 +369,7 @@ async fn nobody_is_closed_by_an_address() {
         strange: Vec::new(),
         how: Closing::Deactivate,
     };
-    assert_eq!(
-        app.take(&peer, &gone, &step, NOW).await,
-        Err(Fault::Different)
-    );
+    assert_eq!(take(&app, &peer, &gone, &step).await, Err(Fault::Different));
     assert_eq!(peer.writes(), 0);
     assert_eq!(peer.all().await[0]["id"], theirs);
 }
@@ -454,7 +494,7 @@ async fn an_answer_about_somebody_else_is_not_taken() {
         strange: Vec::new(),
         how: Closing::Deactivate,
     };
-    let taken = usual().take(&other, &left(&theirs), &step, NOW).await;
+    let taken = take(&usual(), &other, &left(&theirs), &step).await;
     assert_eq!(taken, Err(Fault::NotScim));
 }
 
@@ -710,7 +750,7 @@ async fn nothing_is_sent_for_what_is_as_it_should_be_or_unclear() {
         ),
         (Step::Unclear(Unclear::LeftOut), Err(Fault::NotSure)),
     ] {
-        let taken = usual().take(&silent, &robin, &step, NOW).await;
+        let taken = take(&usual(), &silent, &robin, &step).await;
         assert_eq!(taken, expected);
     }
     assert_eq!(Fault::Unclear.again(), Again::Never);
@@ -751,7 +791,7 @@ async fn an_account_that_went_to_somebody_else_is_not_closed_for_who_had_it() {
     assert_eq!(kims[0]["active"], true);
     let again = app.look_up(&peer, &left(&robin), NOW).await.unwrap();
     assert!(matches!(again, Step::Unclear(Unclear::AnotherId(_))));
-    let taken = app.take(&peer, &left(&robin), &again, NOW).await;
+    let taken = take(&app, &peer, &left(&robin), &again).await;
     assert_eq!(taken, Err(Fault::Unclear));
     assert_eq!(peer.all().await, kims);
 }
@@ -791,10 +831,7 @@ async fn one_account_is_not_two_peoples() {
     for ((person, other), (_, step)) in people.iter().zip(people.iter().rev()).zip(steps) {
         let both = Step::Unclear(Unclear::SeveralPeople(vec![other.id]));
         assert_eq!(step, both);
-        assert_eq!(
-            app.take(&peer, person, &step, NOW).await,
-            Err(Fault::Unclear)
-        );
+        assert_eq!(take(&app, &peer, person, &step).await, Err(Fault::Unclear));
         // Alone, it takes whoever has one of the addresses that lead to it.
         let alone = app.look_up(&peer, person, NOW).await.unwrap();
         let addresses = alone.account().unwrap().leads_from();

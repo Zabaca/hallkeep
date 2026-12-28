@@ -33,16 +33,16 @@ async fn a_step_that_was_taken_before_is_taken_as_done() {
     let app = app(&peer, &Ways::default(), Closing::Deactivate);
     let robin = has(ROBIN, "Robin Vega");
     let make = app.look_up(&peer, &robin, NOW).await.unwrap();
-    let first = app.take(&peer, &robin, &make, NOW).await.unwrap();
-    assert_eq!(app.take(&peer, &robin, &make, NOW).await.unwrap(), first);
+    let first = take(&app, &peer, &robin, &make).await.unwrap();
+    assert_eq!(take(&app, &peer, &robin, &make).await.unwrap(), first);
     let roy = Person {
         should: has(ROBIN, "Robin Roy").should,
         ..robin
     };
     let change = app.look_up(&peer, &roy, NOW).await.unwrap();
-    let first = app.take(&peer, &roy, &change, NOW).await.unwrap();
+    let first = take(&app, &peer, &roy, &change).await.unwrap();
     assert_eq!(first.as_ref().unwrap().name.as_deref(), Some("Robin Roy"));
-    assert_eq!(app.take(&peer, &roy, &change, NOW).await.unwrap(), first);
+    assert_eq!(take(&app, &peer, &roy, &change).await.unwrap(), first);
     assert_eq!((peer.writes(), peer.all().await.len()), (2, 1));
 }
 
@@ -64,7 +64,7 @@ async fn a_match_that_lost_our_id_is_no_match_any_more() {
     let step = app.look_up(&peer, &robin, NOW).await.unwrap();
     assert!(matches!(step, Step::Matched { .. }) && !step.waits_for_a_person());
     peer.alter(&a1, json!({ "externalId": null })).await;
-    let taken = app.take(&peer, &robin, &step, NOW).await;
+    let taken = take(&app, &peer, &robin, &step).await;
     assert_eq!(taken, Err(Fault::Different));
     let step = app.look_up(&peer, &robin, NOW).await.unwrap();
     assert!(matches!(step, Step::Matched { .. }) && step.waits_for_a_person());
@@ -215,7 +215,7 @@ async fn how_an_account_is_afterwards_is_read() {
             answer,
             is_asked: AtomicBool::new(false),
         };
-        let taken = app.take(&fails, &person, &step, NOW).await;
+        let taken = take(&app, &fails, &person, &step).await;
         let case = format!("{there} {closing:?} {gets_there} {answer:?}");
         assert_eq!(taken.clone().map(|_| ()), expected, "{case}");
         if let Ok(Some(after)) = taken {
@@ -281,7 +281,7 @@ async fn addresses_are_kept_however_an_app_writes_them() {
         // What an app does not say is told as nothing, and not as an empty text.
         assert_eq!(differences[0].field, Field::UserName);
         assert_eq!(differences[0].from, None);
-        app.take(&peer, &robin, &step, NOW).await.unwrap();
+        take(&app, &peer, &robin, &step).await.unwrap();
         let all = peer.all().await;
         let after = all[0]["emails"].as_array().unwrap();
         let values: Vec<_> = after
