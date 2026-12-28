@@ -108,7 +108,12 @@ fn worked_out(
     for (id, step) in &preview.steps {
         let one = by_id.get(id);
         let is_waiting = is_asked.contains(id) || is_waiting(step, before.get(id), said.get(id));
+        let is_unsure = matches!(before.get(id), Some(Waits::MayBeThere(_)));
         let kind = match step.kind() {
+            // Somebody is still to look in the app, since one may be there that its list does not lead to.
+            Kind::Fits if is_unsure && one.is_some_and(|one| one.side == Side::HaveNone) => {
+                Kind::Asks
+            }
             Kind::Delete if state == State::On && !is_waiting => Kind::DeleteAtOnce,
             kind => kind,
         };

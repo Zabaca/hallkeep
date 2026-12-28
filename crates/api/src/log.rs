@@ -813,7 +813,10 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
     let each = counts.iter().map(|(kind, many)| {
         let (one, more) = match kind {
             Kind::Make => ("is made", "are made"),
-            Kind::Match => ("is there and becomes theirs", "are there and become theirs"),
+            Kind::Match => (
+                "is there and becomes theirs, opened again if it is closed",
+                "are there and become theirs, opened again if they are closed",
+            ),
             Kind::Change => ("is changed", "are changed"),
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),

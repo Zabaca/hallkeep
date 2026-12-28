@@ -1230,3 +1230,36 @@ async fn what_differs_at_night_is_put_right_only_where_that_is_turned_on() {
     assert_eq!(peer.all().await.len(), 3);
     assert_eq!(one(&peer, &robins).await["displayName"], "Another");
 }
+
+/// Refusal R40. One may have been made for Robin, who has left since, and nobody could tell. That the app's list leads to
+/// none is not shown as if all were well, since somebody is still to look there.
+#[tokio::test]
+async fn whoever_may_have_one_is_not_shown_as_right() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let robins = id_of(&peer, "member-a@example.com").await;
+    world.leaves(world.robin()).await;
+    world.works(&peer).await;
+    peer.removes(&robins);
+    for (waits, kind) in [
+        ("NULL, waits_since = NULL", Kind::Fits),
+        (
+            "'{ \"may_be_there\": null }', waits_since = now()",
+            Kind::Asks,
+        ),
+    ] {
+        world
+            .run(&format!(
+                "UPDATE app_accounts SET waits = {waits}
+                WHERE membership_id = (SELECT id FROM memberships WHERE name = 'member'
+                    AND organization_id = '{}')",
+                world.fixture.a.organization
+            ))
+            .await;
+        let preview = world.reads(&peer).await;
+        let says = world.says(preview).await;
+        let of_robin: Vec<_> = says.iter().filter(|(name, _)| name == "member").collect();
+        assert_eq!(of_robin, [&("member".to_owned(), kind)], "{says:?}");
+    }
+}
