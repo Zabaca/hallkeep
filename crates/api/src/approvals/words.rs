@@ -2038,6 +2038,7 @@ mod tests {
             title: "Chat".to_owned(),
             launch_address: None,
             needs_full_name: false,
+            template: None,
             connection: SamlConnection {
                 id: "https://chat.example.com".to_owned(),
                 addresses: vec![SamlAddress {
