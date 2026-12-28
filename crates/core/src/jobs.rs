@@ -59,6 +59,19 @@ pub enum Work {
         asked: AskedId,
         member: MembershipId,
     },
+    /// Holds who can open an app against what is known of the accounts there, and queues one of the next two for
+    /// each who differs (33). It is of the app that the job names, and asks that app nothing.
+    FindAccounts {
+        /// Whose name or address is another one. Nothing that is known of an account says that.
+        #[serde(default)]
+        changed: Vec<MembershipId>,
+    },
+    /// Has somebody's account in an app be as it should (33). It does not say how that is: what is right is read
+    /// when it runs.
+    SettleAccount { member: MembershipId },
+    /// The same for somebody who should have none, as far as is known when it is queued. It has a line of its own,
+    /// so that nobody stays in because an app that takes little is busy with those who wait for an account.
+    CloseAccount { member: MembershipId },
 }
 
 impl Work {
@@ -82,7 +95,10 @@ impl Work {
             | Self::TellAnswer { .. } => true,
             Self::EndSignInsToApp { .. }
             | Self::EndSignInsOfSession { .. }
-            | Self::PassOnAsking { .. } => false,
+            | Self::PassOnAsking { .. }
+            | Self::FindAccounts { .. } => false,
+            // They end by themselves after a day, since what is then to be done by hand is kept with the account.
+            Self::SettleAccount { .. } | Self::CloseAccount { .. } => false,
         }
     }
 }
@@ -467,6 +483,8 @@ const LATER: Duration = Duration::hours(2);
 pub enum Met {
     /// Nobody is there, or nobody who can take anything now: whatever goes there has to wait.
     Silence,
+    /// The same, and the place said for how long.
+    Busy(Duration),
     /// The place answered, and does not take this one. That says nothing about any other.
     Refusal,
     /// The place answered, and its no can be about this one or about whoever sends. What is next in the line
@@ -500,7 +518,7 @@ impl Job {
     /// is tried in its turn, and whatever is first when the place works again finds that out for all.
     pub fn again_at(&self, met: Met, now: OffsetDateTime) -> Option<OffsetDateTime> {
         let (at, is_over) = match met {
-            Met::Silence => (now, now >= self.created_at + GIVEN_UP_AFTER),
+            Met::Silence | Met::Busy(_) => (now, now >= self.created_at + GIVEN_UP_AFTER),
             // The line goes on, so this one has the pause that the line has after a silence, at first.
             Met::Doubt => {
                 let is_soon = now < self.created_at + SOON;
@@ -577,7 +595,7 @@ pub trait Jobs: Storage {
     /// `why` holds no secret, and says no more than whoever looks after the place may know.
     ///
     /// After a silence the whole line waits for a while, so that each job in it does not find out by
-    /// itself. What is too old is given up, with all in the line that is as old and was tried. A refusal
+    /// itself, and never for less than the place asked for. What is too old is given up, with all in the line that is as old and was tried. A refusal
     /// is the job's own, which is tried some more times in a day and then given up; the line goes on. So it
     /// does when nobody said whether a letter was taken: that one is sent twice more at most, and only while
     /// there is room for a copy among the letters that its organization may send in a day.

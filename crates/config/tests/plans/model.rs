@@ -348,6 +348,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     said: SamlSaid {
                         another_account: new.another_account,
                         has_own_ids: false,
+                        another_says_so: false,
                     },
                     open_to: Vec::new(),
                 }),

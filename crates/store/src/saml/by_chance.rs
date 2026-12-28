@@ -721,7 +721,12 @@ impl World {
                 _ => {}
             }
         }
-        std::mem::take(&mut self.seen)
+        let seen = std::mem::take(&mut self.seen);
+        // On a thread of its own. Here it would hold up the other worlds, and Postgres drops no database while
+        // one of them is in the middle of a login with a password: each waits for the other, for a minute.
+        let gone = tokio::task::spawn_blocking(move || drop(self));
+        gone.await.unwrap();
+        seen
     }
 }
 

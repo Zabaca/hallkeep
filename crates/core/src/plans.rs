@@ -362,13 +362,16 @@ pub struct OwnApp {
     pub open_to: Vec<Mention<OrganizationId>>,
 }
 
-/// What people said of an app that uses SAML, of which no file says anything. With either it keeps its id.
+/// What people said of an app that uses SAML, of which no file says anything. With either of the first two it
+/// keeps its id.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SamlSaid {
     /// Somebody has an id of their own there.
     pub has_own_ids: bool,
     /// It is another account at its service than another app with its id.
     pub another_account: bool,
+    /// That was said of another app with its id, which does not keep this one from getting another.
+    pub another_says_so: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -767,6 +770,18 @@ impl Planned {
                 if change.addresses.is_some() || change.naming.is_some() =>
             {
                 Some((*id, (**change).clone()))
+            }
+            _ => None,
+        });
+        steps.collect()
+    }
+
+    /// Those that say again, under the id that they have, that they are other accounts at their service. An app
+    /// that moves in the same plan stays another one than they are.
+    pub fn say_again(&self) -> Vec<AppId> {
+        let steps = self.steps.iter().filter_map(|step| match step {
+            Step::ChangeSaml(id, change) if change.another_account && change.id.is_none() => {
+                Some(*id)
             }
             _ => None,
         });

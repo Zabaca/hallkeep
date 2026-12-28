@@ -1441,6 +1441,13 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
                 details.insert("expires_at".to_owned(), lasts.whole_days().into());
             }
         }
+        // The short name of a customer is made of its id.
+        if matches!(event, Event::OrganizationMade { .. })
+            && let Some(organization) = details.get_mut("organization")
+            && let Some(organization) = organization.as_object_mut()
+        {
+            organization.remove("name");
+        }
         as_asked(&mut details, &made);
         all.push(serde_json::json!([kind, details]));
     }
@@ -1454,7 +1461,8 @@ fn as_text(did: &Did) -> Result<String> {
     let events: Vec<_> = did.events.iter().map(Event::without_counts).collect();
     let text = serde_json::to_string(&(&events, &did.elsewhere, &did.lose));
     let text = text.map_err(|_| encoding())?;
-    let made = did.events.iter().filter_map(Event::made);
+    let elsewhere = did.elsewhere.iter().map(|(_, event, _)| event);
+    let made = did.events.iter().chain(elsewhere).filter_map(Event::made);
     let made: HashMap<Uuid, usize> = made.zip(0..).collect();
     if made.is_empty() {
         return Ok(text);

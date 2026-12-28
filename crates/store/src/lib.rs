@@ -26,6 +26,7 @@ mod called;
 #[cfg(test)]
 mod changes;
 mod codes;
+mod customers;
 mod departures;
 mod error;
 mod explain;
@@ -53,6 +54,7 @@ mod saml;
 mod saml_keys;
 mod scope;
 mod sessions;
+mod settling;
 mod setup;
 mod signin;
 mod signing;
@@ -99,6 +101,9 @@ pub struct Store {
     /// For changes, of which each organization makes one at a time.
     changing: Lane,
     turns: Arc<Turns>,
+    /// Whoever signs up to an organization waits here first, so that one of them at most stands in the line of
+    /// its changes.
+    signing_up: Arc<Turns>,
     /// The keys of one organization, or one session, are looked up over half of the connections there
     /// are for it, at most.
     callers: Arc<Turns>,

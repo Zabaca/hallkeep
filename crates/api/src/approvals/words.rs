@@ -86,6 +86,14 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppOfferAnswered { app, .. } => {
             format!("Take in {} from another organization", short(&app.title))
         }
+        Event::OrganizationMade {
+            organization,
+            for_app: Some(app),
+        } => format!(
+            "Open {} to a new customer, {}",
+            short(&app.title),
+            short(&organization.title)
+        ),
         Event::AppChanged { app, .. }
         | Event::FrontCheckAdded { app, .. }
         | Event::FrontCheckChanged { app, .. }
@@ -118,11 +126,11 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
         Event::SamlIdShared { app, others, .. } => {
             let app = short(&app.title);
-            if others
-                .iter()
-                .any(|one| one.account != SamlAccount::AnotherId)
-            {
+            let is = |account| others.iter().any(|one| one.account == account);
+            if is(SamlAccount::Same) || is(SamlAccount::SameAgain) {
                 format!("Let {app} be the same as an app before it")
+            } else if is(SamlAccount::Another) {
+                format!("Let {app} have the id of an app before it, as another account")
             } else {
                 format!("Let {app} get its answers at the server of another app")
             }
@@ -460,6 +468,14 @@ fn elsewhere(event: &Event) -> Option<String> {
     let said = match event {
         // It is in the log of both, and is told once.
         Event::AppOfferAnswered { .. } => return None,
+        Event::InvitationMade {
+            address,
+            role: Role::Owner,
+            ..
+        } => format!(
+            "{} is invited to be the owner of the new organization. Whoever accepts that can change everything there, and nothing here.",
+            quoted(address)
+        ),
         Event::AppClosedTo { app, organization } => format!(
             "Everyone of the organization {} loses the app {}.",
             of(organization),
@@ -853,6 +869,14 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Offer the app {} to the organization {}. Once it accepts, that organization decides who of its people can open it.",
             of(app),
             other_one(to)
+        ),
+        Event::OrganizationMade {
+            organization,
+            for_app: Some(app),
+        } => format!(
+            "Make the organization {} and open the app {} to it, as a customer. Its own owner decides who of its people can open the app.",
+            quoted(&organization.title),
+            of(app)
         ),
         Event::AppOfferAnswered {
             app,
@@ -1556,6 +1580,21 @@ mod tests {
                 SamlAccount::SameAgain,
             ),
         ];
+        // One that is the same goes before another that is not.
+        for (which, title) in [
+            (&others[..], "be the same as an app before it"),
+            (&others[1..], "be the same as an app before it"),
+            (
+                &others[..1],
+                "have the id of an app before it, as another account",
+            ),
+        ] {
+            let asked = shared(&[], which.to_vec());
+            assert_eq!(
+                in_short(&asked, Risk::ChangesWhoIsWho, &[]),
+                format!("Let \"Wiki\" {title}")
+            );
+        }
         assert_eq!(
             will(&shared(&[], others), &[]),
             format!(
@@ -1686,6 +1725,43 @@ mod tests {
         ] {
             assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
             assert_eq!(will(&event, &[]), words);
+        }
+    }
+
+    #[test]
+    fn a_customer_is_asked_about_with_whoever_gets_in_there() {
+        let made = Event::OrganizationMade {
+            organization: Mention {
+                id: OrganizationId::new(),
+                name: "customer-1a2b".to_owned(),
+                title: "Lakeside Bakery".to_owned(),
+            },
+            for_app: Some(app("Wiki")),
+        };
+        let mut asked = asked(vec![made]);
+        asked.risks = [Risk::OpensToOthers].into();
+        asked.elsewhere = vec![Event::InvitationMade {
+            invitation: hallkeep_core::InvitationId::new(),
+            address: "robin@example.com".to_owned(),
+            role: Role::Owner,
+            groups: Vec::new(),
+            by_hand: false,
+            handed: false,
+        }];
+        assert_eq!(
+            title(&asked),
+            "Open \"Wiki\" to a new customer, \"Lakeside Bakery\""
+        );
+        let agent = Named {
+            id: AgentId::new(),
+            name: "deploy".to_owned(),
+        };
+        let says = says(&asked, &agent).join("\n");
+        for part in [
+            "Make the organization \"Lakeside Bakery\" and open the app \"Wiki\" (wiki) to it",
+            "\"robin@example.com\" is invited to be the owner of the new organization.",
+        ] {
+            assert!(says.contains(part), "{says}");
         }
     }
 

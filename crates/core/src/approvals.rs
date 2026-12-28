@@ -228,7 +228,10 @@ impl Event {
                 changes.then_some(Risk::MakesKey)
             }
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
-            Self::AppOffered { .. } => Some(Risk::OpensToOthers),
+            Self::AppOffered { .. }
+            | Self::OrganizationMade {
+                for_app: Some(_), ..
+            } => Some(Risk::OpensToOthers),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -287,7 +290,8 @@ impl Event {
             | Self::AppOpened { .. }
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
-            | Self::OrganizationMade { .. }
+            | Self::OrganizationMade { for_app: None, .. }
+            | Self::SignedUp { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -484,6 +488,7 @@ impl Event {
             | Self::MemberBrought { member, .. }
             | Self::BroughtPasswordEnded { member }
             | Self::AppPersonIdKept { member, .. }
+            | Self::SignedUp { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
@@ -603,7 +608,9 @@ impl Event {
             | Self::SamlNameRefused { app, .. }
             | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
+            | Self::SignedUp { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
+            Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
         }
     }
@@ -631,6 +638,7 @@ impl Event {
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
             // The first one is made with the first app that uses SAML.
             Self::SamlKeyAdded { key } => Some(key.as_uuid()),
+            Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
             _ => None,

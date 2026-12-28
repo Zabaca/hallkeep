@@ -447,6 +447,66 @@ async fn what_a_plan_does_to_who_is_who_is_said_in_the_words_of_a_file() {
     assert!(fix.contains("\"another_account\": true"), "{fix}");
 }
 
+/// Refusal R44. Whichever of two new apps says that they are two accounts, the plan says so of both, and so does an
+/// export, from which both are made again as they were.
+#[tokio::test]
+async fn two_accounts_with_one_id_are_made_again_from_an_export() {
+    let api = Api::start().await;
+    let admin = api.console(api.fixture.a.admin.person).await;
+    let saml = |name: &str, more: &str| {
+        format!(
+            "[apps.{name}.saml]\nid = \"https://notes.example.com\"\naddresses = [{{ address = \"https://{name}.example.com/saml\" }}]\n{more}"
+        )
+    };
+    let new = saml("archive", "another_account = true\n") + &saml("notes", "");
+    let plan = api.plan("a.toml", &new, json!({}), &admin).await.good();
+    let done = api.apply(&plan, &admin).await.good();
+    for plan in [plan, done] {
+        assert!(
+            !plan["notes"].to_string().contains("saml_id_shared"),
+            "{plan}"
+        );
+    }
+    let text = api.exported(&admin).await;
+    let of = |name: &str| {
+        let (_, app) = text.split_once(&format!("[apps.{name}.saml]")).unwrap();
+        app.split_once("\n[").map_or(app, |(app, _)| app).to_owned()
+    };
+    let (says, is_said) = (
+        "# said again: another_account = true",
+        "# Another app with its id was said to be",
+    );
+    assert!(
+        of("archive").contains(says) && !of("archive").contains(is_said),
+        "{text}"
+    );
+    assert!(
+        of("notes").contains(is_said) && !of("notes").contains(says),
+        "{text}"
+    );
+    // Said again as it stands there, both are made as they were.
+    api.delete(&format!("{APPS}/notes"), &admin).await.good();
+    api.delete(&format!("{APPS}/archive"), &admin).await.good();
+    api.fixture
+        .database
+        .run("DELETE FROM saml_app_ids WHERE entity_id = 'https://notes.example.com'")
+        .await;
+    let again = text.replace(says, "another_account = true");
+    let plan = api
+        .plan("a.toml", &again, json!({ "takes_over": "main" }), &admin)
+        .await
+        .good();
+    assert!(
+        !plan["notes"].to_string().contains("saml_id_shared"),
+        "{plan}"
+    );
+    api.apply(&plan, &admin).await.good();
+    assert_eq!(api.exported(&admin).await, text);
+    let pairs = "SELECT count(*)::text FROM saml_other_accounts o JOIN apps a ON a.id = o.app_id
+        JOIN apps b ON b.id = o.other_app_id WHERE a.name = 'archive' AND b.name = 'notes'";
+    assert_eq!(api.fixture.database.value(pairs).await, "1");
+}
+
 /// Refusal R27, and what is left of a plan for whoever asks for it in vain.
 #[tokio::test]
 async fn a_plan_is_applied_once_as_it_was_planned_and_only_where_it_was_made() {

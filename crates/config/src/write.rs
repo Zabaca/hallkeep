@@ -10,24 +10,39 @@ use hallkeep_core::{
     SamlConnection, SamlSaid, Setup,
 };
 
+use crate::LONGEST;
+
 /// Longer lists have a line for each.
 const ON_ONE_LINE: usize = 3;
 
 /// The whole organization. Every setting is there, so that whatever is changed elsewhere from then on
-/// shows in the next plan. No secret is: those are kept as hashes, and nobody can read them back.
+/// shows in the next plan. No secret is: those are kept as hashes, and nobody can read them back. One that
+/// is longer than a plan takes says so in its first lines, and how to have it planned all the same.
 pub fn write(setup: &Setup) -> String {
     let writer = Writer {
         setup,
         people: named(setup),
     };
     let mut file = writer.beginning();
+    let begun = file.len();
     writer.organization(&mut file);
     writer.roles(&mut file);
     writer.groups(&mut file);
     writer.apps(&mut file);
     writer.opened_apps(&mut file);
     writer.names(&mut file);
+    if file.len() > LONGEST {
+        file.insert_str(begun, &too_long());
+    }
     file
+}
+
+/// What stands in the beginning of a file that no plan takes.
+fn too_long() -> String {
+    format!(
+        "#\n# It is longer than the {} MiB that a plan takes, so it cannot be planned as it is. Split it into several\n# files, each with groups, apps or [people] of its own, and plan each under its own name. The list of one group\n# can be too long by itself: leave out its \"members\", and whoever is in it stays.\n",
+        LONGEST / 1024 / 1024
+    )
 }
 
 /// What each person is called in a file: their address, or their id when that says who they are and the
@@ -162,6 +177,9 @@ fn by_saml(file: &mut String, saml: &SamlConnection, said: SamlSaid) {
     line(file, "answers_anyway", saml.answers_anyway);
     if said.another_account {
         file.push_str("# It was said to be another account than other apps with its id. Where a file makes the app, that has to be\n# said again: another_account = true\n");
+    }
+    if said.another_says_so {
+        file.push_str("# Another app with its id was said to be another account than this one. What says so is at that app.\n");
     }
     if said.has_own_ids {
         file.push_str("# Some people have an id of their own at it, which no file has: \"hallkeep saml people\" lists them.\n");

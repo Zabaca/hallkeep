@@ -4,13 +4,15 @@
  */
 export const words = {
   told: {
-    organization_made: "made {organization}",
+    organization_made: "made {organization}{for_app}",
     recovery_link_made: "made a link with which {owner} can add a new passkey",
   },
   you: "You",
   operator: "Whoever runs Hallkeep",
   system: "Hallkeep",
   someone: "Someone",
+  /** After an organization that was made for an app, before the app. */
+  forApp: " as a customer of ",
   theAgent: "The agent",
   yourself: "yourself",
   themselves: "themselves",

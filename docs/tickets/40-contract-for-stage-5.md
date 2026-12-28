@@ -117,6 +117,43 @@ Three rows for each proof: itself, the edition and the one membership. With old 
 - **Whoever turns off, changes or removes a login can shut out an organization that takes nothing else,** its owners too. R19 looks at the rules when they change, and not at this.
 - **`Taken` gets its value from 44**, which then takes `NobodyYet` away. `outside_login_stands` has to learn of it as well: it lets a login count for its own organization alone.
 
+### Result of 40-2 (2026-12-28)
+
+A customer is made for an app in one step, somebody can sign up to one, and a key of the app reaches it by one door. No route, page or setting asks any of it yet. Refusal R52, and [ADR 0002](../adr/0002-everything-belongs-to-an-organization.md) says why.
+
+**What says it:** `app_organizations.made_for_app` (0049). It can be written only in the scope `new_customer`, for an organization that the same transaction has made, and never changes. It goes with the row when the app is closed there.
+
+**What is there to call,** all of it in the trait `Customers`:
+
+- `make_customer(by, new)`, for whoever manages the app: the organization, its roles, the opening, and an invitation for its first owner. Whoever calls makes the id, since the letter has to name it.
+- `sign_up(new)`, into a customer or for a new one. They become a plain member there, or the first owner of the new one, and have access to the app. After that `decide_access` is asked as always. `asked_at_sign_up` says before what somebody who is signed in is asked, as with an invitation.
+- `decide_for_customer(key, app, customer)`, with `ForCustomer` as the one table of what it may do.
+
+**Decided here**
+
+- **A key has to name the app.** One that is good for everything is refused, whatever its role.
+- **One answer** for an organization that is not there, was not made for the app, or has closed it. That the app is off is told only of a customer.
+- **The rules of a new customer** are choice 3: a passkey or a code by mail, no second step (`Rules::of_new_customer`). Its short name is `customer-` and the last twelve digits of its id.
+- **Signing up brings nobody back** whom an admin ended, or who left. Only an invitation does, and one that was made after that: what was open at their address ends with the membership. They are known by the address that the organization wrote down, since whoever belongs nowhere any more is somebody new with the next sign-up, and by every address that was theirs until then.
+- **An agent that makes a customer waits for a person's word,** whatever its key may do. The person sees the app, the customer and the address of its owner, and says yes to these alone. A key that names the app is refused the link of the first owner: with it, it could be that owner.
+- **Letters:** each customer counts its own and begins at none, so customers that were made by hand or by a key count for the app's organization, as many a day as it may send letters. Those that signed up do not.
+- **The log:** `organization_made` names the app and stands in both logs. `signed_up` stands in the customer's alone, so the app's organization does not read there who came.
+
+**What 41 has to know**
+
+- `sign_up` believes that a code came back from the address of somebody new. Show that first, by the installation's own mail server. The address of somebody who is signed in has to count as theirs already (`NotTheirAddress`).
+- `IsKnown` is for whoever has shown the address, and for nobody else. `HasLeft` and `MemberAlready` likewise are for the person alone.
+- Nothing here limits how many somebody makes: ten for each person, and how often a network may try, are 41's. So is what to say while an app takes no sign-ups: `sign_up` asks only whether the app is on.
+- Everything runs with a stranger's time until they are known: 2 s for each statement.
+
+**What 42 has to know**
+
+- **What `decide_for_customer` says was true at one moment.** Whoever changes something at the customer asks again in the transaction that changes it, as `change` does for an `Acting`. There is no such function yet, since nothing would call it.
+- Each route goes into `AT_A_CUSTOMER` in `crates/hallkeep/tests/api.rs`, with the line of the table that it asks. Every route that is not there is tried with an app's key at a customer, and has to say `organization_not_found`.
+- The first owner has no access to the app by accepting the invitation: an invitation carries groups and no apps. They, or the app's key, give it.
+- One address can be invited as the owner of many customers in a day. Only the number of customers is limited, not that of letters to one address.
+- **The request that waits keeps the id of the customer to be made.** The yes is to that id, to its owner's address and to the app, and finds nothing the same with another one (`an_agent_opens_an_app_to_strangers_only_with_a_word`).
+
 ## Build
 
 - **One migration:** sign-up settings of an app, tries and scores against fake sign-ups, look of an organization and of an app, outside logins with their sealed settings, outside identities (unique on login and their subject), the state of a sign-in that is away at another server, domains an organization has proven. Walls, policies, rows in the walking tests.
@@ -161,8 +198,8 @@ To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a c
 | ~~Who cannot open an app~~ | **Mended**: 0.25 s and 95,000 rows. It took about 1 s and read 5.6 million | when nobody is left out it goes through all people in batches, and in each batch reads what was given to the groups of each person, and that is the same group for all |
 | ~~How sign-ins to 50 apps went~~ | **Mended**: 0.03 to 0.07 s and 51,000 rows. It took 0.7 to 1.2 s and read 325,000, and with old counts it was refused | all open sign-ins of each app are read along `app_sessions_open_of_app` to find a few, twice |
 | ~~Lists of people~~ | **Mended**, as far as it takes no index: 30 to 80 ms for each page where it took 65 to 110, 6 for an address, and up to 160 for a group of everybody until Postgres has counted | each page counts everybody (`count(*)`), and a search by name looks at every name |
-| The whole organization in the program's memory | 38,000 people at once, 0.25 s | `Setup` is one value with everybody in it, for a file and for each plan |
-| Somebody in 300 organizations | 13 to 24 ms for each decision, against 3 | The statement of `decide_access` collects the roles inside Hallkeep, the groups and the access for all 300 (14,000 rows). Opening an app never reads the roles inside, and groups only for the app's owner. Its running time is 14.2 ms as it is, 7.5 without the roles inside, 9.4 with all three asked for the app's own organization alone, 0.5 with none of them (PR 119's review). Trying a connection does need the roles, so it takes a flag |
+| ~~The whole organization in the program's memory~~ | **Halved, and what is left stays** (2026-12-28, below): 90 MB for exports where it was 172 | `Setup` is one value with everybody in it, for a file and for each plan. Half of it was what the C library keeps for each thread |
+| ~~Somebody in 300 organizations~~ | **Left as it is** (decided 2026-12-28, below): 15 to 20 ms for each decision, against 3 | The statement of `decide_access` collects the roles inside Hallkeep, the groups and the access for all 300 (14,000 rows) |
 
 The first page of keys (0.9 s) was the same fault as each request with a key, and is mended in 40a.
 
@@ -183,6 +220,21 @@ Not measured: a cold disk, making a plan from a file.
 **Result, sixth row (2026-12-28):** the sign-ins from before an app was last set are not read any more. The statement had asked for them with a time that it worked out beside a column, and behind the wall no index is used for that, so all open sign-ins of each app were read to keep a few. How far back the log of an app is looked at follows the index too when nothing was counted. No migration was needed. What is left: of an app that was set long ago and that nobody of its own organization opens, up to 10,000 sign-ins of others are gone through, about 2 to 4 ms for each thousand, so a page with very many such apps could still be refused; an index that begins with the app and the organization would end it. `explain::of_an_app_that_was_set_anew_no_older_sign_in_is_read` counts the rows.
 
 **Result, seventh row (2026-12-28):** counting everybody was not most of it, it takes 14 ms of 40,000 people, and an index of its own for it, tried once, was no quicker. Most went to the groups of the 50 people on a page: for each of them all groups of the organization were read, or the whole index of who is in which was hopped through. They are looked up by the person now, and each group by its id. An address was looked for among everybody once a connection had kept its plan, which has to do for all that can be asked, so these two statements are planned anew each time: 316 rows in place of 80,000. No migration was needed. A search by a part of a name still looks at every name, 40 to 80 ms with 40,000 people; an index for that needs the extension `pg_trgm`, which comes with Postgres and has to be made in the database first. One try of it, for the count alone, took 10 ms in place of 17. `people::a_page_of_people_reads_the_groups_of_those_on_it` counts the rows.
+
+**Decided, somebody in 300 organizations (2026-12-28): it stays as it is.** Each step reads less than the one before, and finds the same access for all 300 memberships. Running time of the one statement, by hand, counted:
+
+| What it reads | An app given in one of them | An app given in 299 |
+|---|---|---|
+| As it is | 15 ms | 20 ms |
+| Without the roles inside Hallkeep | 9 ms | 14 ms |
+| And groups only in the app's own organization | 8 ms | 12.6 ms |
+| And access only where the app was given to anybody | 6.5 ms | 13 ms |
+
+Most of what can be had, 6 ms, is in leaving out the roles inside. Then "no roles" could also mean "not asked", in the decision about who gets in, and somebody would one day take the one for the other. That is not worth 6 to 9 ms for one person who belongs to very many organizations.
+
+**Result, last row (2026-12-28):** the image sets three things for the C library, so ten exports of 40,000 people at once take 90 MB and not 172, and 500 one after another no more than that. The first try was `MALLOC_ARENA_MAX=1` alone, measured with passkeys only. The reader of PR 168 tried passwords, and there it was worse than nothing: a program with 256 MB was ended within seconds. With the other two, passwords beside exports, lists and plans hold a third to a half of what they did. Signing in is as quick, except while somebody exports so many without a pause: then 5 to 16 % fewer with a password ([numbers.md](../numbers.md#memory)). `console-apps-grafana.spec.ts` asks the C library in the running image whether it goes by them. That the rows and what is made of them are held at the same time stays as it is, for 52.
+
+**An export could not be planned again** when it was longer than the 1 MiB that a plan takes, and the export, the command and the API said that it could. This organization's has 7.3 MB. They say so now, and how to split it. `plans::size::an_export_that_is_too_long_says_how_to_plan_it` does what it says and finds that nothing changes. The limit was not raised.
 
 **Result, `held-bodies` (2026-12-28, R55):** a limit for unfinished requests, in `crates/hallkeep/src/bodies.rs`, for every route. The first 8 KB of each are free: a new passkey sends some 800 bytes here, a form of the sign-in pages under 100 and a signed request of a SAML app a few thousand. What it costs and how it was tried is written here once it is on `main`.
 

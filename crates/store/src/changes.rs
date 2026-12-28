@@ -44,6 +44,8 @@ struct Noted {
     lost: Vec<(String, bool)>,
     /// Who still has access, and yet lost what their sign-ins rest on.
     thrown_out: Vec<String>,
+    /// Whose account in an app is to be made, changed or closed because of it, and whether that is looked for.
+    differ: Vec<(String, bool)>,
 }
 
 /// Everybody who may open an app now, found by a look at all there is.
@@ -55,6 +57,18 @@ const MAY_OPEN: &str = "SELECT m.organization_id, m.id AS membership_id, m.perso
         SELECT FROM access g LEFT JOIN group_members i
             ON i.organization_id = g.organization_id AND i.group_id = g.group_id
         WHERE g.organization_id = m.organization_id AND g.app_id = o.app_id
+            AND m.id IN (g.membership_id, i.membership_id))";
+
+/// Everybody who should have an account in an app that is connected, and what the app is told of them.
+const SHOULD_HAVE: &str = "SELECT c.app_id, m.name || ' in ' || a.name AS who,
+        concat_ws('|', m.id, m.name, m.given_name, m.family_name, m.address) AS told
+    FROM provisioning c JOIN apps a ON a.id = c.app_id
+    JOIN memberships m ON m.organization_id = c.organization_id
+    JOIN app_organizations o ON o.app_id = c.app_id AND o.served_organization_id = m.organization_id
+    WHERE m.ended_at IS NULL AND m.address_said AND EXISTS (
+        SELECT FROM access g LEFT JOIN group_members i
+            ON i.organization_id = g.organization_id AND i.group_id = g.group_id
+        WHERE g.organization_id = m.organization_id AND g.app_id = c.app_id
             AND m.id IN (g.membership_id, i.membership_id))";
 
 impl Noted {
@@ -72,6 +86,8 @@ impl<'a> Walk<'a> {
                 actor text);
             CREATE TABLE IF NOT EXISTS public.removed (told boolean);
             CREATE TABLE IF NOT EXISTS public.were_in (admission uuid, who text);
+            CREATE TABLE IF NOT EXISTS public.should_have (app_id uuid, who text, told text);
+            CREATE TABLE IF NOT EXISTS public.were_looked_for (job uuid);
             CREATE OR REPLACE FUNCTION public.walk() RETURNS trigger LANGUAGE plpgsql
                 SECURITY DEFINER AS $$ BEGIN
                     INSERT INTO public.walked
@@ -139,6 +155,18 @@ impl<'a> Walk<'a> {
         let lost = those("NOT may", "json_build_array(who, NOT stands)");
         let lost = value(&lost).await;
         let thrown_out = value(&those("may AND NOT stands", "who")).await;
+        // An app that is gone is told nothing any more.
+        let differ = format!(
+            "WITH now AS ({SHOULD_HAVE}), differ AS (
+                SELECT app_id, coalesce(n.who, w.who) AS who
+                FROM now n FULL JOIN public.should_have w USING (app_id, told)
+                WHERE n.who IS NULL OR w.who IS NULL)
+            SELECT coalesce(json_agg(json_build_array(who, EXISTS (SELECT FROM jobs j
+                WHERE j.kind = 'find_accounts' AND j.app_id = d.app_id
+                    AND j.id NOT IN (SELECT job FROM public.were_looked_for))) ORDER BY who), '[]')
+            FROM differ d WHERE app_id IN (SELECT app_id FROM provisioning)"
+        );
+        let differ = value(&differ).await;
         self.sign_in().await;
         Noted {
             events: serde_json::from_str(&events).unwrap(),
@@ -146,6 +174,7 @@ impl<'a> Walk<'a> {
             told_first: first.parse().ok(),
             lost: serde_json::from_str(&lost).unwrap(),
             thrown_out: serde_json::from_str(&thrown_out).unwrap(),
+            differ: serde_json::from_str(&differ).unwrap(),
         }
     }
 
@@ -161,7 +190,10 @@ impl<'a> Walk<'a> {
     /// Before the next change, everybody is signed in to all they may open, and nothing was seen yet.
     async fn sign_in(&self) {
         let sign_in = format!(
-            "TRUNCATE public.walked, public.removed, public.were_in;
+            "TRUNCATE public.walked, public.removed, public.were_in, public.should_have,
+                public.were_looked_for;
+            INSERT INTO public.should_have {SHOULD_HAVE};
+            INSERT INTO public.were_looked_for SELECT id FROM jobs WHERE kind = 'find_accounts';
             UPDATE admissions a SET ended_at = now() WHERE ended_at IS NULL AND NOT stands(a);
             INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
                 SELECT gen_random_uuid(), organization_id, app_id, membership_id, person_id,
@@ -178,7 +210,7 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 14] = [
+const SHARES: [Share; 15] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
     |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::invitations::every_change(walk)),
@@ -193,6 +225,7 @@ const SHARES: [Share; 14] = [
     |walk| Box::pin(crate::saml::every_change(walk)),
     |walk| Box::pin(crate::provisioning::every_change(walk)),
     |walk| Box::pin(crate::moving::every_change(walk)),
+    |walk| Box::pin(crate::customers::every_change(walk)),
 ];
 
 /// How things are when the changes are made.
@@ -312,6 +345,37 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         takes_access, known,
         "the ones that take access from somebody"
     );
+}
+
+/// Whatever changes who should have an account in an app, or what the app is told of them, has it looked for. The
+/// hour would find it as well, and somebody who has left could get in there until then.
+#[tokio::test]
+async fn whatever_an_app_has_to_be_told_of_is_looked_for() {
+    let mut followed = Vec::new();
+    for Done { name, noted, .. } in every_change(When::Usual).await {
+        for (who, is_looked_for) in &noted.differ {
+            assert!(is_looked_for, "{name}: nobody looks after {who}");
+        }
+        if !noted.differ.is_empty() {
+            followed.push(name);
+        }
+    }
+    let known = [
+        "remove_grant",
+        "grant",
+        "remove_from_group",
+        "add_to_group",
+        "remove_group",
+        "change_person",
+        "end_membership",
+        "remove_app_role",
+        "close_app to its own",
+        "apply_or_try takes access",
+        "apply_or_try takes a member",
+        "apply_or_try removes a role in an app",
+        "apply_or_try removes a group",
+    ];
+    assert_eq!(followed, known, "the ones that an app is told of");
 }
 
 /// Nothing is changed in an organization that its own log does not tell of, with who did it.
