@@ -99,6 +99,10 @@ place_crate() {
   case "$file" in
     crates/signin/* | crates/hallkeep/examples/*) need pages sign-in ;;
     crates/console/*) need pages console ;;
+    # A minute or two each, and ADR 0009 and 0010 rest on the first.
+    crates/saml/* | crates/saml-sign-in/*) need judge saml ;;
+    crates/scim/*) need judge scim ;;
+    crates/outside/*) need judge outside ;;
   esac
 }
 

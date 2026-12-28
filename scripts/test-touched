@@ -89,6 +89,8 @@ touched docs/api/openapi.json 'binary(=api)' 'check console'
 
 # What only another program can judge.
 touched tests/saml/xmlsec1/Dockerfile 'saml '
+touched crates/saml/src/lib.rs 'saml  '
+touched crates/core/src/saml.rs 'no:saml  '
 touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik
 
 # One that is left out at both ends would be missed by nobody.
