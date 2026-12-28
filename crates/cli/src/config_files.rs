@@ -151,28 +151,39 @@ pub async fn run(
             Ok(Said::new(answer, |answer| {
                 let others = items(answer, "/files").iter().map(|one| text(one, ""));
                 let others: Vec<_> = others.filter(|other| *other != own).collect();
-                let begins = format!("Wrote the organization to {shown}.");
-                match others.as_slice() {
-                    [] => {
-                        let word = plain_or(&shown, "FILE");
-                        format!(
-                            "{begins} Planned as it is, it changes nothing: \"hallkeep plan {word}\"."
-                        )
-                    }
-                    [other] => {
-                        let word = plain_or(other, "NAME");
-                        format!(
-                            "{begins} The file {other} sets some of it already, and only one file can. If this one is to take its place, plan it with --takes-over {word}."
-                        )
-                    }
-                    others => format!(
-                        "{begins} These files set parts of it already, and only one file can set a thing: {}. Take out of this one what they have.",
-                        others.join(", ")
-                    ),
-                }
+                wrote(&shown, whole.len() > LONGEST, &others)
             }))
         }
     }
+}
+
+/// What is said of an export that was written, `others` being the files that set something of it already.
+fn wrote(shown: &str, is_too_long: bool, others: &[String]) -> String {
+    let mut said = format!("Wrote the organization to {shown}.");
+    if is_too_long {
+        said += &format!(
+            " It is longer than the {} MiB that a plan takes, so it cannot be planned as it is. Its first lines say how to split it.",
+            LONGEST / 1024 / 1024
+        );
+    }
+    said += &match others {
+        [] if is_too_long => String::new(),
+        [] => {
+            let word = plain_or(shown, "FILE");
+            format!(" Planned as it is, it changes nothing: \"hallkeep plan {word}\".")
+        }
+        [other] if !is_too_long => {
+            let word = plain_or(other, "NAME");
+            format!(
+                " The file {other} sets some of it already, and only one file can. If this one is to take its place, plan it with --takes-over {word}."
+            )
+        }
+        others => format!(
+            " These files set parts of it already, and only one file can set a thing: {}. Take out of this one what they have.",
+            others.join(", ")
+        ),
+    };
+    said
 }
 
 /// How the path of a file is printed.
@@ -468,4 +479,36 @@ fn applied(plan: &Value) -> String {
     }
     said.push_str(&notes(plan));
     said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nobody is told that an export can be planned when no plan takes it.
+    #[test]
+    fn an_export_that_is_too_long_is_not_said_to_be_planned() {
+        let others = ["groups.toml".to_owned()];
+        let (longer, plan) = ("longer than the 1 MiB", "hallkeep plan all.toml");
+        for (is_too_long, others) in [
+            (false, &[][..]),
+            (false, &others),
+            (true, &[]),
+            (true, &others),
+        ] {
+            let said = wrote("all.toml", is_too_long, others);
+            assert_eq!(said.contains(longer), is_too_long, "{said}");
+            assert_eq!(
+                said.contains(plan),
+                !is_too_long && others.is_empty(),
+                "{said}"
+            );
+            assert_eq!(said.contains("groups.toml"), !others.is_empty(), "{said}");
+            assert_eq!(
+                said.contains("--takes-over"),
+                !is_too_long && !others.is_empty(),
+                "{said}"
+            );
+        }
+    }
 }
