@@ -35,7 +35,7 @@ impl Tx<InOrganization> {
     /// Everybody who can open the app, and whoever is known to have an account there, all at once. Whether an address
     /// is still theirs is not in reach of the organization alone. Before somebody's account is made that is read as
     /// they see it.
-    async fn to_read(&mut self, app: AppId) -> Result<Vec<ToRead>> {
+    async fn whom_to_read(&mut self, app: AppId) -> Result<Vec<ToRead>> {
         let rows = sqlx::query(
             "WITH may AS MATERIALIZED (
                 SELECT g.membership_id AS id FROM access g
@@ -107,7 +107,7 @@ impl Tx<InOrganization> {
 
     /// Whether those who can open the app, and those whose account there is known, are the ones that the preview is of.
     async fn is_of_those_there(&mut self, app: AppId, id: PreviewId) -> Result<bool> {
-        let there = self.to_read(app).await?;
+        let there = self.whom_to_read(app).await?;
         let shown: Vec<(Uuid, String)> = sqlx::query_as(
             "SELECT membership_id, step ->> 'should' FROM provisioning_steps
             WHERE organization_id = $1 AND preview_id = $2 AND membership_id IS NOT NULL
@@ -401,7 +401,7 @@ impl Store {
     /// Who is looked for in an app's list. What it is read for is of this moment, so this comes after the list.
     pub async fn who_is_to_read(&self, owner: OrganizationId, app: AppId) -> Result<Vec<ToRead>> {
         self.in_organization(owner, |mut tx| async move {
-            let found = tx.to_read(app).await?;
+            let found = tx.whom_to_read(app).await?;
             Ok((tx, found))
         })
         .await

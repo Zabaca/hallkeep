@@ -1065,6 +1065,7 @@ pub fn ends(agent: &Agent) -> String {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::provisioning::Kind;
     use hallkeep_core::{KeyId, without_marks};
     use time::macros::datetime;
 
@@ -1542,12 +1543,12 @@ mod tests {
         let usual = agreed(Part::Usual, [(Kind::Make, 40), (Kind::Match, 1)].into());
         assert_eq!(
             will(&usual, &[]),
-            "Look after the accounts that people have in the app \"Wiki\", from now on: 40 are made and 1 is there and becomes theirs. Whose each account is that is there already, only what the app has shown says. Look at it there first."
+            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs. Whose each account is that is there already, only what the app has shown says. Look at it there first."
         );
         let deletions = agreed(Part::Deletions, [(Kind::Delete, 2)].into());
         assert_eq!(
             will(&deletions, &[]),
-            "Delete accounts in the app \"Wiki\", with whatever the app deletes along with them: 2 are deleted for good. Nothing brings them back."
+            "Delete accounts in the app \"Wiki\" (wiki), with whatever the app deletes along with them: 2 are deleted for good. Nothing brings them back."
         );
         let changed = |field: &str, from: &str, to: &str| {
             let changes = vec![Change {

@@ -43,7 +43,7 @@ async fn keep(store: &Store, side: &Of, kinds: &[(MembershipId, Kind)]) -> Previ
     };
     let with = store.connection_of(of.0, of.1).await.unwrap().unwrap();
     assert_eq!(store.keep_preview(of, &with, &new).await, Ok(true));
-    let by = inside(store, side, &side.admin).await;
+    let by = Acting::operator(side.organization);
     let look = store.last_look(&by, &Ref::Id(side.app)).await.unwrap();
     look.last.unwrap().id
 }
@@ -160,10 +160,7 @@ async fn a_yes_to_what_is_no_longer_so_is_none() {
     let stop = "UPDATE provisioning SET stopped = 'token_refused'";
     setup.fixture.database.run(stop).await;
     let stopped = ProvisioningFailure::HasStopped(Stopped::TokenRefused);
-    assert_eq!(
-        setup.agree(next, Part::Usual).await,
-        Err(stopped.clone().into())
-    );
+    assert_eq!(setup.agree(next, Part::Usual).await, Err(stopped.into()));
     let asked = store.ask_for_preview(&setup.by, &setup.app).await;
     assert_eq!(asked, Err(stopped.into()));
     nothing_was_agreed().await;
@@ -261,7 +258,7 @@ async fn an_agents_yes_waits_for_a_person_and_it_sees_nobody_from_elsewhere() {
     let last = all.last().unwrap();
     assert_eq!((last.kind, last.member.as_ref()), (Kind::OfNobody, None));
     let rest = store.preview_lines(&setup.by, &setup.app, id, last.place, 1);
-    assert_eq!(rest.await.unwrap(), [last.clone()]);
+    assert_eq!(rest.await.unwrap(), std::slice::from_ref(last));
     // Not by the name of another app, and not from another organization.
     let there = inside(store, &setup.fixture.b, &setup.fixture.b.admin).await;
     let own = Ref::Id(setup.fixture.b.app);

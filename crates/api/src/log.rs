@@ -358,6 +358,15 @@ pub struct Details {
     /// addresses. This app itself is among them when it got another id than the one that it had people under.
     #[schema(nullable = false)]
     others: Option<Vec<AppBefore>>,
+    // 33
+    /// Which of an app's lists of accounts it was that somebody said yes to.
+    #[schema(nullable = false)]
+    preview: Option<Uuid>,
+    /// `usual`, or `deletions` for the accounts that are deleted for good, which take a yes of their own.
+    #[schema(nullable = false, example = "usual")]
+    part: Option<String>,
+    #[schema(nullable = false)]
+    counts: Option<AgreedCounts>,
 }
 
 #[derive(ToSchema)]
@@ -381,6 +390,28 @@ pub struct AppBefore {
     /// `another_id` when its id is another one, so that only an address is the same.
     #[schema(example = "same")]
     account: String,
+}
+
+/// How many accounts in an app a yes is to, by what becomes of them. What there is none of is left out.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct AgreedCounts {
+    #[schema(nullable = false, example = 40)]
+    make: Option<u32>,
+    /// It was there, and becomes the one of whoever has its address.
+    #[serde(rename = "match")]
+    #[schema(nullable = false)]
+    a_match: Option<u32>,
+    #[schema(nullable = false)]
+    change: Option<u32>,
+    #[schema(nullable = false)]
+    turn_off: Option<u32>,
+    /// For good.
+    #[schema(nullable = false)]
+    delete: Option<u32>,
+    /// It is as it should be.
+    #[schema(nullable = false)]
+    fits: Option<u32>,
 }
 
 #[derive(ToSchema)]

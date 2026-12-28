@@ -1112,8 +1112,10 @@ mod tests {
         let robins = account(robin, Some("1"), &["robin@example.com", "robin"]);
         store.keep_account(own, app, &at, &robins).await.unwrap();
         let shown = format!(
-            "INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts)
-            VALUES ('{own}', '{app}', gen_random_uuid(), sha256('a'::bytea), '{{}}')"
+            "INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts, agreed_by, agreed_at)
+            SELECT '{own}', '{app}', gen_random_uuid(), sha256('a'::bytea), '{{}}', one.by,
+                CASE WHEN one.by IS NOT NULL THEN now() END
+            FROM (VALUES (NULL), ('{kim}'::uuid)) one (by)"
         );
         fixture.database.run(&shown).await;
 
@@ -1135,6 +1137,7 @@ mod tests {
         // One that was made with the token of before is kept.
         let kims = account(kim, Some("2"), &["kim@example.com"]);
         assert_eq!(store.keep_account(own, app, &at, &kims).await, Ok(None));
+        // What nobody has said yes to was worked out with the connection as it was.
         assert_eq!(count().await, "2 1");
 
         let is = change(moved(ELSEWHERE)).await;
