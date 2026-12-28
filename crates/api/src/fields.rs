@@ -175,6 +175,23 @@ impl Fields {
         }
     }
 
+    /// Puts `value` in the place of a field that was not sent. Of an object, each field that it was
+    /// sent without.
+    pub fn unless_sent(&mut self, name: &str, value: Value) {
+        match (self.left.get_mut(name), value) {
+            (None, value) => {
+                self.left.insert(name.to_owned(), value);
+            }
+            (Some(Value::Object(sent)), Value::Object(value)) => {
+                for (name, value) in value {
+                    sent.entry(name).or_insert(value);
+                }
+            }
+            // What was sent counts, right or wrong.
+            (Some(_), _) => {}
+        }
+    }
+
     /// A field that may be left out.
     pub fn may<T>(&mut self, name: &str, read: impl FnOnce(&Value) -> Read<T>) -> Option<T> {
         let whole = format!("{}{name}", self.at);
@@ -244,6 +261,18 @@ impl Fields {
 
     pub fn has_faults(&self) -> bool {
         !self.faults.is_empty()
+    }
+
+    /// Ends the reading here when there was a fault: what would be read next hangs on what was wrong.
+    pub fn stop(&mut self) -> Result<(), Problem> {
+        if self.faults.is_empty() {
+            return Ok(());
+        }
+        let count = self.faults.len();
+        Err(Problem::first_faults(
+            std::mem::take(&mut self.faults),
+            count,
+        ))
     }
 
     /// Something that is wrong with several fields together.

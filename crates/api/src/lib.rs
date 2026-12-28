@@ -50,6 +50,7 @@ mod organization;
 mod people;
 mod plans;
 mod problem;
+mod provisioning;
 mod recovery;
 mod route;
 mod rules;
@@ -58,6 +59,7 @@ mod saml_keys;
 mod secrets;
 mod settings;
 mod shown;
+mod templates;
 
 pub use approvals::Approver;
 pub use description::description;
@@ -155,6 +157,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         people::routes(),
         groups::routes(),
         apps::routes(),
+        templates::routes(),
         access::routes(),
         keys::routes(),
         log::routes(),

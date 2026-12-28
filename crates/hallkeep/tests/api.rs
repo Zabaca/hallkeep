@@ -361,6 +361,7 @@ GET    /api/v1/organizations/{organization}/apps/{app}                    read
 PATCH  /api/v1/organizations/{organization}/apps/{app}                    manage_apps
 DELETE /api/v1/organizations/{organization}/apps/{app}                    manage_apps
 POST   /api/v1/organizations/{organization}/apps/{app}/secret             manage_apps
+GET    /api/v1/organizations/{organization}/templates                      read
 GET    /api/v1/organizations/{organization}/access                        read
 POST   /api/v1/organizations/{organization}/access                        manage_access
 DELETE /api/v1/organizations/{organization}/access/{access}               manage_access
@@ -1613,6 +1614,158 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
         (409, "name_taken")
     );
     assert_eq!(taken.json()["field"], "name");
+}
+
+fn grafana() -> Value {
+    json!({ "template": "grafana", "blanks": { "app_url": "grafana.example.com/" } })
+}
+
+#[tokio::test]
+async fn an_app_of_a_template_is_made_of_what_the_template_asks_for() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let said = api.post(APPS, grafana(), &admin).await;
+    assert_eq!(said.status, 201, "{}", said.text);
+    let app = said.good();
+    let settings = &app["settings"];
+    assert_eq!(
+        (
+            &app["name"],
+            &app["title"],
+            &app["launch_address"],
+            &app["grants"]
+        ),
+        (
+            &json!("grafana"),
+            &json!("Grafana"),
+            &json!("https://grafana.example.com"),
+            &json!(0)
+        )
+    );
+    let oidc = &app["oidc"];
+    assert_eq!(
+        oidc["redirect_addresses"],
+        json!(["https://grafana.example.com/login/generic_oauth"])
+    );
+    for on in ["pkce_required", "groups_in_id_token", "offline_access"] {
+        assert_eq!(oidc[on], true, "{on}");
+    }
+    let told = &app["in_the_app"];
+    let value = |field: &str| {
+        let all = told["settings"].as_array().unwrap().iter();
+        let mut of = all.filter(|one| one["field"] == field);
+        let one = of.next().unwrap_or_else(|| panic!("{field}: {told}"));
+        (one["value"].clone(), one["secret"].clone())
+    };
+    assert_eq!(value("root_url").0, "https://grafana.example.com");
+    assert_eq!(value("client_id").0, settings["client_id"]);
+    assert_eq!(
+        value("client_secret"),
+        (settings["client_secret"].clone(), json!(true))
+    );
+    assert_eq!(value("auth_url").0, settings["authorization_address"]);
+    assert_eq!(
+        (&told["tried"], &told["version"]),
+        (&json!(true), &json!("13.4.1"))
+    );
+    // Nobody can be told the secret a second time, and so no settings come with it either.
+    let again = api.get(&format!("{APPS}/grafana"), &admin).await.good();
+    assert_eq!(again["in_the_app"], Value::Null);
+
+    // What is sent counts, and the template stands for the rest.
+    let mut own = grafana();
+    own["name"] = json!("graphs");
+    own["title"] = json!("Graphs");
+    own["oidc"] = json!({ "groups_in_id_token": false });
+    let own = api.post(APPS, own, &admin).await.good();
+    assert_eq!(
+        (
+            &own["name"],
+            &own["title"],
+            &own["oidc"]["groups_in_id_token"]
+        ),
+        (&json!("graphs"), &json!("Graphs"), &json!(false))
+    );
+    assert_eq!(
+        own["oidc"]["redirect_addresses"],
+        oidc["redirect_addresses"]
+    );
+
+    let listed = api
+        .get("/api/v1/organizations/org-a/templates", &admin)
+        .await;
+    let listed = listed.good();
+    let listed = listed["items"].as_array().unwrap();
+    let called = |name: &str| listed.iter().find(|one| one["name"] == name);
+    let grafana = called("grafana").unwrap();
+    assert_eq!(
+        (&grafana["cannot"], &grafana["blanks"][0]["name"]),
+        (&Value::Null, &json!("app_url"))
+    );
+    let slack = called("slack").unwrap();
+    assert!(slack["cannot"].as_str().unwrap().contains("SAML"));
+    assert_eq!(slack["blanks"], json!([]));
+    assert!(called("any-oidc").is_none() && called("any-saml").is_none());
+}
+
+/// A template is a way to say what an app is, and no way round what is checked of one.
+#[tokio::test]
+async fn a_template_takes_nothing_past_the_checks_of_an_app() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let with = |change: Value| {
+        let mut body = grafana();
+        let into = body.as_object_mut().unwrap();
+        into.extend(change.as_object().unwrap().clone());
+        body
+    };
+    let many: serde_json::Map<_, _> = (0..100).map(|at| (format!("x{at}"), json!("y"))).collect();
+    for (body, field) in [
+        (with(json!({ "template": "nothing-of-ours" })), "template"),
+        (with(json!({ "template": 1 })), "template"),
+        (
+            with(json!({ "template": "slack", "blanks": {} })),
+            "template",
+        ),
+        (with(json!({ "blanks": [] })), "blanks"),
+        (with(json!({ "blanks": { "app_url": 1 } })), "blanks"),
+        (with(json!({ "blanks": many })), "blanks"),
+        (with(json!({ "blanks": {} })), "blanks.app_url"),
+        (
+            with(json!({ "blanks": { "app_url": "http://grafana.example.com" } })),
+            "blanks.app_url",
+        ),
+        (
+            with(json!({ "blanks": { "app_url": "https://a.example.com", "team": "x" } })),
+            "blanks.team",
+        ),
+        (
+            with(json!({ "oidc": { "redirect_addresses": ["https://a.example.com/*"] } })),
+            "oidc.redirect_addresses[0]",
+        ),
+        (
+            with(json!({ "oidc": { "public": true, "pkce_required": false } })),
+            "oidc.pkce_required",
+        ),
+        (with(json!({ "oidc": "none" })), "oidc"),
+        (with(json!({ "name": "Not A Name" })), "name"),
+        (with(json!({ "colour": "red" })), "colour"),
+        (
+            json!({ "blanks": {}, "name": "notes", "oidc": { "public": true } }),
+            "blanks",
+        ),
+    ] {
+        let said = api.post(APPS, body.clone(), &admin).await;
+        assert_eq!(
+            (said.status, &said.json()["field"]),
+            (422, &json!(field)),
+            "{body}: {}",
+            said.text
+        );
+        assert!(said.text.len() < 8 * 1024, "{}", said.text.len());
+    }
+    let apps = api.get(APPS, &admin).await.good();
+    assert_eq!(apps["items"].as_array().unwrap().len(), 1, "{apps}");
 }
 
 #[tokio::test]

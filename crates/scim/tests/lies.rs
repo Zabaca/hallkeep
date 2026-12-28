@@ -197,7 +197,7 @@ async fn nobody_is_called_closed_whose_account_is_open() {
                 let about = peer.put_there(theirs).await;
                 let app = app(&peer, &ways, closing);
                 let gone = left(&keeps(&robin, &about));
-                let well = app.look_up(&peer, &gone, NOW).await.unwrap();
+                let well = app.look_up(&peer, &gone, &nobody(), NOW).await.unwrap();
                 assert!(matches!(well, Step::Close { .. }), "{well:?}");
                 let lies = Lies {
                     peer: &peer,
@@ -211,19 +211,19 @@ async fn nobody_is_called_closed_whose_account_is_open() {
                 let mut listing = Listing::new();
                 if app.read_on(&lies, &mut listing, NOW).await.is_ok() {
                     let people = std::slice::from_ref(&gone);
-                    let unasked = app.preview(people, &listing).unwrap();
+                    let unasked = app.preview(people, &nobody(), &listing).unwrap();
                     assert_ne!(unasked.steps[0].1, Step::Nothing, "{case}");
                     if app.ask_for(&lies, people, &mut listing, NOW).await.is_ok() {
-                        let whole = app.preview(people, &listing).unwrap();
+                        let whole = app.preview(people, &nobody(), &listing).unwrap();
                         assert_ne!(whole.steps[0].1, Step::Nothing, "{case}");
                         let is_left_out = matches!(lie, Lie::LeavesOut | Lie::PagesOverlap);
                         assert_eq!(!whole.left_out.is_empty(), is_left_out, "{case}");
                     }
                 }
-                let looked = app.look_up(&lies, &gone, NOW).await;
+                let looked = app.look_up(&lies, &gone, &nobody(), NOW).await;
                 assert_ne!(looked, Ok(Step::Nothing), "{case}");
 
-                let done = app.take(&lies, &gone, &well, NOW).await;
+                let done = take(&app, &lies, &gone, &well).await;
                 if done.is_ok() {
                     said += 1;
                     assert!(!is_in().await, "{case}");
@@ -238,7 +238,10 @@ async fn nobody_is_called_closed_whose_account_is_open() {
                 }
                 if lie == Lie::None {
                     assert_eq!(done, Ok(None), "{case}");
-                    assert_eq!(app.look_up(&peer, &gone, NOW).await, Ok(Step::Nothing));
+                    assert_eq!(
+                        app.look_up(&peer, &gone, &nobody(), NOW).await,
+                        Ok(Step::Nothing)
+                    );
                 }
             }
         }
@@ -272,11 +275,13 @@ async fn a_list_with_fewer_than_it_says_is_not_whole() {
     };
     let listing = read(Lie::PagesOverlap).await;
     assert!(!listing.is_whole());
-    let preview = app.preview(&[left(&robin)], &listing).unwrap();
+    let preview = app.preview(&[left(&robin)], &nobody(), &listing).unwrap();
     assert_eq!(preview.unread, 1);
     assert_eq!(preview.steps[0].1, Step::Unclear(Unclear::LeftOut));
     // One who is to get an account is looked up first, so nothing is made beside it.
-    let first = app.preview(std::slice::from_ref(&robin), &listing).unwrap();
+    let first = app
+        .preview(std::slice::from_ref(&robin), &nobody(), &listing)
+        .unwrap();
     assert!(matches!(first.steps[0].1, Step::Make(_)));
 
     // Of 150, 100 on a page, and the app counts the page.
@@ -286,7 +291,7 @@ async fn a_list_with_fewer_than_it_says_is_not_whole() {
     }
     let listing = read(Lie::CountsThePage).await;
     assert!(listing.is_whole());
-    let preview = app.preview(&[robin], &listing).unwrap();
+    let preview = app.preview(&[robin], &nobody(), &listing).unwrap();
     assert_eq!((preview.not_known.len(), preview.unread), (149, 0));
 }
 
@@ -309,12 +314,12 @@ async fn nobody_is_made_beside_an_account_that_a_list_may_leave_out() {
         about: String::from("none"),
     };
     let robin = has(ROBIN, "Robin Vega");
-    let looked = app.look_up(&lies, &robin, NOW).await;
+    let looked = app.look_up(&lies, &robin, &nobody(), NOW).await;
     assert_eq!(looked, Ok(Step::Unclear(Unclear::LeftOut)));
     let Should::Have(profile) = robin.should.clone() else {
         panic!("they should have one")
     };
-    let made = app.take(&lies, &robin, &Step::Make(profile), NOW).await;
+    let made = take(&app, &lies, &robin, &Step::Make(profile)).await;
     assert_eq!(made, Err(Fault::NotSure));
     assert_eq!(peer.writes(), 0);
 }
@@ -335,7 +340,7 @@ async fn an_account_that_is_somebody_elses_by_now_is_not_touched() {
             let app = app(&peer, &ways, Closing::Deactivate);
             let robin = keeps(&has(ROBIN, "Robin Vega"), &kims);
             for person in [robin.clone(), left(&robin)] {
-                let step = app.look_up(&peer, &person, NOW).await.unwrap();
+                let step = app.look_up(&peer, &person, &nobody(), NOW).await.unwrap();
                 let Step::Unclear(Unclear::AnotherId(there)) = &step else {
                     panic!("{step:?}")
                 };
@@ -344,7 +349,7 @@ async fn an_account_that_is_somebody_elses_by_now_is_not_touched() {
                 let both = [person.clone(), kim.clone()];
                 let whole = preview(&app, &peer, &both).await;
                 if foreign == id(&kim) {
-                    let somebody_elses = Step::Unclear(Unclear::SomebodyElses(kim.id));
+                    let somebody_elses = Step::Unclear(Unclear::SomebodyElses(kim.id.into()));
                     assert_eq!(whole.steps[0].1, somebody_elses);
                     assert!(!matches!(whole.steps[1].1, Step::Unclear(_)));
                 }
@@ -352,9 +357,9 @@ async fn an_account_that_is_somebody_elses_by_now_is_not_touched() {
                 let was = json!({ "externalId": id(&robin) });
                 let old = StandIn::new(quirks);
                 old.put_there(with(account(KIM, "Kim Lee"), was)).await;
-                let step = app.look_up(&old, &person, NOW).await.unwrap();
+                let step = app.look_up(&old, &person, &nobody(), NOW).await.unwrap();
                 assert!(step.account().is_some(), "{step:?}");
-                let taken = app.take(&peer, &person, &step, NOW).await;
+                let taken = take(&app, &peer, &person, &step).await;
                 assert_eq!(taken, Err(Fault::Different));
             }
             assert_eq!((peer.writes(), peer.all().await), (0, before));
@@ -370,18 +375,18 @@ async fn a_match_is_read_again_before_it_is_taken() {
         let a1 = peer.put_there(account(ROBIN, "Robin Vega")).await;
         let app = app(&peer, &ways, Closing::Deactivate);
         let robin = has(ROBIN, "Robin Vega");
-        let mut step = app.look_up(&peer, &robin, NOW).await.unwrap();
+        let mut step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
         if ways.external_ids == ExternalIds::Kept {
             // Such an app is told our id, and that is no match yet.
-            app.take(&peer, &robin, &step, NOW).await.unwrap();
-            step = app.look_up(&peer, &robin, NOW).await.unwrap();
+            take(&app, &peer, &robin, &step).await.unwrap();
+            step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
         }
         assert!(matches!(step, Step::Matched { .. }), "{step:?}");
-        let taken = app.take(&peer, &robin, &step, NOW).await.unwrap();
+        let taken = take(&app, &peer, &robin, &step).await.unwrap();
         assert_eq!(taken.unwrap().id.as_str(), a1);
         let kims = with(account(KIM, "Kim Lee"), json!({ "externalId": null }));
         peer.alter(&a1, kims).await;
-        let taken = app.take(&peer, &robin, &step, NOW).await;
+        let taken = take(&app, &peer, &robin, &step).await;
         assert_eq!(taken, Err(Fault::Different), "{ways:?}");
     }
 }
@@ -468,6 +473,7 @@ async fn only_an_account_with_our_id_is_taken_for_the_one_that_was_made() {
             hallkeep_scim::Token::new(TOKEN).unwrap(),
             ways.clone(),
             Closing::Deactivate,
+            false,
         );
         let sends = Makes {
             answer: answer(status, &named.to_string()),
@@ -495,7 +501,7 @@ async fn a_second_account_with_our_id_is_seen_and_in_any_capitals() {
         let kept = peer.put_there(first.clone()).await;
         let app = app(&peer, &ways, Closing::Deactivate);
         // By our id alone, whatever its capitals.
-        let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+        let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
         let by_id = matches!(
             &step,
             Step::Change {
@@ -506,7 +512,7 @@ async fn a_second_account_with_our_id_is_seen_and_in_any_capitals() {
         assert!(by_id, "{step:?}");
         let open = peer.put_there(second.clone()).await;
         for gone in [left(&robin), left(&keeps(&robin, &kept))] {
-            let step = app.look_up(&peer, &gone, NOW).await.unwrap();
+            let step = app.look_up(&peer, &gone, &nobody(), NOW).await.unwrap();
             assert_eq!(step.account().unwrap().id.as_str(), open);
             assert_eq!(
                 preview(&app, &peer, std::slice::from_ref(&gone))
@@ -515,7 +521,7 @@ async fn a_second_account_with_our_id_is_seen_and_in_any_capitals() {
                     .1,
                 step
             );
-            app.take(&peer, &gone, &step, NOW).await.unwrap();
+            take(&app, &peer, &gone, &step).await.unwrap();
             assert!(open_ids(&peer.all().await).is_empty());
             peer.alter(&open, json!({ "active": true })).await;
         }
@@ -542,7 +548,7 @@ async fn nothing_that_is_shown_in_a_log_says_who_it_is() {
     app.ask_for(&peer, &people, &mut listing, NOW)
         .await
         .unwrap();
-    let whole = app.preview(&people, &listing).unwrap();
+    let whole = app.preview(&people, &nobody(), &listing).unwrap();
     assert!(matches!(whole.steps[0].1, Step::Change { .. }));
     assert!(matches!(
         whole.steps[1].1,

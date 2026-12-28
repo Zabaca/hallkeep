@@ -1,9 +1,10 @@
 //! Apps and how each is connected. Whoever adds one with OpenID Connect is told everything that the app's own
 //! settings page asks for.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::http::Method;
+use hallkeep_config::templates::Own;
 use hallkeep_core::{
     App, AppChange, AppConnection, AppId, AppSignIns, AppStanding, Made, NewApp, NotKnown,
     OidcAddresses, OidcConnection, Permission, Pointed, Ref, Thing, Works,
@@ -23,6 +24,7 @@ use crate::problem::Problem;
 use crate::route::{Answer, Call, Route, SEARCH, page, search};
 use crate::saml::{Basics, STAY_IN, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent};
 use crate::shown::{List, Note};
+use crate::templates::{InTheApp, from_template};
 use crate::{Storage, rules, saml};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -356,6 +358,10 @@ pub struct AppInFull {
     saml_settings: Option<SamlSettings>,
     /// What is still to be done, or to be known.
     notes: Vec<Note>,
+    /// What to put where in the app, when a template made it just now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    in_the_app: Option<InTheApp>,
 }
 
 /// An app, with the configuration file that it comes from.
@@ -494,6 +500,7 @@ impl AppInFull {
             settings,
             saml_settings,
             notes,
+            in_the_app: None,
         }
     }
 }
@@ -532,9 +539,21 @@ impl Settings {
 }))]
 #[allow(dead_code, reason = "it describes what `add` reads")]
 pub struct AppToAdd {
+    /// The name of a template (`GET .../templates`). What it says of the app stands for whatever is
+    /// left out here, and the answer says what to put where in the app.
+    #[schema(nullable = false, example = "grafana")]
+    template: Option<String>,
+    /// What the template asks for, by name, such as {"app_url": "https://grafana.example.com"}.
+    #[schema(nullable = false, example = json!({"app_url": "https://grafana.example.com"}))]
+    blanks: Option<BTreeMap<String, String>>,
     /// Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.
-    #[schema(max_length = 63, pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")]
-    name: String,
+    /// Has to be there without a template.
+    #[schema(
+        max_length = 63,
+        pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        nullable = false
+    )]
+    name: Option<String>,
     /// What people read. Without it, the name.
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
@@ -545,7 +564,8 @@ pub struct AppToAdd {
     /// Without this, false.
     #[schema(nullable = false)]
     needs_full_name: Option<bool>,
-    /// For an app that uses OpenID Connect, and for one that gets a front check. Every app has this or `saml`.
+    /// For an app that uses OpenID Connect, and for one that gets a front check. Every app has
+    /// this or `saml`, or a template that says it.
     #[schema(nullable = false)]
     oidc: Option<OidcToAdd>,
     /// For an app that uses SAML.
@@ -717,6 +737,7 @@ const PKCE_NEEDED: (&str, &str) = (
 
 async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
+    let filled = from_template(&mut body)?;
     let name = body.need("name", "\"grafana-prod\"", rules::name);
     let title = body.may("title", rules::title);
     let launch_address = body.may("launch_address", rules::web_address);
@@ -725,11 +746,17 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let such_as = "{\"redirect_addresses\": [\"https://grafana.example.com/login/generic_oauth\"]}";
     let by_saml = body.has("saml");
     if by_saml && body.has("oidc") {
-        body.fault(
-            "saml",
-            "An app signs people in with OpenID Connect or with SAML, and both were sent.",
-            "Send the one that the app is to use. OpenID Connect is the better one where it takes both.",
-        );
+        let (detail, fix) = match &filled {
+            Some(_) => (
+                "The template connects the app with OpenID Connect, and SAML was sent too.",
+                "Leave \"saml\" out, or the template with its blanks.",
+            ),
+            None => (
+                "An app signs people in with OpenID Connect or with SAML, and both were sent.",
+                "Send the one that the app is to use. OpenID Connect is the better one where it takes both.",
+            ),
+        };
+        body.fault("saml", detail, fix);
     } else if !by_saml {
         body.has_to_be_there("oidc", such_as);
     }
@@ -802,7 +829,15 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let version = app.version;
     // The secret made just now is nobody's when the app was there before.
     let secret = Some(&secret).filter(|_| !before && app.oidc().is_some_and(|oidc| !oidc.public));
-    let app = AppInFull::of(app, &call, secret).await;
+    let mut app = AppInFull::of(app, &call, secret).await;
+    app.in_the_app = filled.zip(app.settings.as_ref()).map(|(filled, settings)| {
+        let own = Own {
+            issuer: &settings.issuer,
+            client_id: &settings.client_id,
+            client_secret: settings.client_secret.as_deref(),
+        };
+        InTheApp::of(&filled, &own)
+    });
     Ok(Answer::made(&app, before).at_version(version))
 }
 

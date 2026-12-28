@@ -15,6 +15,7 @@ use crate::{
     EntryId, ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
     MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId,
     PlanFailure, Role, RoleId, SamlConnection, SamlFailure, SamlKeyFailure, Session, Storage,
+    provisioning::ProvisioningFailure,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -610,6 +611,7 @@ pub enum Failure {
     Asking(AskingFailure),
     SamlKey(SamlKeyFailure),
     Saml(SamlFailure),
+    Provisioning(ProvisioningFailure),
 }
 
 /// What the API needs of the database.

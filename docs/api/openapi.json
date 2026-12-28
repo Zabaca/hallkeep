@@ -27,7 +27,7 @@
             }
           }
         },
-        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `entry_not_found` | 404 | There is no such entry here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `access_request_not_found` | 404 | There is no such request for access here |\n| `departure_not_found` | 404 | There is no report on them |\n| `departure_not_written` | 404 | The report on them was not written |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `too_many_app_roles` | 409 | The app has too many roles |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `owner_by_address` | 422 | A new owner has to be named by their id |\n| `owner_came_back` | 422 | Whoever came back is made an owner by hand |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |\n| `plan_too_large` | 422 | The file is too much for one plan |\n| `plans_busy` | 503 | Other files are being worked on |\n| `waits_for_approval` | 409 | The change waits for a person |\n| `too_many_wait` | 409 | Too many changes wait for a person |\n| `no_longer_waits` | 409 | It does not wait any more |\n| `changed_meanwhile` | 409 | It would do something else by now |\n| `sign_in_again` | 403 | This takes a sign-in from the last minutes |\n| `for_people` | 403 | Only a person can do this |\n| `other_apps` | 403 | The key is for other apps |\n| `own_request` | 403 | Nobody answers what they asked for themselves |\n| `saml_key_not_found` | 404 | There is no such key for SAML here |\n| `saml_key_exists` | 409 | There is a second key for SAML already |\n| `saml_key_signs` | 409 | The key for SAML is in use |\n| `saml_key_over` | 409 | The certificate has ended |\n| `saml_key_closed` | 409 | The key for SAML does not open |\n| `app_not_saml` | 409 | The app does not use SAML |\n| `app_not_oidc` | 409 | The app does not use OpenID Connect |\n| `saml_address_taken` | 409 | The address belongs to another app |\n| `saml_person_id_taken` | 409 | Somebody else has this id at the app |\n| `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |\n| `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |\n| `saml_id_fixed` | 409 | The app keeps its id |\n| `saml_person_id_unfit` | 422 | This cannot be an id |",
+        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `entry_not_found` | 404 | There is no such entry here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `access_request_not_found` | 404 | There is no such request for access here |\n| `departure_not_found` | 404 | There is no report on them |\n| `departure_not_written` | 404 | The report on them was not written |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `too_many_app_roles` | 409 | The app has too many roles |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `owner_by_address` | 422 | A new owner has to be named by their id |\n| `owner_came_back` | 422 | Whoever came back is made an owner by hand |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |\n| `plan_too_large` | 422 | The file is too much for one plan |\n| `plans_busy` | 503 | Other files are being worked on |\n| `waits_for_approval` | 409 | The change waits for a person |\n| `too_many_wait` | 409 | Too many changes wait for a person |\n| `no_longer_waits` | 409 | It does not wait any more |\n| `changed_meanwhile` | 409 | It would do something else by now |\n| `sign_in_again` | 403 | This takes a sign-in from the last minutes |\n| `for_people` | 403 | Only a person can do this |\n| `other_apps` | 403 | The key is for other apps |\n| `own_request` | 403 | Nobody answers what they asked for themselves |\n| `saml_key_not_found` | 404 | There is no such key for SAML here |\n| `saml_key_exists` | 409 | There is a second key for SAML already |\n| `saml_key_signs` | 409 | The key for SAML is in use |\n| `saml_key_over` | 409 | The certificate has ended |\n| `saml_key_closed` | 409 | The key for SAML does not open |\n| `app_not_saml` | 409 | The app does not use SAML |\n| `app_not_oidc` | 409 | The app does not use OpenID Connect |\n| `saml_address_taken` | 409 | The address belongs to another app |\n| `saml_person_id_taken` | 409 | Somebody else has this id at the app |\n| `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |\n| `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |\n| `saml_id_fixed` | 409 | The app keeps its id |\n| `saml_person_id_unfit` | 422 | This cannot be an id |\n| `app_not_provisioned` | 409 | Hallkeep does not look after the accounts in the app |\n| `token_needed_again` | 422 | The app's token is needed again |",
         "headers": {
           "Retry-After": {
             "description": "After how many seconds to try again, where waiting helps.",
@@ -788,6 +788,10 @@
           },
           {
             "properties": {
+              "in_the_app": {
+                "$ref": "#/components/schemas/InTheApp",
+                "description": "What to put where in the app, when a template made it just now."
+              },
               "notes": {
                 "description": "What is still to be done, or to be known.",
                 "items": {
@@ -1261,6 +1265,73 @@
         ],
         "type": "string"
       },
+      "AppTemplate": {
+        "description": "An app that Hallkeep knows how to connect.",
+        "properties": {
+          "blanks": {
+            "description": "What has to be given, when it can be connected.",
+            "items": {
+              "$ref": "#/components/schemas/TemplateBlank"
+            },
+            "type": "array"
+          },
+          "cannot": {
+            "description": "Why Hallkeep cannot connect it. Null when it can.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fills": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TemplateFills",
+                "description": "What the template says of the app, so that it can be told before it is made. Null when the\napp cannot be connected."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "description": "Give this as \"template\" when the app is added.",
+            "example": "grafana",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/TemplatePlan"
+          },
+          "title": {
+            "example": "Grafana",
+            "type": "string"
+          },
+          "tried": {
+            "description": "Whether somebody signed in to it by what Hallkeep says of it, and did not only read its\ndocumentation.",
+            "example": true,
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The version of the app that was tried or read about.",
+            "example": "13.4.1",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "tried",
+          "version",
+          "plan",
+          "cannot",
+          "blanks",
+          "fills"
+        ],
+        "type": "object"
+      },
       "AppToAdd": {
         "description": "An app to add.",
         "example": {
@@ -1273,13 +1344,26 @@
           "title": "Grafana"
         },
         "properties": {
+          "blanks": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What the template asks for, by name, such as {\"app_url\": \"https://grafana.example.com\"}.",
+            "example": {
+              "app_url": "https://grafana.example.com"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "launch_address": {
             "description": "Where the page with a person's apps leads. Without one the app is named there and is no link.",
             "maxLength": 2000,
             "type": "string"
           },
           "name": {
-            "description": "Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.",
+            "description": "Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.\nHas to be there without a template.",
             "maxLength": 63,
             "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
             "type": "string"
@@ -1290,11 +1374,16 @@
           },
           "oidc": {
             "$ref": "#/components/schemas/OidcToAdd",
-            "description": "For an app that uses OpenID Connect, and for one that gets a front check. Every app has this or `saml`."
+            "description": "For an app that uses OpenID Connect, and for one that gets a front check. Every app has\nthis or `saml`, or a template that says it."
           },
           "saml": {
             "$ref": "#/components/schemas/SamlToAdd",
             "description": "For an app that uses SAML."
+          },
+          "template": {
+            "description": "The name of a template (`GET .../templates`). What it says of the app stands for whatever is\nleft out here, and the answer says what to put where in the app.",
+            "example": "grafana",
+            "type": "string"
           },
           "title": {
             "description": "What people read. Without it, the name.",
@@ -1302,9 +1391,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
         "type": "object"
       },
       "AppToChange": {
@@ -2402,7 +2488,9 @@
           "saml_person_id_was_taken",
           "saml_person_id_elsewhere",
           "saml_id_fixed",
-          "saml_person_id_unfit"
+          "saml_person_id_unfit",
+          "app_not_provisioned",
+          "token_needed_again"
         ],
         "type": "string"
       },
@@ -3280,6 +3368,59 @@
             "description": "The organization that an app was offered to."
           }
         ]
+      },
+      "InTheApp": {
+        "description": "What to put where in an app that a template made.",
+        "properties": {
+          "notes": {
+            "description": "What costs an hour if nobody says it.",
+            "example": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "description": "In the order of doing it.",
+            "items": {
+              "$ref": "#/components/schemas/SettingInApp"
+            },
+            "type": "array"
+          },
+          "template": {
+            "example": "grafana",
+            "type": "string"
+          },
+          "title": {
+            "example": "Grafana",
+            "type": "string"
+          },
+          "tried": {
+            "example": true,
+            "type": "boolean"
+          },
+          "version": {
+            "example": "13.4.1",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "$ref": "#/components/schemas/PlaceInApp",
+            "description": "Where in the app its settings for signing in are."
+          }
+        },
+        "required": [
+          "template",
+          "title",
+          "where",
+          "settings",
+          "notes",
+          "tried",
+          "version"
+        ],
+        "type": "object"
       },
       "Invitation": {
         "description": "An invitation, without its link.",
@@ -5103,6 +5244,27 @@
         ],
         "description": "A person, with what whoever manages them has to know."
       },
+      "PlaceInApp": {
+        "properties": {
+          "address": {
+            "description": "The page of the app, when it has one address.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "example": "In the settings, under Authentication, Generic OAuth.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "address"
+        ],
+        "type": "object"
+      },
       "Plan": {
         "description": "What a configuration file changes.",
         "properties": {
@@ -5566,6 +5728,7 @@
           "stops_sign_in",
           "sends_elsewhere",
           "changes_who_is_who",
+          "changes_app_accounts",
           "changes_way_in",
           "changes_mail",
           "changes_approval"
@@ -6206,6 +6369,49 @@
         ],
         "type": "object"
       },
+      "SettingInApp": {
+        "description": "One setting of the app.",
+        "properties": {
+          "field": {
+            "description": "As the app calls it.",
+            "example": "client_id",
+            "type": "string"
+          },
+          "note": {
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "optional": {
+            "description": "The app works without it.",
+            "example": false,
+            "type": "boolean"
+          },
+          "secret": {
+            "description": "Whether it holds the secret.",
+            "example": false,
+            "type": "boolean"
+          },
+          "value": {
+            "description": "What to put there. Null when it holds the secret, which is shown only when it is made.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "field",
+          "value",
+          "secret",
+          "optional",
+          "note"
+        ],
+        "type": "object"
+      },
       "SettingShown": {
         "description": "A setting that changes. A secret is never among them.",
         "properties": {
@@ -6573,6 +6779,115 @@
         ],
         "example": "access",
         "type": "string"
+      },
+      "TemplateBlank": {
+        "properties": {
+          "example": {
+            "example": "https://grafana.example.com",
+            "type": "string"
+          },
+          "find": {
+            "description": "Where to find it.",
+            "example": "The address at which people open Grafana.",
+            "type": "string"
+          },
+          "name": {
+            "example": "app_url",
+            "type": "string"
+          },
+          "title": {
+            "example": "Grafana's address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "find",
+          "example"
+        ],
+        "type": "object"
+      },
+      "TemplateFills": {
+        "description": "What a template stands for when an app is added from it.",
+        "properties": {
+          "groups_in_id_token": {
+            "example": true,
+            "type": "boolean"
+          },
+          "offline_access": {
+            "example": true,
+            "type": "boolean"
+          },
+          "pkce_required": {
+            "example": true,
+            "type": "boolean"
+          },
+          "profile_in_id_token": {
+            "example": false,
+            "type": "boolean"
+          },
+          "public": {
+            "example": false,
+            "type": "boolean"
+          },
+          "redirect_addresses": {
+            "description": "With the name of a blank in braces where what was given goes.",
+            "example": [
+              "{app_url}/login/generic_oauth"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "redirect_addresses",
+          "public",
+          "pkce_required",
+          "groups_in_id_token",
+          "profile_in_id_token",
+          "offline_access"
+        ],
+        "type": "object"
+      },
+      "TemplatePlan": {
+        "description": "Whether the app has to be paid for before single sign-on works in it.",
+        "properties": {
+          "needs": {
+            "description": "Which plans of the app have it.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "single_sign_on": {
+            "description": "`free`, `paid` or `unknown`.",
+            "example": "free",
+            "type": "string"
+          }
+        },
+        "required": [
+          "single_sign_on",
+          "needs"
+        ],
+        "type": "object"
+      },
+      "Templates": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppTemplate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
       },
       "ToldApp": {
         "description": "What the app was answered.",
@@ -8589,6 +8904,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "needs_full_name": false,
@@ -8713,6 +9048,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "needs_full_name": false,
@@ -9253,6 +9608,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "lacking_names": {
                     "people": [
                       {
@@ -9443,6 +9818,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "lacking_names": {
                     "people": [
                       {
@@ -11689,6 +12084,26 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "in_the_app": {
+                    "notes": [],
+                    "settings": [
+                      {
+                        "field": "client_id",
+                        "note": null,
+                        "optional": false,
+                        "secret": false,
+                        "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                      }
+                    ],
+                    "template": "grafana",
+                    "title": "Grafana",
+                    "tried": true,
+                    "version": "13.4.1",
+                    "where": {
+                      "address": null,
+                      "text": "In the settings, under Authentication, Generic OAuth."
+                    }
+                  },
                   "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "needs_full_name": false,
@@ -17543,7 +17958,7 @@
         "summary": "Shows the sign-in rules: what people have to prove before they are let in, and for how long that counts."
       },
       "patch": {
-        "description": "They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization. Needs the permission `change_organization`.",
+        "description": "They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.",
         "operationId": "change_rules",
         "parameters": [
           {
@@ -18247,6 +18662,73 @@
           }
         },
         "summary": "From then on this key signs every answer to apps with SAML. The one that did stays beside it."
+      }
+    },
+    "/api/v1/organizations/{organization}/templates": {
+      "get": {
+        "description": "Give the name of one as \"template\" when an app is added, with what it asks for as \"blanks\". Needs the permission `read`.",
+        "operationId": "app_templates",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "blanks": [
+                        {
+                          "example": "https://grafana.example.com",
+                          "find": "The address at which people open Grafana.",
+                          "name": "app_url",
+                          "title": "Grafana's address"
+                        }
+                      ],
+                      "cannot": null,
+                      "fills": {
+                        "groups_in_id_token": true,
+                        "offline_access": true,
+                        "pkce_required": true,
+                        "profile_in_id_token": false,
+                        "public": false,
+                        "redirect_addresses": [
+                          "{app_url}/login/generic_oauth"
+                        ]
+                      },
+                      "name": "grafana",
+                      "plan": {
+                        "needs": null,
+                        "single_sign_on": "free"
+                      },
+                      "title": "Grafana",
+                      "tried": true,
+                      "version": "13.4.1"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Templates"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists the apps that Hallkeep knows how to connect, with what each asks for."
       }
     }
   },

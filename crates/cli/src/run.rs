@@ -185,6 +185,8 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
     match command {
         AppCommand::Add {
             name,
+            template,
+            blanks,
             title,
             redirects,
             logouts,
@@ -199,43 +201,70 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             needs_full_name,
             once,
         } => {
-            let mut body = json!({
-                "name": name,
-                "needs_full_name": needs_full_name,
-                "oidc": {
-                    "logout_addresses": logouts,
-                    "public": public,
-                    "pkce_required": !no_pkce,
-                    "groups_in_id_token": groups_in_id_token,
-                    "profile_in_id_token": profile_in_id_token,
-                    "offline_access": offline_access,
-                    "outlasts_sign_out": outlasts_sign_out,
-                },
-            });
-            for (at, name, given) in [
-                ("", "title", title),
-                ("", "launch_address", launch_address),
-                ("/oidc", "tell_sign_out_address", tell_sign_out_address),
+            // Only what was given is sent, so that a template can stand for the rest.
+            let mut oidc = Map::new();
+            for (name, on) in [
+                ("public", public),
+                ("groups_in_id_token", groups_in_id_token),
+                ("profile_in_id_token", profile_in_id_token),
+                ("offline_access", offline_access),
+                ("outlasts_sign_out", outlasts_sign_out),
             ] {
-                let place = body.pointer_mut(at).and_then(Value::as_object_mut);
-                if let (Some(given), Some(place)) = (given, place) {
-                    place.insert(name.to_owned(), json!(given));
+                if *on {
+                    oidc.insert(name.to_owned(), json!(true));
                 }
             }
-            let oidc = body.pointer_mut("/oidc").and_then(Value::as_object_mut);
-            if let Some(oidc) = oidc.filter(|_| !redirects.is_empty()) {
-                oidc.insert("redirect_addresses".to_owned(), json!(redirects));
+            if *no_pkce {
+                oidc.insert("pkce_required".to_owned(), json!(false));
             }
-            let ask = Ask::post(&["apps"], body).once(once.idempotency_key.as_deref());
-            let app = server.ask(ask).await?;
+            for (name, list) in [
+                ("redirect_addresses", redirects),
+                ("logout_addresses", logouts),
+            ] {
+                if !list.is_empty() {
+                    oidc.insert(name.to_owned(), json!(list));
+                }
+            }
+            if let Some(address) = tell_sign_out_address {
+                oidc.insert("tell_sign_out_address".to_owned(), json!(address));
+            }
+            let mut body = Map::from_iter([("oidc".to_owned(), Value::Object(oidc))]);
+            for (field, given) in [
+                ("name", name),
+                ("template", template),
+                ("title", title),
+                ("launch_address", launch_address),
+            ] {
+                if let Some(given) = given {
+                    body.insert(field.to_owned(), json!(given));
+                }
+            }
+            if *needs_full_name {
+                body.insert("needs_full_name".to_owned(), json!(true));
+            }
+            if !blanks.is_empty() {
+                body.insert("blanks".to_owned(), filled_in(blanks)?);
+            }
+            let ask = Ask::post(&["apps"], Value::Object(body));
+            let app = server
+                .ask(ask.once(once.idempotency_key.as_deref()))
+                .await?;
             Ok(Said::new(app, |app| {
-                let begins = format!(
-                    "The app {} is there, as {}. Its own settings page asks for some of these:",
+                let is_there = format!(
+                    "The app {} is there, as {}.",
                     text(app, "/title"),
                     text(app, "/name")
                 );
+                if app.get("in_the_app").is_some() {
+                    return in_the_app(app, &is_there);
+                }
+                let begins = format!("{is_there} Its own settings page asks for some of these:");
                 in_full(app, &begins)
             }))
+        }
+        AppCommand::Templates => {
+            let templates = server.ask(Ask::get(&["templates"])).await?;
+            Ok(Said::new(templates, templates_shown))
         }
         AppCommand::List => {
             let apps = server.list(|| Ask::get(&["apps"]), ALL).await?;
@@ -561,6 +590,107 @@ fn lacking_names(said: &Value) -> String {
     };
     format!(
         "\n\n{people} a first or a last name, which it needs. They are let in all the same.{who}\nWrite them with \"hallkeep person change ID --given-name NAME --family-name NAME\"."
+    )
+}
+
+/// What "--blank" was given, each by its name.
+fn filled_in(blanks: &[String]) -> Result<Value, Problem> {
+    let mut filled = Map::new();
+    for blank in blanks {
+        let Some((name, value)) = blank.split_once('=') else {
+            return Err(Problem::usage(
+                "value_wrong",
+                "--blank was given without a name. Nothing was made.",
+                "Give it as --blank NAME=VALUE, such as --blank app_url=https://grafana.example.com. \"hallkeep app templates\" says what each template asks for.",
+            ));
+        };
+        if filled.insert(name.to_owned(), json!(value)).is_some() {
+            return Err(Problem::usage(
+                "value_wrong",
+                "--blank gives one name twice. Nothing was made.",
+                "Give each name once.",
+            ));
+        }
+    }
+    Ok(Value::Object(filled))
+}
+
+/// What to put where in an app that was made of a template, in the words of the app.
+fn in_the_app(app: &Value, begins: &str) -> String {
+    let at = |name: &str| text(app, &format!("/in_the_app/{name}"));
+    let settings = items(app, "/in_the_app/settings");
+    let settings: Vec<_> = settings
+        .iter()
+        .map(|one| {
+            let mut value = text(one, "/value");
+            if value.is_empty() && flag(one, "/secret") {
+                if flag(app, "/oidc/public") {
+                    "(none: this app has no secret)"
+                } else {
+                    "(the secret is not shown again)"
+                }
+                .clone_into(&mut value);
+            }
+            let optional = if flag(one, "/optional") {
+                "  (optional)"
+            } else {
+                ""
+            };
+            (text(one, "/field"), format!("{value}{optional}"))
+        })
+        .collect();
+    let pairs_of: Vec<_> = settings
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect();
+    let address = at("where/address");
+    let address = match address.is_empty() {
+        true => address,
+        false => format!(" ({address})"),
+    };
+    let mut said = format!(
+        "{begins} Put these into {}.\n{}{address}\n\n{}",
+        at("title"),
+        at("where/text"),
+        pairs(&pairs_of)
+    );
+    for one in items(app, "/in_the_app/settings") {
+        if !text(one, "/note").is_empty() {
+            said.push_str(&format!(
+                "\n\n{}: {}",
+                text(one, "/field"),
+                text(one, "/note")
+            ));
+        }
+    }
+    for note in items(app, "/in_the_app/notes") {
+        said.push_str(&format!("\n\n{}", text(note, "")));
+    }
+    let checked = match (flag(app, "/in_the_app/tried"), at("version")) {
+        (true, version) if !version.is_empty() => {
+            format!("Tried with {} {version}.", at("title"))
+        }
+        (true, _) => "Tried.".to_owned(),
+        (false, _) => "Read in its documentation, and not tried.".to_owned(),
+    };
+    format!("{said}\n\n{checked}{}", notes(app))
+}
+
+fn templates_shown(templates: &Value) -> String {
+    let rows = items(templates, "/items").iter().map(|one| {
+        let asks: Vec<_> = items(one, "/blanks")
+            .iter()
+            .map(|blank| text(blank, "/name"))
+            .collect();
+        let asks = match text(one, "/cannot") {
+            why if why.is_empty() => format!("asks for {}", asks.join(", ")),
+            why => format!("not yet: {why}"),
+        };
+        [text(one, "/name"), text(one, "/title"), asks]
+    });
+    format!(
+        "{}\n\nAdd one with \"hallkeep app add --template NAME --blank NAME=VALUE\".",
+        table(["NAME", "APP", "CONNECTING IT"], rows.collect())
     )
 }
 

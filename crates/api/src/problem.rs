@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    ApprovalFailure, Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS, MOST_KEYS_OF_AGENT,
-    Missing, NotAllowed, Permission, Reason, Role, Thing,
+    AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS,
+    MOST_KEYS_OF_AGENT, Missing, NotAllowed, Permission, Reason, Role, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -217,6 +217,10 @@ codes! {
     SamlPersonIdElsewhere "saml_person_id_elsewhere" CONFLICT "This id at the app belongs to somebody whom you cannot see",
     SamlIdFixed "saml_id_fixed" CONFLICT "The app keeps its id",
     SamlPersonIdUnfit "saml_person_id_unfit" UNPROCESSABLE_ENTITY "This cannot be an id",
+
+    // 33
+    AppNotProvisioned "app_not_provisioned" CONFLICT "Hallkeep does not look after the accounts in the app",
+    TokenNeededAgain "token_needed_again" UNPROCESSABLE_ENTITY "The app's token is needed again",
 
     // The end.
 }
@@ -589,8 +593,10 @@ impl From<NotAllowed> for Problem {
             ),
             NotAllowed::LastOwner => Self::new(
                 Code::LastOwner,
-                "This is the last owner who can sign in by the organization's rules, and there is always one.",
-                "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey.",
+                "This is the last owner who counts as able to sign in by the organization's rules, and there is always one.",
+                format!(
+                    "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey. {AN_OWNER_CAN_SAY_SO}"
+                ),
             ),
             NotAllowed::OwnRecovery => Self::new(
                 Code::OwnRecovery,
@@ -812,6 +818,7 @@ impl From<Failure> for Problem {
             Failure::Asking(why) => why.into(),
             Failure::SamlKey(why) => why.into(),
             Failure::Saml(why) => why.into(),
+            Failure::Provisioning(why) => why.into(),
         }
     }
 }

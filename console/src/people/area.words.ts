@@ -21,7 +21,7 @@ export const words = {
     already_member: "Open them in People. To give them more, put them in a group.",
     already_invited: "Open the invitation that is there, and send it again or make a new link.",
     last_owner:
-      "Make somebody else an owner first: open them in People, then Advanced. After that, try this again.",
+      "Make somebody else an owner first: open them in People, then Advanced. After that, try this again. An owner who has not yet said that an address is theirs does not count by it. Where that is all that is missing, it is enough that they sign in and say so.",
     own_recovery: "Ask another admin to start it for you.",
     no_mail_server: "Whoever runs Hallkeep has to name a mail server first.",
     role_above_own: "Ask an owner to do it.",

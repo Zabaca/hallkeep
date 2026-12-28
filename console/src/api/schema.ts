@@ -1256,7 +1256,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of the sign-in rules, and leaves the rest as it is.
-         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization. Needs the permission `change_organization`.
+         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.
          */
         patch: operations["change_rules"];
         trace?: never;
@@ -1355,6 +1355,26 @@ export interface paths {
          * @description An app that does not have its certificate by then lets nobody in. The way back is the same request with the other key. Needs the permission `manage_apps`.
          */
         post: operations["sign_with_saml_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the apps that Hallkeep knows how to connect, with what each asks for.
+         * @description Give the name of one as "template" when an app is added, with what it asks for as "blanks". Needs the permission `read`.
+         */
+        get: operations["app_templates"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1752,6 +1772,8 @@ export interface components {
         };
         /** @description An app, with what to enter in its own settings. */
         AppInFull: components["schemas"]["App"] & {
+            /** @description What to put where in the app, when a template made it just now. */
+            in_the_app?: components["schemas"]["InTheApp"];
             /** @description What is still to be done, or to be known. */
             notes: components["schemas"]["Note"][];
             saml_settings: components["schemas"]["SamlSettings"] | null;
@@ -1971,6 +1993,36 @@ export interface components {
          * @enum {string}
          */
         AppSignInsState: "never_tried" | "works" | "stopped" | "not_known";
+        /** @description An app that Hallkeep knows how to connect. */
+        AppTemplate: {
+            /** @description What has to be given, when it can be connected. */
+            blanks: components["schemas"]["TemplateBlank"][];
+            /**
+             * @description Why Hallkeep cannot connect it. Null when it can.
+             * @example null
+             */
+            cannot: string | null;
+            fills: components["schemas"]["TemplateFills"] | null;
+            /**
+             * @description Give this as "template" when the app is added.
+             * @example grafana
+             */
+            name: string;
+            plan: components["schemas"]["TemplatePlan"];
+            /** @example Grafana */
+            title: string;
+            /**
+             * @description Whether somebody signed in to it by what Hallkeep says of it, and did not only read its
+             *     documentation.
+             * @example true
+             */
+            tried: boolean;
+            /**
+             * @description The version of the app that was tried or read about.
+             * @example 13.4.1
+             */
+            version: string | null;
+        };
         /**
          * @description An app to add.
          * @example {
@@ -1984,19 +2036,40 @@ export interface components {
          *     }
          */
         AppToAdd: {
+            /**
+             * @description What the template asks for, by name, such as {"app_url": "https://grafana.example.com"}.
+             * @example {
+             *       "app_url": "https://grafana.example.com"
+             *     }
+             */
+            blanks?: {
+                [key: string]: string;
+            };
             /** @description Where the page with a person's apps leads. Without one the app is named there and is no link. */
             launch_address?: string;
-            /** @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens. */
-            name: string;
+            /**
+             * @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.
+             *     Has to be there without a template.
+             */
+            name?: string;
             /**
              * @description Whether it needs a first and a last name of each person, so that whoever lacks one is named.
              *     Without this, false.
              */
             needs_full_name?: boolean;
-            /** @description For an app that uses OpenID Connect, and for one that gets a front check. Every app has this or `saml`. */
+            /**
+             * @description For an app that uses OpenID Connect, and for one that gets a front check. Every app has
+             *     this or `saml`, or a template that says it.
+             */
             oidc?: components["schemas"]["OidcToAdd"];
             /** @description For an app that uses SAML. */
             saml?: components["schemas"]["SamlToAdd"];
+            /**
+             * @description The name of a template (`GET .../templates`). What it says of the app stands for whatever is
+             *     left out here, and the answer says what to put where in the app.
+             * @example grafana
+             */
+            template?: string;
             /** @description What people read. Without it, the name. */
             title?: string;
         };
@@ -2498,7 +2571,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again";
         /** @description The report on somebody who left, or on what would end if they did. */
         Departure: {
             /** @description Every app that they could open, or that they opened as far as the audit log goes. Never a page of them. */
@@ -2933,6 +3006,26 @@ export interface components {
         } | {
             group: components["schemas"]["Short"];
         } | components["schemas"]["Short"];
+        /** @description What to put where in an app that a template made. */
+        InTheApp: {
+            /**
+             * @description What costs an hour if nobody says it.
+             * @example []
+             */
+            notes: string[];
+            /** @description In the order of doing it. */
+            settings: components["schemas"]["SettingInApp"][];
+            /** @example grafana */
+            template: string;
+            /** @example Grafana */
+            title: string;
+            /** @example true */
+            tried: boolean;
+            /** @example 13.4.1 */
+            version: string | null;
+            /** @description Where in the app its settings for signing in are. */
+            where: components["schemas"]["PlaceInApp"];
+        };
         /** @description An invitation, without its link. */
         Invitation: {
             /** @example robin@example.com */
@@ -3901,6 +3994,15 @@ export interface components {
         PersonToShow: components["schemas"]["Person"] & {
             recovery: components["schemas"]["RecoveryUnderWay"] | null;
         };
+        PlaceInApp: {
+            /**
+             * @description The page of the app, when it has one address.
+             * @example null
+             */
+            address: string | null;
+            /** @example In the settings, under Authentication, Generic OAuth. */
+            text: string;
+        };
         /** @description What a configuration file changes. */
         Plan: {
             /**
@@ -4189,7 +4291,7 @@ export interface components {
          * @example makes_admin
          * @enum {string}
          */
-        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_who_is_who" | "changes_way_in" | "changes_mail" | "changes_approval";
+        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_who_is_who" | "changes_app_accounts" | "changes_way_in" | "changes_mail" | "changes_approval";
         /**
          * @description A role inside Hallkeep.
          * @example admin
@@ -4542,6 +4644,31 @@ export interface components {
         SamlToCheck: {
             saml: components["schemas"]["SamlToChange"];
         };
+        /** @description One setting of the app. */
+        SettingInApp: {
+            /**
+             * @description As the app calls it.
+             * @example client_id
+             */
+            field: string;
+            /** @example null */
+            note: string | null;
+            /**
+             * @description The app works without it.
+             * @example false
+             */
+            optional: boolean;
+            /**
+             * @description Whether it holds the secret.
+             * @example false
+             */
+            secret: boolean;
+            /**
+             * @description What to put there. Null when it holds the secret, which is shown only when it is made.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            value: string | null;
+        };
         /** @description A setting that changes. A secret is never among them. */
         SettingShown: {
             /** @example title */
@@ -4725,6 +4852,55 @@ export interface components {
          * @enum {string}
          */
         StepName: "request" | "signed_in" | "app" | "membership" | "access" | "rules" | "answered" | "fetched" | "renewed" | "signed_out";
+        TemplateBlank: {
+            /** @example https://grafana.example.com */
+            example: string;
+            /**
+             * @description Where to find it.
+             * @example The address at which people open Grafana.
+             */
+            find: string;
+            /** @example app_url */
+            name: string;
+            /** @example Grafana's address */
+            title: string;
+        };
+        /** @description What a template stands for when an app is added from it. */
+        TemplateFills: {
+            /** @example true */
+            groups_in_id_token: boolean;
+            /** @example true */
+            offline_access: boolean;
+            /** @example true */
+            pkce_required: boolean;
+            /** @example false */
+            profile_in_id_token: boolean;
+            /** @example false */
+            public: boolean;
+            /**
+             * @description With the name of a blank in braces where what was given goes.
+             * @example [
+             *       "{app_url}/login/generic_oauth"
+             *     ]
+             */
+            redirect_addresses: string[];
+        };
+        /** @description Whether the app has to be paid for before single sign-on works in it. */
+        TemplatePlan: {
+            /**
+             * @description Which plans of the app have it.
+             * @example null
+             */
+            needs: string | null;
+            /**
+             * @description `free`, `paid` or `unknown`.
+             * @example free
+             */
+            single_sign_on: string;
+        };
+        Templates: {
+            items: components["schemas"]["AppTemplate"][];
+        };
         /** @description What the app was answered. */
         ToldApp: {
             /** @example This redirect_uri is not one of the app's. */
@@ -4930,6 +5106,8 @@ export interface components {
          *     | `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |
          *     | `saml_id_fixed` | 409 | The app keeps its id |
          *     | `saml_person_id_unfit` | 422 | This cannot be an id |
+         *     | `app_not_provisioned` | 409 | Hallkeep does not look after the accounts in the app |
+         *     | `token_needed_again` | 422 | The app's token is needed again |
          */
         Problem: {
             headers: {
@@ -6522,6 +6700,26 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "needs_full_name": false,
@@ -6631,6 +6829,26 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "needs_full_name": false,
@@ -6961,6 +7179,26 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "lacking_names": {
                      *         "people": [
                      *           {
@@ -7269,6 +7507,26 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "lacking_names": {
                      *         "people": [
                      *           {
@@ -9093,6 +9351,26 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "in_the_app": {
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
                      *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "needs_full_name": false,
@@ -14493,6 +14771,65 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    app_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "blanks": [
+                     *             {
+                     *               "example": "https://grafana.example.com",
+                     *               "find": "The address at which people open Grafana.",
+                     *               "name": "app_url",
+                     *               "title": "Grafana's address"
+                     *             }
+                     *           ],
+                     *           "cannot": null,
+                     *           "fills": {
+                     *             "groups_in_id_token": true,
+                     *             "offline_access": true,
+                     *             "pkce_required": true,
+                     *             "profile_in_id_token": false,
+                     *             "public": false,
+                     *             "redirect_addresses": [
+                     *               "{app_url}/login/generic_oauth"
+                     *             ]
+                     *           },
+                     *           "name": "grafana",
+                     *           "plan": {
+                     *             "needs": null,
+                     *             "single_sign_on": "free"
+                     *           },
+                     *           "title": "Grafana",
+                     *           "tried": true,
+                     *           "version": "13.4.1"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Templates"];
                 };
             };
             default: components["responses"]["Problem"];

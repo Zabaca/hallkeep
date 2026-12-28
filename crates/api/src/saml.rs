@@ -577,6 +577,10 @@ pub async fn change<S: Storage>(
         .into());
     }
     let (change, _) = sent.of(was, &*call.saml)?;
+    let new_id = change
+        .id
+        .clone()
+        .filter(|id| *id != was.id && !change.another_account);
     let id = Ref::Id(app.id);
     let does = moves(call, &id, &change).await?;
     // What was held together above is this version, and the store does not look at that again.
@@ -590,7 +594,12 @@ pub async fn change<S: Storage>(
         connection: hallkeep_core::AppConnection::Saml(Box::new(changed.connection)),
         ..app
     };
-    Ok((app, about_move(does, true)))
+    // An app that was said to be another account keeps its id, so there is never more than one of these.
+    let note = match new_id {
+        Some(id) => same_id(call, &app, &id).await,
+        None => about_move(does, true),
+    };
+    Ok((app, note))
 }
 
 /// What the change does to those whom two accounts know. When it says in the same breath that they are two,

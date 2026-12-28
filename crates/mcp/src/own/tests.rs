@@ -16,6 +16,7 @@ const CHOSEN: &[&str] = &[
     "ada@example.com",
     "apps.wiki.secret",
     "groups.staff]\\ntitle",
+    "https://app.example.com/scim/v2",
     "https://grafana.example.com/login/generic_oauth",
     "https://notes.example.com/saml",
     "login@example.com",

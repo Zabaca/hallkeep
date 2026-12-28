@@ -92,6 +92,14 @@ async fn an_app_with_saml_that_cannot_be_is_refused_and_makes_no_key() {
             "saml",
             "value_wrong",
         ),
+        (
+            with(&|new| {
+                new["template"] = json!("grafana");
+                new["blanks"] = json!({ "app_url": "grafana.example.com" });
+            }),
+            "saml",
+            "value_wrong",
+        ),
     ] {
         let said = api.post(APPS, new, &admin).await;
         assert_eq!(faults(&said), [(field.to_owned(), code.to_owned())]);
@@ -308,6 +316,19 @@ async fn whoever_adds_an_app_with_the_id_of_others_is_told() {
             assert_eq!(shared(&app), None);
         }
     }
+
+    // So is whoever gives an app such an id later, and nobody for a change of something else.
+    let mut other = notes();
+    other["name"] = json!("other");
+    other["saml"] = json!({ "id": "https://other.example.com",
+        "addresses": [{ "address": "https://other.example.com/saml" }] });
+    assert_eq!(shared(&api.post(APPS, other, &admin).await.good()), None);
+    let at = format!("{APPS}/other");
+    let same = json!({ "saml": { "id": "https://notes.example.com" } });
+    let app = api.patch(&at, same, &admin).await.good();
+    assert!(shared(&app).unwrap().contains("and 2 more."), "{app}");
+    let signed = json!({ "saml": { "signed": "answer" } });
+    assert_eq!(shared(&api.patch(&at, signed, &admin).await.good()), None);
 }
 
 /// Refusal R37.
