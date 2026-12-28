@@ -425,6 +425,8 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["invitations", id, "send-again"]) => {
             format!("hallkeep invitation send-again {id}")
         }
+        ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
+        ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
@@ -552,6 +554,10 @@ mod tests {
             (
                 "\"GET /api/v1/organizations/northwind/invitations?state=open\" lists them.",
                 "\"hallkeep invitation list --state open\" lists them.",
+            ),
+            (
+                "Look: \"GET /api/v1/organizations/northwind/saml\". Or \"POST /api/v1/organizations/northwind/saml/keys\".",
+                "Look: \"hallkeep saml show\". Or \"hallkeep saml new-key\".",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             (

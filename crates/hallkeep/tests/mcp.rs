@@ -1194,6 +1194,11 @@ fn about_a_person(
         ("post", "/rules/touches") => [["passkey"], ["password"]]
             .map(|methods| (None, json!({ "methods": methods })))
             .into(),
+        // It counts who was told to two apps, as the log says of each.
+        ("post", "/apps/{app}/saml/check") => vec![(
+            None,
+            json!({ "saml": { "addresses": [{ "address": "https://wiki.example.com/3" }] } }),
+        )],
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
@@ -1205,11 +1210,15 @@ fn about_a_person(
             | "/apps/{app}/offers"
             | "/apps/{app}/roles"
             | "/apps/{app}/secret"
-            | "/keys/{key}/renew",
+            | "/keys/{key}/renew"
+            | "/saml/keys"
+            | "/saml/keys/{saml_key}/sign",
         )
         | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")
         | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
-        | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}") => Vec::new(),
+        | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}" | "/saml/keys/{saml_key}") => {
+            Vec::new()
+        }
         _ => panic!("{method} {path} is new: say here how it is asked about a person"),
     }
 }

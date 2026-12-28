@@ -32,7 +32,7 @@ fn faults(said: &Said) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Refusal R53.
+/// Refusal R49.
 #[tokio::test]
 async fn an_app_with_saml_that_cannot_be_is_refused_and_makes_no_key() {
     let (api, admin) = start().await;
@@ -155,7 +155,7 @@ async fn an_app_with_saml_is_told_what_to_enter_and_changed_by_parts() {
         .collect();
     assert!(codes.contains(&&json!("saml_requests_checked")), "{app}");
 
-    // Refusal R53. What changes the app beside it is a request of its own, and nothing of it is done.
+    // What changes the app beside it is a request of its own, and nothing of it is done.
     let both = json!({ "title": "Other", "saml": { "signed": "answer" } });
     let said = api.patch(&at, both, &admin).await;
     assert_eq!(
@@ -269,7 +269,7 @@ async fn an_address_that_ends_a_word_says_so_before_and_after() {
     assert_eq!(told(&api.get(&at, &admin).await.good()), None);
 }
 
-/// Refusal R30, and R54 for a key that does not open.
+/// Refusal R37.
 #[tokio::test]
 async fn a_key_that_does_not_open_is_not_let_sign() {
     let (api, admin) = start().await;

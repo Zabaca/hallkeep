@@ -675,7 +675,9 @@ impl<'a> Teller<'a> {
                 "{who} was signed out of {app} at {when}: by signing out there, or because {app} gave its token back."
             ),
             EndedBy::AppOff => {
-                format!("{the_app} was turned off at {when}, which ends every sign-in to it.")
+                format!(
+                    "{the_app} was turned off at {when}, which ends every sign-in to an app with OpenID Connect."
+                )
             }
             EndedBy::MembershipEnded => format!(
                 "The membership of {who} ended at {when}, and with it every sign-in through this organization."

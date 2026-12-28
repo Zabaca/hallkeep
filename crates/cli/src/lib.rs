@@ -18,6 +18,7 @@ mod place;
 mod problem;
 mod profiles;
 mod run;
+mod saml;
 mod server;
 mod shown;
 mod templates;
