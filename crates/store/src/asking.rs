@@ -41,13 +41,19 @@ impl Asks for Store {
         app: AppId,
         title: &str,
         why: Option<&str>,
+        named: Option<OrganizationId>,
         now: OffsetDateTime,
     ) -> Result<()> {
         self.as_person(person, |mut tx| async move {
             // Of two presses at once, the second finds what the first has noted.
             hold(person).fetch_optional(tx.connection()).await?;
-            if may_ask(&tx.asked_for().await?, app, now) {
-                tx.note_asking(app, title, why, now).await?;
+            let mut all = tx.asked_for().await?;
+            if named.is_some() {
+                // A yes that is told here is of another one, or they would not be turned away.
+                all.retain(|one| one.app != app || one.yes.is_none());
+            }
+            if may_ask(&all, app, now) {
+                tx.note_asking(app, title, why, named, now).await?;
             }
             Ok((tx, ()))
         })
@@ -61,14 +67,16 @@ impl Tx<AsPerson> {
     /// somebody who is disabled.
     async fn asked_for(&mut self) -> Result<Vec<AskedFor>> {
         let rows = sqlx::query(
-            "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason, q.yes_at
+            "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason, q.yes_at,
+                q.named
             FROM asked_access q
             CROSS JOIN LATERAL (SELECT EXISTS (
                 SELECT FROM memberships m
                 JOIN people p ON p.id = m.person_id AND p.disabled_at IS NULL
                 JOIN access x ON x.organization_id = m.organization_id AND x.app_id = q.app_id
                 JOIN apps a ON a.id = q.app_id AND a.disabled_at IS NULL
-                WHERE m.person_id = $1 AND m.ended_at IS NULL AND (x.membership_id = m.id
+                WHERE m.person_id = $1 AND m.ended_at IS NULL
+                    AND (q.named IS NULL OR m.organization_id = q.named) AND (x.membership_id = m.id
                     OR x.group_id IN (SELECT i.group_id FROM group_members i
                         WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
                 AS it_is OFFSET 0) opens
@@ -91,6 +99,9 @@ impl Tx<AsPerson> {
                 asked_at: row.try_get("created_at")?,
                 no: answered_at.map(|at| No { at, reason }),
                 yes: row.try_get("yes_at")?,
+                named: row
+                    .try_get::<Option<Uuid>, _>("named")?
+                    .map(OrganizationId::from_uuid),
             })
         };
         rows.iter().map(read).collect()
@@ -103,6 +114,7 @@ impl Tx<AsPerson> {
         app: AppId,
         title: &str,
         why: Option<&str>,
+        named: Option<OrganizationId>,
         now: OffsetDateTime,
     ) -> Result<()> {
         let person = PersonId::from_uuid(self.person());
@@ -113,8 +125,8 @@ impl Tx<AsPerson> {
             .execute(self.connection())
             .await?;
         sqlx::query(
-            "INSERT INTO asked_access (person_id, app_id, id, app_title, why, created_at, expires_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO asked_access (person_id, app_id, id, app_title, why, created_at, expires_at, named)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(person.as_uuid())
         .bind(app.as_uuid())
@@ -123,6 +135,7 @@ impl Tx<AsPerson> {
         .bind(why)
         .bind(now)
         .bind(now + ASKING_LASTS + ASKED_AGAIN_FROM)
+        .bind(named.map(OrganizationId::as_uuid))
         .execute(self.connection())
         .await?;
         self.queue(&NewJob {
@@ -143,17 +156,17 @@ impl Tx<AsPerson> {
         asked: AskedId,
         now: OffsetDateTime,
     ) -> Result<Option<Asked>> {
-        let taken: Option<(Uuid, Option<String>, OffsetDateTime)> = sqlx::query_as(
+        let taken: Option<ToPassOn> = sqlx::query_as(
             "UPDATE asked_access SET passed_on_at = $3
             WHERE person_id = $1 AND id = $2 AND passed_on_at IS NULL AND answered_at IS NULL
-            RETURNING app_id, why, created_at",
+            RETURNING app_id, why, created_at, named",
         )
         .bind(self.person())
         .bind(asked.as_uuid())
         .bind(now)
         .fetch_optional(self.connection())
         .await?;
-        let Some((app, why, created_at)) = taken else {
+        let Some((app, why, created_at, named)) = taken else {
             return Ok(None);
         };
         let person = PersonId::from_uuid(self.person());
@@ -166,6 +179,7 @@ impl Tx<AsPerson> {
             app: AppId::from_uuid(app),
             why,
             created_at,
+            named: named.map(OrganizationId::from_uuid),
         };
         let goes_on =
             is_enabled == Some(true) && still_wanted && now < asked.created_at + ASKING_LASTS;
@@ -244,11 +258,16 @@ const IS_THEIRS: &str =
         WHERE e.person_id = $1 AND e.address_key = lower($2 COLLATE \"C\")
             AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL)";
 
+/// The app, why they ask, when they did and which organization the app had named.
+type ToPassOn = (Uuid, Option<String>, OffsetDateTime, Option<Uuid>);
+
 /// What somebody asked for, on its way to their organizations.
 struct Asked {
     app: AppId,
     why: Option<String>,
     created_at: OffsetDateTime,
+    /// Then it goes to this one alone: an admin of another could not give what they ask for.
+    named: Option<OrganizationId>,
 }
 
 impl PassesOn for Store {
@@ -268,6 +287,9 @@ impl PassesOn for Store {
             let places = tx.own_places().await?;
             let mut tx = tx.anywhere();
             for (organization, membership, _) in places {
+                if asked.named.is_some_and(|named| named != organization) {
+                    continue;
+                }
                 let mut there = tx.in_organization(organization).await?;
                 there.ask_here(person, membership, &asked).await?;
                 tx = there.anywhere();
@@ -821,7 +843,7 @@ mod tests {
     async fn ask(fixture: &Fixture, who: &Member, app: AppId, now: OffsetDateTime) {
         let store = &fixture.store;
         let why = Some("For the month's end.");
-        let asked = store.ask_for_access(who.person, app, "Payroll", why, now);
+        let asked = store.ask_for_access(who.person, app, "Payroll", why, None, now);
         asked.await.unwrap();
     }
 
@@ -1106,8 +1128,8 @@ mod tests {
         let app = payroll(&fixture).await;
         let start = now();
         let (one_of, two_of) = (
-            store.ask_for_access(a.member.person, app, "Payroll", Some("one"), start),
-            store.ask_for_access(a.member.person, app, "Payroll", Some("two"), start),
+            store.ask_for_access(a.member.person, app, "Payroll", Some("one"), None, start),
+            store.ask_for_access(a.member.person, app, "Payroll", Some("two"), None, start),
         );
         let (first, second) = tokio::join!(one_of, two_of);
         assert_eq!((first, second), (Ok(()), Ok(())));

@@ -118,9 +118,13 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 - The app's word goes before `through` in the address of a page of ours, which a person can write.
 - Recorded at every code that is issued, not only after a choice, so it is the one that they last used there.
 
+**After the first review.** Where the app names the organization, that is the one that is asked and judged.
+
+- Asking for access goes to that one alone (`asked_access.named`, in 0056), and only that the app opens through it is a yes: on the page that turned them away, on the page of their apps and in the letter. The address of that page says `only=1`, which a person can write and which changes what they alone are shown and whom they ask.
+- A test sign-in (`/oauth/try`) with `organization` says what would come of that request: whether it would get in, and what the app would be told of them in that one. Of one that is not theirs it tells nothing.
+
 **Not done, and weak.**
 
-- Somebody who asked for access, was told yes and has not opened the app yet, and whose app then names another organization that they cannot open it through, is shown the page of the yes, whose button leads there again.
-- Trying a connection does not say that the person would not come through the organization that the request names.
+- Somebody who asked without a name, or in another organization, and still waits, reads "You asked" where the app now names one that was not asked.
 - SAML's page that asks does not put the last one first.
 - A row of `last_chosen` stays when its app or organization is gone. It puts nothing first.

@@ -2278,7 +2278,7 @@ async fn an_app_names_the_organization_that_it_is_opened_through() {
     // As a form it is kept, and goes on by a page of ours.
     let form = app.asks(&[named]);
     let to = send(&mut browser, "/oauth/authorize", &form).await.onward();
-    assert!(to.ends_with(&format!("&through={south}")), "{to}");
+    assert!(to.ends_with(&format!("&through={south}&only=1")), "{to}");
     let to = to.replace(&south, &north);
     let code = app.code(&browser.get(&to).await);
     let tokens = app.tokens(&server, &code).await;
@@ -2378,6 +2378,128 @@ async fn a_named_organization_that_opens_nothing_says_not_why() {
     for one in &shown[1..] {
         assert_eq!(one, &shown[0]);
     }
+}
+
+/// An app goes on naming the organization. So the page of a yes that another one gave is shown only where
+/// its button opens the app.
+#[tokio::test]
+async fn a_yes_of_another_organization_is_no_way_into_the_one_that_is_named() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    server.database.run("DELETE FROM access").await;
+    let to = browser
+        .get(&app.asking(&[("organization", &south)]))
+        .await
+        .onward();
+    let page = browser.get(&to).await;
+    let (_, asked) = to.split_once('?').unwrap();
+    let form = format!("form={}&{asked}", page.form_token());
+    browser.submit("/no-access/ask", form).await;
+    let give = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+        WHERE organization_id <> '{south}'",
+        app.id
+    );
+    server.database.run(give).await;
+    let page = browser.get(&to).await;
+    if page.body.contains("Wiki is open to you") {
+        let (_, link) = page
+            .body
+            .split_once(&format!("href=\"{ISSUER}/oauth"))
+            .unwrap();
+        let link = link.split_once('"').unwrap().0.replace("&#38;", "&");
+        app.code(&browser.get(&format!("/oauth{link}")).await);
+    }
+}
+
+/// What the page says is what would come of the app's own request.
+#[tokio::test]
+async fn trying_a_connection_says_nothing_false_of_a_named_organization() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let none = hallkeep_core::OrganizationId::new().to_string();
+    for (named, opens) in [(&south, true), (&none, false)] {
+        let asks = [("organization", named.as_str())];
+        let trial = app.asking(&asks).replace("/oauth/authorize", "/oauth/try");
+        let page = browser.get(&trial).await.body;
+        // The other one that they are in, which the app would not be told.
+        assert!(!page.contains("northwind-dental"), "{page}");
+        assert!(opens || !page.contains("you get in"), "{page}");
+    }
+}
+
+/// Asking for access where the app named an organization asks for it in that one: that the app opens through
+/// another is no yes to it, and the asking reaches somebody.
+#[tokio::test]
+async fn access_is_asked_for_in_the_organization_that_the_app_names() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let taken = format!("DELETE FROM access WHERE organization_id = '{south}'");
+    server.database.run(taken).await;
+    let asks = app.asking(&[("organization", &south)]);
+    let to = browser.get(&asks).await.onward();
+    let page = browser.get(&to).await;
+    assert!(page.body.contains("You do not have access to Wiki"));
+    assert!(page.body.contains("Ask for access"), "{}", page.body);
+    let (_, asked) = to.split_once('?').unwrap();
+    let form = format!("form={}&{asked}", page.form_token());
+    browser.submit("/no-access/ask", form).await;
+    let page = browser.get(&to).await;
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+    let waits = format!("SELECT count(*) FROM access_requests WHERE organization_id = '{south}'");
+    until("the asking is passed on there", async || {
+        server.database.value(&waits).await == "1"
+    })
+    .await;
+    let everywhere = "SELECT count(*) FROM access_requests";
+    assert_eq!(server.database.value(everywhere).await, "1");
+
+    // Given in the other one again, it is no yes to what they asked for.
+    server
+        .database
+        .run(format!(
+            "DELETE FROM access; INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+            WHERE organization_id <> '{south}'",
+            app.id
+        ))
+        .await;
+    let page = browser.get(&to).await;
+    assert!(!page.body.contains("the answer is yes"), "{}", page.body);
+    assert!(
+        page.body.contains("You asked for <b>Wiki</b>"),
+        "{}",
+        page.body
+    );
+
+    server
+        .database
+        .run(format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+            WHERE organization_id = '{south}'",
+            app.id
+        ))
+        .await;
+    let page = browser.get(&to).await;
+    assert!(page.body.contains("Wiki is open to you"), "{}", page.body);
+    let (_, link) = page
+        .body
+        .split_once(&format!("href=\"{ISSUER}/oauth"))
+        .unwrap();
+    let link = link.split_once('"').unwrap().0.replace("&#38;", "&");
+    app.code(&browser.get(&format!("/oauth{link}")).await);
 }
 
 /// What they last came through is first where they are asked, for them alone. They are asked all the same.

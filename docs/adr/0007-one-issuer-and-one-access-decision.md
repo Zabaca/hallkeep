@@ -53,6 +53,7 @@ Nine login servers published 309 security advisories in three years. The largest
 
 - **The parameter `organization` of an authorization request is the id that the claim `organization` says.** The decision is asked about that one alone, so nobody chooses, also with `prompt=none`, and what stands in the address of a page of ours does not take its place. It gives nothing: whoever may not come through it is refused as at any other time.
 - **What an app names is told no more of than any other refusal.** Not theirs, none, without the app and left answer alike, and the same is written for each, so that the time says no more than the answer. An organization that somebody left does not have their turning up with it in its log.
+- **Asking for access from such a refusal asks that organization,** and that the app is open to them through another is no yes to it.
 - **What somebody last came through is put first where they are asked,** and never taken without a word. It is a row of theirs that no organization reads, and nothing is decided by it.
 
 ## Amended 2026-12-24: what signing out ends

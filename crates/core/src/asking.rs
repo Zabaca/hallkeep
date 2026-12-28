@@ -43,6 +43,9 @@ pub struct AskedFor {
     pub no: Option<No>,
     /// When they were given access while they waited, by whoever gave it and whichever way.
     pub yes: Option<OffsetDateTime>,
+    /// The organization that the app had named when they asked. Then only that it opens through that one is
+    /// a yes.
+    pub named: Option<OrganizationId>,
 }
 
 /// The answer no. When several organizations could have said yes, it is there once each of them has not.
@@ -232,13 +235,15 @@ pub trait Asks: Storage {
 
     /// Notes that they ask, unless they wait already, may not yet, or wait for too many. It looks at nothing
     /// else and says nothing of it, so whoever asks learns nothing from the answer, nor from how long it
-    /// takes. `title` is what they were shown.
+    /// takes. `title` is what they were shown, and `named` the organization that the app had named. With one,
+    /// they can ask also when the app is open to them through another.
     fn ask_for_access(
         &self,
         person: PersonId,
         app: AppId,
         title: &str,
         why: Option<&str>,
+        named: Option<OrganizationId>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
@@ -315,6 +320,7 @@ mod tests {
             asked_at,
             no: no.map(|at| No { at, reason: None }),
             yes: None,
+            named: None,
         }
     }
 

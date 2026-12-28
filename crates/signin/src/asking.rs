@@ -155,7 +155,14 @@ pub async fn ask<S: Storage>(
         let why = few_words(&why);
         let noted = app
             .storage
-            .ask_for_access(person, wanted.id, &wanted.title, why.as_deref(), now)
+            .ask_for_access(
+                person,
+                wanted.id,
+                &wanted.title,
+                why.as_deref(),
+                asked.named(),
+                now,
+            )
             .await;
         noted.map_err(Problem::stored::<S>)?;
     }
@@ -188,9 +195,9 @@ pub async fn ask_again<S: Storage>(
     let all = all.map_err(Problem::stored::<S>)?;
     let before = all.iter().find(|one| one.id == id);
     if let Some(before) = before.filter(|one| may_ask(&all, one.app, now)) {
-        let noted = app
-            .storage
-            .ask_for_access(person, before.app, &before.title, None, now);
+        let noted =
+            app.storage
+                .ask_for_access(person, before.app, &before.title, None, before.named, now);
         noted.await.map_err(Problem::stored::<S>)?;
     }
     Ok(back)

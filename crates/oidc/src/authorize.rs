@@ -529,7 +529,9 @@ impl<S: Storage, P: Pages> App<S, P> {
         path: &str,
         through: Option<OrganizationId>,
     ) -> Result<Response, PageProblem> {
-        let through = through.map(|id| format!("&through={id}"));
+        // The page is told when the app named it, so that it offers no other way.
+        let only = turn.asked.wanted.organization.map_or("", |_| "&only=1");
+        let through = through.map(|id| format!("&through={id}{only}"));
         let through = through.unwrap_or_default();
         let to = |request| format!("{}{path}?request={request}{through}", turn.issuer);
         if let Some(returned) = turn.returned {

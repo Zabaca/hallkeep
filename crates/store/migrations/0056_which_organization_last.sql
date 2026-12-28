@@ -15,3 +15,33 @@ ALTER TABLE last_chosen ENABLE ROW LEVEL SECURITY;
 ALTER TABLE last_chosen FORCE ROW LEVEL SECURITY;
 CREATE TRIGGER one_way BEFORE UPDATE ON last_chosen FOR EACH ROW EXECUTE FUNCTION one_way();
 CREATE POLICY person ON last_chosen USING (person_id = scope_person());
+
+-- Asking for access where the app names the organization -----------------------------------------
+
+ALTER TABLE asked_access
+    -- The organization that the app had named when they asked. What they wait for is then that it opens through
+    -- that one. That it opens through another of theirs is no yes to it, or the page would lead them round in a
+    -- circle. No foreign key: an app can name what there is none of.
+    ADD COLUMN named uuid;
+
+CREATE OR REPLACE FUNCTION say_yes(own uuid, member uuid, person uuid, app uuid) RETURNS void LANGUAGE sql AS $$
+    WITH said AS (
+        UPDATE hallkeep.asked_access q SET yes_at = now()
+        WHERE q.person_id = person AND q.app_id = app AND num_nonnulls(q.answered_at, q.yes_at) = 0
+            AND q.expires_at - interval '7 days' > now() AND (q.named IS NULL OR q.named = own)
+        RETURNING q.id)
+    INSERT INTO hallkeep.jobs (id, organization_id, kind, data, key)
+    SELECT gen_random_uuid(), own, 'tell_answer',
+        jsonb_build_object('asked', s.id, 'member', member), 'answer to ' || s.id
+    FROM said s
+$$;
+
+-- Opening it through another organization leaves what was asked of the named one.
+CREATE OR REPLACE FUNCTION opened_after_asking() RETURNS trigger LANGUAGE plpgsql
+SET enable_seqscan = off SET jit = off AS $$
+BEGIN
+    DELETE FROM hallkeep.asked_access WHERE person_id = NEW.person_id AND app_id = NEW.app_id
+        AND (named IS NULL OR named = NEW.organization_id);
+    RETURN NULL;
+END
+$$;
