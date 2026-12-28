@@ -941,6 +941,9 @@ impl Tx<InOrganization> {
             by_hand: link.letter.is_none(),
             handed: link.handed,
         };
+        if let Some(name) = to.name {
+            self.watched.saw_named(name);
+        }
         self.record(by.actor(), &event).await
     }
 

@@ -650,6 +650,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+    use crate::OutsideLogin;
 
     const DAY: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -693,7 +694,7 @@ mod tests {
             ..sign_in(SignedInBy::Passkey, later)
         };
         let before = DAY - Duration::HOUR;
-        let other = SignedInBy::OutsideLogin(OrganizationId::new());
+        let other = SignedInBy::OutsideLogin(OutsideLogin::only(OrganizationId::new()));
         for (shown, asks) in [
             (vec![], "passkey1 passkey2 password step address"),
             (vec![with(1)], "passkey2 password step address"),

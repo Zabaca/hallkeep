@@ -111,7 +111,7 @@ export const Top = ({
           <div className="stack-tight">
             <Says>{words.untried(app.title)}</Says>
             <p>
-              {app.oidc.front_check_address === null
+              {app.oidc?.front_check_address === null
                 ? words.either(app.title)
                 : words.eitherFront(app.title)}
             </p>
@@ -229,10 +229,10 @@ const Nowhere = ({
       onConnect();
       try {
         // One that nobody ever saw would have to be pasted, so another is made to be shown.
-        if (!app.oidc.public && app.sign_ins?.ever_worked === false) {
+        if (app.oidc?.public === false && app.sign_ins?.ever_worked === false) {
           const path = "/apps/{app}/secret";
           const made = await api.post(path, params, undefined, { version: changed.version });
-          keep(app.id, "secret", made.value.settings.client_secret);
+          keep(app.id, "secret", made.value.settings?.client_secret ?? null);
         }
       } finally {
         readAgain();

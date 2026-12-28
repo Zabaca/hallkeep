@@ -6,9 +6,9 @@ use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, ByName, Entry, EntryFilter, EntryId,
     Event, Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Lacking, Listed,
     MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown,
-    MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once,
-    OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId, Session,
-    Sorted, Thing, Through, Whoami, Words,
+    MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, OidcConnection,
+    Once, OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId,
+    Session, Sorted, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -409,11 +409,17 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(App, Ended)> {
         let was = self.app_to_change(app, version).await?;
+        if change.is_of_oidc() {
+            of_oidc(&was)?;
+        }
         let (becomes, changes) = was.changed(change);
         if changes.is_empty() {
             return Ok((was, Ended::no_access()));
         }
-        if becomes.oidc.public && !becomes.oidc.pkce_required {
+        if becomes
+            .oidc()
+            .is_some_and(|oidc| oidc.public && !oidc.pkce_required)
+        {
             return Err(Failure::PublicNeedsPkce.into());
         }
         let off = was.enabled && !becomes.enabled;
@@ -465,6 +471,17 @@ impl Tx<InOrganization> {
         .bind(each(&ids, |id| id.as_uuid()))
         .execute(self.connection())
         .await?;
+        // Whoever keeps what is known of an account holds the connection, and not the app.
+        sqlx::query(
+            "SELECT FROM provisioning WHERE organization_id = $1 AND app_id = ANY ($2)
+            ORDER BY app_id FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(each(&ids, |id| id.as_uuid()))
+        .execute(self.connection())
+        .await?;
+        // While nobody can get an id there or come in by SAML any more, and nothing more is known of an account.
+        let mut for_good = self.lost_with(&ids).await?;
         // Their people there lose them as well.
         let others = self.others_served(&ids).await?.into_iter();
         let closed = others.filter_map(|(id, there, organization)| {
@@ -475,8 +492,11 @@ impl Tx<InOrganization> {
             .await?;
         let ended = self.delete_apps(&ids).await?;
         for app in apps {
-            let app = app.clone();
-            self.record(by.actor(), &Event::AppRemoved { app }).await?;
+            let event = Event::AppRemoved {
+                app: app.clone(),
+                for_good: for_good.remove(&app.id).unwrap_or_default(),
+            };
+            self.record(by.actor(), &event).await?;
         }
         Ok(ended)
     }
@@ -490,7 +510,7 @@ impl Tx<InOrganization> {
         secret: &[u8; 32],
     ) -> Result<App> {
         let app = self.app_to_change(app, version).await?;
-        if app.oidc.public {
+        if of_oidc(&app)?.public {
             return Err(Failure::AppIsPublic.into());
         }
         self.set_app_secret(app.id, secret).await?;
@@ -500,6 +520,11 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await?;
         self.app(&Ref::Id(app.id)).await
     }
+}
+
+/// For what an app that uses SAML has nothing of.
+pub(crate) fn of_oidc(app: &App) -> Result<&OidcConnection> {
+    app.oidc().ok_or_else(|| Failure::AppUsesSaml.into())
 }
 
 /// One column of rows to write.
@@ -1032,7 +1057,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::changes::Walk;
     use crate::testing::{
-        Fixture, Member as Person, Side, end_membership, keys_after_ending, open, until,
+        Fixture, Member as Person, Side, end_membership, keys_after_ending, nobodys_login, open,
+        until,
     };
 
     const HASH: [u8; 32] = [0xcd; 32];
@@ -1727,9 +1753,9 @@ pub(crate) mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         for (by, expected) in [
             (SignedInBy::Passkey, vec!["org-a", "org-b"]),
-            (SignedInBy::OutsideLogin(a.organization), vec!["org-a"]),
-            (SignedInBy::OutsideLogin(b.organization), vec!["org-b"]),
-            (SignedInBy::OutsideLogin(OrganizationId::new()), vec![]),
+            (SignedInBy::OutsideLogin(a.outside), vec!["org-a"]),
+            (SignedInBy::OutsideLogin(b.outside), vec!["org-b"]),
+            (SignedInBy::OutsideLogin(nobodys_login()), vec![]),
         ] {
             let session = Session {
                 id: SessionId::new(),
