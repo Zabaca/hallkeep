@@ -52,6 +52,8 @@ const app = (title: string, count: number) => ({
   ids: { kind: "hashed_user_id" } as unknown,
   tells_login: false,
   without: {} as Record<string, string>,
+  lose_nothing: [] as string[],
+  nobody_knows: [] as string[],
 });
 
 /** So many with a password each, and three apps. Nothing is odd. */
@@ -68,6 +70,7 @@ function list(count: number) {
       people: [] as unknown[],
       signed_up: [] as unknown[],
       before: [] as string[],
+      logins: [] as string[],
     },
     apps: [app("Wiki", count), app("Grafana", count), app("Nextcloud", count)],
     let_past: [] as unknown[],
@@ -84,6 +87,7 @@ function odd() {
   all.changed.people = [changed(1, 2), changed(11, 40), changed(5, 200)];
   all.changed.signed_up = [changed(8, 20)];
   all.changed.before = [id(9), id(10)];
+  all.changed.logins = [id(8)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
   all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
   of(2).here = "member";
@@ -115,6 +119,7 @@ function odd() {
   nextcloud.only_there = [id(6)];
   nextcloud.closed_to = [id(6)];
   nextcloud.tells_login = true;
+  nextcloud.nobody_knows = [id(9), id(10)];
   return all;
 }
 
@@ -181,6 +186,11 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(wide).toBeLessThanOrEqual(width);
         if (process.env.SHOTS === undefined) return;
         await page.evaluate(() => document.fonts.ready);
+        // As it reads for somebody who sees the picture, and not where the test runs.
+        const here = new URL(hallkeep.address).host;
+        await page.getByText(here, { exact: true }).evaluateAll((all) => {
+          for (const one of all) one.textContent = "login.example.com";
+        });
         await page.screenshot({ path: `shots/${name}-${width}-${colorScheme}.png`, fullPage: true });
       };
       await page.goto(await shows(hallkeep, list(12)));
@@ -188,7 +198,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText("things on this page are better put right first")).toBeVisible();
+      await expect(page.getByText('First read the 2 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
       while ((await closed.count()) > 0) await closed.first().click();

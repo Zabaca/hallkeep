@@ -29,7 +29,7 @@
 {% if let Some((who, at)) = &shown.agreed %}
 <p class="big">{{ who.name }} said yes {{ self::ago(now - *at) }}. Whoever runs the move can copy them now, for {{ self.left() }} more.</p>
 {% else %}
-{% for one in read.marked() %}<p class="big">{{ one }}</p>
+{% for one in read.marked() %}<p class="marked">{{ one }}</p>
 {% endfor %}<p class="big">{% if lately %}Are these your people, and are the addresses theirs?{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
 <p class="hint">As whom an app takes somebody cannot be changed once it is copied. All else can.</p>
 <div class="stack">

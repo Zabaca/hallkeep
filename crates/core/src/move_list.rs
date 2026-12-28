@@ -3,7 +3,7 @@
 //! that the page, the print and the bringing are made of, and it holds no hash, no key and nothing worked out
 //! from one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -274,7 +274,7 @@ pub struct ChangedThere {
     /// their own address.
     pub before: Vec<String>,
     /// Those who come and wrote what they sign in as there themselves, or saved a page that had it.
-    pub logins: Vec<String>,
+    pub logins: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,7 +307,7 @@ pub struct AppComes {
     /// Those of whom no id is kept, though they come. The app takes them for somebody new.
     pub without: BTreeMap<String, WhyNoId>,
     /// Those of `without` who cannot open it there, so that they have nothing in it.
-    pub lose_nothing: Vec<String>,
+    pub lose_nothing: BTreeSet<String>,
     /// Those whose id is kept though nobody can tell whether they wrote it there themselves. An owner has to.
     pub nobody_knows: Vec<String>,
 }
@@ -409,7 +409,7 @@ impl MoveList {
         app: &'a AppComes,
     ) -> impl Iterator<Item = (&'a PersonComes, WhyNoId)> {
         let loses = app.without.iter();
-        let loses = loses.filter(|(person, _)| !app.lose_nothing.contains(person));
+        let loses = loses.filter(|(person, _)| !app.lose_nothing.contains(*person));
         loses.filter_map(|(person, why)| Some((self.people.get(person)?, *why)))
     }
 

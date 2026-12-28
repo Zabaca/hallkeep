@@ -164,24 +164,26 @@ impl Read {
             all.filter(|item| item.mark == Some(mark)).count()
         };
         let (yes, switch) = (count(Mark::BeforeYes), count(Mark::BeforeSwitch));
-        let marked = |count, mark: Mark| {
-            let is = if count == 1 { "It is" } else { "They are" };
-            format!("{is} marked \"{}\".", mark.says())
+        let things = |count, mark: Mark| {
+            format!(
+                "{} marked \"{}\"",
+                many(count, "thing", "things"),
+                mark.says()
+            )
         };
         let mut says = Vec::new();
         if yes > 0 {
             says.push(format!(
-                "{} to be right before you say yes, since a yes settles it for good. {}",
-                many(yes, "thing on this page has", "things on this page have"),
-                marked(yes, Mark::BeforeYes)
+                "First read the {}. A yes settles {} for good.",
+                things(yes, Mark::BeforeYes),
+                if yes == 1 { "it" } else { "them" }
             ));
         }
         if switch > 0 {
             says.push(format!(
-                "{} to be put right before the apps are switched. A yes makes {} no worse: it copies people and switches no app. {}",
-                many(switch, "thing on this page has", "things on this page have"),
-                if switch == 1 { "it" } else { "them" },
-                marked(switch, Mark::BeforeSwitch)
+                "The {} can wait until an app is switched, but no longer. A yes now makes {} no worse: it copies people and switches no app.",
+                things(switch, Mark::BeforeSwitch),
+                if switch == 1 { "it" } else { "them" }
             ));
         }
         says
@@ -872,7 +874,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         )
     });
     let logins = logins.into_iter().enumerate().filter_map(|(at, (who, apps))| {
-        let wrote = |id: &str| list.changed.logins.iter().any(|one| one == id);
+        let wrote = |id: &str| list.changed.logins.contains(id);
         let lines = who.iter().filter_map(|id| Some((*id, list.people.get(*id)?)));
         let lines = lines.map(|(id, one)| {
             let mut more = vec![format!("goes on being {} there", one.login)];

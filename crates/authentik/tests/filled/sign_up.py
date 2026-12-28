@@ -1,5 +1,5 @@
 # Run inside authentik ("ak shell") after LOGIN: a page where anybody makes themselves somebody there, as its own
-# examples have it, and then somebody who does.
+# examples have it, with one of their attributes, and then somebody who does.
 from authentik.core.models import User
 from authentik.flows.models import Flow, FlowDesignation, FlowStageBinding
 from authentik.stages.prompt.models import FieldTypes, Prompt, PromptStage
@@ -11,6 +11,7 @@ flow = Flow.objects.create(name="Sign up", slug="sign-up", title="Sign up", desi
 asks = PromptStage.objects.create(name="sign-up-asks")
 fields = {
     "username": FieldTypes.TEXT, "name": FieldTypes.TEXT, "email": FieldTypes.EMAIL, "password": FieldTypes.PASSWORD,
+    "attributes.upn": FieldTypes.TEXT,
 }
 for order, (key, kind) in enumerate(fields.items()):
     asks.fields.add(Prompt.objects.create(
@@ -28,7 +29,7 @@ page = "/api/v3/flows/executor/sign-up/?query="
 asked = client.get(page, follow=True).json()
 answers = {
     "component": asked["component"], "username": LOGIN, "name": "Signed Up", "email": f"{LOGIN}@example.com",
-    "password": "a-long-one-of-their-own",
+    "password": "a-long-one-of-their-own", "attributes.upn": f"{LOGIN}@corp",
 }
 answer = client.post(page, answers, content_type="application/json")
 # Each stage leads to the same address again, which the client takes for a circle.

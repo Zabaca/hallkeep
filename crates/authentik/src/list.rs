@@ -332,7 +332,7 @@ impl Reading {
             ids,
             tells_login,
             without: BTreeMap::new(),
-            lose_nothing: Vec::new(),
+            lose_nothing: BTreeSet::new(),
             nobody_knows: Vec::new(),
         };
         let ids = list.ids_of(&comes);

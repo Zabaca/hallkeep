@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use filled::{APPS, Authentik, Person, company};
 use hallkeep_authentik::{
     Condition, Connection, Database, Differs, Digits, Form, Moving, NotOpened, NotRead, Said,
-    SecondStep, Secret, TheirApp, TheirPerson, Why,
+    SecondStep, Secret, TheirApp, TheirPerson, Why, Wrote,
 };
 use hallkeep_keys::{Checked, Password, Totp};
 use serde_json::json;
@@ -367,6 +367,10 @@ async fn who_changed_their_own_details(
     let changed = reader.changed_own(&moving).await.unwrap();
     assert!(changed.last.keys().eq([&ids[16].1]), "{changed:?}");
     assert!(changed.last[&ids[16].1] > before, "{changed:?}");
+    // They changed only their name. What they sign in as is on the same page, and the log cannot tell the two apart.
+    let (login, upn) = (true, false);
+    assert_eq!(changed.wrote[&ids[16].1], Wrote { login, upn });
+    assert!(!moving.writes_attributes);
     assert_eq!(moving.log_kept, "days=365");
 
     // The one it was done to, and not the admin who did it.
@@ -381,8 +385,12 @@ async fn who_signed_themselves_up(authentik: &Authentik, reader: &hallkeep_authe
     let signed_up = TheirPerson(authentik.signs_up("herself"));
     let moving = reader.read(&[]).await.unwrap();
     assert!(moving.people.contains_key(&signed_up), "{:?}", moving.left);
-    assert!(!moving.writes_attributes);
+    // Its page has the attribute, and the log says that they wrote it.
+    assert!(moving.writes_attributes && moving.writes_upn);
+    assert!(moving.people[&signed_up].known_as.upn.is_some());
     let changed = reader.changed_own(&moving).await.unwrap();
+    let (login, upn) = (true, true);
+    assert_eq!(changed.wrote[&signed_up], Wrote { login, upn });
     assert!(changed.signed_up.keys().eq([&signed_up]), "{changed:?}");
     assert!(!changed.last.contains_key(&signed_up), "{changed:?}");
     // Its log begins with itself: everybody here was made after that, but for the one that it has from the start.

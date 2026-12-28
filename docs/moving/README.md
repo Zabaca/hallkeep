@@ -73,6 +73,8 @@ hallkeep import authentik people https://authentik.example.com --authentik-datab
 
 The page has a part for the owner: whose addresses to look at, who comes and who does not, how each gets in the first time, and what they find in their apps. **Only somebody who knows the people can read that part:** an address that somebody wrote for themselves there may be another person's. The part under it, "For whoever runs the move", is yours. Read it before the owner says yes, put right what it names, and run the command again: that makes a new page. The yes lasts for a day.
 
+**Turn off early that people write their own details there,** and do not wait for the page to say so. Whatever somebody wrote before stays written: where an app knows people by it, they start from nothing in that app, and whoever was added before authentik's log begins is shown to the owner with the id, because nobody can look it up.
+
 **The login can read every password hash until it is removed.** Run [login-remove.sql](login-remove.sql) on the same day.
 
 ## 4. Bring the groups and the apps

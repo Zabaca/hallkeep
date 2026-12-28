@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
     AppComes, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, LetPast, LoginThere, Method,
@@ -60,7 +60,7 @@ fn list(count: usize) -> MoveList {
             ids: IdsOf::Kind("hashed_user_id".to_owned()),
             tells_login: false,
             without: BTreeMap::new(),
-            lose_nothing: Vec::new(),
+            lose_nothing: BTreeSet::new(),
             nobody_knows: Vec::new(),
         }],
         let_past: Vec::new(),
@@ -270,7 +270,8 @@ fn whoever_could_open_nothing_here_is_named_at_the_top() {
     assert_eq!(stuck.names.len(), 2);
     assert!(stuck.opens() && stuck.then[0].contains("cannot send mail"));
     assert!(
-        without.marked()[0].starts_with("1 thing on this page has to be put right before the apps")
+        without.marked()[0]
+            .starts_with("The 1 thing marked \"To put right before the switch\" can wait")
     );
     assert_eq!(
         keys(&without, FIRST_TIME),
@@ -360,7 +361,7 @@ fn an_app_that_takes_people_for_new_ones_is_not_among_those_that_know_them() {
     assert_eq!(
         read.marked(),
         [
-            "3 things on this page have to be put right before the apps are switched. A yes makes them no worse: it copies people and switches no app. They are marked \"To put right before the switch\"."
+            "The 3 things marked \"To put right before the switch\" can wait until an app is switched, but no longer. A yes now makes them no worse: it copies people and switches no app."
         ]
     );
     assert_eq!(
@@ -438,13 +439,13 @@ fn an_id_that_somebody_may_have_written_is_shown_and_comes_before_the_yes() {
     assert_eq!(
         read.marked(),
         [
-            "1 thing on this page has to be right before you say yes, since a yes settles it for good. It is marked \"Look at this before you say yes\"."
+            "First read the 1 thing marked \"Look at this before you say yes\". A yes settles it for good."
         ]
     );
     // The same of what it is told that they sign in as.
     list.apps[0].nobody_knows.clear();
     list.apps[0].tells_login = true;
-    list.changed.logins = vec![id(3)];
+    list.changed.logins = [id(3)].into();
     let read = read_with_mail(&list);
     let logins = of(&read, "logins-0");
     assert_eq!(logins.mark, Some(Mark::BeforeYes));
@@ -463,7 +464,7 @@ fn whoever_cannot_open_an_app_loses_nothing_in_it() {
     let wiki = &mut list.apps[0];
     wiki.open_there = 2;
     wiki.without = (0..4).map(|one| (id(one), WhyNoId::Written)).collect();
-    wiki.lose_nothing = vec![id(2), id(3)];
+    wiki.lose_nothing = [id(2), id(3)].into();
     let all = read_with_mail(&list);
     assert_eq!(
         says(&all.first),
@@ -475,7 +476,7 @@ fn whoever_cannot_open_an_app_loses_nothing_in_it() {
     // Of those who come nobody opens it, and nobody is told anything of it.
     let wiki = &mut list.apps[0];
     wiki.open_there = 0;
-    wiki.lose_nothing = vec![id(0), id(2), id(3)];
+    wiki.lose_nothing = [id(0), id(2), id(3)].into();
     let read = read_with_mail(&list);
     assert!(
         read.first.is_empty() && read.marked().is_empty(),

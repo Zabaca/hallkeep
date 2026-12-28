@@ -2185,7 +2185,7 @@ async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
         "Sam Writes",
         "login9",
         "3 people are in the old login: 1 comes, 2 stay behind.",
-        "Put this right first",
+        "Put this right before any app is switched",
         "What cannot be undone",
         "Yes, copy 1 person",
     ] {

@@ -983,6 +983,11 @@ noscript .trouble {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
+/* Beside the yes, before the question. */
+.marked {
+  margin-bottom: var(--space-3);
+  font-weight: 700;
+}
 .coming p,
 .coming .one {
   max-width: 36rem;

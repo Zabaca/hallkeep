@@ -418,7 +418,10 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
         let app = &list.apps[0];
         assert!(app.nobody_knows.is_empty(), "{app:?}");
         let without: Vec<_> = app.without.keys().cloned().collect();
-        (without, list.changed.logins.clone())
+        (
+            without,
+            list.changed.logins.iter().cloned().collect::<Vec<_>>(),
+        )
     };
     let (login, upn) = (true, true);
     let name = Wrote::default();
@@ -490,7 +493,7 @@ fn whoever_cannot_open_an_app_there_is_not_said_to_lose_anything() {
     let app = &list.apps[0];
     // None of the four is kept, in case somebody is given the app later.
     assert_eq!((app.without.len(), list.ids_of(app).len()), (4, 0));
-    assert_eq!(app.lose_nothing, [there(3), there(4)]);
+    assert_eq!(app.lose_nothing, [there(3), there(4)].into());
     assert_eq!((app.open_there, list.who_loses(app).count()), (2, 2));
 }
 
