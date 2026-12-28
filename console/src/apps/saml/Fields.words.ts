@@ -7,6 +7,7 @@ export const words = {
   address: "Where it takes answers",
   addressHelp: "Also called ACS URL or reply URL. People are sent there, with who they are.",
   noAddress: "Say where the app takes answers.",
+  notWhole: "This is no whole address. It looks like https://notes.example.com/saml.",
   number: (n: number) =>
     `Its metadata calls this address ${n}, and a request can ask for it by that.`,
   naming: {

@@ -43,6 +43,9 @@ test("two values are enough, and the rest goes as usual", () => {
 test("what is left empty is said at its field", () => {
   expect(wrongAt({ ...notes, id: " " })).toBe("saml.id");
   expect(wrongAt({ ...notes, addresses: ["https://a.example.com", ""] })).toBe("saml.addresses[1]");
+  expect(wrongAt({ ...notes, addresses: ["a.example.com", "javascript:alert(1)"] })).toBe(
+    "saml.addresses[1]",
+  );
   expect(wrongAt({ ...notes, attributes: ["email=address", "=name"] })).toBe("saml.attributes[1]");
 });
 

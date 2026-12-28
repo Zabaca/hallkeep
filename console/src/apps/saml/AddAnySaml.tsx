@@ -121,7 +121,7 @@ const Here = ({ called }: { called: string }) => {
             code,
             title: words.isHere,
             detail: "",
-            field: "saml.addresses",
+            field: saml.addresses.length === 1 ? "saml.addresses[0]" : "saml.addresses",
           });
         }
         throw thrown;

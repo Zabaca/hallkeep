@@ -4,7 +4,7 @@
  */
 
 import { ProblemError } from "../../lib/problem.ts";
-import { withScheme } from "../address.ts";
+import { placeOf, withScheme } from "../address.ts";
 import { words } from "./Fields.words.ts";
 
 const missing = (field: string, title: string) =>
@@ -90,6 +90,10 @@ export const toSend = (fields: Fields) => {
   const addresses = fields.addresses.map((one, at) => {
     if (one.trim() === "") throw missing(`saml.addresses[${at}]`, words.noAddress);
     const address = withScheme(one);
+    // The API says only that one of them is none.
+    if (placeOf(address) === undefined) {
+      throw missing(`saml.addresses[${at}]`, words.notWhole);
+    }
     const number = numberOf(fields.numbers, address);
     return number === undefined ? { address } : { address, number };
   });

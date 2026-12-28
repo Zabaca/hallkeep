@@ -114,9 +114,11 @@ test("an app is added by what it says of itself, and its page then says what to 
   await expect(page.locator("details.advanced")).toContainText("6 settings, all as usual");
 
   // Gone to look into the app and back, all of it is there.
-  await page.goto(`${home}/people`);
-  await page.goto(`${home}/apps?open=new-app.any-saml`);
+  await page.getByRole("link", { name: "People", exact: true }).first().click();
+  await expect(title(page)).toContainText("people");
+  await page.goBack();
   await expect(itsId(page)).toHaveValue("https://handbook.example.com");
+  await expect(page.getByLabel("What is it called?")).toHaveValue("Handbook");
   await add(page).click();
 
   await expect(title(page)).toHaveText("Handbook");
@@ -162,17 +164,24 @@ test("two values that are typed are enough, and what is rare is under Advanced",
   await add(page).click();
   await expect(answers(page)).toBeFocused();
   // One is needed, and any more can go again.
-  await expect(page.getByRole("button", { name: "Remove Where it takes answers, 1" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remove Where it takes answers 1" })).toHaveCount(0);
   await answers(page).fill("handbook.example.com/saml");
   await page.getByRole("button", { name: "Add another" }).click();
   await expect(answers(page, 2)).toBeFocused();
   await page.keyboard.type("javascript:alert(1)");
-  const answered = page.waitForResponse((one) => one.request().method() === "POST" && one.url().endsWith("/apps"));
   await add(page).click();
-  console.log(await (await answered).text());
   await expect(answers(page, 2)).toBeFocused();
   await expect(answers(page, 2)).toHaveAttribute("aria-invalid", "true");
-  await page.getByRole("button", { name: "Remove Where it takes answers, 2" }).click();
+  // What the API says of the list as a whole is said, though no field is about it.
+  await answers(page, 2).fill("https://handbook.example.com/saml");
+  await add(page).click();
+  await expect(beside(page).getByRole("alert")).toContainText("The app has the same address twice.");
+  await page.getByRole("button", { name: "Remove Where it takes answers 2" }).click();
+
+  // Loaded again, what was typed is there.
+  await page.reload();
+  await expect(page.getByLabel("What is it called?")).toHaveValue("Wiki");
+  await expect(answers(page)).toHaveValue("handbook.example.com/saml");
 
   // There is one that is called so. The name is what was typed, so it is said there.
   await add(page).click();
@@ -294,8 +303,7 @@ test("an app that calls itself what another does is not added before somebody sa
   await which(page).getByRole("radio", { name: /^Another account there/ }).check();
   await add(page).click();
   await expect(title(page)).toHaveText("Labs chat");
-  const said = await hallkeep.database`SELECT count(*)::int AS n FROM audit_log WHERE kind = 'saml_id_shared'`;
-  expect(said[0]!.n).toBe(0);
+  await expect(beside(page)).toContainText("which can be taken for the app Chat, as another account there");
   // It leads to the one that is here, too.
   await page.goto(`${home}/apps?open=new-app.any-saml`);
   await itsId(page).fill(id);
