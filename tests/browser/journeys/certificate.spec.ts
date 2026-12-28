@@ -7,7 +7,6 @@ import { Person, WAYS } from "./person.ts";
 for (const { width, scheme } of WAYS) {
   test(`an app that trusts a certificate is added at ${width} px in ${scheme}`, async ({
     hallkeep,
-    device: _,
     page,
     complaints: __,
   }) => {
