@@ -7,7 +7,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{MembershipId, MoveId, Named, PersonId};
+use crate::{Acting, Management, MembershipId, MoveId, Named, PersonId};
 
 /// How long what would be brought is kept. In that time an owner says yes to it and it is brought.
 pub const MOVE_LASTS: Duration = Duration::days(1);
@@ -36,6 +36,25 @@ pub struct Move {
     pub made_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub agreed: Option<(Named<MembershipId>, OffsetDateTime)>,
+}
+
+/// The one yes to all that comes, for the page that asks for it.
+pub trait Moves: Management {
+    /// For an owner alone, and whether they signed in lately enough to say yes.
+    fn move_shown(
+        &self,
+        by: &Acting,
+        id: MoveId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(Move, bool), Self::Error>> + Send;
+
+    fn agree_to_move(
+        &self,
+        by: &Acting,
+        id: MoveId,
+        print: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 /// Somebody who comes.
@@ -80,6 +99,13 @@ impl fmt::Debug for ComesPassword {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ComesPassword")
     }
+}
+
+/// Whether an app can know somebody by this id. As the table has it.
+pub fn can_be_called(called: &str) -> bool {
+    (1..=255).contains(&called.len())
+        && called.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+        && called.trim() == called
 }
 
 /// What came of bringing somebody.

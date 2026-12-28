@@ -66,7 +66,7 @@ fn version(version: &str) -> Response {
 }
 
 fn settings() -> Response {
-    Json(json!({ "avatars": "initials", "default_user_change_email": false, "flags": { "core_default_app_access": true } }))
+    Json(json!({ "avatars": "initials", "default_user_change_email": false, "default_user_change_username": false, "event_retention": "days=365", "flags": { "core_default_app_access": true } }))
         .into_response()
 }
 
@@ -137,7 +137,7 @@ async fn a_setting_that_is_not_there_or_new_stops_it() {
     let with = |flags: Value| {
         empty_but(move |path, _| {
             (path == "admin/settings/").then(|| {
-                Json(json!({ "flags": flags, "default_user_change_email": false })).into_response()
+                Json(json!({ "flags": flags, "default_user_change_email": false, "default_user_change_username": false, "event_retention": "days=365" })).into_response()
             })
         })
     };
@@ -583,7 +583,11 @@ async fn what_an_app_is_told_is_held_against_what_it_would_be_told_here() {
     // It is asked about those alone who can open it.
     assert_eq!(by_code.otherwise, BTreeSet::from([TheirPerson(2)]));
     assert!(by_code.alike.is_empty() && by_code.login == Some(true));
-    let plain = Told::default();
+    let ids = [1, 2].map(|number| (TheirPerson(number), format!("person{number}")));
+    let plain = Told {
+        ids: ids.into(),
+        ..Told::default()
+    };
     assert_eq!(of("plain"), &Some(plain));
     assert_eq!(of("broken"), &None);
 
@@ -689,8 +693,92 @@ async fn a_moment_without_an_answer_does_not_end_it() {
     };
     assert_eq!(breaks_off(1).await, Ok(()));
     assert_eq!(breaks_off(2).await, Err(NotRead::Unreachable));
-    // Something that is wrong stays so.
+    // So is one that failed: a busy authentik does that too.
     let broken = StatusCode::INTERNAL_SERVER_ERROR;
     let fails = Err(NotRead::Fails("core/groups".to_owned()));
-    assert_eq!(asked(broken, 1).await, (fails, 1));
+    assert_eq!(asked(broken, 1).await, (Ok(()), 2));
+    assert_eq!(asked(broken, 9).await, (fails, 2));
+    // Something that is wrong stays so.
+    let wrong = Err(NotRead::Unreadable("core/groups".to_owned()));
+    assert_eq!(asked(StatusCode::BAD_REQUEST, 1).await, (wrong, 1));
+}
+
+/// Its log has all that was on the page, a password alone as well, and whoever was just made.
+#[tokio::test]
+async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
+    let event = |id: u128, person: Value, day: u32, context: Value| {
+        json!({
+            "pk": uuid::Uuid::from_u128(id), "action": "user_write", "app": "x", "context": context,
+            "user": person, "created": format!("2026-12-{day:02}T09:00:00.123456Z"),
+        })
+    };
+    let own = json!({ "email": "a@example.com", "username": "a", "name": "A", "created": false });
+    let whose = |number: i64| json!({ "pk": number, "username": "x" });
+    let mut other = event(8, whose(2), 1, own.clone());
+    other["action"] = json!("user_writes");
+    let mut all = vec![
+        event(1, whose(1), 20, own.clone()),
+        event(
+            2,
+            whose(2),
+            19,
+            json!({ "password": "***", "created": false }),
+        ),
+        event(
+            3,
+            whose(3),
+            18,
+            json!({ "email": "c@example.com", "created": true }),
+        ),
+        // Somebody who is not among those who come, and nobody.
+        event(4, whose(9), 17, own.clone()),
+        event(5, json!({}), 16, own.clone()),
+        event(6, whose(1), 15, own.clone()),
+        other,
+    ];
+    let old = 2000_u128..2150;
+    all.extend(old.map(|id| event(id, whose(1), 2, own.clone())));
+    all.push(event(7, whose(3), 1, json!({ "name": "C" })));
+    let answer = move |superuser_for: u32| {
+        let me_asked = AtomicU32::new(0);
+        let all = all.clone();
+        empty_but(move |path, query| match path {
+            "core/users/me/" => Some(me(me_asked.fetch_add(1, Ordering::Relaxed) < superuser_for)),
+            "core/users/" => Some(page(3, json!([person(1), person(2), person(3)]))),
+            "events/events/" => {
+                assert!(query.contains("action=user_write") && query.contains("ordering=-created"));
+                let number: usize = query.rsplit("&page=").next().unwrap().parse().unwrap();
+                // One that came after the first page moves the rest along.
+                let from = (number - 1) * 100 - usize::from(number > 1);
+                let some: Vec<_> = all.iter().skip(from).take(100).cloned().collect();
+                Some(page(all.len(), json!(some)))
+            }
+            _ => None,
+        })
+    };
+    let (authentik, _) = server(answer(u32::MAX)).await;
+    let moving = authentik.read(&[]).await.unwrap();
+    let changed = authentik.changed_own(&moving).await.unwrap();
+    let last: Vec<_> = changed
+        .last
+        .iter()
+        .map(|(who, at)| (who.0, at.day()))
+        .collect();
+    assert_eq!((last, changed.back_to), (vec![(1, 20), (3, 1)], None));
+
+    // As far as it goes, and it says that there was more.
+    let few = Limits {
+        things: 100,
+        ..SMALL
+    };
+    let at = authentik.at.to_string();
+    let limited = Authentik::within(&at, Secret::new(TOKEN.to_owned()), false, few).unwrap();
+    let changed = limited.changed_own(&moving).await.unwrap();
+    let last: Vec<_> = changed.last.keys().map(|who| who.0).collect();
+    assert_eq!((last, changed.back_to.unwrap().day()), (vec![1], 2));
+
+    // Whoever is no superuser any more may be shown less of it.
+    let (authentik, _) = server(answer(0)).await;
+    let refused = authentik.changed_own(&moving).await;
+    assert_eq!(refused, Err(NotRead::NeedsSuperuser));
 }

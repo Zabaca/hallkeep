@@ -58,6 +58,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
         "hallkeep",
         &[
             "hallkeep-api",
+            "hallkeep-authentik",
             "hallkeep-cli",
             "hallkeep-console",
             "hallkeep-config",

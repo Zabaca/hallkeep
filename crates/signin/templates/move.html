@@ -1,0 +1,32 @@
+{% extends "door.html" %}
+{% block script %}{% include "times.html" %}{% endblock %}
+{% block title %}{{ self.title() }}{% endblock %}
+{% block size %} class="long"{% endblock %}
+{% block question %}{{ self.title() }}{% endblock %}
+{% block tone %}{% if shown.agreed.is_some() %}over{% else %}accent{% endif %} stays{% endblock %}
+{% block more %}
+<div class="coming">
+{% for chapter in &chapters %}<h2>{{ chapter.title }}</h2>
+{% for one in &chapter.says %}<p>{{ one }}</p>
+{% endfor %}{% for item in &chapter.items %}{% if item.names.is_empty() %}<div class="one"><b>{{ item.says }}</b>{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}</div>
+{% else if item.has_pages() %}<div class="one"><b>{{ item.says }}</b>{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}<p><a href="{{ here }}/{{ item.key }}">Read all {{ item.names.len() }} names</a></p></div>
+{% else %}<details class="one"{% if item.opens() %} open{% endif %}><summary>{{ item.says }}</summary>{% for one in &item.then %}<p>{{ one }}</p>{% endfor %}
+<ul>
+{% for line in &item.names %}{% include "move_line.html" %}{% endfor %}</ul></details>
+{% endif %}{% endfor %}{% for one in &chapter.after %}<p>{{ one }}</p>
+{% endfor %}{% endfor %}</div>
+{% endblock %}
+{% block note %}Read from authentik {{ list.release }} at {{ list.from }} on {{ self.read_at()|safe }}.{% endblock %}
+{% block answer %}
+{% if let Some((who, at)) = &shown.agreed %}
+<p class="big">{{ who.name }} said yes {{ self::ago(now - *at) }}. Whoever runs Hallkeep can bring them now, for {{ self.left() }} more.</p>
+{% else %}
+<p class="big">{% if lately %}{% if list.apps.is_empty() %}Everybody named here gets in here once they are brought.{% else %}The id by which an app knows somebody never changes here. This alone cannot be taken back.{% endif %}{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
+<p class="hint">{% if !lately || list.apps.is_empty() %}The id by which an app knows somebody never changes here. {% endif %}A person can be ended here at any time, and nothing is changed in authentik.</p>
+<div class="stack">
+{% if lately %}<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="seen" value="{{ print }}"><button class="b yes">{{ self.yes() }}</button></form>
+{% else %}<a class="b yes" href="{{ here }}/sign-in">Sign in again</a>
+{% endif %}</div>
+<p class="hint">Without an answer nothing happens, and in {{ self.left() }} this is over.</p>
+{% endif %}
+{% endblock %}

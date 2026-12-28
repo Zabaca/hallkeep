@@ -940,3 +940,43 @@ noscript .trouble {
 .unbroken {
   white-space: nowrap;
 }
+
+/* Who would come from another login server. The yes stays in sight while the names are read. */
+.coming h2 {
+  margin: var(--space-6) 0 var(--space-3);
+  font-size: var(--text-h2);
+  line-height: 1.25;
+}
+.coming p,
+.coming .one {
+  max-width: 36rem;
+  margin-top: var(--space-3);
+}
+.coming .one {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--rule);
+}
+.coming summary {
+  padding: var(--space-1) 0;
+  font-weight: 700;
+  cursor: pointer;
+}
+.coming ul {
+  margin-top: var(--space-3);
+}
+.coming li {
+  padding: var(--space-2) 0;
+  overflow-wrap: anywhere;
+}
+.coming li .small {
+  display: block;
+}
+@media (min-width: 53.8125rem) {
+  .answer.stays {
+    justify-content: flex-start;
+  }
+  .answer.stays > div {
+    position: sticky;
+    top: var(--space-7);
+  }
+}

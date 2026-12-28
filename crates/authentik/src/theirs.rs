@@ -81,6 +81,10 @@ pub struct Settings {
     pub flags: Flags,
     /// Whether people can write another address there for themselves.
     pub default_user_change_email: bool,
+    /// And another name to sign in with.
+    pub default_user_change_username: bool,
+    /// How long its log is kept, such as `days=365`.
+    pub event_retention: String,
 }
 
 /// What changes how the whole of it works.
@@ -117,6 +121,36 @@ pub struct Preview {
     pub preview: BTreeMap<String, serde_json::Value>,
 }
 
+/// An entry of its log. What was written is in it too, a password as stars, and is passed over here.
+#[derive(Debug, Deserialize)]
+pub struct Event {
+    pub pk: Uuid,
+    pub action: String,
+    pub user: EventUser,
+    pub context: EventContext,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created: OffsetDateTime,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EventUser {
+    #[serde(default)]
+    pub pk: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EventContext {
+    /// Whether they were made by it.
+    #[serde(default)]
+    pub created: bool,
+    #[serde(default)]
+    pub username: Option<IgnoredAny>,
+    #[serde(default)]
+    pub name: Option<IgnoredAny>,
+    #[serde(default)]
+    pub email: Option<IgnoredAny>,
+}
+
 /// Its answer on whether somebody can open an app.
 #[derive(Debug, Deserialize)]
 pub struct Passing {
@@ -134,6 +168,9 @@ pub struct User {
     pub is_active: bool,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub password_change_date: Option<OffsetDateTime>,
+    /// Since 2026.11.
+    #[serde(default)]
+    pub password_locked: bool,
     #[serde(rename = "type")]
     pub kind: String,
     /// The groups they are in themselves.
@@ -148,6 +185,8 @@ pub struct Attributes {
     /// Counts before the setting. A group's is for those in it, and somebody's own counts before that.
     #[serde(default, rename = "goauthentik.io/user/can-change-email")]
     pub can_change_email: Option<serde_json::Value>,
+    #[serde(default, rename = "goauthentik.io/user/can-change-username")]
+    pub can_change_username: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

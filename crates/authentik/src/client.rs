@@ -11,10 +11,11 @@ use reqwest::{Client, StatusCode};
 use serde::de::DeserializeOwned;
 use url::{Host, Url};
 
-use crate::theirs::{Device, Listed, Me, Page, Passing, Preview, Settings, Theirs, Version};
+use crate::theirs::{Device, Event, Listed, Me, Page, Passing, Preview, Settings, Theirs, Version};
 use crate::told::ToldOf;
 use crate::{
-    Connection, Moving, NotRead, Said, SecondStep, Secret, TheirPerson, ToldTo, judge, seen,
+    Connection, Moving, NotRead, OwnChanges, Said, SecondStep, Secret, TheirPerson, ToldTo, judge,
+    seen,
 };
 
 /// What is read at most.
@@ -142,6 +143,57 @@ impl Authentik {
         tokio::time::timeout(self.limits.whole, asked)
             .await
             .map_err(|_| NotRead::TooLong)?
+    }
+
+    /// Who changed their own details there, as far back as its log goes. A password alone is none of them, nor
+    /// that somebody was made. Which of their details it was, authentik does not say: it writes down all that
+    /// its page had on it.
+    pub async fn changed_own(&self, moving: &Moving) -> Result<OwnChanges, NotRead> {
+        tokio::time::timeout(self.limits.whole, self.each_change(moving))
+            .await
+            .map_err(|_| NotRead::TooLong)?
+    }
+
+    async fn each_change(&self, moving: &Moving) -> Result<OwnChanges, NotRead> {
+        let mut changed = OwnChanges::default();
+        // From the newest on, so what comes meanwhile only moves the rest along, and nothing is passed over.
+        let mut seen = BTreeSet::new();
+        for number in 1_usize.. {
+            let query = [
+                ("action", "user_write".to_owned()),
+                ("ordering", "-created".to_owned()),
+                ("page_size", PAGE.to_string()),
+                ("page", number.to_string()),
+            ];
+            let page: Page<Event> = self.get(&["events", "events"], &query).await?;
+            let before = seen.len();
+            for event in page.results {
+                if !seen.insert(event.pk) {
+                    continue;
+                }
+                changed.back_to = Some(event.created);
+                let wrote = &event.context;
+                let is_own = event.action == "user_write"
+                    && !wrote.created
+                    && (wrote.username.is_some() || wrote.name.is_some() || wrote.email.is_some());
+                let person = event.user.pk.map(TheirPerson);
+                let person = person.filter(|person| moving.people.contains_key(person));
+                if let Some(person) = person.filter(|_| is_own) {
+                    let last = changed.last.entry(person).or_insert(event.created);
+                    *last = event.created.max(*last);
+                }
+            }
+            if number.saturating_mul(PAGE) >= page.pagination.count || seen.len() == before {
+                // Nothing is older than this.
+                changed.back_to = None;
+                break;
+            }
+            if seen.len() >= self.limits.things {
+                break;
+            }
+        }
+        self.as_superuser().await?;
+        Ok(changed)
     }
 
     /// What each app with OpenID Connect is told of those who can open it there. authentik makes it as when
@@ -358,14 +410,17 @@ impl Authentik {
 
     /// Under load authentik changes its workers every few hundred answers, and says 503 for a moment
     /// meanwhile: 3 times in 20,000. A question changes nothing there, so it is asked again. One that got no
-    /// answer at all is asked once more, and not again and again: each time can take as long as the first.
+    /// answer at all is asked once more, and not again and again: each time can take as long as the first. So is
+    /// one that failed (500), which can be the load as well as somebody's code that fails each time.
     async fn ask(&self, url: &Url) -> Result<(StatusCode, Vec<u8>), NotRead> {
         let mut pause = self.limits.pause;
         let mut tries = 1;
         let mut broke_off = false;
+        let mut failed = false;
         loop {
             match self.once(url).await {
                 Ok((status, _)) if matches!(status.as_u16(), 502..=504) && tries < TRIES => {}
+                Ok((StatusCode::INTERNAL_SERVER_ERROR, _)) if !failed => failed = true,
                 Err(NotRead::Unreachable) if !broke_off => broke_off = true,
                 answer => return answer,
             }

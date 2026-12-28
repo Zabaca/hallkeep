@@ -2006,7 +2006,7 @@ async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
             "core/users/me" => json!({ "user": { "is_superuser": true } }),
             "admin/version" => json!({ "version_current": "2026.11.1" }),
             "admin/settings" => json!({
-                "default_user_change_email": false, "flags": { "core_default_app_access": true },
+                "default_user_change_email": false, "default_user_change_username": false, "event_retention": "days=365", "flags": { "core_default_app_access": true },
             }),
             "core/users" => page(people),
             "core/groups" => page(json!([{

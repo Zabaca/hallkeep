@@ -31,6 +31,8 @@ pub struct Moving {
     /// The flows that can turn people away, each once, with the apps that are behind it.
     pub gates: Vec<Gate>,
     pub left: Vec<Left>,
+    /// How long authentik keeps its log, as it writes that.
+    pub log_kept: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +44,10 @@ pub struct Person {
     /// Whether authentik's settings let them write another address there for themselves. Then it says
     /// nothing of whose it is.
     pub changes_address: bool,
+    /// The same of what they sign in as there, by which an app may know them.
+    pub changes_login: bool,
+    /// Whether their password is locked there. 2026.8 locks none.
+    pub locked: bool,
     /// When their password was set there, or they were made when they have none. In the database it is
     /// beside the hash, and shows that the two are of the same person.
     pub password_set_at: Option<OffsetDateTime>,
@@ -62,7 +68,7 @@ pub struct KnownAs {
     pub upn: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KnownBy {
     Hashed,
     Number,
@@ -70,6 +76,20 @@ pub enum KnownBy {
     Login,
     Address,
     Upn,
+}
+
+impl KnownBy {
+    /// As authentik names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hashed => "hashed_user_id",
+            Self::Number => "user_id",
+            Self::Uuid => "user_uuid",
+            Self::Login => "user_username",
+            Self::Address => "user_email",
+            Self::Upn => "user_upn",
+        }
+    }
 }
 
 /// A group with those who are in it themselves. Who is only in a group below it is not in it, as for an
@@ -187,6 +207,15 @@ impl Access {
         }
         who
     }
+}
+
+/// Who changed their own details there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnChanges {
+    /// Each with the last time.
+    pub last: BTreeMap<TheirPerson, OffsetDateTime>,
+    /// Since when, if there was more than was read.
+    pub back_to: Option<OffsetDateTime>,
 }
 
 /// What authentik itself answered, for every person who comes and every app: who can open it. It asks

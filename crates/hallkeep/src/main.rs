@@ -20,6 +20,7 @@ mod key_ring;
 mod keys;
 mod links;
 mod mail;
+mod moving;
 mod outgoing;
 mod owner_key;
 mod pages;
@@ -268,6 +269,10 @@ async fn remote(
     if let Some(asked) = command.organization_to_create() {
         let made = links::create_organization(asked.map_err(told)?, json).await;
         return made.map_err(|said| failed(said, json));
+    }
+    if let Some(asked) = command.people_to_bring() {
+        let (people, source) = asked.map_err(told)?;
+        return moving::ask(people, &source, json).await.map_err(told);
     }
     let variable = |name: &str| std::env::var(name).ok();
     let done = hallkeep_cli::run(command, &variable).await;

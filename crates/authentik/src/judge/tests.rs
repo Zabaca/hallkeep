@@ -1301,6 +1301,24 @@ fn whoever_can_write_another_address_there_is_known() {
     }
 }
 
+/// An app may know them by it, and then they could be somebody else to it.
+#[test]
+fn whoever_can_write_another_login_there_is_known_apart_from_that() {
+    let can = |theirs: &Theirs| {
+        let people = judged(theirs).people.into_iter();
+        let can = people.map(|(id, one)| (id.0, one.changes_login, one.changes_address));
+        can.collect::<Vec<_>>()
+    };
+    let mut theirs = three_deep();
+    theirs.users = vec![user(1, &[3]), user(2, &[])];
+    assert_eq!(can(&theirs), [(1, false, false), (2, false, false)]);
+    let yes = json!({ "goauthentik.io/user/can-change-username": true });
+    theirs.groups[2].attributes = read(yes);
+    assert_eq!(can(&theirs), [(1, true, false), (2, false, false)]);
+    theirs.settings.default_user_change_username = true;
+    assert_eq!(can(&theirs), [(1, true, false), (2, true, false)]);
+}
+
 /// Whoever left and came back has a new number there, and mostly the address of before.
 #[test]
 fn the_address_of_whoever_is_disabled_is_kept_unless_another_has_it() {

@@ -156,6 +156,8 @@ impl There {
                 name: String::new(),
                 address: None,
                 changes_address: false,
+                changes_login: false,
+                locked: false,
                 password_set_at: Some(moment()),
                 known_as,
             };
@@ -169,6 +171,7 @@ impl There {
             apps: BTreeMap::new(),
             gates: Vec::new(),
             left: Vec::new(),
+            log_kept: "days=365".to_owned(),
         }
     }
 }
@@ -952,9 +955,70 @@ fn an_address_is_of_a_database_and_has_no_password() {
     ] {
         assert_eq!(at(address).unwrap_err(), NotOpened::NoAddress, "{address}");
     }
-    let refused = at("postgres://import:hunter2@db.example.com/authentik").unwrap_err();
-    assert_eq!(refused, NotOpened::PasswordInAddress);
-    assert!(!format!("{refused} {refused:?} {}", refused.fix()).contains("hunter2"));
+    // One with a sign that ends it there makes something else of the address, or nothing.
+    for password in [
+        "hunter2",
+        "hunter2/x",
+        "hunter2?",
+        "hunter2#1",
+        "12/hunter2",
+        "@hunter2:/",
+    ] {
+        let address = format!("postgres://import:{password}@db.example.com/authentik");
+        let refused = at(&address).unwrap_err();
+        assert_eq!(refused, NotOpened::PasswordInAddress, "{address}");
+        assert!(!format!("{refused} {refused:?} {}", refused.fix()).contains("hunter2"));
+    }
+}
+
+/// The driver calls each of these something else: an unsafe way, or a database that failed.
+#[test]
+fn a_certificate_that_is_named_wrongly_is_said_before_anybody_is_called() {
+    let folder = std::env::temp_dir().join(format!("hallkeep-{}", Uuid::now_v7()));
+    std::fs::create_dir(&folder).unwrap();
+    let file = |name: &str, text: &str| {
+        let file = folder.join(name);
+        std::fs::write(&file, text).unwrap();
+        file.display().to_string()
+    };
+    let pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    let (whole, none) = (file("whole", pem), file("none", "a key"));
+    let missing = folder.join("missing").display().to_string();
+    let folder_itself = folder.display().to_string();
+    let is = |set: &[(&str, &str)], is_here| {
+        let found = |name: &str| {
+            let one = set.iter().find(|(known, _)| *known == name);
+            one.map(|(_, value)| (*value).to_owned())
+        };
+        is_certified(found, is_here)
+    };
+    let unreadable = Err(NotOpened::CertificateUnreadable);
+    for (named, expected) in [
+        (&*whole, Ok(())),
+        (pem, Ok(())),
+        (&none, unreadable.clone()),
+        (&missing, unreadable.clone()),
+        (&folder_itself, unreadable.clone()),
+        ("", unreadable),
+    ] {
+        assert_eq!(is(&[("PGSSLROOTCERT", named)], false), expected, "{named}");
+        // Nobody is asked for one on this machine.
+        assert_eq!(is(&[("PGSSLROOTCERT", named)], true), Ok(()), "{named}");
+    }
+    for is_here in [true, false] {
+        for half in ["PGSSLCERT", "PGSSLKEY"] {
+            assert_eq!(
+                is(&[(half, "x")], is_here),
+                Err(NotOpened::HalfACertificate)
+            );
+        }
+        assert_eq!(
+            is(&[("PGSSLCERT", "x"), ("PGSSLKEY", "x")], is_here),
+            Ok(())
+        );
+        assert_eq!(is(&[], is_here), Ok(()));
+    }
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -988,6 +1052,8 @@ fn every_refusal_has_a_code_and_says_what_to_do() {
         NotOpened::Unreachable,
         NotOpened::LedElsewhere("PGHOSTADDR"),
         NotOpened::InUse("hallkeep_import".to_owned()),
+        NotOpened::CertificateUnreadable,
+        NotOpened::HalfACertificate,
         NotOpened::NotSafe,
         NotOpened::LoginRefused,
         NotOpened::NoDatabase,
@@ -1034,6 +1100,7 @@ fn nobody() -> Moving {
         apps: BTreeMap::new(),
         gates: Vec::new(),
         left: Vec::new(),
+        log_kept: "days=365".to_owned(),
     }
 }
 

@@ -1,0 +1,336 @@
+//! What a move from another login server would bring, person by person and app by app (ticket 36). An owner reads
+//! it and says yes to it, and what is brought then comes out of it and out of nothing else. So it is the one thing
+//! that the page, the print and the bringing are made of, and it holds no hash, no key and nothing worked out
+//! from one.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+/// All of it, as it is kept for a day. People are named by their ids there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveList {
+    /// Where it was read, such as `https://authentik.example.com`.
+    pub from: String,
+    pub release: String,
+    pub people: BTreeMap<String, PersonComes>,
+    pub stay: Vec<Stays>,
+    pub changed: ChangedThere,
+    pub apps: Vec<AppComes>,
+    /// What people had to pass there and do not here, each by somebody's word.
+    pub let_past: Vec<LetPast>,
+    /// How long a password that nobody has used here yet opens something.
+    pub unused_days: u16,
+    /// None when no database was read, so that nobody comes with a password.
+    pub login: Option<LoginThere>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonComes {
+    pub name: String,
+    pub address: String,
+    /// What they sign in as there.
+    pub login: String,
+    /// What apps can know them by, by the kind of id. Only the kinds that some app uses.
+    pub ids: BTreeMap<String, String>,
+    pub comes_in: ComesIn,
+    pub here: HereAlready,
+}
+
+/// How somebody gets in here for the first time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComesIn {
+    Password(PasswordThere),
+    PasswordAndDigits(PasswordThere),
+    /// An admin has to start it.
+    Letter(WhyLetter),
+}
+
+/// Which password it is, without anything of the password.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordThere {
+    pub rounds: u32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub set_at: OffsetDateTime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyLetter {
+    DatabaseNotRead,
+    NoPassword,
+    HashNotKnown,
+    /// Something was asked for beside it that cannot come. The password alone would open here what it did not
+    /// open there.
+    Beside,
+    DigitsDiffer,
+    SeveralDigits,
+    /// It was changed while all this was read.
+    Changed,
+}
+
+impl WhyLetter {
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::DatabaseNotRead => "authentik's database was not read, so no password comes",
+            Self::NoPassword => "have no password there",
+            Self::HashNotKnown => "have a password that Hallkeep cannot check",
+            Self::Beside => {
+                "are asked there for something beside the password that cannot come, such as a passkey"
+            }
+            Self::DigitsDiffer => {
+                "have an app that shows digits of another kind than Hallkeep asks for"
+            }
+            Self::SeveralDigits => {
+                "have more than one app that shows digits, and Hallkeep takes one"
+            }
+            Self::Changed => {
+                "changed something while this was read. If you look again, it can come"
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HereAlready {
+    No,
+    /// They were a member before anything was moved, and keep all that they have.
+    Member,
+    /// An earlier run brought them, and they have not been here yet.
+    Waits,
+    /// An earlier run brought them, and they have been here.
+    Came,
+}
+
+/// Somebody who does not come.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stays {
+    pub name: String,
+    pub login: String,
+    pub address: Option<String>,
+    pub why: WhyStays,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyStays {
+    /// Somebody could have written another person's address there before anybody looked.
+    WritesAddress,
+    Locked,
+    Disabled,
+    NoAddress,
+    /// They would be named here by something that no reader sees.
+    UnseenLetters,
+    SameLogin,
+    AddressNotSaid,
+    LeftHere,
+    CameAsAnother,
+}
+
+impl WhyStays {
+    /// What is so, to stand after a name.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::WritesAddress => {
+                "They can write their own address there, so it does not show whose it is."
+            }
+            Self::Locked => "Their password is locked there.",
+            Self::Disabled => "They are disabled there.",
+            Self::NoAddress => "They have no address there that Hallkeep takes.",
+            Self::UnseenLetters => {
+                "They sign in there with a name that has a letter in it which nobody sees."
+            }
+            Self::SameLogin => {
+                "Somebody else signs in there with a name that reads the same, or came here with one."
+            }
+            Self::AddressNotSaid => {
+                "A member here has this address, and has not said that it is theirs."
+            }
+            Self::LeftHere => "It is the address of a member here who left.",
+            Self::CameAsAnother => {
+                "The member here with this address came as somebody else before."
+            }
+        }
+    }
+
+    pub fn fix(self) -> &'static str {
+        match self {
+            Self::WritesAddress => {
+                "Turn that off in authentik: under System, Settings, or the attribute goauthentik.io/user/can-change-email of the person or of a group of theirs."
+            }
+            Self::Locked => "Unlock it there, if they are still with you.",
+            Self::Disabled => "Nothing, if they left. Otherwise turn them on there.",
+            Self::NoAddress => "Give them a working address there.",
+            Self::UnseenLetters | Self::SameLogin => {
+                "Give them another name to sign in with there."
+            }
+            Self::AddressNotSaid => "Ask them to sign in here and to say so.",
+            Self::LeftHere => {
+                "If they are to come back, or if somebody else has it now, invite them here."
+            }
+            Self::CameAsAnother => "See which of the two they are there, and disable the other.",
+        }
+    }
+
+    /// Whether it is settled there, and an invitation here in place of that would make them somebody new to the
+    /// apps.
+    pub fn is_mended_there(self) -> bool {
+        !matches!(self, Self::AddressNotSaid | Self::LeftHere)
+    }
+}
+
+/// Who changed their own details there, as far back as it is still known.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedThere {
+    /// For how long such changes are kept there, as it is set there.
+    pub kept_for: String,
+    /// Since when, if there were more than were read.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub back_to: Option<OffsetDateTime>,
+    /// Of those who come, each once with the last time. The newest first.
+    pub people: Vec<ChangedOwn>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedOwn {
+    pub person: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppComes {
+    /// Its short name there.
+    pub app: String,
+    /// Its short name here, when a file brings it.
+    pub name: Option<String>,
+    pub title: String,
+    pub open_there: usize,
+    /// Of those who come, once its file is applied.
+    pub open_here: usize,
+    pub ids: IdsOf,
+    /// Whether it goes on being told what people signed in as there.
+    pub tells_login: bool,
+    /// Those of whom no id is kept, though they come. The app takes them for somebody new.
+    pub without: BTreeMap<String, WhyNoId>,
+}
+
+/// By what an app knows people.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdsOf {
+    /// The kind of id, for everybody who comes.
+    Kind(String),
+    /// What somebody's code there makes, of those whom authentik was asked about.
+    Each(BTreeMap<String, String>),
+    /// None is kept for it at all.
+    Nobody(WhyNoIds),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyNoId {
+    /// Somebody else has the same, or one that differs only in capitals.
+    Alike,
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyNoIds {
+    /// It is a mere link, or is connected in a way that Hallkeep has not.
+    NotConnected,
+    Proxy,
+    Saml,
+    Fails,
+    NobodyOpensIt,
+    LoginCanChange,
+    LoginNotTold,
+}
+
+impl WhyNoIds {
+    /// None where there is nothing to look at.
+    pub fn says(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Self::NotConnected | Self::NobodyOpensIt => return None,
+            Self::Proxy => (
+                "It hears of people from a proxy, by the headers that are named there.",
+                "See which of them it knows people by before you move it.",
+            ),
+            Self::Saml => (
+                "It uses SAML, where each person has an id of their own kind.",
+                "Set that at the app here, before anybody opens it.",
+            ),
+            Self::Fails => (
+                "authentik fails when it is asked what this app is told of people.",
+                "Its own log says why. Mend that there, and look again.",
+            ),
+            Self::LoginCanChange => (
+                "It knows people by what they sign in as there, and some can write that themselves.",
+                "Turn that off in authentik: under System, Settings, or the attribute goauthentik.io/user/can-change-username. Then look again.",
+            ),
+            Self::LoginNotTold => (
+                "authentik does not say whether it is told what people sign in as there.",
+                "Turn on \"Include claims in id_token\" at its provider there, and look again.",
+            ),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LetPast {
+    pub flow: String,
+    pub called: String,
+    pub turns_away: Vec<String>,
+    /// By their titles.
+    pub apps: Vec<String>,
+}
+
+/// The login by which the database there was read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginThere {
+    /// What everybody may do in that database beside reading.
+    pub everybody_may: Vec<String>,
+    pub has_no_end: bool,
+}
+
+impl MoveList {
+    /// As whom an app knows each of those who come, by their ids there.
+    pub fn ids_of<'a>(&'a self, app: &'a AppComes) -> BTreeMap<&'a str, &'a str> {
+        let is_kept =
+            |person: &str| self.people.contains_key(person) && !app.without.contains_key(person);
+        match &app.ids {
+            IdsOf::Nobody(_) => BTreeMap::new(),
+            IdsOf::Each(ids) => ids
+                .iter()
+                .filter(|(person, _)| is_kept(person))
+                .map(|(person, id)| (person.as_str(), id.as_str()))
+                .collect(),
+            IdsOf::Kind(kind) => self
+                .people
+                .iter()
+                .filter(|(person, _)| is_kept(person))
+                .filter_map(|(person, one)| Some((person.as_str(), one.ids.get(kind)?.as_str())))
+                .collect(),
+        }
+    }
+}
+
+/// Somebody at the other server, as this one is asked whether it knows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedAbout {
+    pub id_there: String,
+    pub login: String,
+    pub address: String,
+}
+
+/// Whom an organization finds when somebody would come. Whoever is new to it is not told of, also when their
+/// address is somebody's in another organization (R43).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Meets {
+    Here(HereAlready),
+    Stays(WhyStays),
+}

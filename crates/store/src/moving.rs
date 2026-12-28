@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AppId, ApprovalFailure, ApprovalState, Beside, Brought, Comes, ComesPassword,
-    Event, Has, MOVE_LASTS, MembershipId, Mention, Move, MoveId, MoveRefused, Named, NewMove,
-    NotAllowed, OrganizationId, Permission, PersonId, Ref, Role, Thing, Through,
+    Acting, Actor, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought, Comes,
+    ComesPassword, Event, Has, HereAlready, MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId,
+    MoveRefused, Moves, Named, NewMove, NotAllowed, OrganizationId, Permission, PersonId, Ref,
+    Role, Thing, Through, WhyStays, can_be_called,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -26,6 +27,58 @@ struct CameBefore {
     name: String,
     /// The move made them, and they never signed in here.
     waits: bool,
+}
+
+/// Whom somebody meets here. The parts of those who came before and of those who are members are each None when
+/// there is none.
+#[derive(sqlx::FromRow)]
+struct Found {
+    id: String,
+    waits: Option<bool>,
+    is_here: Option<bool>,
+    address_said: Option<bool>,
+    came: Option<bool>,
+    alike: bool,
+}
+
+impl Found {
+    /// In the order in which [`Store::bring`] looks.
+    fn meets(self) -> Option<(String, Meets)> {
+        let meets = match (self.waits, self.is_here) {
+            (Some(true), _) => Meets::Here(HereAlready::Waits),
+            (Some(false), _) => Meets::Here(HereAlready::Came),
+            _ if self.alike => Meets::Stays(WhyStays::SameLogin),
+            (None, Some(false)) => Meets::Stays(WhyStays::LeftHere),
+            (None, Some(true)) if self.address_said != Some(true) => {
+                Meets::Stays(WhyStays::AddressNotSaid)
+            }
+            (None, Some(true)) if self.came == Some(true) => Meets::Stays(WhyStays::CameAsAnother),
+            (None, Some(true)) => Meets::Here(HereAlready::Member),
+            (None, None) => return None,
+        };
+        Some((self.id, meets))
+    }
+}
+
+impl Moves for Store {
+    async fn move_shown(
+        &self,
+        by: &Acting,
+        id: MoveId,
+        now: OffsetDateTime,
+    ) -> Result<(Move, bool)> {
+        self.move_shown(by, id, now).await
+    }
+
+    async fn agree_to_move(
+        &self,
+        by: &Acting,
+        id: MoveId,
+        print: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.agree_to_move(by, id, print, now).await
+    }
 }
 
 impl Store {
@@ -54,14 +107,89 @@ impl Store {
         .await
     }
 
-    /// For an owner alone: it names people whom nobody here knows yet.
-    pub async fn move_shown(&self, by: &Acting, id: MoveId, now: OffsetDateTime) -> Result<Move> {
+    /// The same as an owner reads, for whoever brings it at the machine. None when its day is over.
+    pub async fn move_kept(
+        &self,
+        to: OrganizationId,
+        id: MoveId,
+        now: OffsetDateTime,
+    ) -> Result<Option<Move>> {
+        let kept = self.in_organization(to, |mut tx| async move {
+            let kept = tx.move_now(id, now).await?;
+            Ok((tx, kept))
+        });
+        match kept.await {
+            Err(error) if error == missing(Thing::Approval) => Ok(None),
+            kept => kept.map(Some),
+        }
+    }
+
+    /// Whom of them this organization knows, by their ids there. Whoever is in no answer is new to it, or is
+    /// somebody of whom it is not to know more (R43). It is asked before the yes, and [`Self::bring`] asks again.
+    pub async fn who_meets(
+        &self,
+        to: OrganizationId,
+        who: &[AskedAbout],
+    ) -> Result<BTreeMap<String, Meets>> {
+        let ids: Vec<&str> = who.iter().map(|one| one.id_there.as_str()).collect();
+        let logins: Vec<&str> = who.iter().map(|one| one.login.as_str()).collect();
+        let addresses: Vec<&str> = who.iter().map(|one| one.address.as_str()).collect();
+        let (ids, logins, addresses) = (&ids, &logins, &addresses);
+        self.in_organization(to, |mut tx| async move {
+            tx.only_by_index().await?;
+            // Who came before is that person, whatever their address and their name are there by now.
+            let rows: Vec<Found> = sqlx::query_as(
+                "SELECT asked.id, k.waits, m.is_here, m.address_said, m.came,
+                    count(*) OVER (PARTITION BY saml_fold(asked.login)) > 1 OR EXISTS (
+                        SELECT FROM known_elsewhere o WHERE o.organization_id = $1
+                            AND o.folded = saml_fold(asked.login) AND o.id_there <> asked.id) AS alike
+                FROM unnest($2::text[], $3::text[], $4::text[]) AS asked (id, login, address)
+                LEFT JOIN LATERAL (
+                    SELECT e.was_made AND e.came_at IS NULL AND h.ended_at IS NULL AS waits
+                    FROM known_elsewhere e JOIN memberships h
+                        ON h.organization_id = e.organization_id AND h.id = e.membership_id
+                    WHERE e.organization_id = $1 AND e.place = 'authentik' AND e.id_there = asked.id
+                    OFFSET 0) k ON true
+                LEFT JOIN LATERAL (
+                    SELECT h.ended_at IS NULL AS is_here, h.address_said,
+                        EXISTS (SELECT FROM known_elsewhere e
+                            WHERE e.organization_id = $1 AND e.membership_id = h.id) AS came
+                    FROM memberships h
+                    WHERE h.organization_id = $1 AND h.address_key = lower(asked.address COLLATE \"C\")
+                    ORDER BY h.ended_at IS NULL DESC, h.address_said DESC, h.id LIMIT 1) m ON true",
+            )
+            .bind(tx.organization())
+            .bind(ids)
+            .bind(logins)
+            .bind(addresses)
+            .fetch_all(tx.connection())
+            .await?;
+            let met = rows.into_iter().filter_map(Found::meets).collect();
+            Ok((tx, met))
+        })
+        .await
+    }
+
+    /// For an owner alone: it names people whom nobody here knows yet. With it, whether they signed in lately
+    /// enough to say yes to it.
+    pub async fn move_shown(
+        &self,
+        by: &Acting,
+        id: MoveId,
+        now: OffsetDateTime,
+    ) -> Result<(Move, bool)> {
         if by.role() != Role::Owner {
             return Err(NotAllowed::AboveOwnRole.into());
         }
         self.read(by, |mut tx| async move {
             let shown = tx.move_now(id, now).await?;
-            Ok((tx, shown))
+            let lately = match by.through() {
+                Through::Session { person, session } => {
+                    tx.signed_in_lately(person, session, now).await?
+                }
+                _ => false,
+            };
+            Ok((tx, (shown, lately)))
         })
         .await
     }
@@ -629,13 +757,6 @@ impl Tx<InOrganization> {
     }
 }
 
-/// As the table has it.
-fn can_be_called(called: &str) -> bool {
-    (1..=255).contains(&called.len())
-        && called.bytes().all(|byte| (b' '..=b'~').contains(&byte))
-        && called.trim() == called
-}
-
 impl Tx<AsPerson> {
     async fn bring_password(
         &mut self,
@@ -973,8 +1094,13 @@ mod tests {
         );
 
         let owner = inside(store, a, &a.admin).await;
-        let shown = store.move_shown(&owner, new.id, now()).await.unwrap();
-        assert_eq!((shown.print, shown.agreed), (PRINT, None));
+        let (shown, lately) = store.move_shown(&owner, new.id, now()).await.unwrap();
+        assert_eq!((shown.print, shown.agreed.clone(), lately), (PRINT, None, true));
+        // The same for whoever brings it at the machine, in this organization and for its day.
+        let kept = |to, at| store.move_kept(to, new.id, at);
+        assert_eq!(kept(a.organization, now()).await, Ok(Some(shown)));
+        assert_eq!(kept(b.organization, now()).await, Ok(None));
+        assert_eq!(kept(a.organization, now() + MOVE_LASTS).await, Ok(None));
         assert_eq!(
             agree(&owner, [6; 32], now()).await,
             Err(over(ApprovalState::Outdated))
