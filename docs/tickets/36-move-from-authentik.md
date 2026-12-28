@@ -216,7 +216,7 @@ Read for it in the source of both releases, not run.
 1. *While it is read:* one transaction that reads alone, into memory that is wiped when it goes. The type has no `Display`, no `Clone` and nothing that writes it as JSON, and its `Debug` says the form alone. In 36c nothing takes it further.
 2. *Between the look and an owner's yes* it is kept nowhere. The yes is for people, forms and the moments at which passwords were set, and its print is made of those, not of the hash. After the yes it is read anew, and a moment that is another by then needs another yes.
 3. *Once it is here* it lies in `passwords` as every other, and opens nothing until the address counts. The first right use puts one of our own making in its place. It goes with the person when they are ended. The key of the digits is sealed as soon as it is read, as those that are made here.
-4. *One that nobody used within 90 days* is removed, and that person comes by a letter. This one is for 36d to build, and not decided yet.
+4. *One that nobody used within 90 days* is removed, and that person comes by a letter. 36d builds this. Decided 2026-12-27: the days can be set, nobody is written to unasked, and the console names who has not come from day 60 on.
 
 **What a report, a log and an error may hold:** how many of each form, who comes with which, and who is locked there. Never a hash, a salt, a key of the digits, or anything worked out from one. Errors of the database are told by our own words, since its own can quote a value. A test reads a database with known ones and looks for each of them in all that comes out: the report, the JSON, every error, the log at its most talkative, and every `Debug`.
 
@@ -245,3 +245,10 @@ By hand, a Postgres with TLS: read with its authority in `PGSSLROOTCERT`, refuse
 **Not tried:** an authentik behind PgBouncer.
 
 **For 36d:** which forms Hallkeep can check is known in `keys` (PBKDF2-SHA256 up to 1,500,000 rounds; authentik makes 1,000,000). The yes rests on `set_at`, and `read` is called again after it.
+
+## For 36d, from the reading of 31-rest (PR 148)
+
+- **Who is brought and the print come out of one reading.** The store takes the caller's word that a person belongs to the print; it cannot know.
+- **An address from there counts as shown, and a name there can be an id here.** Wherever people can change their own address or name at the source, somebody could write Kim's before the look. The page says which of the two they can change there, and names whoever changed theirs lately; with that open, nobody is brought by address alone.
+- An app that comes after the day of the yes needs another look and another yes.
+- Keeping the ids of 10,000 people took some 20 s, and their new sign-ins wait meanwhile: go by portions, and measure it.

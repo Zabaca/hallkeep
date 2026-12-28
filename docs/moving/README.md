@@ -99,6 +99,8 @@ For each app you change **three settings, once: the issuer, the client id and th
 
 An app behind a front check has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
 
+**From the first app that moves until authentik is off, end whoever leaves in both, at once:** `hallkeep person end ADDRESS` here, and disable them there. An app that has moved no longer asks authentik, so whoever is disabled only there still gets in.
+
 **Back:** the three old values from step 2, in the same settings, and the old names of groups if you changed any. authentik knows nothing of the move, so they work at once, and for as long as it runs. So keep it running, and the app in it, until you are sure of the last one.
 
 End the token when you are done with `check`.

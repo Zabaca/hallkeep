@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Answer, Body } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useList, useRead } from "../api/read.ts";
@@ -149,11 +149,14 @@ const Test = () => {
 
 const USUAL_PORTS: Record<string, string> = { tls: "465", starttls: "587", none: "25" };
 
-/** The password is not among them: only that one was typed is kept, so that the form can say so. */
+/**
+ * The password is not among them: only that one was typed is kept, so that the form can say so. It is
+ * another word after each save, so that one that was typed while a save was under way is not taken for saved.
+ */
 const fieldsOf = ({ server }: Settings) => ({
   host: server?.host ?? "",
   login: server?.login ?? "",
-  password_typed: false as boolean,
+  password_typed: "",
   sender: server?.sender ?? "",
   sender_name: server?.sender_name ?? "",
   port: server === null ? "" : String(server.port),
@@ -165,8 +168,9 @@ const besideIt = ({ host, login }: ReturnType<typeof fieldsOf>) => JSON.stringif
 
 interface Password {
   value: string;
-  /** The version and `besideIt` when it was typed. */
-  on: string | undefined;
+  /** The version when it was typed, and each that a save of their own has made of it since. */
+  on: readonly (string | undefined)[];
+  /** `besideIt` when it was typed. */
   beside: string;
   /**
    * Why the field was emptied: somebody else changed something, another host or login was chosen,
@@ -177,7 +181,7 @@ interface Password {
 
 const noPassword = (gone?: Password["gone"]): Password => ({
   value: "",
-  on: undefined,
+  on: [],
   beside: "",
   gone,
 });
@@ -197,28 +201,34 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
   // somebody else changed meanwhile, it is typed again.
   const [password, setPassword] = useState(() => noPassword());
   const forget = (gone?: Password["gone"]) => setPassword(noPassword(gone));
+  const [isInIt, setIsInIt] = useState(false);
+  const saves = useRef(0);
   const saving = useSaving({
     name: "mail",
     read,
     value: settings,
     fields: fieldsOf,
     send: async (changes, version) => {
-      const { password_typed, ...rest } = changes;
+      const { password_typed = "", ...rest } = changes;
+      saves.current += 1;
+      // What was typed since they pressed is not what they pressed for.
+      const forgetSent = (gone?: Password["gone"]) =>
+        setPassword((now) => (now === password ? noPassword(gone) : now));
       // Only what was changed, so that nothing set through the API is written over.
       const body: Record<string, unknown> = { ...rest };
       const all = { ...fieldsOf(settings), ...changes };
-      if (password_typed === true) {
+      if (password_typed !== "") {
         // The version too: after a try that was too late, `settings` is not what is there.
         const title =
           password.value === ""
             ? whyEmpty(password.gone)
-            : password.on !== version
+            : !password.on.includes(version)
               ? text.passwordMoved
               : password.beside !== besideIt(all)
                 ? text.passwordElsewhere
                 : undefined;
         if (title !== undefined) {
-          forget("refused");
+          forgetSent("refused");
           throw new ProblemError({ code: "value_missing", title, detail: "", field: "password" });
         }
         body["password"] = password.value;
@@ -236,7 +246,11 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
       }
       const sent = body as Body<"patch", "/mail">;
       const got = await api.patch("/mail", {}, sent, { version });
-      forget();
+      forgetSent();
+      // Only one that was typed beside what was saved here, and not beside something older.
+      setPassword((now) =>
+        now.on.includes(version) ? { ...now, on: [...now.on, got.version] } : now,
+      );
       return got;
     },
   });
@@ -246,10 +260,13 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
   );
 
   const { values } = saving;
-  // At once, or what is typed next would be added to it and take it along.
+  // At once, or what is typed next would be added to it and take it along. Not under their hands: the rest
+  // of it would stay, and be taken for the whole. It goes as they leave it, and Save does not take it.
+  const isMoved = password.value !== "" && !password.on.includes(read.version);
   if (password.value !== "") {
-    if (password.on !== read.version) forget("moved");
-    else if (password.beside !== besideIt(values)) forget("elsewhere");
+    if (isMoved) {
+      if (!isInIt) forget("moved");
+    } else if (password.beside !== besideIt(values)) forget("elsewhere");
   }
   const mark = saving.field("password_typed");
   const security = saving.field("security");
@@ -257,8 +274,9 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
     values.security !== "tls",
     values.port !== "" && values.port !== USUAL_PORTS[values.security],
   ].filter(Boolean).length;
-  const help =
-    values.password_typed && password.value === "" && password.gone !== "refused"
+  const help = isMoved
+    ? text.passwordMoved
+    : values.password_typed !== "" && password.value === "" && password.gone !== "refused"
       ? whyEmpty(password.gone)
       : settings.server?.login == null
         ? text.passwordNew
@@ -315,18 +333,26 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
         >
           <Field {...saving.field("host")} label={text.host} help={text.hostHelp} mono />
           <Field {...saving.field("login")} label={text.login} help={text.loginHelp} mono />
-          <Field
-            name="password"
-            type="password"
-            label={text.password}
-            help={help}
-            value={password.value}
-            onChange={(value) => {
-              setPassword({ value, on: read.version, beside: besideIt(values), gone: undefined });
-              mark.onChange(value !== "");
-            }}
-            autoComplete="new-password"
-          />
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: the focus of the field inside */}
+          <div onFocus={() => setIsInIt(true)} onBlur={() => setIsInIt(false)}>
+            <Field
+              name="password"
+              type="password"
+              label={text.password}
+              help={help}
+              value={password.value}
+              onChange={(value) => {
+                // What is added to one goes nowhere that this one does not.
+                const { on, beside } =
+                  password.value === ""
+                    ? { on: [read.version], beside: besideIt(values) }
+                    : password;
+                setPassword({ value, on, beside, gone: undefined });
+                mark.onChange(value === "" ? "" : `typed ${saves.current}`);
+              }}
+              autoComplete="new-password"
+            />
+          </div>
           <Field {...saving.field("sender")} type="email" label={text.sender} />
           <Field {...saving.field("sender_name")} label={text.senderName} />
           {values.host !== (settings.server?.host ?? "") && values.host !== "" && (

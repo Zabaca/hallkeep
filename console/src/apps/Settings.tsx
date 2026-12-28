@@ -6,6 +6,7 @@ import { Advanced } from "../kit/Advanced.tsx";
 import { Button } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { nested } from "../save/draft.ts";
 import { NotShown, SavingForm } from "../save/SavingForm.tsx";
@@ -32,6 +33,7 @@ const KNOWN = [
   "needs_full_name",
   // Shown with who can use it.
   "lacking_names",
+  "lacking_names_not_looked_up",
 ];
 
 const CHECK_KNOWN = [
@@ -298,7 +300,7 @@ const AddressList = ({
     if (!added.current) return;
     added.current = false;
     const all = box.current?.querySelectorAll("input");
-    all?.[value.length - 1]?.focus();
+    moveFocus(all?.[value.length - 1]);
   }, [value.length]);
   return (
     <fieldset className="field" ref={box}>

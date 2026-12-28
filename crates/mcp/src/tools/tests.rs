@@ -408,6 +408,38 @@ async fn a_person_is_found_by_address_id_or_whole_name_and_never_guessed() {
     assert_eq!(before, changes());
 }
 
+/// Giving access says who lacks a first or a last name that the app needs, and says it when that could not
+/// be looked up: saying nothing would read as nobody.
+#[tokio::test]
+async fn giving_access_does_not_keep_quiet_about_names_that_could_not_be_looked_up() {
+    let given = async |more: Value| {
+        let fake = Fake::new(move |_| {
+            let mut given = json!({ "id": ID, "app": { "name": "crm", "title": "CRM" } });
+            let more = more.as_object().unwrap().clone();
+            given.as_object_mut().unwrap().extend(more);
+            Ok(given)
+        });
+        let sent = json!({ "app": "crm", "group": "staff" });
+        let said = fake.call("give_access", sent).await.unwrap();
+        said["first_and_last_names"].clone()
+    };
+    let nobody = json!({ "lacking_names": null, "lacking_names_not_looked_up": false });
+    assert_eq!(given(nobody).await, Value::Null);
+    let one = json!({
+        "lacking_names": { "total": 1, "people": [{ "id": ID, "name": "Robin Vega" }] },
+        "lacking_names_not_looked_up": false,
+    });
+    let told = given(one).await;
+    assert_eq!(told["lacking_one"], 1);
+    assert_eq!(told["who"][0]["name"]["text_by_others"], "Robin Vega");
+    let failed = json!({ "lacking_names": null, "lacking_names_not_looked_up": true });
+    let told = given(failed).await;
+    assert!(
+        told.as_str().unwrap().contains("could not be looked up"),
+        "{told}"
+    );
+}
+
 /// First it says what will end and what is left to do, and nothing ends. The same is said of what ended, and of
 /// what waits.
 #[tokio::test]

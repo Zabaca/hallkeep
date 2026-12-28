@@ -4,6 +4,7 @@ import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain } from "../api/read.ts";
 import { Confirm } from "../kit/Confirm.tsx";
 import { SecretOnce } from "../kit/SecretOnce.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { heldTo } from "./held-to.ts";
 import { keep, saved, unsure, useMade } from "./made.ts";
@@ -150,7 +151,7 @@ const Place = ({
   useEffect(() => {
     if (!kept || value !== undefined) return;
     setKept(false);
-    (document.querySelector<HTMLElement>("a.button-go") ?? row.current)?.focus();
+    moveFocus(document.querySelector<HTMLElement>("a.button-go") ?? row.current);
   }, [kept, value]);
   if (value !== undefined) {
     const onKept = () => {
