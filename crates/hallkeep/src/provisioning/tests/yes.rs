@@ -275,22 +275,112 @@ async fn carried_out_after_any_stop(quirks: Quirks) {
     }
 }
 
-/// Refusal R40. Where closing is deleting, the first yes deletes nobody's account, and neither does the time that goes
-/// by nor an app that is silent. A yes to that by itself does.
-#[tokio::test]
-async fn an_account_is_deleted_by_a_yes_to_that_alone() {
-    let peer = StandIn::new(STRICT);
+/// An app where closing is deleting, and that is set up again. Robin had an account there and has left.
+async fn robin_would_be_deleted(peer: &StandIn) -> World {
     let world = World::new(peer_ways(&STRICT)).await;
-    world.works(&peer).await;
+    world.works(peer).await;
     let delete = ConnectionChange {
         closing: Some(Closes::Delete),
         ..ConnectionChange::default()
     };
     world.connect(delete).await;
-    // It is set up again, and Robin leaves before anybody has looked.
     world.run("UPDATE provisioning SET agreed_at = NULL").await;
     world.leaves(world.robin()).await;
-    world.works(&peer).await;
+    world.works(peer).await;
+    world
+}
+
+impl World {
+    /// The app does not answer for a day. Then it is back, and is looked at once more.
+    async fn a_day_goes_by(&self, peer: &StandIn) {
+        let looks = "UPDATE app_accounts SET wanted = wanted + 1";
+        self.run(looks).await;
+        self.begins().await;
+        let silent = Way::new(peer, async |_, _| says(503));
+        self.does_kind(&silent, "find_accounts").await;
+        for _ in 0..3 {
+            // Only the closing, for which the others wait a minute each.
+            self.does_kind(&silent, "close_account").await;
+            let old =
+                "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL";
+            self.run(old).await;
+            self.later().await;
+        }
+        self.run(
+            "UPDATE app_accounts SET waits = jsonb_set(waits, '{agreed,until}', '1')
+            WHERE waits ? 'agreed'",
+        )
+        .await;
+        self.run(looks).await;
+        self.begins().await;
+        self.works(peer).await;
+    }
+}
+
+async fn is_there(peer: &StandIn, one: &str) -> bool {
+    peer.all().await.iter().map(address).any(|own| own == one)
+}
+
+/// Refusal R40. A yes to deleting counts for a day as every other does. The app was away for that long, so a person is
+/// asked again.
+#[tokio::test]
+async fn a_yes_to_deleting_is_over_after_a_day() {
+    let peer = StandIn::new(STRICT);
+    let world = robin_would_be_deleted(&peer).await;
+    for _ in 0..2 {
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        world.agrees(preview, Part::Deletions).await;
+        world.a_day_goes_by(&peer).await;
+        assert!(is_there(&peer, "member-a@example.com").await);
+        let waits = world.waits_with("member").await;
+        let Some(Waits::Step(Step::Close { .. })) = waits else {
+            panic!("{waits:?}")
+        };
+    }
+}
+
+/// Refusal R40. The app refuses to say or to do anything about Robin, before a yes to deleting or after it. When it does
+/// no more, nothing is deleted that nobody has said yes to since.
+#[tokio::test]
+async fn a_refusal_makes_no_yes_of_a_question() {
+    for is_agreed in [false, true] {
+        let peer = StandIn::new(STRICT);
+        let world = robin_would_be_deleted(&peer).await;
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        if is_agreed {
+            world.agrees(preview, Part::Deletions).await;
+        }
+        // About Robin alone, so that the app is asked on.
+        let refuses = Way::new(&peer, async |at, method| match method {
+            Method::Get if at > 0 || is_agreed => None,
+            Method::Get => says(403),
+            _ => says(400),
+        });
+        world.does_kind(&peer, "find_accounts").await;
+        world.does_kind(&refuses, "close_account").await;
+        assert!(refuses.asked.load(Ordering::Relaxed) > 0);
+        assert_eq!(world.stopped().await, "on");
+        world
+            .run("UPDATE app_accounts SET wanted = wanted + 1")
+            .await;
+        world.begins().await;
+        world.works(&peer).await;
+        assert!(is_there(&peer, "member-a@example.com").await, "{is_agreed}");
+        let waits = world.waits_with("member").await;
+        let Some(Waits::Step(Step::Close { .. })) = waits else {
+            panic!("{is_agreed}: {waits:?}")
+        };
+    }
+}
+
+/// Refusal R40. Where closing is deleting, the first yes deletes nobody's account, and neither does the time that goes
+/// by nor an app that is silent. A yes to that by itself does.
+#[tokio::test]
+async fn an_account_is_deleted_by_a_yes_to_that_alone() {
+    let peer = StandIn::new(STRICT);
+    let world = robin_would_be_deleted(&peer).await;
     let preview = world.reads(&peer).await;
     let shown = world.says(preview).await;
     assert!(
@@ -299,32 +389,10 @@ async fn an_account_is_deleted_by_a_yes_to_that_alone() {
     );
     world.agrees(preview, Part::Usual).await;
     world.works(&peer).await;
-    let is_there = async || {
-        let all = peer.all().await;
-        let mut all = all.iter().map(address);
-        all.any(|one| one == "member-a@example.com")
-    };
-    assert!(is_there().await);
-
-    // The app is away for a day, and is back. Then it is looked at once more.
-    let looks = "UPDATE app_accounts SET wanted = wanted + 1";
-    world.run(looks).await;
-    world.begins().await;
-    let silent = Way::new(&peer, async |_, _| says(503));
-    world.does_kind(&silent, "find_accounts").await;
-    // Only the closing, for which the others wait a minute each.
-    world.does_kind(&silent, "close_account").await;
-    for _ in 0..3 {
-        let old = "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL";
-        world.run(old).await;
-        world.later().await;
-        world.does_kind(&silent, "close_account").await;
-    }
-    world.later().await;
-    world.run(looks).await;
-    world.begins().await;
-    world.works(&peer).await;
-    assert!(is_there().await);
+    let robins = "member-a@example.com";
+    assert!(is_there(&peer, robins).await);
+    world.a_day_goes_by(&peer).await;
+    assert!(is_there(&peer, robins).await);
     let waits = world.waits_with("member").await;
     let Some(Waits::Step(Step::Close { .. })) = waits else {
         panic!("{waits:?}")
@@ -332,7 +400,7 @@ async fn an_account_is_deleted_by_a_yes_to_that_alone() {
 
     world.agrees(preview, Part::Deletions).await;
     world.works(&peer).await;
-    assert!(!is_there().await);
+    assert!(!is_there(&peer, robins).await);
     assert_eq!(world.waits().await, []);
     // Whoever leaves later is deleted as the connection says.
     end_membership(world.store(), &world.by, world.fixture.a.shared.membership)

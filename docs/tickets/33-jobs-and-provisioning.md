@@ -339,3 +339,38 @@ Built 2026-12-27. The jobs run, and find no connection before 33e. No migration 
 - **Somebody who is disabled in the whole installation** keeps their accounts in apps, since an organization's scope does not see that. They get into nothing by us.
 
 **Not checked:** a real app; the jobs through `Outgoing` as a whole; what 5,000 first accounts cost in an organization of 40,000, where each step reads everybody once more, for 100 to 150 ms.
+
+## Result of 33d-1
+
+Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of it is carried out. Nothing can ask for one before 33e. No migration was needed.
+
+**What there is**
+
+| | |
+|---|---|
+| Read | `Store::ask_for_preview` queues it, and `Accounts::read` in `hallkeep`'s `provisioning/reading.rs` does it. An app that asks to wait is waited for, up to five minutes in all, and the list goes on where it stopped |
+| Show | `Store::last_look`: the last preview with its numbers, and whether another is on its way and what is wrong with it. `Store::preview_lines`: its lines by page, in the order of `Kind`, whoever needs a word first |
+| Yes | `Store::agree_to_preview`, with a `Part`: `usual`, which is the first yes, or `deletions`. In the log it is `accounts_agreed`, with how many of each kind |
+| Do | Settle of 33c, by `Waits::Agreed` beside each person's account |
+
+**Decided here**
+
+- **A yes says which preview it is to and nothing more.** Nothing in a preview ever changes, so its id is enough, and nobody has to send its print back.
+- **A yes to the whole is refused** when the preview is an hour old, had a yes before, or is of another connection, and when somebody has come to the app or lost it since. It is not refused because a name or an address changed: that person alone is asked about again.
+- **Deletions are agreed to after the first yes,** by the same preview, so within the same hour. Later it takes a new one. **This is for those who are in the preview, and for whoever waited for a person before.** Somebody who leaves after the first yes is deleted without another word where closing is set to deleting, as 33c has it: that is what whoever chose deleting was warned of.
+- **A yes to deleting never outlives its day,** also when the app was away or refused it meanwhile. It is a question again then. Why the app refused is not said beside it yet.
+- **An agent's yes waits for a person also where agents need no approval.** An agent sees who here is in the preview and under which kind. What the app has of them it does not see, and of all other accounts only the number. A key that is for some apps has only those read.
+- **Whoever has not shown that their address is theirs** stands there as `not_told`. The app is not told of them, and nothing is done. An account that has to do with somebody here who cannot open the app is `of_others`, apart from those of nobody.
+- **A list that cannot be read stops an app that is being set up,** and says why. One that is on goes on, since only the look at the whole is missing.
+- **The shared list** is for whoever never had anything to do with the app, on the first try alone. Eight lists are kept at most. The fresh look comes when nobody waits for a first try any more, ten minutes after the list at the earliest.
+
+**Tried:** the kinds of app of 33c, each with a yes that is stopped at every request in three ways and carried out by another copy. 24 guards were taken out one at a time, and each made a test fail. Three of those tests had to be written for it. For 20,000 people with as many accounts that are nobody's, a yes takes 2 seconds and the reading 9, both in a debug build beside a stand-in. **The first try at that size failed:** Postgres held each row against each, and the yes ran out of time. The test with 20,000 stays.
+
+**Left**
+
+- **For 33d-2:** all that the table above says, and with it `SeveralPeople` and `SomebodyElses` naming the account. Also why a deletion was refused: `provisioning_steps.outcome` is there for it, and nothing writes it yet.
+- **For 33e:** the texts of the two new refusals are there (`app_provisioning_stopped`, `preview_outdated`). An agent's yes has to get its person's within the hour.
+- **An app that sends ten accounts at a time** can be read up to nearly 20,000, since a list ends after 2,000 requests. Then it stops as `too_slow`.
+- **An address can be theirs in the preview and not when it is their turn,** since the organization does not see whether it was shown to be theirs elsewhere. Then "made" was said and nothing is.
+
+**Not checked:** a real app; the reading through `Outgoing`; memory with eight lists of the largest size.
