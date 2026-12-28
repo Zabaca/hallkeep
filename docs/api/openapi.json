@@ -3556,6 +3556,14 @@
             },
             "type": "array"
           },
+          "once_added": {
+            "description": "What to do in the app once it is added, and no earlier: testing it, confirming it, turning it\non. Null when nothing has to wait for that.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "settings": {
             "description": "In the order of doing it.",
             "items": {
@@ -3593,6 +3601,7 @@
           "first",
           "where",
           "settings",
+          "once_added",
           "notes",
           "tried",
           "version"
@@ -9592,6 +9601,7 @@
                   "in_the_app": {
                     "first": [],
                     "notes": [],
+                    "once_added": null,
                     "settings": [
                       {
                         "field": "client_id",
@@ -9738,6 +9748,7 @@
                   "in_the_app": {
                     "first": [],
                     "notes": [],
+                    "once_added": null,
                     "settings": [
                       {
                         "field": "client_id",
@@ -10347,6 +10358,7 @@
                   "in_the_app": {
                     "first": [],
                     "notes": [],
+                    "once_added": null,
                     "settings": [
                       {
                         "field": "client_id",
@@ -10565,6 +10577,7 @@
                   "in_the_app": {
                     "first": [],
                     "notes": [],
+                    "once_added": null,
                     "settings": [
                       {
                         "field": "client_id",
@@ -13509,6 +13522,7 @@
                   "in_the_app": {
                     "first": [],
                     "notes": [],
+                    "once_added": null,
                     "settings": [
                       {
                         "field": "client_id",
@@ -20879,6 +20893,7 @@
                   "in_the_app": {
                     "first": [],
                     "notes": [],
+                    "once_added": null,
                     "settings": [
                       {
                         "field": "client_id",

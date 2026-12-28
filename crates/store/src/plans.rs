@@ -177,19 +177,15 @@ impl Store {
             };
             Ok((tx, wanted.zip(rows)))
         });
-        let Some((wanted, rows)) = read.await? else {
+        let Some(((wanted, then), rows)) = read.await? else {
             return Ok(false);
         };
         let (mut effort, _waits) = Effort::within(longest);
         let work = move || {
-            let wanted = read_json(&wanted)?;
-            match work_out(
-                &rows.read()?,
-                &wanted,
-                OffsetDateTime::now_utc(),
-                &mut effort,
-            ) {
-                Ok(planned) => Ok(planned.tells.is_nothing()),
+            let (was, wanted, then) = (rows.read()?, read_json(&wanted)?, read_json(&then)?);
+            let now = OffsetDateTime::now_utc();
+            match work_out(&was, &wanted, now, &mut effort) {
+                Ok(planned) => is_done(&was, &wanted, &then, &planned.tells, now, &mut effort),
                 // Nobody knows, and it can be tried again. What is too much at any time is not.
                 Err(PlanFailure::TooMuch) if effort.ran_out_of_time() => {
                     Err(PlanFailure::TooLong.into())
@@ -221,7 +217,11 @@ impl Store {
                 let (was, wanted) = (rows.read()?, read_json(&saved.wanted)?);
                 let (seen, tells) = (read_json(&saved.seen)?, read_json(&saved.tells)?);
                 match work_out(&was, &wanted, now, &mut effort) {
-                    Ok(planned) => Ok((was, wanted, planned, seen, tells)),
+                    Ok(planned) => {
+                        let done =
+                            is_done(&was, &wanted, &tells, &planned.tells, now, &mut effort)?;
+                        Ok((was, wanted, planned, seen, tells, done))
+                    }
                     Err(PlanFailure::Misfits(faults)) => {
                         let places = faults.first.into_iter().map(|fault| fault.at);
                         let places: BTreeSet<_> = places.collect();
@@ -230,8 +230,8 @@ impl Store {
                     Err(why) => Err(why.into()),
                 }
             });
-            let again: (Setup, Wanted, Planned, Seen, Tells) = again.await?;
-            let (was, wanted, mut planned, seen, tells) = again;
+            let again: (Setup, Wanted, Planned, Seen, Tells, bool) = again.await?;
+            let (was, wanted, mut planned, seen, tells, done) = again;
             // Whom the file named before changes nothing of what this does.
             planned.tells.names = tells.names;
             let (to_count, say_again) = (planned.to_count(), planned.say_again());
@@ -242,7 +242,7 @@ impl Store {
             if !names.is_empty()
                 || planned.tells.clone().without_counts() != tells.clone().without_counts()
             {
-                if tx.is_allowed() && planned.tells.is_nothing() {
+                if tx.is_allowed() && done {
                     return Err(ApprovalFailure::DoneAlready.into());
                 }
                 let names = names.into_iter().cloned().collect();
@@ -315,6 +315,29 @@ impl Store {
             applied_at: Some(now),
             ..plan
         })
+    }
+}
+
+/// Whether nothing is left to do of a file of which a plan said `then`, and which comes to `planned` as
+/// things are in `was`.
+fn is_done(
+    was: &Setup,
+    wanted: &Wanted,
+    then: &Tells,
+    planned: &Tells,
+    now: OffsetDateTime,
+    effort: &mut Effort,
+) -> Result<bool> {
+    if !planned.is_nothing() {
+        return Ok(false);
+    }
+    let Some(made) = wanted.as_made(then) else {
+        return Ok(true);
+    };
+    match work_out(was, &made, now, effort) {
+        Ok(planned) => Ok(planned.tells.is_nothing()),
+        Err(PlanFailure::TooMuch) if effort.ran_out_of_time() => Err(PlanFailure::TooLong.into()),
+        Err(_) => Ok(false),
     }
 }
 
@@ -1007,9 +1030,11 @@ impl Tx<InOrganization> {
         })
     }
 
-    async fn wanted(&mut self, plan: PlanId) -> Result<Option<String>> {
-        let wanted = sqlx::query_scalar(
-            "SELECT wanted::text FROM plans WHERE organization_id = $1 AND id = $2 AND wanted IS NOT NULL",
+    /// What it asks for and what it said it does, while that is kept.
+    async fn wanted(&mut self, plan: PlanId) -> Result<Option<(String, String)>> {
+        let wanted = sqlx::query_as(
+            "SELECT wanted::text, changes::text FROM plans
+            WHERE organization_id = $1 AND id = $2 AND wanted IS NOT NULL",
         );
         let wanted = wanted.bind(self.organization()).bind(plan.as_uuid());
         Ok(wanted.fetch_optional(self.connection()).await?)
