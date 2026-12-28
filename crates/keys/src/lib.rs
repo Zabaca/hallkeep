@@ -41,7 +41,8 @@ pub use signing_key::{
     RETIRED_FOR, Signer, SigningKey, SigningKeyError, StaleKeys, State, rotate,
 };
 pub use unwritten::{
-    address_asked, code_asked, open_digits, recovery_asked, recovery_started, seal_digits,
+    OpenedCode, address_asked, code_asked, open_digits, recovery_asked, recovery_started,
+    seal_digits,
 };
 
 /// The issuer's keys as they were last read.

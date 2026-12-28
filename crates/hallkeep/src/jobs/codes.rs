@@ -16,8 +16,8 @@ pub async fn send(with: &With, id: Uuid, trial: Trial) -> Result<(), NotDone> {
     let Some(code) = code.map_err(NotDone::silence)? else {
         return Ok(());
     };
-    let digits = open_digits(&with.ring, id, code.sealed.clone()).map_err(NotDone::silence)?;
-    let digits = std::str::from_utf8(digits.expose()).map_err(NotDone::silence)?;
+    let opened = open_digits(&with.ring, id, code.sealed.clone()).map_err(NotDone::silence)?;
+    let digits = std::str::from_utf8(opened.digits()).map_err(NotDone::silence)?;
     let letter = letter(&code, digits);
     if !code.has_somebody {
         return Ok(with.mailer.write_for_nobody(&letter, trial).await?);

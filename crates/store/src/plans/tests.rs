@@ -776,6 +776,20 @@ async fn a_file_that_could_not_be_worked_out_again_waits_on() {
     assert_eq!(in_no_time, Err(PlanFailure::TooLong.into()));
     let in_time = store.leaves_nothing(&by, plan.id, WORKS_LONGEST).await;
     assert_eq!(in_time, Ok(true));
+
+    // What is too much at any time does not wait on, or it would say "try again" at every yes.
+    let group = |n| WantedGroup {
+        name: format!("group-{n}"),
+        title: Some("x".repeat(200)),
+        ..WantedGroup::default()
+    };
+    let mut much = titled("New");
+    much.groups = (0..25_000).map(group).collect();
+    let much = serde_json::to_string(&much).unwrap();
+    let grown = format!("UPDATE plans SET wanted = '{much}'");
+    fixture.database.run(grown).await;
+    let too_much = store.leaves_nothing(&by, plan.id, WORKS_LONGEST).await;
+    assert_eq!(too_much, Ok(false));
 }
 
 /// Refusal (R27): a plan is applied once, however many do it at the same moment.

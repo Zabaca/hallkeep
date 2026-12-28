@@ -42,7 +42,7 @@ When there is no copy, [docs/signing-key.md](docs/signing-key.md) says how to go
 
 An app that has no sign-in of its own can be closed too: the proxy in front of it asks Hallkeep about each request. [docs/front-check](docs/front-check/README.md) has the configuration for nginx, Caddy, Traefik and Envoy.
 
-Without Docker you need Rust and an empty Postgres (16 or later):
+Without Docker you need Rust and an empty Postgres (18 or later; it is tried with 18 and 19):
 
 ```sh
 cargo build
@@ -101,6 +101,8 @@ A letter brings Sam the link when Hallkeep has a mail server. Without one, add `
 `read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read. In the container there is no place for that file: keep the key in your password manager, and begin with the `read` line in each new terminal.
 
 All of it can be kept in a file as well: `hallkeep export` writes what is there, `hallkeep plan` says what a changed file would do and to whom, and `hallkeep apply` does just that. [docs/configuration-files](docs/configuration-files/README.md) goes through it.
+
+If you have an authentik, `hallkeep import authentik look` says what of it can come, and writes its groups and apps as such files. [docs/moving](docs/moving/README.md) goes through that, and says what does not come yet.
 
 The key above may do everything. An agent gets one of its own, `hallkeep key create deploy-agent --role admin`, and what could hand over your organization, such as making someone an admin, then waits until a person allows it. [docs/approval](docs/approval/README.md) says what waits, and how to end an agent. An AI model can use Hallkeep directly, by the Model Context Protocol: `hallkeep mcp` with a key, or `/mcp` with your own sign-in. [docs/mcp](docs/mcp/README.md) shows both.
 

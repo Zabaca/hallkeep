@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hallkeep_core::Holder;
 use uuid::Uuid;
 
-use crate::{Condition, Gate, Left, Secret, Why};
+use crate::{Condition, Gate, Left, Why};
 
 /// The number that authentik has for somebody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -23,6 +23,8 @@ pub struct Moving {
     pub version: String,
     /// Those who can sign in there. Somebody disabled, and a program, is in `left`.
     pub people: BTreeMap<TheirPerson, Person>,
+    /// The addresses of those who are disabled there, unless somebody who comes has it now.
+    pub disabled: BTreeMap<TheirPerson, String>,
     pub groups: BTreeMap<TheirGroup, Group>,
     pub apps: BTreeMap<TheirApp, App>,
     /// The flows that can turn people away, each once, with the apps that are behind it.
@@ -36,6 +38,9 @@ pub struct Person {
     /// As Hallkeep writes it. None when there is none, or none that Hallkeep takes, which is in `left`.
     /// Nobody has verified it here, whatever authentik says of it.
     pub address: Option<String>,
+    /// Whether authentik's settings let them write another address there for themselves. Then it says
+    /// nothing of whose it is.
+    pub changes_address: bool,
     pub known_as: KnownAs,
 }
 
@@ -98,11 +103,11 @@ pub enum Connection {
 
 #[derive(Clone, Debug)]
 pub struct Oidc {
+    /// The number that authentik has for the connection.
+    pub number: i64,
     pub client_id: String,
     /// Whether it cannot keep a secret, as in a browser or on a phone.
     pub public: bool,
-    /// None for an app that cannot keep one.
-    pub secret: Option<Secret>,
     /// Those that are written out there. A pattern is in `left`, and never becomes an address.
     pub redirect_addresses: Vec<String>,
     pub logout_addresses: Vec<String>,
@@ -272,20 +277,5 @@ mod tests {
             surely: BTreeSet::from([Holder::Person(SAM), Holder::Group(CLINIC)]),
         };
         assert_eq!(access.who(&groups()), BTreeSet::new());
-    }
-
-    #[test]
-    fn a_secret_is_not_in_what_is_logged() {
-        let app = Oidc {
-            client_id: "wiki".to_owned(),
-            public: false,
-            secret: Some(Secret::new("open-sesame".to_owned())),
-            redirect_addresses: Vec::new(),
-            logout_addresses: Vec::new(),
-            tell_sign_out_address: None,
-            offline_access: false,
-            told_in_id_token: false,
-        };
-        assert!(!format!("{app:?}").contains("sesame"));
     }
 }

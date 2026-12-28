@@ -8,6 +8,7 @@ import { useOpen } from "../frame/use-open.ts";
 import { ActionButton, Button } from "../kit/Button.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
 import { SecretOnce } from "../kit/SecretOnce.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { words } from "./Invitation.words.ts";
 import { moment, until } from "./moment.ts";
@@ -44,10 +45,10 @@ const Inside = ({ it }: { it: Shown }) => {
   const came = useRef<HTMLParagraphElement>(null);
   const savedLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (made !== undefined) came.current?.focus();
+    if (made !== undefined) moveFocus(came.current);
   }, [made]);
   useEffect(() => {
-    if (kept) savedLine.current?.focus();
+    if (kept) moveFocus(savedLine.current);
   }, [kept]);
   const may = organization.may("manage_people") && inReach(organization.role, [it.role]);
   const canSend = mail.load.state === "ready" && mail.load.value.through !== "nothing";

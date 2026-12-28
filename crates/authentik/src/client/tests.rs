@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::{SignsIn, Told};
 
 const TOKEN: &str = "open-sesame";
 
@@ -65,7 +66,7 @@ fn version(version: &str) -> Response {
 }
 
 fn settings() -> Response {
-    Json(json!({ "avatars": "initials", "flags": { "core_default_app_access": true } }))
+    Json(json!({ "avatars": "initials", "default_user_change_email": false, "flags": { "core_default_app_access": true } }))
         .into_response()
 }
 
@@ -110,7 +111,7 @@ async fn an_empty_authentik_is_read() {
     let moving = authentik.read(&[]).await.unwrap();
     assert!(moving.people.is_empty() && moving.apps.is_empty());
     assert_eq!(moving.version, "2026.11.1");
-    assert_eq!(asked.load(Ordering::Relaxed), 24);
+    assert_eq!(asked.load(Ordering::Relaxed), 25);
 }
 
 /// Whatever rights it has: they do not say what is left out.
@@ -135,7 +136,9 @@ async fn only_a_superusers_token_is_taken() {
 async fn a_setting_that_is_not_there_or_new_stops_it() {
     let with = |flags: Value| {
         empty_but(move |path, _| {
-            (path == "admin/settings/").then(|| Json(json!({ "flags": flags })).into_response())
+            (path == "admin/settings/").then(|| {
+                Json(json!({ "flags": flags, "default_user_change_email": false })).into_response()
+            })
         })
     };
     let (authentik, _) = server(with(
@@ -432,6 +435,23 @@ async fn what_does_not_read_is_not_repeated() {
     );
 }
 
+/// From then on it leaves out what the token may not see, twice alike, and says nothing of it.
+#[tokio::test]
+async fn whoever_is_no_superuser_any_more_at_the_end_has_read_nothing() {
+    // For the first so many times that it is asked.
+    let for_the_first = |times: u32| {
+        let asked = AtomicU32::new(0);
+        empty_but(move |path, _| match path {
+            "core/users/me/" => Some(me(asked.fetch_add(1, Ordering::Relaxed) < times)),
+            _ => None,
+        })
+    };
+    assert_eq!(refused(for_the_first(1)).await, NotRead::NeedsSuperuser);
+    let (authentik, _) = server(for_the_first(3)).await;
+    let moving = authentik.read(&[]).await.unwrap();
+    assert_eq!(authentik.says(&moving).await, Err(NotRead::NeedsSuperuser));
+}
+
 /// It answers whoever is no superuser about themselves, as if that were the question.
 #[tokio::test]
 async fn who_opens_what_is_asked_by_a_superuser_alone() {
@@ -486,6 +506,156 @@ async fn who_opens_what_is_asked_by_a_superuser_alone() {
     assert_eq!(other.says(&moving).await, Err(NotRead::NeedsSuperuser));
 }
 
+/// An app that knows people by what somebody's code makes, one that has no such thing, and one whose code
+/// is broken.
+#[tokio::test]
+async fn what_an_app_is_told_is_held_against_what_it_would_be_told_here() {
+    let app = |number: u32, name: &str| {
+        let id = uuid::Uuid::from_u128(number.into());
+        let connection = json!({
+            "pk": number, "verbose_name": "OAuth2/OpenID Provider", "property_mappings": [],
+            "meta_model_name": "authentik_providers_oauth2.oauth2provider",
+            "authentication_flow": null, "authorization_flow": uuid::Uuid::nil(),
+        });
+        json!({
+            "pk": id, "pbm_uuid": id, "name": name, "slug": name, "policy_engine_mode": "any",
+            "meta_launch_url": "", "provider_obj": connection, "backchannel_providers_obj": [],
+        })
+    };
+    let connection = |number: u32| {
+        json!({
+            "pk": number, "client_type": "confidential", "client_id": "app", "redirect_uris": [],
+            "sub_mode": "user_username", "logout_uri": "", "logout_method": "backchannel",
+            "include_claims_in_id_token": number != 2, "grant_types": [], "signing_key": null,
+            "encryption_key": null, "issuer_mode": "per_provider", "jwt_federation_sources": [],
+            "jwt_federation_providers": [],
+        })
+    };
+    let flow = json!({
+        "pk": uuid::Uuid::nil(), "policybindingmodel_ptr_id": uuid::Uuid::from_u128(9), "name": "In",
+        "slug": "in", "designation": "authentication", "authentication": "none", "policies": [],
+    });
+    let answer = move |superuser_for: u32| {
+        let me_asked = AtomicU32::new(0);
+        let (app, connection, flow) = (app, connection, flow.clone());
+        empty_but(move |path, query| {
+            let number = query.trim_start_matches("for_user=");
+            let told = |claims: Value| Some(Json(json!({ "preview": claims })).into_response());
+            match path {
+                "core/users/me/" => {
+                    let asked = me_asked.fetch_add(1, Ordering::Relaxed);
+                    Some(me(asked < superuser_for))
+                }
+                "core/users/" => Some(page(3, json!([person(1), person(2), person(3)]))),
+                "core/applications/" => {
+                    let apps = json!([app(1, "by-code"), app(2, "plain"), app(3, "broken")]);
+                    Some(page(3, apps))
+                }
+                "providers/oauth2/" => Some(page(
+                    3,
+                    json!([connection(1), connection(2), connection(3)]),
+                )),
+                "flows/instances/" => Some(page(1, json!([flow]))),
+                "providers/oauth2/1/preview_user/" if number == "1" => {
+                    told(json!({ "sub": "person1", "preferred_username": "person1" }))
+                }
+                "providers/oauth2/1/preview_user/" => told(json!({ "sub": 7 })),
+                "providers/oauth2/2/preview_user/" => {
+                    told(json!({ "sub": format!("person{number}") }))
+                }
+                "providers/oauth2/3/preview_user/" => {
+                    Some(StatusCode::INTERNAL_SERVER_ERROR.into_response())
+                }
+                _ if path.ends_with("/check_access/") => {
+                    let passing = json!({ "passing": number != "3" });
+                    Some(Json(passing).into_response())
+                }
+                _ => None,
+            }
+        })
+    };
+    let (authentik, _) = server(answer(u32::MAX)).await;
+    let moving = authentik.read(&[]).await.unwrap();
+    let said = authentik.says(&moving).await.unwrap();
+    let told = authentik.told(&moving, &said).await.unwrap();
+    let of = |app: &str| &told[&crate::TheirApp(app.to_owned())];
+    let by_code = of("by-code").as_ref().unwrap();
+    // It is asked about those alone who can open it.
+    assert_eq!(by_code.otherwise, BTreeSet::from([TheirPerson(2)]));
+    assert!(by_code.alike.is_empty() && by_code.login == Some(true));
+    let plain = Told::default();
+    assert_eq!(of("plain"), &Some(plain));
+    assert_eq!(of("broken"), &None);
+
+    // Two that it cannot tell apart.
+    let mut all = said.clone();
+    let by_code = crate::TheirApp("by-code".to_owned());
+    all.opens.get_mut(&by_code).unwrap().insert(TheirPerson(3));
+    let told = authentik.told(&moving, &all).await.unwrap();
+    let alike = &told[&by_code].as_ref().unwrap().alike;
+    assert_eq!(alike, &[BTreeSet::from([TheirPerson(2), TheirPerson(3)])]);
+
+    // Whoever is no superuser any more is told of themselves.
+    let (authentik, _) = server(answer(1)).await;
+    let refused = authentik.told(&moving, &said).await;
+    assert_eq!(refused, Err(NotRead::NeedsSuperuser));
+}
+
+#[tokio::test]
+async fn what_people_have_beside_a_password_is_read() {
+    let device = |kind: &str, confirmed: bool| json!({ "pk": "1", "name": "", "type": kind, "confirmed": confirmed });
+    let digits = "authentik_stages_authenticator_totp.TOTPDevice";
+    let answer = move |superuser_for: u32| {
+        let me_asked = AtomicU32::new(0);
+        empty_but(move |path, query| match path {
+            "core/users/me/" => {
+                let asked = me_asked.fetch_add(1, Ordering::Relaxed);
+                Some(me(asked < superuser_for))
+            }
+            "core/users/" => Some(page(3, json!([person(1), person(2), person(3)]))),
+            "authenticators/admin/all/" => {
+                let has = match query {
+                    "user=1" => json!([
+                        device(digits, true),
+                        device(
+                            "authentik_stages_authenticator_webauthn.WebAuthnDevice",
+                            false
+                        ),
+                    ]),
+                    "user=2" => json!([
+                        device("authentik_stages_authenticator_static.StaticDevice", true),
+                        device("authentik_stages_new.\u{202e}Shoe", true),
+                    ]),
+                    _ => json!([]),
+                };
+                Some(Json(has).into_response())
+            }
+            _ => None,
+        })
+    };
+    let (authentik, _) = server(answer(u32::MAX)).await;
+    let moving = authentik.read(&[]).await.unwrap();
+    let steps = authentik.second_steps(&moving).await.unwrap();
+    let has = |number: i64| {
+        steps[&TheirPerson(number)]
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(has(1), [SecondStep::Digits]);
+    let other = SecondStep::Other("\u{fffd}Shoe".to_owned());
+    assert_eq!(has(2), [SecondStep::RecoveryCodes, other]);
+    assert_eq!(has(3), []);
+    let signs_in = |number: i64| SignsIn::with(&steps[&TheirPerson(number)]);
+    assert_eq!(signs_in(1), SignsIn::PasswordAndDigits);
+    assert_eq!(signs_in(2), SignsIn::ByLetter);
+    assert_eq!(signs_in(3), SignsIn::Password);
+
+    let (authentik, _) = server(answer(1)).await;
+    let refused = authentik.second_steps(&moving).await;
+    assert_eq!(refused, Err(NotRead::NeedsSuperuser));
+}
+
 #[tokio::test]
 async fn a_moment_without_an_answer_does_not_end_it() {
     // How often a list is asked for when the first so many answers are this one.
@@ -521,5 +691,6 @@ async fn a_moment_without_an_answer_does_not_end_it() {
     assert_eq!(breaks_off(2).await, Err(NotRead::Unreachable));
     // Something that is wrong stays so.
     let broken = StatusCode::INTERNAL_SERVER_ERROR;
-    assert_eq!(asked(broken, 1).await, (Err(NotRead::Unreachable), 1));
+    let fails = Err(NotRead::Fails("core/groups".to_owned()));
+    assert_eq!(asked(broken, 1).await, (fails, 1));
 }
