@@ -208,10 +208,13 @@ Somebody who is signed in signs up as who they are, with one button and no lette
 - **An invitation is told only of an address that counts as theirs.** `asked_at_sign_up` says so, in the same look that says whether somebody was ended there.
 - **`prompt=create` leads to the sign-up once.** Whoever comes back from it with the same request goes on as after a sign-in. It is refused beside any other value. For an app that takes nobody it leads to the page that says so.
 - **The plain button comes first and the passkey after it,** so the Enter key makes none, and the page works without a script.
+- **Whoever belongs to the organization that the app is from, or did, goes by its word alone** (`SignedUp::GoesByOwner`). The app has one id for them there and as a customer, so signing up as who they are gave them back what an admin had taken. It counts whatever became of their access: never had it, taken by name or with a group, a no to "Ask for access", ended. They read whose app it is and that its admins alone give it, in the same words whether they belong there still or not, and "Ask for access" stays where it was. An app's own button with `prompt=create` leads to the same page.
 - **`--owner` turns it on again as well,** and then changes no owner. A key always waits for a person's yes, so the command most often prints the link for that.
 - **Somebody else at the same browser** opens "I have never signed in here" and gets the page for an address, with nothing on it of who is signed in.
 
 **Tried by breaking them:** 15 deciding lines, each red now in a test that is about it. Four had none at first, and have one since: the session and what is new at the first step of a passkey, a request that an app sends as a form, and an app that asks for another way to sign in.
+
+The rule on whoever belongs where the app is from has five more: both looks before the page, the change itself, an ended membership, and the button on the page without access.
 
 **Left for later:** `organization` beside `prompt=create`, once 42b is on `main`.
 
