@@ -427,6 +427,10 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who has shown that an address is theirs"),
     ),
     (
+        "customers::was_here_with",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
         "customers::new_customer",
         Not("whoever manages the app, or signs up to it"),
     ),
