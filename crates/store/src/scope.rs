@@ -1639,7 +1639,11 @@ mod tests {
             "SELECT current_setting('lock_timeout') || ' ' || current_setting('statement_timeout')";
         for system in System::ALL {
             let short = match system {
-                System::FindApp | System::FindPerson | System::SignIn | System::Tries => "1s 2s",
+                System::NewCustomer
+                | System::FindApp
+                | System::FindPerson
+                | System::SignIn
+                | System::Tries => "1s 2s",
                 _ => "4s 15s",
             };
             let without = match system {
