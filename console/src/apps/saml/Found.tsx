@@ -1,0 +1,68 @@
+import { useState } from "react";
+import { useApi } from "../../api/organization.ts";
+import { ActionButton } from "../../kit/Button.tsx";
+import { Field } from "../../kit/Form.tsx";
+import { ProblemError } from "../../lib/problem.ts";
+import { words } from "./Found.words.ts";
+import type { Ours } from "./OurSide.tsx";
+import { readTheirs, type Theirs } from "./read-theirs.ts";
+import { asAsked } from "./theirs.ts";
+import { isOurs } from "./to-send.ts";
+
+/** Reads an app's own metadata, and says in sentences what was found before anything is saved. */
+export const Found = ({
+  ours,
+  fill,
+}: {
+  ours: Omit<Ours, "certificate"> | undefined;
+  fill: (said: Theirs) => void;
+}) => {
+  const api = useApi();
+  const [pasted, setPasted] = useState("");
+  const [found, setFound] = useState<{ from: string; said: Theirs } | undefined>(undefined);
+  const read = async () => {
+    setFound(undefined);
+    if (isOurs(pasted, ours)) {
+      throw new ProblemError({ code: "value_wrong", title: words.ours, detail: "" });
+    }
+    const said = await readTheirs(api, pasted);
+    fill(said);
+    const asked = asAsked(pasted);
+    setFound({ from: "address" in asked ? asked.address : words.pasted, said });
+  };
+  return (
+    <div className="stack-tight">
+      <Field
+        name="theirs"
+        label={words.field}
+        help={words.help}
+        value={pasted}
+        onChange={setPasted}
+        multiline
+        mono
+      />
+      <ActionButton label={words.read} busyLabel={words.reading} action={read} />
+      <div role="status" className="stack-tight found">
+        {found !== undefined && <Says {...found} />}
+      </div>
+    </div>
+  );
+};
+
+const Says = ({ from, said }: { from: string; said: Theirs }) => (
+  <>
+    <p>
+      <b>{words.from(from)}</b> {words.nothing}
+    </p>
+    <p>{words.id(said.id)}</p>
+    <p>{words.sent(said.addresses.map((one) => one.address))}</p>
+    {said.notes.length === 0 && <p>{words.naming(said.naming.from)}</p>}
+    {said.notes.map((one) => (
+      // What to do about it is said in this page's words: the API's are for who writes the request.
+      <p key={one.code}>
+        {one.detail} {words.instead}
+      </p>
+    ))}
+    {said.signs_requests && <p>{words.signs}</p>}
+  </>
+);

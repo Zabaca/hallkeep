@@ -1,0 +1,137 @@
+/*
+ * What the fields for an app with SAML hold, and what is sent of them. A field is a word, a tick or a list of
+ * words, so that what was typed can be kept while somebody is in the app.
+ */
+
+import { ProblemError } from "../../lib/problem.ts";
+import { withScheme } from "../address.ts";
+import { words } from "./Fields.words.ts";
+
+const missing = (field: string, title: string) =>
+  new ProblemError({ code: "value_missing", title, detail: "", field });
+
+export type Naming = "address" | "permanent_id";
+
+export interface Fields {
+  id: string;
+  addresses: readonly string[];
+  /** What the app's metadata calls some of them by: `3 https://notes.example.com/saml`. */
+  numbers: readonly string[];
+  naming: Naming;
+  /** Each as `email=address`: what the app calls it, and what it is filled from. */
+  attributes: readonly string[];
+  signed: string;
+  checks: boolean;
+  /** In PEM, one after the other. */
+  certificates: string;
+  anyway: boolean;
+}
+
+/**
+ * As usual an app is told somebody's address and name, too: some refuse an answer that says nothing more
+ * than who it is.
+ */
+export const usual: Fields = {
+  id: "",
+  addresses: [""],
+  numbers: [],
+  naming: "address",
+  attributes: ["email=address", "name=name"],
+  signed: "both",
+  checks: false,
+  certificates: "",
+  anyway: false,
+};
+
+/** An app's word for something can have the sign in it; what it is filled from has not. */
+export const attributeOf = (kept: string): { name: string; from: string } => {
+  const at = kept.lastIndexOf("=");
+  return { name: kept.slice(0, at), from: kept.slice(at + 1) };
+};
+export const keptAttribute = (name: string, from: string): string => `${name}=${from}`;
+
+export const numberOf = (numbers: readonly string[], address: string): number | undefined => {
+  const found = numbers.find((one) => one.slice(one.indexOf(" ") + 1) === address.trim());
+  return found === undefined ? undefined : Number(found.slice(0, found.indexOf(" ")));
+};
+
+/** Each with its first and its last line. What is something else goes along, so that the API says what it is. */
+export const certificatesOf = (pasted: string): string[] =>
+  pasted
+    .split(/(?<=-----END CERTIFICATE-----)/)
+    .map((one) => one.trim())
+    .filter((one) => one !== "");
+
+const namings = {
+  address: { format: "email", from: "address" },
+  permanent_id: { format: "persistent", from: "permanent_id" },
+} as const;
+
+/** What an app says of itself, in the fields. What it does not say stays as it was. */
+export const readFrom = (said: {
+  id: string;
+  addresses: readonly { address: string; number: number | null }[];
+  certificates: readonly { pem: string }[];
+  naming: { from: string };
+}): Pick<Fields, "id" | "addresses" | "numbers" | "naming" | "certificates"> => ({
+  id: said.id,
+  addresses: said.addresses.length === 0 ? [""] : said.addresses.map((one) => one.address),
+  numbers: said.addresses.flatMap((one) =>
+    one.number === null ? [] : [`${one.number} ${one.address}`],
+  ),
+  naming: said.naming.from === "permanent_id" ? "permanent_id" : "address",
+  certificates: said.certificates.map((one) => one.pem.trim()).join("\n"),
+});
+
+/** The connection as the API takes it. What is left empty is said at its field. */
+export const toSend = (fields: Fields) => {
+  const id = fields.id.trim();
+  if (id === "") throw missing("saml.id", words.noId);
+  const addresses = fields.addresses.map((one, at) => {
+    if (one.trim() === "") throw missing(`saml.addresses[${at}]`, words.noAddress);
+    const address = withScheme(one);
+    const number = numberOf(fields.numbers, address);
+    return number === undefined ? { address } : { address, number };
+  });
+  const attributes = fields.attributes.map((one, at) => {
+    const { name, from } = attributeOf(one);
+    if (name.trim() === "") throw missing(`saml.attributes[${at}]`, words.noAttribute);
+    return { name: name.trim(), from };
+  });
+  return {
+    id,
+    addresses,
+    naming: namings[fields.naming],
+    attributes,
+    signed: fields.signed,
+    // They count for nothing else.
+    ...(fields.checks
+      ? { checks_requests: true, certificates: certificatesOf(fields.certificates) }
+      : {}),
+    ...(fields.anyway ? { answers_anyway: true } : {}),
+  };
+};
+
+/** How many of those under Advanced are not as usual. */
+export const unusualOf = (fields: Fields): number =>
+  [
+    fields.attributes.join("\n") !== usual.attributes.join("\n"),
+    fields.signed !== usual.signed,
+    fields.checks,
+    fields.anyway,
+  ].filter(Boolean).length;
+
+/**
+ * Whether what stands in a field is Hallkeep's own: an app shows its values beside ours, and people take the
+ * one for the other.
+ */
+export const isOurs = (
+  typed: string,
+  ours: { id: string; metadata_address: string; sign_in_address: string } | undefined,
+): boolean => {
+  if (ours === undefined) return false;
+  const text = typed.trim();
+  const same = [ours.id, ours.metadata_address, ours.sign_in_address].includes(text);
+  // The whole file: it says of itself what it calls itself.
+  return same || (text.startsWith("<") && text.includes(`entityID="${ours.id}"`));
+};

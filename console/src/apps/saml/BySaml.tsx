@@ -11,6 +11,7 @@ import { words as appWords } from "../App.words.ts";
 import { Ends } from "../Ends.tsx";
 import { heldTo } from "../held-to.ts";
 import { Lately } from "../Lately.tsx";
+import { fresh } from "../made.ts";
 import { GeneralSettings } from "../Settings.tsx";
 import { words as top } from "../Top.words.ts";
 import { keepTold, type Told, toldOf } from "../told.ts";
@@ -18,6 +19,8 @@ import { useUsers } from "../use-users.ts";
 import { Who } from "../Who.tsx";
 import { words } from "./BySaml.words.ts";
 import { EnterThere } from "./EnterThere.tsx";
+import { OurKey } from "./OurKey.tsx";
+import { OurValues } from "./OurSide.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 type Saml = NonNullable<AppInFull["saml"]>;
@@ -53,6 +56,9 @@ export const BySaml = ({
           <EnterThere told={told} />
         </Section>
       )}
+      {told === undefined && app.saml_settings !== null && (
+        <PutThere app={app} settings={app.saml_settings} />
+      )}
       {told !== undefined && told.onceAdded !== null && (
         <Section title={words.last(app.title)}>
           <p>{told.onceAdded}</p>
@@ -81,6 +87,41 @@ export const BySaml = ({
         </Section>
       </GeneralSettings>
     </>
+  );
+};
+
+/**
+ * What goes into an app that no template told of. Open where it was added on this visit, since it can be tried
+ * from now on, and else one line until it is wanted.
+ */
+const PutThere = ({
+  app,
+  settings,
+}: {
+  app: AppInFull;
+  settings: NonNullable<AppInFull["saml_settings"]>;
+}) => {
+  const isNew = fresh.has(app.id);
+  const values = (
+    <div className="stack-tight">
+      <OurKey app={app.title} notes={app.notes} />
+      <OurValues
+        app={app.title}
+        ours={{ ...settings, certificate: settings.certificates[0]?.pem ?? null }}
+      />
+    </div>
+  );
+  return isNew ? (
+    <Section title={words.connect(app.title)}>
+      <p>{words.added(app.title)}</p>
+      <p>{words.now(app.title)}</p>
+      {values}
+    </Section>
+  ) : (
+    <details className="connection">
+      <summary>{words.connect(app.title)}</summary>
+      {values}
+    </details>
   );
 };
 
