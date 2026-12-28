@@ -3,7 +3,7 @@
 # people and the awkward cases (crates/authentik/tests/filled), and holds what is read against what
 # authentik itself says about every person and app. Then a new one of the same kind moves to a Hallkeep of its
 # own, by the program alone, and somebody signs in to an app there. Needs Docker, 2 GB of memory for it, and
-# half an hour for each release.
+# a quarter of an hour to half an hour for each release.
 # It has names, a network and a port of its own, and all of it is gone afterwards. A number such as 2026.8
 # tries that release alone.
 set -euo pipefail

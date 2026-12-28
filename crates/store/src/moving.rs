@@ -1027,8 +1027,9 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        FIRST_LINK_LASTS, JobId, JustShown, LINK_LASTS, Management, Means, NewKey, NewMeans,
-        RecoverWith, Sessions, SignedInBy, StartedBy, UNUSED_PASSWORD_LASTS, decide_key,
+        Acting, FIRST_LINK_LASTS, JobId, JustShown, LINK_LASTS, Management, Means, NewKey,
+        NewMeans, OpeningFilter, Organizations, Page, RecoverWith, Sessions, SignedInBy, StartedBy,
+        UNUSED_PASSWORD_LASTS, decide_key,
     };
     use sqlx::Executor;
     use time::Duration;
@@ -2145,6 +2146,41 @@ mod tests {
             database.run(ago).await;
             store.remove_expired().await.unwrap();
             assert_eq!(moving.count("app_person_ids").await, left, "{days}");
+        }
+    }
+
+    /// Refusal: an app is not said to know somebody by an id that is kept for another app, nor by somebody else's.
+    #[tokio::test]
+    async fn whom_an_app_knew_before_is_told_of_that_app_alone() {
+        let moving = Moving::begin().await;
+        let (store, a) = (&moving.fixture.store, &moving.fixture.a);
+        moving.came(&a.member, "1").await;
+        moving.nobody_opened_it().await;
+        assert_eq!(moving.keep(&[("1", "robin")], false).await, Ok(()));
+        let other = AppId::new();
+        let another_app = format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{other}', organization_id, issuer_id, 'crm', 'Crm' FROM apps
+                WHERE id = '{0}';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{1}', '{other}', '{1}')",
+            a.app, a.organization
+        );
+        moving.fixture.database.run(another_app).await;
+        let by = Acting::operator(a.organization);
+        for (app, expected) in [(a.app, vec![a.member.membership]), (other, Vec::new())] {
+            let page = Page {
+                after: None,
+                limit: 100,
+            };
+            let (app, all) = (Ref::Id(app), OpeningFilter::default());
+            let who = store.who_can_open(&by, &app, &all, page, now()).await;
+            let who = who.unwrap().items.into_iter().map(|one| one.what);
+            let known: Vec<_> = who
+                .filter(|one| one.known_before)
+                .map(|one| one.id)
+                .collect();
+            assert_eq!(known, expected);
         }
     }
 

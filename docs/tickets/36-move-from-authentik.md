@@ -538,6 +538,10 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 
 **Measured** in the store, in a build for tests on a loaded machine, three times: the ids of 10,000 people at one app take 15 to 16 s. New sign-ins of these people wait for one portion of 500, 0.7 to 0.8 s in the middle and 1.5 s at most. Before, they waited for all of it.
 
-**"Done when" of 36:** `crates/hallkeep/tests/moving_real.rs`, run by `scripts/test-authentik` on an authentik of its own after the reading. It does what the guide says, by the program alone: 200 people, 7 groups in groups, 14 apps, two people with one address, which has to be put right first. RESULTS
+**"Done when" of 36:** `crates/hallkeep/tests/moving_real.rs`, run by `scripts/test-authentik` on an authentik of its own after the reading. It does what the guide says, by the program alone: 200 people, 7 groups in groups, 14 apps, two people with one address, which has to be put right first. Green against 2026.11.1 and 2026.8.7:
+- 2,800 pairs of a person and an app. Nobody can open an app here who could not there. 911 pairs of people who came differ the other way, and each was on the page: an app that decides by code or turns people away in its flow, or one that no file brings (SAML, LDAP, a mere link).
+- 1,970 ids at the apps, each held against what authentik tells the app that day.
+- One person signs in here with the password and the digits from there, and three apps are told the same `sub` as authentik tells them: two by a hash, one by the address.
+- With 200 people the look, the bringing and the ids took about a minute each on 2026.11, and between two and three on 2026.8, nearly all of it authentik's.
 
 **What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.
