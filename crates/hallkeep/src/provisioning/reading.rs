@@ -1,19 +1,19 @@
 //! Reads the whole list of accounts in an app and works out what would be done there, for somebody to look at.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use hallkeep_core::provisioning::{
     Everybody, Kind, Line, NewPreview, OwnConnection, Side, State, Stopped, ToRead,
 };
 use hallkeep_core::{Job, MembershipId};
-use hallkeep_scim::{App, Fault, Listing, Person, Profile, Sends, Should};
+use hallkeep_scim::{AccountId, App, Fault, Listing, Person, Profile, Sends, Should, Step, Waits};
 use serde_json::json;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 use uuid::Uuid;
 
-use super::{Accounts, Stop, later, now, of_the_app, person};
+use super::{Accounts, Stop, is_waiting, later, leaving, now, of_the_app, person, waits_of};
 use crate::jobs::NotDone;
 
 /// How long the reading of one list waits in all because the app asks to. After that it is begun anew, later.
@@ -37,6 +37,9 @@ fn told(one: &ToRead) -> Option<Person> {
 }
 
 /// What was read, with nobody left out: neither whoever may not be told of nor an account that is in no step.
+///
+/// A step says what is done when it is their turn. So it is worked out here for those who should have no account as it is
+/// then.
 fn worked_out(
     app: &App,
     people: &[ToRead],
@@ -46,14 +49,50 @@ fn worked_out(
 ) -> Result<NewPreview, NotDone> {
     let by_id: HashMap<MembershipId, &ToRead> =
         people.iter().map(|one| (one.known.member, one)).collect();
-    let all: Vec<_> = people.iter().filter_map(told).collect();
-    let preview = app.preview(&all, everybody, listing);
-    let preview = preview.ok_or_else(|| NotDone::doubt(Fault::NotSure))?;
+    let before: HashMap<MembershipId, Waits> = people
+        .iter()
+        .filter_map(|one| Some((one.known.member, waits_of(one.waits.as_deref())?)))
+        .collect();
+    let is_free = |id: &AccountId| leaving::is_nobodys(id, everybody);
+    let mut said = HashMap::new();
+    let mut asked = Vec::new();
+    let mut all: Vec<_> = people.iter().filter_map(told).collect();
+    for person in &mut all {
+        let before = before.get(&person.id);
+        if let Some(theirs) = leaving::after_their_yes(person, before, now(), is_free) {
+            person.clone_from(&theirs);
+            said.insert(person.id, theirs);
+        }
+        asked.extend(leaving::asked(person, before, is_free));
+    }
+    let unsure = || NotDone::doubt(Fault::NotSure);
+    let preview = app.preview(&all, everybody, listing).ok_or_else(unsure)?;
+
+    let mut others: HashMap<MembershipId, Vec<(AccountId, Step)>> = HashMap::new();
+    let mut ids = HashSet::new();
+    let steps = app.steps_alone(&asked, everybody, listing);
+    for (person, step) in asked.iter().zip(steps) {
+        if let Some(id) = person.account.clone().filter(|_| leaving::is_open(&step)) {
+            ids.insert(id.clone());
+            others.entry(person.id).or_default().push((id, step));
+        }
+    }
+    let known: HashMap<_, _> = all
+        .iter()
+        .map(|one| (one.id, one.account.as_ref()))
+        .collect();
+    let steps = preview.steps.iter().filter_map(|(id, step)| {
+        let others = others.get(id)?;
+        let known = known.get(id).copied().flatten();
+        Some((*id, leaving::beside_others(step, known, others)))
+    });
+    let steps: HashMap<_, _> = steps.collect();
+    let is_asked: HashSet<_> = steps.keys().copied().collect();
+    let preview = app.with_steps(preview, steps, &ids).ok_or_else(unsure)?;
     let mut lines = Vec::with_capacity(people.len() + preview.not_known.len());
     for (id, step) in &preview.steps {
         let one = by_id.get(id);
-        // As settling does it.
-        let is_waiting = step.waits_for_a_person() || one.is_some_and(|one| one.is_asked);
+        let is_waiting = is_asked.contains(id) || is_waiting(step, before.get(id), said.get(id));
         let kind = match step.kind() {
             Kind::Delete if state == State::On && !is_waiting => Kind::DeleteAtOnce,
             kind => kind,
@@ -183,10 +222,18 @@ impl<S: Sends> Accounts<'_, S> {
         // It can take minutes until here.
         let people = self.store.who_is_to_read(self.owner, self.app).await;
         let people = people.map_err(NotDone::silence)?;
-        let all: Vec<_> = people
-            .iter()
-            .map(|one| person(&one.known, Should::HaveNone))
-            .collect();
+        let mut all = Vec::with_capacity(people.len());
+        for one in &people {
+            let known = person(&one.known, Should::HaveNone);
+            if one.side == Side::HaveNone {
+                all.extend(leaving::asked(
+                    &known,
+                    waits_of(one.waits.as_deref()).as_ref(),
+                    |_| true,
+                ));
+            }
+            all.push(known);
+        }
         app.ask_for(self.sends, &all, listing, now()).await?;
         Ok(people)
     }

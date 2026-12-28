@@ -49,8 +49,7 @@ impl Tx<InOrganization> {
                 m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
                 k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
-                -- As `Waits::is_for_a_person` of the crate `scim`.
-                coalesce(k.waits ?| ARRAY['step', 'may_be_there', 'agreed'], false) AS is_asked
+                k.waits::text AS waits
             FROM memberships m
             LEFT JOIN may ON may.id = m.id
             LEFT JOIN app_accounts k
@@ -76,7 +75,7 @@ impl Tx<InOrganization> {
                 given_name: name_part_in(row, "given_name")?,
                 family_name: name_part_in(row, "family_name")?,
                 address: row.try_get("address")?,
-                is_asked: row.try_get("is_asked")?,
+                waits: row.try_get("waits")?,
             })
         };
         rows.iter().map(read).collect()
@@ -165,6 +164,9 @@ impl Tx<InOrganization> {
 
     /// Writes beside each person of these kinds what was agreed for them, and beside those of the others what they
     /// wait with. Those of the smaller membership first, as everybody here locks them.
+    ///
+    /// Whoever should have no account, and has to be looked at or seems to have none, goes on waiting with what they wait
+    /// with. It says which account that is, and the step need not.
     async fn agree_for_each(
         &mut self,
         app: AppId,
@@ -178,7 +180,8 @@ impl Tx<InOrganization> {
             last = sqlx::query_scalar(
                 "WITH these AS MATERIALIZED (
                     SELECT membership_id, step -> 'step' AS step,
-                        step ->> 'kind' = ANY ($4) AS is_covered
+                        step ->> 'kind' = ANY ($4) AS is_covered,
+                        step ->> 'should' = 'have_none' AND step ->> 'kind' IN ('asks', 'fits') AS goes_on
                     FROM provisioning_steps
                     WHERE organization_id = $1 AND preview_id = $2 AND membership_id > $3
                         AND (step ->> 'kind' = ANY ($4) OR step ->> 'kind' = ANY ($5))
@@ -200,7 +203,11 @@ impl Tx<InOrganization> {
                         ELSE jsonb_build_object('step', step) END, $8
                     FROM these ORDER BY membership_id
                     ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
-                        wanted = k.wanted + 1, waits = excluded.waits, waits_since = excluded.waits_since)
+                        wanted = k.wanted + 1,
+                        (waits, waits_since) = (SELECT CASE WHEN goes_on THEN k.waits ELSE excluded.waits END,
+                                CASE WHEN goes_on THEN k.waits_since ELSE excluded.waits_since END
+                            FROM (SELECT k.waits IS NOT NULL AND k.membership_id IN
+                                (SELECT membership_id FROM these WHERE goes_on) AS goes_on) one))
                 SELECT membership_id FROM these ORDER BY membership_id DESC LIMIT 1",
             )
             .bind(self.organization())

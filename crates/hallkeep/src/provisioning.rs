@@ -27,6 +27,7 @@ use tokio::time::sleep;
 
 use crate::jobs::NotDone;
 
+mod leaving;
 mod reading;
 
 /// How often it is looked at anew in one job when something changed in the middle of it.
@@ -173,26 +174,26 @@ impl From<Fault> for Stop {
     }
 }
 
-/// `before` is what it waited for the last time.
-fn is_waiting(step: &Step, before: Option<&Waits>) -> bool {
+/// What a later version wrote is nothing that anybody was asked or said yes to here.
+fn waits_of(kept: Option<&str>) -> Option<Waits> {
+    serde_json::from_str(kept?).ok()
+}
+
+/// `before` is what it waited for the last time, and `said` whoever leaves with the account that a yes gave them.
+fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> bool {
     let is_deletion = matches!(step, Step::Close { how, .. } if *how == Closing::Delete);
-    matches!(step, Step::Unclear(_))
+    let waits = matches!(step, Step::Unclear(_))
         || step.waits_for_a_person()
-        || is_deletion && before.is_some_and(Waits::is_for_a_person)
+        || is_deletion && before.is_some_and(Waits::is_for_a_person);
+    waits && !leaving::is_said(step, said)
 }
 
 /// The same person, as if the account that somebody was asked about for them had been theirs, or was agreed to be. It
 /// is theirs by nothing but that, so whatever is found by it waits for a person, and says what was read then.
 fn asked_about(person: &Person, before: Option<&Waits>, among: &Everybody) -> Option<Person> {
-    let (Waits::Step(step) | Waits::Agreed { step, .. }) = before? else {
-        return None;
-    };
-    let account = match step {
-        Step::Unclear(Unclear::AnotherId(account)) => account,
-        step => step.account()?,
-    };
+    let account = before?.account()?;
     // By now it can be said whose it is.
-    let is_nobodys = among.with_account(account.id.as_str()).next().is_none();
+    let is_nobodys = leaving::is_nobodys(&account.id, among);
     let is_new = person.account.is_none() && person.should != Should::HaveNone && is_nobodys;
     is_new.then(|| Person {
         account: Some(account.id.clone()),
@@ -402,7 +403,7 @@ impl<S: Sends> Accounts<'_, S> {
             let settled = Settled {
                 side: to.should.side(),
                 account: None,
-                waits: Some(kept(&Waits::GivenUp(fault.to_string()))?),
+                waits: Some(kept(&Waits::GivenUp(fault.into()))?),
             };
             let and_all = matches!(fault, Fault::NoAnswer | Fault::Busy { .. });
             let of = (self.owner, self.app);
@@ -418,7 +419,7 @@ impl<S: Sends> Accounts<'_, S> {
         let settled = Settled {
             side: to.should.side(),
             account: None,
-            waits: Some(kept(&Waits::Refused(fault.to_string()))?),
+            waits: Some(kept(&Waits::Refused(fault.into()))?),
         };
         self.end(job, to, Some(&settled)).await
     }
@@ -507,9 +508,7 @@ impl<S: Sends> Accounts<'_, S> {
             let list = self.list(&to.with, &app).await?;
             app = app.with_list(list);
         }
-        // What a later version wrote is nothing that anybody said yes to here.
-        let before = to.waits.as_deref();
-        let before: Option<Waits> = before.and_then(|waits| serde_json::from_str(waits).ok());
+        let before = waits_of(to.waits.as_deref());
         let before = before.as_ref();
         let agreed = before.filter(|_| how.by_a_yes);
         let agreed = agreed.and_then(|waits| waits.agreed(to.read_at));
@@ -528,7 +527,16 @@ impl<S: Sends> Accounts<'_, S> {
 
         let began = Instant::now();
         let among = everybody(began.checked_sub(GOOD_FOR).unwrap_or(began)).await?;
+        let is_free = |id: &AccountId| leaving::is_nobodys(id, &among);
+        let said = leaving::after_their_yes(&person, before, to.read_at, is_free);
+        if let Some(theirs) = &said {
+            person.clone_from(theirs);
+        }
+        let asked = leaving::asked(&person, before, is_free);
         let mut found = app.look_up(self.sends, &person, &among, now()).await?;
+        if to.known.id.is_none() && said.is_some() && !leaving::is_open(&found) {
+            found = Step::Nothing;
+        }
         let is_none = matches!(
             found,
             Step::Make(_) | Step::Unclear(Unclear::NoFullName | Unclear::LeftOut)
@@ -547,12 +555,30 @@ impl<S: Sends> Accounts<'_, S> {
                 (found, person) = (there, asked);
             }
         }
+        let mut others = Vec::new();
+        for one in &asked {
+            let step = app.look_at(self.sends, one, &among, now()).await?;
+            if let Some(id) = one.account.clone().filter(|_| leaving::is_open(&step)) {
+                others.push((id, step));
+            }
+        }
+        // Whatever can be done without a word is done first, and then it is looked at once more.
+        let is_asked = !others.is_empty()
+            && (found == Step::Nothing || is_waiting(&found, before, said.as_ref()));
+        if is_asked {
+            let is_only = found == Step::Nothing && others.len() == 1;
+            found = leaving::beside_others(&found, person.account.as_ref(), &others);
+            let only = asked
+                .into_iter()
+                .find(|one| is_only && others.first().map(|(id, _)| id) == one.account.as_ref());
+            person = only.unwrap_or(person);
+        }
         if found == Step::Nothing {
             let waits = self.may_be_there(&app, &person, to, &among).await?;
             return settled(None, waits);
         }
         // Somebody can have come, or taken an address, while the app was asked.
-        let is_waiting = |step: &Step| is_waiting(step, before);
+        let is_waiting = |step: &Step| is_asked || is_waiting(step, before, said.as_ref());
         let agreed = agreed.filter(|_| is_waiting(&found));
         let step = if agreed.is_none() && is_waiting(&found) {
             found
@@ -565,7 +591,13 @@ impl<S: Sends> Accounts<'_, S> {
         };
         let is_agreed = agreed == Some(&step);
         if is_waiting(&step) && !is_agreed {
-            return settled(step.account(), Some(Waits::Step(step.clone())));
+            let is_known = to.known.id.as_deref() == person.account.as_ref().map(AccountId::as_str);
+            let waits = if person.should == Should::HaveNone {
+                leaving::question(step.clone(), before, is_known)
+            } else {
+                Waits::Step(step.clone())
+            };
+            return settled(step.account(), Some(waits));
         }
         let tells = match (&step, &person.should) {
             (Step::Make(_) | Step::Change { .. }, Should::Have(profile)) => {
@@ -587,7 +619,9 @@ impl<S: Sends> Accounts<'_, S> {
             Err(Fault::Different) if is_agreed => return Err(Stop::NotAsAgreed),
             taken => taken?,
         };
-        let seen = step.account().filter(|_| is_agreed);
+        let seen = step
+            .account()
+            .filter(|_| is_agreed || leaving::is_said(&step, said.as_ref()));
         let names = seen.map(|seen| person.after_a_yes_to(seen).known_as);
         let found = match (&step, &taken.account) {
             (Step::Make(_), Some(account)) => Some(Found::Made(account.id.as_str())),
@@ -597,6 +631,9 @@ impl<S: Sends> Accounts<'_, S> {
             (_, Some(account)) => Some(Found::There(account.id.as_str())),
             // One that is only closed can be opened again.
             (Step::Close { .. }, None) if is_deleted(to) => Some(Found::Gone),
+            (Step::Close { account, .. }, None) if let Some(names) = &names => {
+                Some(Found::Agreed(account.id.as_str(), names))
+            }
             _ => None,
         };
         if let Some(found) = found {
@@ -607,6 +644,9 @@ impl<S: Sends> Accounts<'_, S> {
         }
         if person.should == Should::HaveNone && to.can_come_late() {
             return Err(can_come_late().into());
+        }
+        if !is_asked && !others.is_empty() {
+            return Err(Stop::Again);
         }
         settled(taken.account.as_ref(), None)
     }

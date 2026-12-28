@@ -127,7 +127,9 @@ impl Tx<InOrganization> {
 
     /// With `is_given_up`, whoever waits for a person goes on waiting for the same. And whether it was given up or the
     /// app refused: a deletion that waits for a person's word goes on waiting, and a yes to one is a question again.
-    /// Without that nothing would say later that the account is deleted by such a word alone.
+    /// Without that nothing would say later that the account is deleted by such a word alone. Of anything else the step
+    /// is kept, since the account that somebody was asked about, or said yes to, need not be known otherwise
+    /// (`Undone` of the crate `scim`).
     async fn write_settled(
         &mut self,
         app: AppId,
@@ -147,7 +149,10 @@ impl Tx<InOrganization> {
                     WHEN waits #>> '{step,close,how}' = 'delete' OR waits ? 'may_be_there' THEN waits
                     WHEN waits #>> '{agreed,step,close,how}' = 'delete'
                         THEN jsonb_build_object('step', waits #> '{agreed,step}')
-                    ELSE $6::jsonb END AS waits
+                    ELSE (SELECT jsonb_object_agg(what, undone || jsonb_build_object('step', coalesce(
+                            waits -> 'step', waits #> '{agreed,step}', waits #> '{refused,step}',
+                            waits #> '{given_up,step}')))
+                        FROM jsonb_each($6::jsonb) AS new (what, undone)) END AS waits
                 FROM app_accounts
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3) n
             WHERE k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = n.membership_id",

@@ -84,8 +84,8 @@ pub struct ToRead {
     pub family_name: Option<String>,
     /// None when they have not said that it is theirs, so that the app may not be told.
     pub address: Option<String>,
-    /// Whether a person was asked about their account, so that it is deleted by a yes alone.
-    pub is_asked: bool,
+    /// What a person has to do first, or has said yes to: [`Settled::waits`](super::Settled::waits) of the last time.
+    pub waits: Option<String>,
 }
 
 /// One line of a preview.

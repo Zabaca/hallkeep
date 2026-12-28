@@ -456,7 +456,7 @@ pub trait Provisioning: Storage {
     /// With another address it is being set up again, since the yes was to what the app at the one before had.
     /// With another host all that was known of the accounts is forgotten as well, as when it is removed. One that
     /// had stopped goes on. With another token it is seen first whether the accounts that are known are there
-    /// ([`State::NewToken`]).
+    /// ([`State::NewToken`]). When none is known it is being set up again.
     fn change_provisioning(
         &self,
         by: &Acting,

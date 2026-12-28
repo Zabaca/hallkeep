@@ -7,7 +7,7 @@ use hallkeep_core::provisioning::{Kind, Who};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::{AccountId, AppAccount, Closing, Profile};
+use crate::{AccountId, AppAccount, Closing, Fault, Profile};
 
 /// All that would be done in an app, and what is left alone. It can be kept, and shown again as it was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +92,16 @@ impl Step {
         }
     }
 
+    /// The same, and the one that somebody has to look at first.
+    pub fn asks_about(&self) -> Option<&AppAccount> {
+        match self {
+            Self::Unclear(Unclear::AnotherId(account) | Unclear::NoLongerFits(account)) => {
+                Some(account)
+            }
+            step => step.account(),
+        }
+    }
+
     /// The addresses in that account that are not known as this person's. They are said wherever the step is,
     /// also where it does not wait.
     pub fn strange(&self) -> &[StrangeAddress] {
@@ -152,16 +162,52 @@ pub enum Waits {
     /// Look in the app. They should have none, and one may have been made for them that is not known. This one has
     /// their address, where one was found.
     MayBeThere(Option<AppAccount>),
-    /// The app does not do it, for this reason, and will not when it is asked again.
-    Refused(String),
+    /// The app does not do it, and will not when it is asked again.
+    Refused(Undone),
     /// It could not be done for a day.
-    GivenUp(String),
+    GivenUp(Undone),
     /// Nothing: a person has said yes to this step. It counts until then, in seconds since 1970, and for as long as
     /// the step is still the one to do ([`App::is_agreed`](crate::App)).
     Agreed { step: Step, until: i64 },
 }
 
+/// What was not done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undone {
+    pub why: String,
+    /// The step that a person was asked about before, or had said yes to. The store keeps it here, so that the account in
+    /// it is not forgotten.
+    #[serde(default)]
+    pub step: Option<Step>,
+}
+
+impl From<Fault> for Undone {
+    fn from(fault: Fault) -> Self {
+        Self {
+            why: fault.to_string(),
+            step: None,
+        }
+    }
+}
+
 impl Waits {
+    /// The step that a person was asked about, or has said yes to, whether or not that still counts.
+    pub fn step(&self) -> Option<&Step> {
+        match self {
+            Self::Step(step) | Self::Agreed { step, .. } => Some(step),
+            Self::Refused(undone) | Self::GivenUp(undone) => undone.step.as_ref(),
+            Self::MayBeThere(_) => None,
+        }
+    }
+
+    /// The one account that a person was asked about, or has said yes to, as it was then.
+    pub fn account(&self) -> Option<&AppAccount> {
+        match self {
+            Self::MayBeThere(account) => account.as_ref(),
+            waits => waits.step()?.asks_about(),
+        }
+    }
+
     /// The step that a yes is for which counts at this moment.
     pub fn agreed(&self, now: OffsetDateTime) -> Option<&Step> {
         match self {

@@ -16,6 +16,7 @@ use app::{Breaks, How, LIKE_SLACK, Peer, Quirks, STRICT, StandIn, TOKEN};
 
 #[path = "../../../scim/tests/common/mod.rs"]
 mod app;
+mod leaving;
 mod yes;
 
 /// An app that keeps no id of ours, as some do.
@@ -586,6 +587,12 @@ async fn an_app_that_refuses_the_token_is_asked_no_more() {
     world.works(&refuses).await;
     assert_eq!(refuses.asked.load(Ordering::Relaxed), 1);
     world.connect(world.token()).await;
+    // Nobody is known in there yet, so it takes another yes.
+    world.works(&peer).await;
+    assert_eq!(peer.writes(), 0);
+    world.run("UPDATE provisioning SET agreed_at = now()").await;
+    world.looks().await;
+    world.begins().await;
     world.works(&peer).await;
     let (is_open, _) = open(&peer).await;
     assert_eq!(is_open, ["admin-a@example.com", "shared@example.com"]);

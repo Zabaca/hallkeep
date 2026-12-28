@@ -431,7 +431,8 @@ impl Tx<InOrganization> {
 
     /// The token that is there stays when none is given. The yes was to what the app had at its address, and
     /// whatever stopped it can have been put right by another address, token or way. With another token it can be
-    /// another app at the same address, unless nothing is known of the one before.
+    /// another app at the same address. When an account is known it is looked for there first, and otherwise nothing can
+    /// tell, so it takes another yes.
     async fn save_connection(
         &mut self,
         app: AppId,
@@ -446,7 +447,10 @@ impl Tx<InOrganization> {
             ON CONFLICT (organization_id, app_id) DO UPDATE SET address = excluded.address,
                 token = excluded.token, ways = excluded.ways, closing = excluded.closing,
                 puts_right = excluded.puts_right,
-                agreed_at = CASE WHEN c.address = excluded.address THEN c.agreed_at END,
+                agreed_at = CASE WHEN c.address = excluded.address
+                    AND (c.token = excluded.token AND c.stopped IS DISTINCT FROM 'new_token'
+                        OR EXISTS (SELECT FROM app_accounts k WHERE k.organization_id = $1
+                            AND k.app_id = $2 AND k.account_id IS NOT NULL)) THEN c.agreed_at END,
                 stopped = CASE
                     WHEN c.address = excluded.address AND c.agreed_at IS NOT NULL
                         AND (c.token <> excluded.token OR c.stopped = 'new_token')
@@ -834,7 +838,8 @@ mod tests {
             token: Some(SealedToken(vec![4])),
             ..ConnectionChange::default()
         };
-        assert_eq!(change(other).await, State::On);
+        assert_eq!(change(other).await, State::SettingUp);
+        fixture.database.run(agreed).await;
         assert!(!stop(&before).await);
         let is = found().await;
         assert_eq!(is.state, State::On);
@@ -855,7 +860,8 @@ mod tests {
             assert!(!stop(&wrong).await);
         }
 
-        // Each of what it can have stopped for lets it go on, and nothing else does.
+        // Each of what it can have stopped for lets it go on, and nothing else does. With another token it is set up
+        // again, since nobody is known in there by whom it could be told that it is the same one.
         let goes_on = [
             ConnectionChange {
                 token: Some(SealedToken(vec![5])),
@@ -876,7 +882,14 @@ mod tests {
             };
             assert_eq!(change(nights(true)).await, stopped);
             assert_eq!(change(nights(false)).await, stopped);
-            assert_eq!(change(again).await, State::On);
+            let is_another = again.token.is_some();
+            let becomes = if is_another {
+                State::SettingUp
+            } else {
+                State::On
+            };
+            assert_eq!(change(again).await, becomes);
+            fixture.database.run(agreed).await;
         }
         // With another address it is another app, or another part of it, to which nobody has said yes.
         assert!(stop(&found().await).await);

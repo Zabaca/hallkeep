@@ -8,19 +8,19 @@ use super::app::LIKE_GITHUB;
 use super::*;
 
 /// An app that takes one address twice.
-const TWICE: Quirks = Quirks {
+pub const TWICE: Quirks = Quirks {
     holds_addresses: false,
     ..LIKE_SLACK
 };
 
-fn there(address: &str) -> Value {
+pub fn there(address: &str) -> Value {
     json!({ "userName": address, "displayName": "Another", "active": true,
         "emails": [{ "value": address }] })
 }
 
 impl World {
     /// The same before anybody has said yes.
-    async fn before(quirks: &Quirks) -> Self {
+    pub async fn before(quirks: &Quirks) -> Self {
         let world = Self::new(peer_ways(quirks)).await;
         world
             .run("UPDATE provisioning SET agreed_at = NULL; DELETE FROM jobs")
@@ -37,7 +37,7 @@ impl World {
     }
 
     /// Has the list read, and gives which preview came of it.
-    async fn reads(&self, sends: &impl Sends) -> PreviewId {
+    pub async fn reads(&self, sends: &impl Sends) -> PreviewId {
         let asked = self.store().ask_for_preview(&self.by, &self.app()).await;
         asked.unwrap();
         self.does_kind(sends, "read_accounts").await;
@@ -49,7 +49,7 @@ impl World {
     }
 
     /// Only the work of one kind that can be done now.
-    async fn does_kind(&self, sends: &impl Sends, kind: &str) {
+    pub async fn does_kind(&self, sends: &impl Sends, kind: &str) {
         self.run(&format!(
             "UPDATE jobs SET next_at = next_at + interval '10 years'
             WHERE kind <> '{kind}' AND done_at IS NULL"
@@ -65,7 +65,7 @@ impl World {
         .await;
     }
 
-    async fn says_yes(&self, id: PreviewId, part: Part) -> hallkeep_store::Result<()> {
+    pub async fn says_yes(&self, id: PreviewId, part: Part) -> hallkeep_store::Result<()> {
         let app = self.app();
         let agreed = self
             .store()
@@ -73,18 +73,18 @@ impl World {
         agreed.await
     }
 
-    async fn agrees(&self, id: PreviewId, part: Part) {
+    pub async fn agrees(&self, id: PreviewId, part: Part) {
         self.says_yes(id, part).await.unwrap();
     }
 
-    async fn lines(&self, id: PreviewId) -> Vec<ShownLine> {
+    pub async fn lines(&self, id: PreviewId) -> Vec<ShownLine> {
         let app = self.app();
         let lines = self.store().preview_lines(&self.by, &app, id, 0, 1000);
         lines.await.unwrap()
     }
 
     /// Whom each line is about, by name, and what it says.
-    async fn says(&self, id: PreviewId) -> Vec<(String, Kind)> {
+    pub async fn says(&self, id: PreviewId) -> Vec<(String, Kind)> {
         let lines = self.lines(id).await;
         let name = |line: &ShownLine| line.member.as_ref().map(|one| one.name.clone());
         let mut lines: Vec<_> = lines
@@ -95,7 +95,7 @@ impl World {
         lines
     }
 
-    async fn waits_with(&self, name: &str) -> Option<Waits> {
+    pub async fn waits_with(&self, name: &str) -> Option<Waits> {
         let waits = self.waits().await;
         let own = waits.into_iter().find(|(who, _)| who == name);
         own.map(|(_, waits)| waits)
@@ -768,7 +768,7 @@ async fn a_yes_that_is_taken_back_meanwhile_deletes_nothing() {
 
 impl World {
     /// As if something had happened that every account may have to follow.
-    async fn wants(&self) {
+    pub async fn wants(&self) {
         self.run("UPDATE app_accounts SET wanted = wanted + 1")
             .await;
         self.begins().await;

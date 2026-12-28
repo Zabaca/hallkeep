@@ -1,6 +1,6 @@
 //! An app as it is set up, and what is asked of it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -387,6 +387,45 @@ impl App {
         Some(preview)
     }
 
+    /// What [`App::look_at`] says, for all of these and by the list.
+    pub fn steps_alone(
+        &self,
+        people: &[Person],
+        everybody: &Everybody,
+        listing: &Listing,
+    ) -> Vec<Step> {
+        let by_id: HashMap<_, _> = listing.accounts.iter().map(|one| (&one.id, one)).collect();
+        let step = |person: &Person| {
+            let Some(id) = &person.account else {
+                return Step::Nothing;
+            };
+            // Where the list is not whole, the preview says so of whoever seems to have none.
+            let Some(account) = by_id.get(id) else {
+                return Step::Nothing;
+            };
+            self.step_alone(person, everybody, account)
+        };
+        people.iter().map(step).collect()
+    }
+
+    /// The same preview with these steps in the place of what it says of these people. The accounts with these ids are
+    /// in them.
+    pub fn with_steps(
+        &self,
+        mut preview: Preview,
+        mut steps: HashMap<MembershipId, Step>,
+        accounts: &HashSet<AccountId>,
+    ) -> Option<Preview> {
+        for (person, step) in &mut preview.steps {
+            if let Some(other) = steps.remove(person) {
+                *step = other;
+            }
+        }
+        preview.not_known.retain(|one| !accounts.contains(&one.id));
+        preview.print = self.print(&preview)?;
+        Some(preview)
+    }
+
     /// Of everything that is shown, so that two previews that say something else have two prints. The order
     /// in which people and accounts came is not part of it.
     fn print(&self, preview: &Preview) -> Option<Print> {
@@ -446,6 +485,40 @@ impl App {
         self.add_to(&mut found, sends, person, None, now).await?;
         let others = matching::others(everybody, alone, &found.accounts);
         Ok(self.of_found(person, &others, &found))
+    }
+
+    /// The same about the one account that this person is held to have, whatever else leads to another. It is for an
+    /// account that somebody was asked about for them.
+    pub async fn look_at(
+        &self,
+        sends: &impl Sends,
+        person: &Person,
+        everybody: &Everybody,
+        now: OffsetDateTime,
+    ) -> Result<Step, Fault> {
+        let Some(id) = &person.account else {
+            return Ok(Step::Nothing);
+        };
+        let there = match self.read_one(sends, id, now).await? {
+            Some(read) => read.account,
+            None => {
+                // That it is gone is believed when the list does not have it either.
+                let listing = self.search(sends, None, now).await?;
+                let is_whole = listing.is_whole();
+                match listing.accounts.into_iter().find(|one| one.id == *id) {
+                    Some(account) => account,
+                    None if is_whole => return Ok(Step::Nothing),
+                    None => return Ok(Step::Unclear(Unclear::LeftOut)),
+                }
+            }
+        };
+        Ok(self.step_alone(person, everybody, &there))
+    }
+
+    fn step_alone(&self, person: &Person, everybody: &Everybody, account: &AppAccount) -> Step {
+        let (alone, account) = (std::slice::from_ref(person), std::slice::from_ref(account));
+        let others = matching::others(everybody, alone, account);
+        self.step_among(person, &others, account)
     }
 
     /// The same without the others, for whoever has asked about them before.
