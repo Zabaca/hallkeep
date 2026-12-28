@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
-    SamlIdHolder, SamlKeyId, SignInRefusal, SignedInBy,
+    SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -610,6 +610,9 @@ pub enum Event {
         /// Each as `name=source`.
         attributes: Vec<String>,
         others: Vec<SamlAppBefore>,
+        /// Of an app that was added, all else that it was set up as.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set_up: Option<Box<SamlSetUp>>,
     },
     // 43
     /// What the pages of the way in show of an app, or of the organization itself, was set anew.
@@ -1799,6 +1802,7 @@ mod tests {
                     saml_id: "https://wiki.example.com".to_owned(),
                     answers_to: vec!["https://wiki.example.com/saml".to_owned()],
                     attributes: vec!["role=name".to_owned()],
+                    set_up: None,
                     others: vec![SamlAppBefore {
                         app: app.clone(),
                         now: crate::SamlAppNow::AnotherId,

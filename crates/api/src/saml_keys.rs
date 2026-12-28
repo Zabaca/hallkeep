@@ -116,6 +116,64 @@ enum SamlKeyStateShown {
     Former,
 }
 
+/// What the organization's login is to an app with SAML that is not there yet, or was made just now.
+pub struct ToAnApp {
+    pub id: String,
+    pub sign_in_address: String,
+    /// Of the key that signs now, in PEM. None while there is no key, or it does not open.
+    pub certificate: Option<String>,
+    pub notes: Vec<Note>,
+}
+
+/// Reads what there is, and makes nothing: the first key stays a step of its own.
+pub async fn to_an_app<S: Storage>(call: &Call<S>) -> Result<ToAnApp, Problem> {
+    let keys = there(call).await?;
+    let organization = call.organization();
+    let id = saml_login_id(&call.issuer, call.by.organization());
+    let mut notes = Vec::new();
+    let mut certificate = None;
+    match &keys {
+        Some(keys) => {
+            let told = call.saml.told(keys).into_iter();
+            let mut signs = told.filter(|(id, _)| *id == keys.active().id);
+            certificate = signs.next().map(|(_, text)| text.pem);
+            if certificate.is_none() {
+                notes.push(closed(SamlKeyState::Active));
+            }
+            notes.extend(two_keys(keys, organization));
+        }
+        None => notes.push(Note::new(
+            "no_saml_key",
+            "There is no key for SAML yet, and so no certificate to enter in the app.",
+            format!("Make it with \"POST /api/v1/organizations/{organization}/saml/keys\", and read this again. It is also made with the first app that uses SAML."),
+        )),
+    }
+    Ok(ToAnApp {
+        sign_in_address: saml_signs_in_at(&id),
+        id,
+        certificate,
+        notes,
+    })
+}
+
+/// Which of two certificates an app is told to take.
+fn two_keys(keys: &SamlKeys, organization: &str) -> Option<Note> {
+    let beside = keys.beside()?;
+    let fix = match beside.state {
+        SamlKeyState::Next => format!(
+            "Give the app the other certificate too before you go over to it: \"GET /api/v1/organizations/{organization}/saml\" has both."
+        ),
+        SamlKeyState::Active | SamlKeyState::Former => {
+            "Nothing else is to be done for this app.".to_owned()
+        }
+    };
+    Some(Note::new(
+        "saml_two_keys",
+        "There are two keys for SAML. The certificate here is that of the key that signs now, which is what an app that is added now gets.",
+        fix,
+    ))
+}
+
 /// Makes one where nothing else waits on the thread, since it can take a second.
 pub async fn new_key<S: Storage>(call: &Call<S>) -> Result<NewSamlKey, Problem> {
     let (setup, organization, now) = (call.saml.clone(), call.by.organization(), call.now);

@@ -345,7 +345,8 @@ impl TestDatabase {
 }
 
 /// What ends with a connection, for one that is kept. What it read and wrote is counted at once, too.
-const AS_IF_NEW: &str = "ROLLBACK; RESET SESSION AUTHORIZATION; RESET ALL; DISCARD TEMP;
+/// Without the `BEGIN`, Postgres logs each time that there is nothing to roll back.
+const AS_IF_NEW: &str = "BEGIN; ROLLBACK; RESET SESSION AUTHORIZATION; RESET ALL; DISCARD TEMP;
     SELECT pg_advisory_unlock_all(), pg_stat_force_next_flush();
     SET search_path = hallkeep, pg_temp";
 
@@ -513,7 +514,8 @@ mod tests {
                 .run("CREATE TEMPORARY TABLE here (); SET ROLE pg_monitor; SET jit = off; SELECT pg_advisory_lock(1)")
                 .await;
         }
-        let left = "SELECT concat_ws(' ', pg_backend_pid(), current_user = session_user, current_setting('jit'),
+        database.run("BEGIN; CREATE TABLE half ()").await;
+        let left = "SELECT concat_ws(' ', pg_backend_pid(), to_regclass('hallkeep.half'), current_user = session_user, current_setting('jit'),
             to_regclass('pg_temp.here'), current_setting('search_path'),
             (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()))";
         let as_new = format!("{first} t on hallkeep, pg_temp 0");

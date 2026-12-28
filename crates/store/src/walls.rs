@@ -70,6 +70,7 @@ moves             | siud |      |      |      |
 named_in_files    | siud |      |      |      |
 named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
+offers_taken_back | sid  |      |      |      |
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_editions  | sid  | s    |      |      |

@@ -1467,6 +1467,7 @@ dependencies = [
 name = "hallkeep-config"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "hallkeep-core",
  "hallkeep-look",
  "ipnet",

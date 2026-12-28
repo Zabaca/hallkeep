@@ -192,6 +192,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         front_check::NAMES,
         looks::NAMES,
         plans::NAMES,
+        templates::NAMES,
         approvals::NAMES,
         explain::NAMES,
         asking::NAMES,

@@ -28,6 +28,7 @@ crates/cli/src/import/check.rs: hallkeep group remove-member {} --person {}
 crates/cli/src/import/check.rs: hallkeep person end {}
 crates/cli/src/import/check.rs: hallkeep person invite {}
 crates/cli/src/import/look.rs: hallkeep plan {}
+crates/cli/src/problem.rs: hallkeep app templates {word}
 crates/cli/src/run.rs: hallkeep person show {word}
 crates/cli/src/saml.rs: --address={}
 crates/cli/src/saml.rs: hallkeep saml add NAME --id={}
@@ -52,6 +53,7 @@ crates/cli/src/run.rs: --profile {name}
 crates/store/src/setup.rs: hallkeep in this database belongs to {owner}, and the login {login}
 
 # Short names, ids, versions, references and words of Hallkeep's own.
+console/src/apps/Picker.words.ts: hallkeep app templates ${name}
 console/src/apps/as-text.ts: --group ${to.group}
 console/src/apps/as-text.ts: --person ${to.person}
 console/src/apps/as-text.ts: --role ${role}
@@ -99,7 +101,9 @@ crates/cli/src/problem.rs: hallkeep offer make {app}
 crates/cli/src/problem.rs: hallkeep person departure {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
+crates/cli/src/run.rs: --blank {blank_name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
+crates/cli/src/run.rs: hallkeep app add --template {name}
 crates/cli/src/run.rs: hallkeep access list --app {}
 crates/cli/src/run.rs: hallkeep app change {name}
 crates/cli/src/run.rs: hallkeep app change {name}
@@ -110,6 +114,8 @@ crates/cli/src/run.rs: hallkeep group add-member {name}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
+crates/config/src/read.rs: hallkeep app add --template {}
+crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
 crates/hallkeep/src/links.rs: --organization {}
 crates/hallkeep/src/links.rs: hallkeep key create --owner --organization {name}

@@ -2,7 +2,7 @@
 //! Schema is made of it, and a test holds it against the API's description: what can be set there and
 //! not in a file is a gap.
 
-use hallkeep_core::AUDIT_KEPT_DAYS;
+use hallkeep_core::{AUDIT_KEPT_DAYS, LONGEST_SAML_URI};
 
 /// The settings of one table of a file.
 pub struct Section {
@@ -51,9 +51,33 @@ pub enum Takes {
     AppRoles,
     /// Texts, each by its name.
     Blanks,
+    /// Text of at most so many bytes.
+    Text(usize),
+    /// One of these.
+    One(&'static [&'static str]),
+    /// Where an app takes answers, each with its number if it has one.
+    AnswerAddresses,
+    /// Each in PEM.
+    Certificates,
+    /// Each with its name and with what it is filled from.
+    Attributes,
 }
 
 pub const WAYS: &[&str] = &["passkey", "password", "email_code", "outside_login"];
+
+/// As `core` has them, which a test holds them to.
+pub const NAME_FORMATS: &[&str] = &["unspecified", "email", "persistent"];
+pub const NAMES_FROM: &[&str] = &["address", "permanent_id"];
+pub const SOURCES: &[&str] = &[
+    "permanent_id",
+    "address",
+    "name",
+    "given_name",
+    "family_name",
+    "groups",
+    "roles",
+];
+pub const SIGNED: &[&str] = &["both", "answer", "assertion"];
 
 const RENAMED: &str = "What it is called now, when this file calls it something else. It keeps all that it has. Leave it out once that was applied.";
 
@@ -290,6 +314,84 @@ pub const SECTIONS: &[Section] = &[
                 Takes::Table,
                 "The front check of an app that knows nothing of sign-ins.",
             ),
+            setting(
+                "saml",
+                Takes::Table,
+                "How an app uses SAML. Nothing of OpenID Connect, no template and no front check goes with it, and an app never goes from the one to the other.",
+            ),
+        ],
+    },
+    Section {
+        at: "apps.*.saml",
+        what: "How an app uses SAML. What it has to be told of Hallkeep is on its own page, and \"hallkeep app show\" says it.",
+        settings: &[
+            setting(
+                "id",
+                Takes::Text(LONGEST_SAML_URI),
+                "What the app calls itself: its entity id. A new app needs it. One whose people were given ids by hand, or that was said to be another account, keeps its id.",
+            ),
+            setting(
+                "addresses",
+                Takes::AnswerAddresses,
+                "Where the app takes answers (assertion consumer service), the usual one first. A new app needs one. Those that are left out stop working.",
+            ),
+            setting(
+                "certificates",
+                Takes::Certificates,
+                "All that the app signs its requests with, each whole and in PEM. They are public, and count only with checks_requests.",
+            ),
+            setting(
+                "checks_requests",
+                Takes::Flag,
+                "Whether each request has to be signed with the key of one of them. Only for an app that sends its requests by redirect.",
+            ),
+            setting("naming", Takes::Table, "What people are called at the app."),
+            setting(
+                "attributes",
+                Takes::Attributes,
+                "All that the app is told of a person beside their name.",
+            ),
+            setting(
+                "signed",
+                Takes::One(SIGNED),
+                "Which parts of an answer are signed.",
+            ),
+            setting(
+                "answers_anyway",
+                Takes::Flag,
+                "With true, people get in also where the app asks for a second step, for another way to sign in or for another kind of name than they have. Whom your own rules let in stays the same.",
+            ),
+            setting(
+                "another_account",
+                Takes::Flag,
+                "Whether it is another account at its service than the other apps that have or had its id, with people of its own. It counts when the app is made or gets another id or address, and cannot be taken back.",
+            ),
+        ],
+    },
+    Section {
+        at: "apps.*.saml.naming",
+        what: "What people are called at the app. Whoever is called something else is somebody else to it.",
+        settings: &[
+            setting(
+                "format",
+                Takes::One(NAME_FORMATS),
+                "The kind of name that the app is told it gets. Without it, the one that goes with \"from\".",
+            ),
+            setting(
+                "from",
+                Takes::One(NAMES_FROM),
+                "Their address, or the id that never changes.",
+            ),
+            setting(
+                "within",
+                Takes::AddressOrNone,
+                "Within what the names are unique (NameQualifier). Few apps ask for it. Empty text for none.",
+            ),
+            setting(
+                "meant_for",
+                Takes::AddressOrNone,
+                "For whom they are (SPNameQualifier). Few apps ask for it. Empty text for none.",
+            ),
         ],
     },
     Section {
@@ -403,6 +505,51 @@ pub const COVERED: &[(&str, &str)] = &[
     (
         "add_app.oidc.tell_sign_out_address",
         "apps.*.tell_sign_out_address",
+    ),
+    ("add_app.saml.id", "apps.*.saml.id"),
+    ("add_app.saml.addresses", "apps.*.saml.addresses"),
+    ("add_app.saml.certificates", "apps.*.saml.certificates"),
+    (
+        "add_app.saml.checks_requests",
+        "apps.*.saml.checks_requests",
+    ),
+    ("add_app.saml.naming.format", "apps.*.saml.naming.format"),
+    ("add_app.saml.naming.from", "apps.*.saml.naming.from"),
+    ("add_app.saml.naming.within", "apps.*.saml.naming.within"),
+    (
+        "add_app.saml.naming.meant_for",
+        "apps.*.saml.naming.meant_for",
+    ),
+    ("add_app.saml.attributes", "apps.*.saml.attributes"),
+    ("add_app.saml.signed", "apps.*.saml.signed"),
+    ("add_app.saml.answers_anyway", "apps.*.saml.answers_anyway"),
+    (
+        "add_app.saml.another_account",
+        "apps.*.saml.another_account",
+    ),
+    ("change_app.saml.id", "apps.*.saml.id"),
+    ("change_app.saml.addresses", "apps.*.saml.addresses"),
+    ("change_app.saml.certificates", "apps.*.saml.certificates"),
+    (
+        "change_app.saml.checks_requests",
+        "apps.*.saml.checks_requests",
+    ),
+    ("change_app.saml.naming.format", "apps.*.saml.naming.format"),
+    ("change_app.saml.naming.from", "apps.*.saml.naming.from"),
+    ("change_app.saml.naming.within", "apps.*.saml.naming.within"),
+    (
+        "change_app.saml.naming.meant_for",
+        "apps.*.saml.naming.meant_for",
+    ),
+    ("change_app.saml.attributes", "apps.*.saml.attributes"),
+    ("change_app.saml.signed", "apps.*.saml.signed"),
+    (
+        "change_app.saml.answers_anyway",
+        "apps.*.saml.answers_anyway",
+    ),
+    (
+        "change_app.saml.another_account",
+        "apps.*.saml.another_account",
     ),
     ("change_app.name", "apps.*.renamed_from"),
     ("change_app.title", "apps.*.title"),

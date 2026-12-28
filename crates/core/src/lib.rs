@@ -122,7 +122,7 @@ pub mod provisioning;
 mod record;
 mod roles;
 mod rules;
-mod saml;
+pub(crate) mod saml;
 mod saml_keys;
 mod saml_setup;
 mod session;

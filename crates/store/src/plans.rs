@@ -1,14 +1,15 @@
 //! Plans, and which file sets what (ticket 16).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::mem::discriminant;
+use std::mem::{self, discriminant};
 use std::time::Duration;
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, ApprovalFailure, Effort, Event, Failure, GrantThere, GroupId,
-    Holder, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NamesThen, NotAllowed,
-    PLAN_LASTS, Permission, Plan, PlanFailure, PlanId, Planned, Plans, Pointed, Ref, Role, RoleId,
-    SettingsChange, Setup, Step, Tells, Thing, Through, Wanted, work_out,
+    Holder, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NamesThen, NewSamlKey,
+    NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure, PlanId, Planned, Plans, Pointed, Ref,
+    Role, RoleId, SamlChange, SamlPlanned, SettingsChange, Setup, Step, Tells, Thing, Through,
+    Wanted, work_out,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -21,6 +22,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{ByPlan, app_named, each, group_named, id_and_name, missing};
+use crate::saml::SamlShares;
 use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 use crate::tokens::{Ended, Gives};
 
@@ -55,6 +57,7 @@ impl Plans for Store {
                 Some(names) if *names == planned.named => NamesThen::Same,
                 Some(_) => NamesThen::Others,
             };
+            let to_count = (planned.to_count(), planned.say_again());
             // Those who are named beside them.
             let mut named = planned.named;
             named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
@@ -68,9 +71,23 @@ impl Plans for Store {
                 applied_at: None,
             };
             let (asked, tells) = (json(&asked)?, json(&plan.tells)?);
-            Ok((plan, planned.seen, named, asked, tells))
+            Ok(((plan, planned.seen, named, asked, tells), to_count))
         });
-        let (plan, seen, named, saved, tells) = &made.await?;
+        let ((mut plan, seen, named, saved, mut tells), to_count) = made.await?;
+        if !to_count.0.is_empty() {
+            let ((changes, say_again), told) = (&to_count, &plan.tells.saml);
+            let saml = self.read(by, |mut tx| async move {
+                let saml = tx.count_saml(changes, say_again, told.clone()).await?;
+                Ok((tx, saml))
+            });
+            plan.tells.saml = saml.await?;
+            (plan, tells) = apart(move || {
+                let tells = json(&plan.tells)?;
+                Ok((plan, tells))
+            })
+            .await?;
+        }
+        let (plan, seen, named, saved, tells) = (&plan, &seen, &named, &saved, &tells);
         let is_a_files = !wanted.once;
         self.read(by, |mut tx| async move {
             tx.save_plan(by, plan, saved, tells, seen).await?;
@@ -99,7 +116,17 @@ impl Plans for Store {
     }
 
     async fn apply_plan(&self, by: &Acting, id: PlanId, now: OffsetDateTime) -> Result<Plan> {
-        self.apply_or_try(by, id, now, false).await
+        self.apply_or_try(by, id, None, now, false).await
+    }
+
+    async fn apply_plan_with_key(
+        &self,
+        by: &Acting,
+        id: PlanId,
+        key: &NewSamlKey,
+        now: OffsetDateTime,
+    ) -> Result<Plan> {
+        self.apply_or_try(by, id, Some(key), now, false).await
     }
 
     async fn would_wait(
@@ -108,7 +135,7 @@ impl Plans for Store {
         id: PlanId,
         now: OffsetDateTime,
     ) -> Result<Option<Role>> {
-        match self.apply_or_try(by, id, now, true).await {
+        match self.apply_or_try(by, id, None, now, true).await {
             Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => {
                 Ok(Some(asked.needs))
             }
@@ -177,6 +204,7 @@ impl Store {
         &self,
         by: &Acting,
         id: PlanId,
+        key: Option<&NewSamlKey>,
         now: OffsetDateTime,
         only_tried: bool,
     ) -> Result<Plan> {
@@ -206,6 +234,8 @@ impl Store {
             let (was, wanted, mut planned, seen, tells) = again;
             // Whom the file named before changes nothing of what this does.
             planned.tells.names = tells.names;
+            let (to_count, say_again) = (planned.to_count(), planned.say_again());
+            planned.tells.counted_as(&tells);
             let is = tx.digests(&planned.seen).await?;
             let differs = |at: &&String| seen.get(*at) != is.get(*at);
             let names: BTreeSet<_> = seen.keys().chain(is.keys()).filter(differs).collect();
@@ -218,6 +248,12 @@ impl Store {
                 let names = names.into_iter().cloned().collect();
                 return Err(PlanFailure::Changed(names).into());
             }
+            let saml = tx
+                .count_saml(&to_count, &say_again, planned.tells.saml)
+                .await?;
+            // Before anything of these apps is held: whoever is on their way in holds this first.
+            let connects: Vec<_> = planned.steps.iter().filter_map(connects).collect();
+            tx.hold_saml_sign_ins(&connects).await?;
             tx.word.plan = Some(id);
             tx.expects_many_rows().await?;
             let (marks, named, made) = (planned.marks, planned.named, planned.made);
@@ -232,6 +268,12 @@ impl Store {
                 for run in part.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
                     tx = work.run(tx, run).await?;
                 }
+            }
+            work.tell_shared(&mut tx).await?;
+            // Nothing is risked with it, so a plan that is only tried needs none.
+            if tells.adds_saml() && !only_tried {
+                tx.begin_saml(by, key.ok_or_else(|| broken("no key"))?, now)
+                    .await?;
             }
             let file = if wanted.once {
                 String::new()
@@ -249,7 +291,11 @@ impl Store {
                 tx.weigh().await?;
                 return Err(broken(UNDONE));
             }
-            let tells = Tells { made, ..tells };
+            let tells = Tells {
+                made,
+                saml,
+                ..tells
+            };
             tx.plan_applied(id, &tells, now).await?;
             Ok((tx, tells, Ended::all(work.ended)))
         };
@@ -341,6 +387,8 @@ struct Work<'a> {
     roles: HashMap<RoleId, String>,
     /// What each step that takes something away shows for the sign-ins to apps.
     ended: Vec<Ended>,
+    /// The apps with SAML of which nobody was told yet who else has their id.
+    shares: Vec<SamlShares>,
 }
 
 impl<'a> Work<'a> {
@@ -359,6 +407,7 @@ impl<'a> Work<'a> {
                 .collect(),
             roles: roles.map(|role| (role.id, role.name.clone())).collect(),
             ended: Vec::new(),
+            shares: Vec::new(),
         }
     }
 
@@ -398,6 +447,9 @@ impl<'a> Work<'a> {
         {
             return Err(NotAllowed::Permission.into());
         }
+        if !steps.first().is_some_and(may_share) {
+            self.tell_shared(&mut tx).await?;
+        }
         for some in steps.chunks(ROWS_AT_ONCE) {
             if !self.adding(&mut tx, some).await?
                 && !self.taking_ways(&mut tx, some).await?
@@ -409,6 +461,12 @@ impl<'a> Work<'a> {
             }
         }
         Ok(tx)
+    }
+
+    /// Once all apps have the ids that the plan gives them, whichever of them came first.
+    async fn tell_shared(&mut self, tx: &mut Tx<InOrganization>) -> Result<()> {
+        tx.tell_shared_ids(self.by, &mem::take(&mut self.shares))
+            .await
     }
 
     /// False, and nothing is done, when these are of another kind.
@@ -432,6 +490,17 @@ impl<'a> Work<'a> {
                 let new = of_kind!(steps, Step::AddApp(id, new) => (*id, new));
                 tx.add_apps(by, &new).await?;
                 for (id, new) in new {
+                    let app = Mention {
+                        id,
+                        name: new.name.clone(),
+                        title: new.title.clone(),
+                    };
+                    self.apps.insert(id, app);
+                }
+            }
+            Some(Step::AddSamlApp(..)) => {
+                for (id, new) in of_kind!(steps, Step::AddSamlApp(id, new) => (*id, new)) {
+                    self.shares.push(tx.add_saml(by, id, new).await?);
                     let app = Mention {
                         id,
                         name: new.name.clone(),
@@ -650,6 +719,10 @@ impl<'a> Work<'a> {
                 let (app, _) = app.await?;
                 self.apps.insert(id, app_named(&app));
             }
+            Step::ChangeSaml(id, change) => {
+                let (_, shares) = tx.change_saml(by, &Ref::Id(id), None, &change).await?;
+                self.shares.extend(shares);
+            }
             Step::ChangeAppRole(app, id, change) => {
                 let was = self.was.apps.get(&app).and_then(|app| app.roles.get(&id));
                 let was = was.ok_or(missing(Thing::Role))?;
@@ -669,6 +742,7 @@ impl<'a> Work<'a> {
             // What is new, which `adding` makes, and what takes something away, which `taking` does.
             Step::AddGroup(..)
             | Step::AddApp(..)
+            | Step::AddSamlApp(..)
             | Step::AddAppRole(..)
             | Step::AddFrontCheck(..)
             | Step::AddMembers(..)
@@ -687,6 +761,22 @@ impl<'a> Work<'a> {
         }
         Ok(tx)
     }
+}
+
+/// The app whose sign-ins by SAML wait for this.
+fn connects(step: &Step) -> Option<AppId> {
+    match step {
+        Step::ChangeSaml(id, _) => Some(*id),
+        _ => None,
+    }
+}
+
+/// Whether an app can get an id that another has with it, or with a step beside it.
+fn may_share(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::AddSamlApp(..) | Step::ChangeApp(..) | Step::ChangeSaml(..)
+    )
 }
 
 /// Whether it takes a way in to an app, see [`Tx::hold_ways`].
@@ -710,6 +800,24 @@ impl Tx<InOrganization> {
             sqlx::query(asks).execute(self.connection()).await?;
         }
         Ok(())
+    }
+
+    /// How many people each of these changes is about, as it is now.
+    async fn count_saml(
+        &mut self,
+        changes: &[(AppId, SamlChange)],
+        apart: &[AppId],
+        mut told: Vec<SamlPlanned>,
+    ) -> Result<Vec<SamlPlanned>> {
+        for (id, change) in changes {
+            let app = Ref::Id(*id);
+            let does = self.saml_change_would(&app, change, apart).await?;
+            for one in told.iter_mut().filter(|one| one.app == Some(*id)) {
+                one.does.moves = does.moves;
+                one.does.renamed = does.renamed;
+            }
+        }
+        Ok(told)
     }
 
     /// Holds what these steps take, in one order for the plans of all organizations.
@@ -923,19 +1031,21 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// What is new in what it tells is what was made. What was asked for is kept while somebody may still be
+    /// What is new in what it tells is what was made, and how many people the change of an app with SAML was
+    /// about in the end. What was asked for is kept while somebody may still be
     /// asked for a yes to it, who has to be told whether anything of it is left to do. When a yes applies it,
     /// that yes is marked afterwards and forgets it then, if nobody else waits: see [`Tx::forget_applied`].
     async fn plan_applied(&mut self, id: PlanId, tells: &Tells, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
             "UPDATE plans SET used_at = $3, wanted = CASE WHEN waits_until > $3 THEN wanted END,
-                changes = changes || jsonb_build_object('made', $4::jsonb)
+                changes = changes || jsonb_build_object('made', $4::jsonb, 'saml', $5::jsonb)
             WHERE organization_id = $1 AND id = $2",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
         .bind(now)
         .bind(Json(&tells.made))
+        .bind(Json(&tells.saml))
         .execute(self.connection())
         .await?;
         Ok(())

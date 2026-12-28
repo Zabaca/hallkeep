@@ -1375,7 +1375,9 @@ async fn an_app_with_saml_stands_wherever_apps_do() {
 
     let export = browser.get(&format!("{all}/export")).await;
     assert!(
-        export.body.contains("It signs people in with SAML."),
+        export
+            .body
+            .contains("[apps.memos.saml]\\nid = \\\"https://notes.example.com/metadata\\\""),
         "{}",
         export.body
     );
