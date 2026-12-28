@@ -482,6 +482,7 @@ const WORDS: &[&str] = &[
     "rules_shut_out_owners",
     "rules_unreadable",
     "saml_address_taken",
+    "saml_answer_too_long",
     "saml_id_fixed",
     "saml_id_shared",
     "saml_key_activated",

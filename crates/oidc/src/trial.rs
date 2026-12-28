@@ -18,14 +18,15 @@ use hallkeep_core::{
     CameFrom, Compared, ConnectedApp, PendingRequest, Reason, RequestFault, Session, compare,
     decide_trying,
 };
+use hallkeep_visits::{By, Failed, GoOn, redirect};
 use serde_json::Value;
 use time::OffsetDateTime;
 use url::form_urlencoded;
 
-use crate::authorize::{By, GoOn, another_address, redirect};
+use crate::authorize::another_address;
 use crate::claims::{how, tell, tell_in_id_token};
 use crate::parameters::Parameters;
-use crate::problem::{Failed, PageProblem, Wrong};
+use crate::problem::{PageProblem, Wrong};
 use crate::redirect::is_allowed;
 use crate::wanted::{HINT, Wanted};
 use crate::{App, Pages, Storage, TRIED};
@@ -141,7 +142,7 @@ pub async fn go_on<S: Storage, P: Pages>(
     let app = app.from(from);
     let answer = async {
         let Query(asked) = asked.map_err(|_| PageProblem::RequestOver)?;
-        let (kept, _) = app.kept::<String>(&headers, &asked, TRIED).await?;
+        let (kept, _) = app.visits().kept::<String>(&headers, &asked, TRIED).await?;
         let sent = Parameters::read(kept.as_bytes(), PARAMETERS);
         app.begin_trial(&headers, sent).await
     };
@@ -212,7 +213,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     ) -> Result<Response, PageProblem> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         let now = OffsetDateTime::now_utc();
-        match self.session(headers, &issuer, now).await? {
+        match self.visits().session(headers, &issuer, now).await? {
             Some(session) => {
                 let trial = self.trial(&session, sent, now).await?;
                 Ok(self.pages.tried(trial.ok_or(PageProblem::NotToTry)?))
@@ -230,7 +231,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     ) -> Result<Response, PageProblem> {
         // Few apps send as much. After signing in, the link can be opened again.
         let Some(query) = written(sent) else {
-            return redirect(&format!("{issuer}/sign-in"));
+            return Ok(redirect(&format!("{issuer}/sign-in"))?);
         };
         let request = PendingRequest {
             app: None,
@@ -246,7 +247,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             at: None,
         };
         let to = |request| format!("{issuer}/sign-in?request={request}");
-        self.keep_and_send(&by, &request, to).await
+        Ok(self.visits().keep_and_send(&by, &request, to).await?)
     }
 
     /// None when it is not theirs to try, or there is no such app.

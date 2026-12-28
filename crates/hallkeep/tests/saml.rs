@@ -1,0 +1,1108 @@
+//! Apps that sign people in by SAML, against the running program (ticket 32d). An app here writes its requests
+//! by hand and looks at nothing but what the page posts to it. That what it gets is signed as others read it
+//! is held in `crates/saml/tests`, and with an app that python3-saml makes in `scripts/test-saml`.
+
+#![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
+
+mod support;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use hallkeep_core::{
+    Acting, NewSamlApp, OrganizationId, SamlAddress, SamlApp, SamlApps, SamlAttribute,
+    SamlConnection, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSigned, SamlSource,
+};
+use hallkeep_saml_sign_in::{certificate, new_key};
+use reqwest::Url;
+use serde_json::{Value, json};
+use support::{BROWSER, Browser, ISSUER, POLICY, Page, Passkey, Server};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+const STATE: &str = "the app's \"state\" & <more>";
+const PROTECTED: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport";
+const PASSWORD: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:Password";
+const SEVERAL: &str = "https://refeds.org/profile/mfa";
+const KERBEROS: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:Kerberos";
+/// The person's address is theirs, and they said that the organization may show it.
+const IS_THEIRS: &str = "SET session_replication_role = replica;
+    UPDATE person_emails SET verified_at = now(); UPDATE memberships SET address_said = true";
+const NOT_SAID: &str =
+    "SET session_replication_role = replica; UPDATE memberships SET address_said = false";
+
+/// An app of the one organization, which everybody who is here now has access to.
+struct App {
+    saml: SamlApp,
+    organization: OrganizationId,
+    id: String,
+    address: String,
+}
+
+/// What came back to the app.
+struct Answer {
+    said: String,
+    state: Option<String>,
+}
+
+async fn connect(server: &Server, name: &str, change: impl FnOnce(&mut SamlConnection)) -> App {
+    let organization = "SELECT id FROM organizations ORDER BY created_at LIMIT 1";
+    let organization: OrganizationId = server.database.value(organization).await.parse().unwrap();
+    let (by, now) = (Acting::operator(organization), OffsetDateTime::now_utc());
+    let key = new_key(&server.key_ring(), organization, now).unwrap();
+    let short = name.to_lowercase();
+    let id = format!("https://{short}.example.com/metadata");
+    let address = format!("https://{short}.example.com/acs?a=1&b=2");
+    let mut connection = SamlConnection {
+        id: id.clone(),
+        addresses: vec![SamlAddress {
+            address: address.clone(),
+            number: Some(0),
+        }],
+        // Any will do for an app's own.
+        certificates: vec![certificate(&key.certificate).unwrap()],
+        checks_requests: false,
+        naming: SamlNaming {
+            format: SamlNameFormat::Persistent,
+            from: SamlNameFrom::PermanentId,
+            within: None,
+            meant_for: None,
+        },
+        attributes: Vec::new(),
+        signed: SamlSigned::Both,
+    };
+    change(&mut connection);
+    let new = NewSamlApp {
+        name: short,
+        title: name.to_owned(),
+        launch_address: None,
+        connection,
+        another_account: false,
+    };
+    let made = server.store.add_saml_app(&by, &new, &key, None, now).await;
+    let saml = made.unwrap().into_inner();
+    let access = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+        WHERE organization_id = '{organization}'",
+        saml.app.id
+    );
+    server.database.run(access).await;
+    App {
+        saml,
+        organization,
+        id,
+        address,
+    }
+}
+
+/// It is told the first and the last name, each by itself.
+fn by_both_names(connection: &mut SamlConnection) {
+    let told = [
+        ("first", SamlSource::GivenName),
+        ("last", SamlSource::FamilyName),
+    ];
+    let told = told.map(|(name, from)| SamlAttribute {
+        name: name.to_owned(),
+        from,
+    });
+    connection.attributes = told.to_vec();
+}
+
+fn by_address(connection: &mut SamlConnection) {
+    connection.naming.format = SamlNameFormat::Email;
+    connection.naming.from = SamlNameFrom::Address;
+}
+
+/// How an app asks for one of these ways to sign in.
+fn wants(classes: &[&str]) -> String {
+    let class = |one| format!("<a:AuthnContextClassRef>{one}</a:AuthnContextClassRef>");
+    let classes: String = classes.iter().map(class).collect();
+    format!("<p:RequestedAuthnContext Comparison=\"exact\">{classes}</p:RequestedAuthnContext>")
+}
+
+fn at(when: OffsetDateTime) -> String {
+    when.format(&Rfc3339).unwrap()
+}
+
+/// What stands in the first element of this name.
+fn within<'a>(document: &'a str, name: &str) -> Option<&'a str> {
+    let (_, after) = document.split_once(name)?;
+    let (_, after) = after.split_once('>')?;
+    Some(after.split_once("</")?.0)
+}
+
+fn attribute<'a>(document: &'a str, name: &str) -> Option<&'a str> {
+    let (_, after) = document.split_once(&format!(" {name}=\""))?;
+    Some(after.split_once('"')?.0)
+}
+
+/// What a browser makes of it.
+fn read(escaped: &str) -> String {
+    let mut text = escaped.to_owned();
+    for (sign, plain) in [
+        ("&#60;", "<"),
+        ("&#62;", ">"),
+        ("&#34;", "\""),
+        ("&#39;", "'"),
+        ("&#38;", "&"),
+    ] {
+        text = text.replace(sign, plain);
+    }
+    text
+}
+
+impl App {
+    fn path(&self) -> String {
+        format!("/saml/{}", self.organization)
+    }
+
+    /// Its request with an id, more attributes and more elements.
+    fn request(&self, id: &str, attributes: &str, elements: &str) -> String {
+        let (issuer, now) = (&self.id, at(OffsetDateTime::now_utc()));
+        self.written(
+            &format!("ID=\"{id}\" Version=\"2.0\" IssueInstant=\"{now}\" {attributes}"),
+            issuer,
+            elements,
+        )
+    }
+
+    fn written(&self, attributes: &str, issuer: &str, elements: &str) -> String {
+        format!(
+            r#"<p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" {attributes}><a:Issuer>{issuer}</a:Issuer>{elements}</p:AuthnRequest>"#
+        )
+    }
+
+    /// Where the app sends someone with it. It is packed as one piece that is not made any shorter.
+    fn sends(&self, request: &str) -> String {
+        let length = u16::try_from(request.len()).unwrap();
+        let (first, second) = (length.to_le_bytes(), (!length).to_le_bytes());
+        let packed = [&[1], &first[..], &second, request.as_bytes()].concat();
+        let mut url = Url::parse(ISSUER).unwrap();
+        url.query_pairs_mut()
+            .append_pair("SAMLRequest", &STANDARD.encode(packed))
+            .append_pair("RelayState", STATE);
+        format!("{}/sign-in?{}", self.path(), url.query().unwrap())
+    }
+
+    fn asking(&self, attributes: &str, elements: &str) -> String {
+        let id = format!("_{}", Uuid::now_v7());
+        self.sends(&self.request(&id, attributes, elements))
+    }
+
+    /// What the page brings to the app. It has to be the page for that, and to lead to the app's address.
+    #[track_caller]
+    fn answer(&self, page: &Page) -> Answer {
+        assert_eq!(page.status, 200, "{}", page.body);
+        // The one page whose form may lead to another site (ADR 0008).
+        let policy = page.header("content-security-policy");
+        assert_eq!(
+            policy.replace("form-action https:;", "form-action 'self';"),
+            POLICY
+        );
+        assert!(policy.contains("form-action https:;"), "{policy}");
+        assert_eq!(page.header("x-frame-options"), "DENY");
+        assert_eq!(page.header("cache-control"), "no-store");
+        assert_eq!(page.body.matches("<form").count(), 1);
+        let (_, form) = page.body.split_once("<form ").unwrap();
+        assert_eq!(
+            read(attribute(&format!(" {form}"), "action").unwrap()),
+            self.address
+        );
+        let title = &self.saml.app.title;
+        assert!(
+            form.contains(&format!(">Go on to {title}</button>")),
+            "{form}"
+        );
+        let field = |name: &str| {
+            let (_, after) = form.split_once(&format!("name=\"{name}\" value=\""))?;
+            Some(read(after.split_once('"')?.0))
+        };
+        let said = STANDARD.decode(field("SAMLResponse").unwrap()).unwrap();
+        let said = String::from_utf8(said).unwrap();
+        assert_eq!(
+            read(attribute(&said, "Destination").unwrap()).replace("&amp;", "&"),
+            self.address
+        );
+        assert!(said.contains(&format!("{ISSUER}{}", self.path())), "{said}");
+        assert!(said.contains("SignatureValue"), "{said}");
+        Answer {
+            said,
+            state: field("RelayState"),
+        }
+    }
+
+    /// The same, when nobody is let in: the last word of the status.
+    #[track_caller]
+    fn error(&self, page: &Page) -> String {
+        let answer = self.answer(page);
+        assert!(!answer.said.contains("<saml2:Assertion"), "{}", answer.said);
+        assert!(!answer.said.contains("status:Success"));
+        assert_eq!(answer.state.as_deref(), Some(STATE));
+        let (_, last) = answer.said.rsplit_once("SAML:2.0:status:").unwrap();
+        last.split_once('"').unwrap().0.to_owned()
+    }
+
+    /// The class that the answer names.
+    #[track_caller]
+    fn class(&self, page: &Page) -> String {
+        let said = self.answer(page).said;
+        within(&said, "AuthnContextClassRef").unwrap().to_owned()
+    }
+}
+
+impl Answer {
+    fn name(&self) -> &str {
+        within(&self.said, "NameID").unwrap()
+    }
+}
+
+async fn through_sign_in(browser: &mut Browser, passkey: &mut Passkey, path: &str) -> Page {
+    let sign_in = browser.get(path).await.onward();
+    assert!(sign_in.starts_with("/sign-in?request="), "{sign_in}");
+    let done = browser.sign_in(&sign_in, passkey).await.onward();
+    assert!(done.starts_with("/saml/continue?request="), "{done}");
+    browser.get(&done).await
+}
+
+/// The last thing in the organization's log of this kind, and none in the installation's own.
+async fn logged(server: &Server, kind: &str) -> Value {
+    let entry = format!(
+        "SELECT details || jsonb_build_object('by', actor_name, 'reference', reference) FROM audit_log
+        WHERE kind = '{kind}' AND organization_id IS NOT NULL ORDER BY id DESC LIMIT 1"
+    );
+    serde_json::from_str(&server.database.value(entry).await).unwrap()
+}
+
+async fn count(server: &Server, table: &str) -> String {
+    let count = format!("SELECT count(*) FROM {table}");
+    server.database.value(count).await
+}
+
+#[tokio::test]
+async fn an_app_signs_someone_in_by_saml() {
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |connection| {
+        connection.attributes = vec![SamlAttribute {
+            name: "displayName".to_owned(),
+            from: SamlSource::Name,
+        }];
+    })
+    .await;
+
+    let metadata = server.browser().get(&app.path()).await;
+    assert_eq!(metadata.status, 200);
+    assert_eq!(
+        metadata.header("content-type"),
+        "application/samlmetadata+xml"
+    );
+    assert_eq!(
+        attribute(&metadata.body, "entityID"),
+        Some(&*format!("{ISSUER}{}", app.path()))
+    );
+    let sign_in = format!("Location=\"{ISSUER}{}/sign-in\"", app.path());
+    assert_eq!(
+        metadata.body.matches(&sign_in).count(),
+        2,
+        "{}",
+        metadata.body
+    );
+
+    let mut browser = server.browser();
+    let destination = format!("Destination=\"{ISSUER}{}/sign-in\"", app.path());
+    let path = app.sends(&app.request("_one", &destination, ""));
+    let page = through_sign_in(&mut browser, &mut passkey, &path).await;
+    let first = app.answer(&page);
+    assert_eq!(attribute(&first.said, "InResponseTo"), Some("_one"));
+    assert_eq!(first.state.as_deref(), Some(STATE));
+    assert_eq!(within(&first.said, "AttributeValue"), Some("Robin Vega"));
+    assert!(
+        first.said.contains(&format!(">{}<", app.id)),
+        "{}",
+        first.said
+    );
+    // It is not Hallkeep's own id, which an app could compare with another's.
+    let own = server.database.value("SELECT id FROM people").await;
+    assert_ne!(first.name(), own);
+    // The request is over, and its cookie with it.
+    assert!(
+        !browser.cookies.keys().any(|name| name.starts_with(BROWSER)),
+        "{:?}",
+        browser.cookies
+    );
+    let opened = logged(&server, "app_opened").await;
+    assert_eq!(
+        (&opened["by"], &opened["app"]["title"]),
+        (&json!("Robin Vega"), &json!("Wiki"))
+    );
+
+    // Refusal R35. The same request does not let anybody in twice, whoever sends it.
+    let again = browser.get(&path).await;
+    assert_eq!(again.status, 410, "{}", again.body);
+    // Another does at once, and says the same of them.
+    let page = browser.get(&app.asking("", "")).await;
+    assert_eq!(app.answer(&page).name(), first.name());
+
+    // As a form of the app's own page sends it, without any cookie of ours.
+    let request = STANDARD.encode(app.request("_posted", &destination, ""));
+    let sent = [("SAMLRequest", request.as_str()), ("RelayState", STATE)];
+    let posted = format!("{}/sign-in", app.path());
+    let mut without = server.browser();
+    let to = without.send_form(&posted, &sent).await.onward();
+    assert!(to.starts_with("/saml/continue?request="), "{to}");
+    browser.cookies.append(&mut without.cookies);
+    let page = browser.get(&to).await;
+    let answer = app.answer(&page);
+    assert_eq!(attribute(&answer.said, "InResponseTo"), Some("_posted"));
+    assert_eq!(
+        (answer.name(), answer.state.as_deref()),
+        (first.name(), Some(STATE))
+    );
+    // And whoever has to sign in on the way.
+    let request = STANDARD.encode(app.request("_later", "", ""));
+    let mut browser = server.browser();
+    let to = browser
+        .send_form(&posted, &[("SAMLRequest", &request)])
+        .await
+        .onward();
+    let page = through_sign_in(&mut browser, &mut passkey, &to).await;
+    let answer = app.answer(&page);
+    assert_eq!((answer.name(), &answer.state), (first.name(), &None));
+}
+
+/// From the page of their apps, where nobody asked for it.
+#[tokio::test]
+async fn an_app_with_saml_opens_from_the_page_of_somebodys_apps() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let path = format!("{}/open/{}", app.path(), app.saml.app.id);
+    let apps = browser.get("/apps").await.body;
+    assert!(
+        apps.contains(&format!("<a href=\"{path}\">Wiki</a>")),
+        "{apps}"
+    );
+    let answer = app.answer(&browser.get(&path).await);
+    assert!(!answer.said.contains("InResponseTo"), "{}", answer.said);
+    assert_eq!(answer.state, None);
+    // By somebody who is not signed in too.
+    let page = through_sign_in(&mut server.browser(), &mut passkey, &path).await;
+    assert_eq!(app.answer(&page).name(), answer.name());
+    // An app that has an address of its own begins there.
+    let launch = "UPDATE apps SET launch_address = 'https://wiki.example.com/'";
+    server.database.run(launch).await;
+    let apps = browser.get("/apps").await.body;
+    assert!(
+        apps.contains("<a href=\"https://wiki.example.com/\">Wiki</a>"),
+        "{apps}"
+    );
+
+    // Refusal R49. Nothing of it is anybody else's to open.
+    for nobody in [
+        format!("{}/open/{}", app.path(), Uuid::now_v7()),
+        format!("/saml/{}/open/{}", Uuid::now_v7(), app.saml.app.id),
+        format!("{}/open/wiki", app.path()),
+        format!("/saml/{}", Uuid::now_v7()),
+        "/saml/northwind-dental".to_owned(),
+    ] {
+        assert_eq!(browser.get(&nobody).await.status, 404, "{nobody}");
+    }
+    server.database.run("DELETE FROM access").await;
+    let refused = browser.get(&path).await.onward();
+    assert!(refused.starts_with("/no-access?request="), "{refused}");
+    assert_eq!(count(&server, "app_sessions").await, "2");
+}
+
+/// Refusal R49. Whatever is wrong with a request, no answer goes anywhere, and the page names nothing that was
+/// sent. An admin finds in the log what it was.
+#[tokio::test]
+async fn a_request_that_does_not_hold_is_answered_nowhere() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let strict = connect(&server, "Notes", |connection| {
+        connection.checks_requests = true
+    })
+    .await;
+    let now = OffsetDateTime::now_utc();
+    let written = |attributes: &str, when, issuer: &str| {
+        let attributes = format!(
+            "ID=\"_{}\" IssueInstant=\"{}\" {attributes}",
+            Uuid::now_v7(),
+            at(when)
+        );
+        app.sends(&app.written(&attributes, issuer, ""))
+    };
+    let holds = "Version=\"2.0\"";
+    let evil = "https://evil.example.com";
+    let at_evil = format!("{holds} AssertionConsumerServiceURL=\"{evil}/acs\"");
+    let to_evil = format!("{holds} Destination=\"{evil}/saml\"");
+    let good = app.asking("", "");
+    let twice = format!("{good}&{}", good.split_once('?').unwrap().1);
+    let garbage = format!("{}/sign-in?SAMLRequest=evil.example.com", app.path());
+    let none = format!("{}/sign-in", app.path());
+    let hour = time::Duration::HOUR;
+    for (what, path, status, why) in [
+        ("another app", written(holds, now, evil), 400, "app_unknown"),
+        (
+            "another address",
+            written(&at_evil, now, &app.id),
+            400,
+            "redirect_address",
+        ),
+        (
+            "another server",
+            written(&to_evil, now, &app.id),
+            400,
+            "unreadable",
+        ),
+        (
+            "old",
+            written(holds, now - hour, &app.id),
+            410,
+            "unreadable",
+        ),
+        (
+            "early",
+            written(holds, now + hour, &app.id),
+            400,
+            "unreadable",
+        ),
+        (
+            "version",
+            written("Version=\"1.1\"", now, &app.id),
+            400,
+            "not_supported",
+        ),
+        (
+            "unsigned",
+            written(holds, now, &strict.id),
+            400,
+            "app_not_proven",
+        ),
+        ("twice", twice, 400, "unreadable"),
+        ("garbage", garbage, 400, "unreadable"),
+        ("nothing", none, 400, "unreadable"),
+    ] {
+        let page = browser.get(&path).await;
+        assert_eq!(page.status, status, "{what}: {}", page.body);
+        assert!(
+            !page.body.contains("evil") && !page.body.contains("<form"),
+            "{what}: {}",
+            page.body
+        );
+        assert_eq!(page.header("content-security-policy"), POLICY);
+        let noted = logged(&server, "app_request_refused").await;
+        assert_eq!(noted["why"], why, "{what}: {noted}");
+        assert!(
+            !noted.to_string().contains("evil") || what == "another address",
+            "{noted}"
+        );
+        if status == 400 {
+            let number = noted["reference"].as_str().unwrap();
+            assert!(page.body.contains(number), "{what}: {}", page.body);
+        }
+    }
+    // As a form, a field that is there twice is not read either.
+    let request = STANDARD.encode(app.request("_1", "", ""));
+    let fields = [
+        ("SAMLRequest", request.as_str()),
+        ("RelayState", "a"),
+        ("RelayState", "b"),
+    ];
+    let page = server
+        .browser()
+        .send_form(&format!("{}/sign-in", app.path()), &fields)
+        .await;
+    assert_eq!(page.status, 400);
+    let long = "a".repeat(1024 * 1024);
+    let fields = [("SAMLRequest", long.as_str())];
+    let page = server
+        .browser()
+        .send_form(&format!("{}/sign-in", app.path()), &fields)
+        .await;
+    assert_eq!(page.status, 400);
+    // Something that looks first takes nothing up.
+    assert_eq!(browser.head(&good).await.status, 405);
+    assert_eq!(count(&server, "app_sessions").await, "0");
+    assert_eq!(count(&server, "pending_requests").await, "0");
+    app.answer(&browser.get(&good).await);
+}
+
+/// Refusal R49. What waited while somebody signed in is held against the app as it is when they are back.
+#[tokio::test]
+async fn an_app_that_was_changed_meanwhile_is_answered_as_it_is_now() {
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    for (change, back, status) in [
+        (
+            "UPDATE saml_connections SET checks_requests = true",
+            "UPDATE saml_connections SET checks_requests = false",
+            400,
+        ),
+        (
+            "UPDATE saml_addresses SET address = 'https://wiki.example.com/new'",
+            "UPDATE saml_addresses SET address = 'https://wiki.example.com/acs?a=1&b=2'",
+            400,
+        ),
+    ] {
+        let mut browser = server.browser();
+        let sign_in = browser.get(&app.asking("", "")).await.onward();
+        let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+        server.database.run(change).await;
+        let page = browser.get(&done).await;
+        assert_eq!(page.status, status, "{change}: {}", page.body);
+        assert!(!page.body.contains("<form"), "{}", page.body);
+        server.database.run(back).await;
+        app.answer(&browser.get(&done).await);
+    }
+    // Nobody else can take up what waits for one browser.
+    let mut browser = server.browser();
+    let sign_in = browser.get(&app.asking("", "")).await.onward();
+    let going_on = sign_in.replace("/sign-in", "/saml/continue");
+    assert_eq!(server.browser().get(&going_on).await.status, 410);
+    // Going on without signing in leads back.
+    assert_eq!(browser.get(&going_on).await.onward(), sign_in);
+}
+
+/// An app that asks for no page gets an answer whatever happens, and it is no name.
+#[tokio::test]
+async fn an_app_that_wants_no_page_is_told_that_nobody_came() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let quiet = || app.asking("IsPassive=\"true\"", "");
+    assert_eq!(
+        app.error(&server.browser().get(&quiet()).await),
+        "NoPassive"
+    );
+    app.answer(&browser.get(&quiet()).await);
+    server.database.run("DELETE FROM access").await;
+    assert_eq!(app.error(&browser.get(&quiet()).await), "RequestDenied");
+    let refused = logged(&server, "app_refused").await;
+    assert_eq!(refused["by"], "Robin Vega");
+
+    // One that wants them to sign in again gets that, and once is enough.
+    let access = "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), a.organization_id, a.id, m.id FROM apps a, memberships m";
+    server.database.run(access).await;
+    let forced = "ForceAuthn=\"true\"";
+    let page = through_sign_in(&mut browser, &mut passkey, &app.asking(forced, "")).await;
+    app.answer(&page);
+    let both = app.asking("ForceAuthn=\"true\" IsPassive=\"true\"", "");
+    assert_eq!(app.error(&browser.get(&both).await), "NoPassive");
+}
+
+/// Refusal R48. `decide_access` says yes first, by the organization's own rules, and only then is it looked at
+/// what of that is what the app asks for.
+#[tokio::test]
+async fn an_app_that_asks_for_a_way_to_sign_in_gets_it_or_no_name() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let set = async |methods: &str, second_step: bool, proofs: &[&str]| {
+        let rules = format!(
+            "UPDATE organizations SET rules = '{{\"methods\": [{methods}], \"second_step\": {second_step}}}'"
+        );
+        server.database.run(rules).await;
+        let proofs: String = proofs
+            .iter()
+            .map(|method| {
+                format!(
+            "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at, passkey_id)
+            SELECT gen_random_uuid(), s.id, s.person_id, '{method}', now(),
+                CASE '{method}' WHEN 'passkey' THEN (SELECT id FROM passkeys LIMIT 1) END
+            FROM sessions s WHERE s.revoked_at IS NULL;"
+        )
+            })
+            .collect();
+        let proofs =
+            format!("SET session_replication_role = replica; DELETE FROM session_proofs; {proofs}");
+        server.database.run(proofs).await;
+    };
+    // What the person proved, and which of the three classes the app gets for it.
+    let every = "\"passkey\", \"password\", \"email_code\"";
+    for (second_step, proofs, met) in [
+        (false, &["passkey"][..], [true, false, true]),
+        (false, &["password"], [true, true, false]),
+        (true, &["password", "totp"], [true, true, true]),
+        // Whoever reads their mail can have a password sent there, so it is no second factor.
+        (false, &["email_code"], [true, false, false]),
+        (false, &["password", "email_code"], [true, true, false]),
+    ] {
+        for (class, is_met) in [PROTECTED, PASSWORD, SEVERAL].into_iter().zip(met) {
+            set(every, second_step, proofs).await;
+            // Without a page, so that nobody is sent to prove more.
+            let page = browser
+                .get(&app.asking("IsPassive=\"true\"", &wants(&[class])))
+                .await;
+            if is_met {
+                assert_eq!(app.class(&page), class, "{proofs:?}");
+            } else {
+                assert_eq!(app.error(&page), "NoAuthnContext", "{proofs:?} {class}");
+                let noted = logged(&server, "app_request_refused").await;
+                assert_eq!(
+                    (&noted["why"], &noted["by"]),
+                    (&json!("way_of_sign_in"), &json!("Robin Vega"))
+                );
+            }
+        }
+    }
+    // The organization's rules come first: what they do not take opens nothing, whatever the app would take.
+    set("\"passkey\"", false, &["email_code"]).await;
+    let page = browser
+        .get(&app.asking("IsPassive=\"true\"", &wants(&[PROTECTED])))
+        .await;
+    assert_eq!(app.error(&page), "NoPassive");
+    // What the rules did not need is not counted either.
+    set("\"password\"", false, &["password", "email_code"]).await;
+    let page = browser.get(&app.asking("", &wants(&[PASSWORD]))).await;
+    assert_eq!(app.class(&page), PASSWORD);
+
+    // Whoever can still do it is asked to, once.
+    set(every, false, &["password"]).await;
+    let asks = app.asking("", &wants(&[SEVERAL]));
+    let page = through_sign_in(&mut browser, &mut passkey, &asks).await;
+    assert_eq!(app.class(&page), SEVERAL);
+    set(every, false, &["password"]).await;
+    let sign_in = browser
+        .get(&app.asking("", &wants(&[SEVERAL])))
+        .await
+        .onward();
+    let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+    set(every, false, &["password"]).await;
+    assert_eq!(app.error(&browser.get(&done).await), "NoAuthnContext");
+    // And nobody for what there is not here.
+    let page = browser.get(&app.asking("", &wants(&[KERBEROS]))).await;
+    assert_eq!(app.error(&page), "NoAuthnContext");
+
+    // The same for what they would be called: another kind of name than the app is set up to get.
+    let policy = |format| {
+        format!(
+            "<p:NameIDPolicy Format=\"urn:oasis:names:tc:SAML:{format}\" AllowCreate=\"true\"/>"
+        )
+    };
+    let email = policy("1.1:nameid-format:emailAddress");
+    let page = browser.get(&app.asking("", &email)).await;
+    assert_eq!(app.error(&page), "InvalidNameIDPolicy");
+    assert_eq!(
+        logged(&server, "app_request_refused").await["why"],
+        "not_supported"
+    );
+    for good in [
+        "2.0:nameid-format:persistent",
+        "1.1:nameid-format:unspecified",
+    ] {
+        app.answer(&browser.get(&app.asking("", &policy(good))).await);
+    }
+}
+
+/// What the standard leaves to us is not kept, and whoever looks after the app can read that.
+#[tokio::test]
+async fn what_is_not_kept_of_a_request_is_in_the_log() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    app.answer(&browser.get(&app.asking("", "")).await);
+    let opened = logged(&server, "app_opened").await;
+    assert_eq!(opened.get("not_kept"), None, "{opened}");
+    let limits = "<a:Conditions NotOnOrAfter=\"2027-01-01T00:00:00Z\"/>";
+    let asks = app.asking("AttributeConsumingServiceIndex=\"3\"", limits);
+    app.answer(&browser.get(&asks).await);
+    let opened = logged(&server, "app_opened").await;
+    assert_eq!(opened["not_kept"], json!(["limits", "attribute_set"]));
+}
+
+/// Someone with a first and a last name, with one of them, and with none (ticket 35c). What there is not is left
+/// out, and is no empty value.
+#[tokio::test]
+async fn an_app_reads_the_first_and_the_last_name_that_are_there() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", by_both_names).await;
+    for (given, family) in [
+        (Some("Robin"), Some("Vega")),
+        (None, Some("Vega")),
+        (Some("Robin"), None),
+        (None, None),
+    ] {
+        let sql = |name: Option<&str>| name.map_or("NULL".to_owned(), |name| format!("'{name}'"));
+        let (first, last) = (sql(given), sql(family));
+        let set = format!("UPDATE memberships SET given_name = {first}, family_name = {last}");
+        server.database.run(set).await;
+        let said = app.answer(&browser.get(&app.asking("", "")).await).said;
+        for (name, value) in [("first", given), ("last", family)] {
+            let attribute = said.split_once(&format!("Name=\"{name}\""));
+            let there = attribute.map(|(_, after)| within(after, "AttributeValue").unwrap());
+            assert_eq!(there, value, "{said}");
+        }
+    }
+}
+
+/// What somebody is called at another organization is never told to an app, also where the one that they came
+/// through has nothing to say.
+#[tokio::test]
+async fn no_app_reads_what_somebody_is_called_at_another_organization() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", by_both_names).await;
+    const THERE: &str = "00000000-0000-7000-8000-0000000000b0";
+    let also_there = format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{THERE}', 'there', 'There');
+        INSERT INTO memberships (id, organization_id, person_id, address, name, given_name, family_name)
+            SELECT '{THERE}', '{THERE}', person_id, address, 'Roberta Elsewhere', 'Roberta',
+                'Elsewhere' FROM memberships;
+        INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            VALUES ('{}', '{}', '{THERE}')",
+        app.organization, app.saml.app.id
+    );
+    server.database.run(also_there).await;
+    let here = format!(
+        "UPDATE memberships SET name = 'Robin Here', given_name = NULL, family_name = 'Here'
+        WHERE organization_id = '{}'",
+        app.organization
+    );
+    server.database.run(here).await;
+
+    let said = app.answer(&browser.get(&app.asking("", "")).await).said;
+    assert!(said.contains(">Here<"), "{said}");
+    for not in ["Roberta", "Elsewhere", "Robin", "Name=\"first\""] {
+        assert!(!said.contains(not), "{not}: {said}");
+    }
+
+    // The other way round: the app is this organization's, and they come through the other one.
+    let through = format!(
+        "DELETE FROM access;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES ('{THERE}', '{THERE}', '{}', '{THERE}');
+        UPDATE memberships SET given_name = NULL WHERE id = '{THERE}';
+        UPDATE memberships SET given_name = 'Robin' WHERE id <> '{THERE}'",
+        app.saml.app.id
+    );
+    server.database.run(through).await;
+    let said = app.answer(&browser.get(&app.asking("", "")).await).said;
+    assert!(said.contains(">Elsewhere<"), "{said}");
+    for not in ["Robin", ">Here<", "Roberta", "Name=\"first\""] {
+        assert!(!said.contains(not), "{not}: {said}");
+    }
+}
+
+/// Refusal R43. Everybody whose address is not said is asked before the app hears of them, and an app that calls
+/// people by it lets nobody in without one.
+#[tokio::test]
+async fn an_app_that_goes_by_the_address_gets_the_persons_own_or_nobody() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", by_address).await;
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now()")
+        .await;
+    server.database.run(NOT_SAID).await;
+
+    // Quietly, nobody can be asked.
+    let quiet = browser.get(&app.asking("IsPassive=\"true\"", "")).await;
+    assert_eq!(app.error(&quiet), "RequestDenied");
+    let to = browser.get(&app.asking("", "")).await.onward();
+    assert!(to.starts_with("/address?request="), "{to}");
+    let page = browser.get(&to).await;
+    assert!(page.body.contains("robin@example.com"), "{}", page.body);
+    assert!(page.body.contains("Yes, it is mine"), "{}", page.body);
+    let (_, on) = to.split_once('?').unwrap();
+
+    // "Not now" cannot lead on to this one, so the page says what then.
+    let not_now = format!("/address/not-now?{on}");
+    let gone_on = browser
+        .send_in(&not_now, &page.form_token(), &[])
+        .await
+        .onward();
+    assert_eq!(gone_on, format!("/saml/continue?{on}"));
+    let page = browser.get(&gone_on).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    assert!(
+        page.body.contains("needs to know your email address"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("href=\"/apps\""), "{}", page.body);
+    assert!(!page.body.contains("robin@"), "{}", page.body);
+    assert_eq!(count(&server, "app_sessions").await, "0");
+    // They are not asked at each opening, for this session and app. The page of their apps goes on saying it.
+    assert_eq!(browser.get(&app.asking("", "")).await.status, 403);
+    assert!(browser.get("/apps").await.body.contains("Is it yours?"));
+
+    let forgotten = "UPDATE sessions SET address_left_out = '{}'";
+    server.database.run(forgotten).await;
+    let to = browser.get(&app.asking("", "")).await.onward();
+    let (path, on) = to.split_once('?').unwrap();
+    let form = browser.get(&to).await.form_token();
+    let yes = format!("form={form}&address=robin@example.com&{on}");
+    let done = browser.submit(path, yes).await.onward();
+    assert_eq!(done, format!("/saml/continue?{on}"));
+    let answer = app.answer(&browser.get(&done).await);
+    assert_eq!(answer.name(), "robin@example.com");
+    assert!(answer.said.contains("nameid-format:emailAddress"));
+
+    // One that nothing has shown to be theirs goes to no app.
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = NULL")
+        .await;
+    let page = browser.get(&app.asking("", "")).await;
+    assert_ne!(page.status, 200, "{}", page.body);
+}
+
+/// Refusal R43. Whoever runs an outside login could sign in as them: they are neither asked whether an address is
+/// theirs nor shown it on the way to an app.
+#[tokio::test]
+async fn whoever_came_by_an_outside_login_alone_is_not_asked_for_an_address() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let by_name = connect(&server, "Wiki", by_address).await;
+    let told = connect(&server, "Notes", |connection| {
+        connection.attributes = vec![SamlAttribute {
+            name: "mail".to_owned(),
+            from: SamlSource::Address,
+        }];
+    })
+    .await;
+    let outside = "SET session_replication_role = replica;
+        UPDATE person_emails SET verified_at = now();
+        UPDATE memberships SET address_said = false;
+        UPDATE organizations SET rules = '{\"methods\": [\"passkey\", \"outside_login\"], \"second_step\": false}';
+        DELETE FROM session_proofs;
+        INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
+            SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.id, now() FROM sessions s, organizations o";
+    server.database.run(outside).await;
+    let page = browser.get(&by_name.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.header("location"));
+    assert!(!page.body.contains("robin@"), "{}", page.body);
+    let page = browser.get(&told.asking("", "")).await;
+    assert!(!told.answer(&page).said.contains("robin@example.com"));
+}
+
+/// The same where an app is told the address beside a name of ours. It goes on without it when they say so.
+#[tokio::test]
+async fn an_app_that_is_only_told_the_address_opens_without_it() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |connection| {
+        connection.attributes = vec![SamlAttribute {
+            name: "mail".to_owned(),
+            from: SamlSource::Address,
+        }];
+    })
+    .await;
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now()")
+        .await;
+    server.database.run(NOT_SAID).await;
+    let to = browser.get(&app.asking("", "")).await.onward();
+    assert!(to.starts_with("/address?request="), "{to}");
+    let form = browser.get(&to).await.form_token();
+    let not_now = to.replace("/address", "/address/not-now");
+    let gone_on = browser.send_in(&not_now, &form, &[]).await.onward();
+    let answer = app.answer(&browser.get(&gone_on).await);
+    assert!(
+        !answer.said.contains("robin@example.com"),
+        "{}",
+        answer.said
+    );
+    server.database.run(IS_THEIRS).await;
+    let told = app.answer(&browser.get(&app.asking("", "")).await);
+    assert_eq!(
+        within(&told.said, "AttributeValue"),
+        Some("robin@example.com")
+    );
+    assert_eq!(told.name(), answer.name());
+}
+
+/// Refusal R35. The app knows somebody else by this address, so an admin says first whose it is.
+#[tokio::test]
+async fn nobody_is_let_in_as_somebody_whom_the_app_knew_before() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", by_address).await;
+    server.database.run(IS_THEIRS).await;
+    app.answer(&browser.get(&app.asking("", "")).await);
+    // As if it had been a colleague's who left.
+    let anothers = "SET session_replication_role = replica;
+        INSERT INTO people (id, name) VALUES (gen_random_uuid(), 'Kim');
+        UPDATE saml_names SET person_id = (SELECT id FROM people WHERE name = 'Kim')";
+    server.database.run(anothers).await;
+    let page = browser.get(&app.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    assert!(
+        page.body.contains("may take you for someone else"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("robin@"), "{}", page.body);
+    let quiet = browser.get(&app.asking("IsPassive=\"true\"", "")).await;
+    assert_eq!(app.error(&quiet), "RequestDenied");
+}
+
+/// More than an app reads is no answer: it would only say that it could not.
+#[tokio::test]
+async fn whoever_is_in_too_many_groups_is_told_so_and_not_sent_on() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |connection| {
+        connection.attributes = vec![SamlAttribute {
+            name: "groups".to_owned(),
+            from: SamlSource::Groups,
+        }];
+    })
+    .await;
+    let groups = |from: u32, to: u32| {
+        format!(
+            "WITH made AS (INSERT INTO groups (id, organization_id, name, title)
+                SELECT gen_random_uuid(), o.id, 'group-' || n || repeat('x', 40), 'Group ' || n
+                FROM organizations o, generate_series({from}, {to}) n RETURNING id, organization_id),
+            opened AS (INSERT INTO access (id, organization_id, app_id, group_id)
+                SELECT gen_random_uuid(), organization_id, '{}', id FROM made)
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT g.organization_id, g.id, m.id FROM made g, memberships m",
+            app.saml.app.id
+        )
+    };
+    let member = "SET session_replication_role = replica;";
+    server
+        .database
+        .run(format!("{member} {}", groups(1, 300)))
+        .await;
+    app.answer(&browser.get(&app.asking("", "")).await);
+    server
+        .database
+        .run(format!("{member} {}", groups(301, 6000)))
+        .await;
+    let page = browser.get(&app.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    let noted = logged(&server, "saml_answer_too_long").await;
+    assert_eq!(
+        (&noted["by"], &noted["app"]["title"]),
+        (&json!("Robin Vega"), &json!("Wiki"))
+    );
+    assert!(
+        page.body.contains(noted["reference"].as_str().unwrap()),
+        "{}",
+        page.body
+    );
+    assert_eq!(count(&server, "app_sessions").await, "1");
+}
+
+/// Somebody whom two organizations let in says through which, and the app hears of that one.
+#[tokio::test]
+async fn someone_in_two_organizations_chooses_and_comes_to_the_app() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let south = OrganizationId::new();
+    let second = format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{south}', 'south', 'Southwind');
+        INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), '{south}', person_id, name, address, true FROM memberships;
+        INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT organization_id, id, '{south}' FROM apps;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), '{south}', a.id, m.id FROM apps a, memberships m
+            WHERE m.organization_id = '{south}'"
+    );
+    server.database.run(second).await;
+    // The request is kept first, so that the choice belongs to it.
+    let to = browser.get(&app.asking("", "")).await.onward();
+    let page = browser.get(&to).await;
+    let choice = format!("{to}&through={south}");
+    assert!(
+        page.body
+            .contains(&format!("{ISSUER}{choice}").replace('&', "&#38;")),
+        "{}",
+        page.body
+    );
+    let quiet = browser.get(&app.asking("IsPassive=\"true\"", "")).await;
+    assert_eq!(app.error(&quiet), "NoPassive");
+    app.answer(&browser.get(&choice).await);
+    let opened = "SELECT o.name FROM app_sessions s
+        JOIN memberships m ON m.id = s.membership_id JOIN organizations o ON o.id = m.organization_id";
+    assert_eq!(server.database.value(opened).await, "south");
+}
+
+/// One whole sign-in with an app that python3-saml makes: it reads our metadata, signs what it asks, and takes
+/// the answer only when all of it is right.
+#[tokio::test]
+#[ignore = "scripts/test-saml runs it, and says where the app is"]
+async fn somebody_signs_in_to_an_app_that_python3_saml_makes() {
+    let there = std::env::var("HALLKEEP_SAML_APP").unwrap();
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let http = http.build().unwrap();
+    let own = http
+        .get(format!("{there}/certificate"))
+        .send()
+        .await
+        .unwrap();
+    let own = own.text().await.unwrap();
+    let pem: String = own
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    let own = certificate(&STANDARD.decode(pem).unwrap()).unwrap();
+
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    server.database.run(IS_THEIRS).await;
+    let app = connect(&server, "Wiki", |connection| {
+        by_address(connection);
+        connection.id = format!("{there}/metadata");
+        connection.addresses[0].address = format!("{there}/acs");
+        connection.certificates = vec![own];
+        connection.checks_requests = true;
+        connection.attributes = vec![SamlAttribute {
+            name: "displayName".to_owned(),
+            from: SamlSource::Name,
+        }];
+    })
+    .await;
+    let metadata = server.browser().get(&app.path()).await.body;
+    let set_up = http.post(format!("{there}/set-up")).body(metadata);
+    assert_eq!(set_up.send().await.unwrap().status(), 200);
+
+    let begin = async || {
+        let sent_on = http.get(&there).send().await.unwrap();
+        let to = sent_on.headers()["location"].to_str().unwrap().to_owned();
+        to.strip_prefix(ISSUER).unwrap().to_owned()
+    };
+    let mut browser = server.browser();
+    let page = through_sign_in(&mut browser, &mut passkey, &begin().await).await;
+    let (_, form) = page.body.split_once("<form ").unwrap();
+    assert!(form.contains(&format!("action=\"{there}/acs\"")), "{form}");
+    let fields =
+        ["SAMLResponse", "RelayState"].map(|name| (name, read(&support::field(form, name))));
+    let mut body = Url::parse(ISSUER).unwrap();
+    body.query_pairs_mut().extend_pairs(&fields);
+    let sends = async || {
+        let sent = http.post(format!("{there}/acs"));
+        let sent = sent.header("content-type", "application/x-www-form-urlencoded");
+        let sent = sent
+            .body(body.query().unwrap().to_owned())
+            .send()
+            .await
+            .unwrap();
+        (sent.status().as_u16(), sent.text().await.unwrap())
+    };
+    let hello = format!("Robin Vega is robin@example.com, on {there}/first?page=1&more=<2>");
+    assert_eq!(sends().await, (200, hello));
+    assert_eq!(sends().await.0, 403);
+
+    // Refusal R49. A request that somebody changed on the way does not hold against the app's certificate.
+    let changed = begin().await.replace("RelayState=", "RelayState=a");
+    let page = browser.get(&changed).await;
+    assert_eq!(page.status, 400, "{}", page.body);
+    assert_eq!(
+        logged(&server, "app_request_refused").await["why"],
+        "app_not_proven"
+    );
+}

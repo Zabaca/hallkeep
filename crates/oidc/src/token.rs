@@ -15,6 +15,7 @@ use hallkeep_keys::{
     Binding, Keys, RandomToken, TokenHash, TokenKind, TokenType, code_challenge, new_reference,
     token_half_hash,
 };
+use hallkeep_visits::Failed;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::time::{Instant, sleep_until};
@@ -23,7 +24,7 @@ use uuid::Uuid;
 
 use crate::claims::{OFFLINE, tell_in_id_token};
 use crate::parameters::Parameters;
-use crate::problem::{AppProblem, Failed, Wrong};
+use crate::problem::{AppProblem, Wrong};
 use crate::wanted::elsewhere;
 use crate::{App, Pages, Storage};
 
@@ -434,7 +435,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         };
         // Only now, so that the right secret is never held back.
         if shown.is_some()
-            && let Some(wait) = self.has_to_wait(attempt).await?
+            && let Some(wait) = self.visits().has_to_wait(attempt).await?
         {
             return Err(AppProblem::TooManyTries(wait));
         }
@@ -535,7 +536,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                     .storage
                     .app_refused(person, &caller.app, &refused, sid, None, &reference)
                     .await;
-                let reference = self.noted(noted, reference);
+                let reference = self.visits().noted(noted, reference);
                 Err(AppProblem::Wrong {
                     status: StatusCode::BAD_REQUEST,
                     error: "invalid_grant",

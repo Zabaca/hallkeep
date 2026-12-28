@@ -361,6 +361,8 @@ pub(crate) struct Counted {
     /// As old as the oldest of the proofs.
     pub since: OffsetDateTime,
     pub proofs: Vec<ProofRow>,
+    /// Those of them that the rules take, and every second step.
+    pub taken: Vec<Proven>,
 }
 
 /// One of the organizations a person belongs to now, with its rules.
@@ -697,7 +699,13 @@ fn counted(
         .max()
         .ok_or(Missing::SecondStep)?;
     proofs.retain(|proof| proof.at >= since);
-    Ok(Counted { since, proofs })
+    let taken = proofs.iter().map(|proof| proof.proven);
+    let taken = taken.filter(|proven| proven.signed_in_by().is_none_or(|by| methods.contains(&by)));
+    Ok(Counted {
+        since,
+        taken: taken.collect(),
+        proofs,
+    })
 }
 
 impl ProofRow {
@@ -949,6 +957,10 @@ mod tests {
             session.proofs = proofs.iter().map(proof).collect();
             let expected = Counted {
                 since: NOW - since * HOUR,
+                taken: match (&proofs[..], rules == &passkeys) {
+                    ([passkey, _], true) => vec![passkey.0],
+                    _ => counts.iter().map(|at| proofs[*at].0).collect(),
+                },
                 proofs: counts
                     .iter()
                     .map(|at| session.proofs[*at].clone())
@@ -957,6 +969,26 @@ mod tests {
             let counted = session.proofs_for(here, rules, NOW);
             assert_eq!(counted, Ok(expected), "{proofs:?}");
         }
+    }
+
+    /// An app is told of a way to sign in only what the organization itself takes (refusal R48).
+    #[test]
+    fn a_way_that_the_rules_do_not_take_is_not_said_to_be_taken() {
+        let code = Proven::SignIn(SignedInBy::EmailCode);
+        let taken = |methods: &[Method], second_step, proven: &[Proven]| {
+            let session = session(proven);
+            let rules = rules(methods, second_step);
+            let counted = session.proofs_for(OrganizationId::new(), &rules, NOW);
+            counted.unwrap().taken
+        };
+        let password = [Method::Password];
+        assert_eq!(taken(&password, false, &[code, PASSWORD]), [PASSWORD]);
+        assert_eq!(
+            taken(&password, true, &[code, PASSWORD, TOTP]),
+            [PASSWORD, TOTP]
+        );
+        let both = [Method::Password, Method::EmailCode];
+        assert_eq!(taken(&both, false, &[code, PASSWORD]), [code, PASSWORD]);
     }
 
     #[test]

@@ -8,13 +8,17 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+axum.workspace = true
 hallkeep-core.workspace = true
 hallkeep-keys.workspace = true
 hallkeep-saml.workspace = true
+hallkeep-visits.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 time.workspace = true
+tracing.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 base64.workspace = true

@@ -222,6 +222,7 @@ impl Connections for Store {
                 email,
                 sign_in: Some(sid),
                 with: granted.proofs().iter().map(|proof| proof.proven).collect(),
+                not_kept: Vec::new(),
             };
             tx.record(Some(granted.place()), None, &event).await?;
             Ok((tx, CodeIssued::Issued))

@@ -2072,6 +2072,7 @@
               "brought_password_ended",
               "app_person_id_kept",
               "saml_name_refused",
+              "saml_answer_too_long",
               "saml_id_shared"
             ],
             "examples": [
@@ -11008,6 +11009,7 @@
                 "brought_password_ended",
                 "app_person_id_kept",
                 "saml_name_refused",
+                "saml_answer_too_long",
                 "saml_id_shared"
               ],
               "type": "string"
@@ -11253,6 +11255,7 @@
                 "brought_password_ended",
                 "app_person_id_kept",
                 "saml_name_refused",
+                "saml_answer_too_long",
                 "saml_id_shared"
               ],
               "type": "string"

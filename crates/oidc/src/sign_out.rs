@@ -25,14 +25,14 @@ use hallkeep_core::{
     SessionId, ToSignOut,
 };
 use hallkeep_keys::{Cookies, TokenKind};
+use hallkeep_visits::{By, Failed, GoOn, Stop, cookies, redirect, set_cookie};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use url::form_urlencoded;
 use uuid::Uuid;
 
-use crate::authorize::{By, GoOn, cookies, redirect, set_cookie};
 use crate::parameters::Parameters;
-use crate::problem::{Failed, PageProblem, Wrong};
+use crate::problem::{PageProblem, Wrong};
 use crate::redirect::after_sign_out;
 use crate::{App, Pages, SIGNED_OUT, Storage};
 
@@ -120,7 +120,7 @@ pub async fn by_post<S: Storage, P: Pages>(
             }
         }
         let to = OidcAddresses::of(&issuer).sign_out;
-        redirect(&format!("{to}?{}", query.finish()))
+        Ok(redirect(&format!("{to}?{}", query.finish()))?)
     };
     app.show(answer.await, &headers)
 }
@@ -286,7 +286,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     /// address.
     fn go_back(&self, asked: &Asked) -> Result<Response, PageProblem> {
         match (asked.back(), &asked.hint) {
-            (Some(back), Some(_)) => redirect(&back),
+            (Some(back), Some(_)) => Ok(redirect(&back)?),
             (back, _) => Ok(self.last_page(asked.app.as_ref(), back)),
         }
     }
@@ -306,7 +306,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         asked: &Asked,
     ) -> Result<Response, PageProblem> {
         let (Some(app), Some((address, state))) = (&asked.app, &asked.address) else {
-            return redirect(&format!("{issuer}/sign-out"));
+            return Ok(redirect(&format!("{issuer}/sign-out"))?);
         };
         let kept = Kept {
             client_id: app.client_id.clone(),
@@ -326,7 +326,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             at: Some((app.owner, app.app.id)),
         };
         let to = |request| format!("{issuer}/sign-out?request={request}");
-        self.keep_and_send(&by, &request, to).await
+        Ok(self.visits().keep_and_send(&by, &request, to).await?)
     }
 
     async fn signed_out(
@@ -337,16 +337,16 @@ impl<S: Storage, P: Pages> App<S, P> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         // The page says that they are signed out, so it has to be so.
         if self.to_sign_out(headers, &issuer).await?.is_some() {
-            return redirect(&format!("{issuer}/sign-out"));
+            return Ok(redirect(&format!("{issuer}/sign-out"))?);
         }
         let Some(Query(asked)) = asked else {
             return Ok(self.last_page(None, None));
         };
-        let kept: Kept = match self.kept(headers, &asked, SIGNED_OUT).await {
+        let kept: Kept = match self.visits().kept(headers, &asked, SIGNED_OUT).await {
             Ok((kept, _)) => kept,
             // They are signed out all the same.
-            Err(PageProblem::RequestOver) => return Ok(self.last_page(None, None)),
-            Err(problem) => return Err(problem),
+            Err(Stop::RequestOver) => return Ok(self.last_page(None, None)),
+            Err(stop) => return Err(stop.into()),
         };
         let app = self.app(Some(&kept.client_id)).await?;
         let back = app

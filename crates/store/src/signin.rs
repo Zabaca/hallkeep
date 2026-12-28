@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MeansVersion,
-    MembershipId, Mention, Named, NewInstallation, NewPasskey, OrganizationId, Outage, PersonId,
-    Refused, RequestId, Role, RoleId, Session, SignInRefusal, SignIns, Storage, Takes,
+    Actor, AppId, Event, FullySignedIn, Home, HomeApp, Installation, IssuerId, LINK_LASTS,
+    MeansVersion, MembershipId, Mention, Named, NewInstallation, NewPasskey, OrganizationId,
+    Outage, PersonId, Refused, RequestId, Role, RoleId, Session, SignInRefusal, SignIns, Storage,
+    Takes, saml_app_opens_at,
 };
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -203,11 +204,23 @@ impl SignIns for Store {
     }
 
     async fn home(&self, session: &Session) -> Result<Home> {
-        self.as_person(session.person, |mut tx| async move {
+        let home = self.as_person(session.person, |mut tx| async move {
             let home = tx.home(session).await?;
             Ok((tx, home))
-        })
-        .await
+        });
+        let mut home = home.await?;
+        // A person cannot read how an app is connected, and need not.
+        let is_silent = |app: &&mut HomeApp| app.launch_address.is_none();
+        let silent: Vec<_> = home.apps.iter_mut().filter(is_silent).collect();
+        if !silent.is_empty() {
+            let ids = silent.iter().map(|app| app.id.as_uuid()).collect();
+            let owners = self.owners_of_saml_apps(ids).await?;
+            for app in silent {
+                let owner = owners.get(&app.id.as_uuid());
+                app.launch_address = owner.map(|owner| saml_app_opens_at(*owner, app.id));
+            }
+        }
+        Ok(home)
     }
 
     async fn sign_in_refused(
