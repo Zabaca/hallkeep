@@ -702,7 +702,7 @@ export interface paths {
         };
         /**
          * Writes all that a configuration file can set as such a file, as it is now.
-         * @description Planned again as it is, the file changes nothing. It has no secret in it: where an app has one, a comment says how to refer to it. People, invitations, keys, offers and mail settings are not in it either, and it says so. Needs the permission `read`.
+         * @description Planned again as it is, the file changes nothing. A plan takes at most 1 MiB: one that is longer says so in its first lines, and how to split it. It has no secret in it: where an app has one, a comment says how to refer to it. People, invitations, keys, offers and mail settings are not in it either, and it says so. Needs the permission `read`.
          */
         get: operations["export_organization"];
         put?: never;
