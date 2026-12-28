@@ -477,7 +477,7 @@ impl AppInFull {
                 ),
             ));
         }
-        let saml_settings = saml::settings(call, &app).await;
+        let (saml_settings, key_closed) = saml::settings(call, &app).await.unzip();
         if app.saml().is_some_and(|one| one.checks_requests) {
             notes.push(Note::new(
                 "saml_requests_checked",
@@ -485,16 +485,7 @@ impl AppInFull {
                 "If the app posts its requests, change \"saml.checks_requests\" to false.",
             ));
         }
-        if saml_settings
-            .as_ref()
-            .is_some_and(|one| one.certificates.is_empty())
-        {
-            notes.push(Note::new(
-                "saml_key_closed",
-                "The organization has no key for SAML that opens, so nobody can sign in to this app.",
-                format!("Look at the keys: \"GET /api/v1/organizations/{organization}/saml\"."),
-            ));
-        }
+        notes.extend(key_closed.flatten());
         let settings = oidc.map(|oidc| Settings::of(oidc, call, secret));
         Self {
             app: app.into(),
@@ -688,7 +679,7 @@ async fn answer<S: Storage>(
     app: App,
     call: &Call<S>,
     set_by_file: Option<String>,
-    note: Option<Note>,
+    notes: Vec<Note>,
 ) -> Answer {
     let (id, version) = (app.id, app.version);
     let (lacking_names, lacking_names_not_looked_up) = if app.needs_full_name {
@@ -698,7 +689,7 @@ async fn answer<S: Storage>(
     };
     let sign_ins = sign_ins(call, &[id]).await.remove(&id);
     let mut app = AppInFull::of(app, call, None).await;
-    app.notes.extend(note);
+    app.notes.extend(notes);
     let shown = AppToShow {
         lacking_names,
         lacking_names_not_looked_up,
@@ -729,7 +720,7 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
     let app = app.map_err(failed)?;
     let file = file_of(&app, &call).await?;
-    Ok(answer(app, &call, file, None).await)
+    Ok(answer(app, &call, file, Vec::new()).await)
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -885,15 +876,15 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     });
     body.done(Some(()))?;
     if by_saml {
-        let (app, note) = saml::change(&call, app, &change, saml).await?;
-        return Ok(answer(app, &call, file, note).await);
+        let (app, notes) = saml::change(&call, app, &change, saml).await?;
+        return Ok(answer(app, &call, file, notes).await);
     }
     let id = Ref::Id(app.id);
     let app = call
         .storage
         .change_app(&call.by, &id, call.version, &change, call.now)
         .await;
-    Ok(answer(app.map_err(failed)?, &call, file, None).await)
+    Ok(answer(app.map_err(failed)?, &call, file, Vec::new()).await)
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

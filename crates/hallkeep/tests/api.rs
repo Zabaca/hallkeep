@@ -1723,7 +1723,11 @@ async fn an_app_of_a_template_is_made_of_what_the_template_asks_for() {
         (&Value::Null, &json!("app_url"))
     );
     let slack = called("slack").unwrap();
-    assert!(slack["cannot"].as_str().unwrap().contains("SAML"));
+    let cannot = slack["cannot"].as_str().unwrap();
+    assert!(
+        cannot.contains("SAML alone. Hallkeep can do that"),
+        "{cannot}"
+    );
     assert_eq!(slack["blanks"], json!([]));
     assert!(called("any-oidc").is_none() && called("any-saml").is_none());
 }
