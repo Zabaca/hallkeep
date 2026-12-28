@@ -6,8 +6,8 @@ mod bring;
 
 use std::collections::BTreeMap;
 
-use hallkeep_authentik::{Reading, seen};
-use hallkeep_cli::{Exit, PeopleToBring, Problem, Source};
+use hallkeep_authentik::Reading;
+use hallkeep_cli::{Exit, PeopleToBring, Problem, SHELLS, Source, one_word};
 use hallkeep_core::{
     ComesIn, HereAlready, MOVE_LASTS, Mention, MoveId, MoveList, NewMove, OrganizationId, SignIns,
     day_and_time,
@@ -108,6 +108,7 @@ pub async fn ask(
         ),
         format!("Once they have said yes, this brings them, until then too:\n\n  {next}"),
     ];
+    said.extend(about(&next));
     said.extend(reminder);
     Ok(said.join("\n\n"))
 }
@@ -121,10 +122,10 @@ fn next(
 ) -> String {
     let mut words = vec![
         "hallkeep import authentik people".to_owned(),
-        quoted(asked.address.trim()),
+        typed(asked.address.trim()),
     ];
     if let Some(database) = &asked.authentik_database {
-        words.push(format!("--authentik-database {}", quoted(database)));
+        words.push(format!("--authentik-database {}", typed(database)));
     }
     if asked.organization.is_some() {
         words.push(format!("--organization {}", to.name));
@@ -136,9 +137,21 @@ fn next(
     words.join(" ")
 }
 
-/// For a shell, which takes some signs in an address for its own.
-fn quoted(word: &str) -> String {
-    format!("'{}'", seen(word).replace('\'', "'\\''"))
+/// Stands for an address that shells do not read the same.
+const TYPED: &str = "ADDRESS";
+
+/// What somebody has to know who copies the command.
+fn about(next: &str) -> impl Iterator<Item = String> {
+    let by_hand = next.contains(TYPED).then(|| {
+        format!("{TYPED} is an address that you gave in this command. Not every shell reads it the same: type it there by hand, quoted as yours wants it.")
+    });
+    let quoted = next.contains('\'').then(|| SHELLS.to_owned());
+    quoted.into_iter().chain(by_hand)
+}
+
+/// What was typed in this command, as every shell reads it.
+fn typed(word: &str) -> String {
+    one_word(word).unwrap_or_else(|| TYPED.to_owned())
 }
 
 async fn read(
@@ -297,5 +310,29 @@ mod tests {
         });
         let prints: BTreeSet<_> = prints.collect();
         assert_eq!(prints.len(), changes.len());
+    }
+
+    #[test]
+    fn an_address_is_one_word_to_every_shell_or_is_typed_by_hand() {
+        for (address, stands, much) in [
+            ("https://authentik.example.com:9443", None, 0),
+            (
+                "postgres://it%20@example.com/a",
+                Some("'postgres://it%20@example.com/a'"),
+                1,
+            ),
+            (
+                "postgres://it@example.com/a;b",
+                Some("'postgres://it@example.com/a;b'"),
+                1,
+            ),
+            ("postgres://it@example.com/a'b", Some("ADDRESS"), 1),
+            ("postgres://it@example.com/a\u{202e}b", Some("ADDRESS"), 1),
+        ] {
+            let word = typed(address);
+            assert_eq!(word, stands.unwrap_or(address));
+            assert_eq!(about(&word).count(), much, "{address}");
+        }
+        assert_eq!(about(&format!("'a%b' {TYPED}")).count(), 2);
     }
 }

@@ -28,3 +28,4 @@ pub use import::{PeopleToBring, Source, no_file, write_the_rest};
 pub use organization::OrganizationToCreate;
 pub use problem::{EXIT_CODES, Exit, Problem};
 pub use run::run;
+pub use shown::{SHELLS, one_word};

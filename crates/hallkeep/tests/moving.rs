@@ -613,6 +613,46 @@ async fn a_yes_to_the_page_of_another_version_brings_nobody() {
     }
 }
 
+/// The command that is printed for after the yes is copied into any shell, so an address in it is one word there, or
+/// is not in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_for_after_the_yes_is_the_same_to_every_shell() {
+    let mut there = Move::of(vec![person(1, "Kim Aziz")]).await;
+    let (_, said) = there.types("--json");
+    let asked: Value = serde_json::from_str(&said).unwrap();
+    let link = asked["link"].as_str().unwrap();
+    there.says_yes(&link[link.find("/moves/").unwrap()..]).await;
+    // Typed as it stands there, it brings them.
+    let next = asked["then"].as_str().unwrap();
+    let typed: Vec<_> = next.split(' ').skip(1).collect();
+    let folder = tempfile::tempdir().unwrap();
+    let mut command = support::command(&there.server.database, &typed);
+    command
+        .current_dir(&folder)
+        .env("AUTHENTIK_TOKEN", "open-sesame")
+        .env("AUTHENTIK_DATABASE_PASSWORD", ItsDatabase::PASSWORD)
+        .env("HALLKEEP_KEY_RING", there.server.ring());
+    let done = command.output().unwrap();
+    let said = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+    assert!(done.status.success(), "{next}\n{said}");
+    assert_eq!(there.value(WHOLE).await, "1 1 1 1 1");
+
+    // All three are where this authentik is, and shells read two of them in their own ways.
+    let plain = there.authentik.clone();
+    let hints = ["Do not use it in cmd", "type it there by hand"];
+    for (more, stands, said_beside) in [
+        ("", plain.clone(), [false, false]),
+        ("/;/..", format!("'{plain}/;/..'"), [true, false]),
+        ("/!/..", "ADDRESS".to_owned(), [false, true]),
+    ] {
+        there.authentik = format!("{plain}{more}");
+        let (exit, said) = there.types("");
+        let stands = format!("hallkeep import authentik people {stands} --authentik-database ");
+        assert!(exit == 0 && said.contains(&stands), "{said}");
+        assert_eq!(hints.map(|hint| said.contains(hint)), said_beside, "{said}");
+    }
+}
+
 /// Broken off by a program that is killed and by a database that goes away, the same command brings the rest, and
 /// nobody twice.
 #[tokio::test(flavor = "multi_thread")]
