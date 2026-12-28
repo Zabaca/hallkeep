@@ -111,7 +111,8 @@ impl Place {
             .replace("{app}", &a.app.as_uuid().to_string())
             .replace("{app_role}", &a.app_role.as_uuid().to_string())
             .replace("{group}", &a.group.as_uuid().to_string())
-            .replace("{inside_role}", "admin");
+            .replace("{inside_role}", "admin")
+            .replace("{template}", "slack");
         assert!(!at.contains('{'), "{at}: say here what that is");
         at
     }
@@ -405,6 +406,101 @@ async fn a_role_is_given_by_itself_and_a_plan_says_that_it_will_wait() {
     assert_eq!(place.server.database.value(marks).await, marks_before);
 }
 
+/// An app with SAML from a template: what to put into it is read before, by the command and by an agent,
+/// and after it is added.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agent() {
+    let place = Place::new().await;
+    let key = place.key("ops", Role::Owner).await;
+    let command = |arguments: &[&str]| {
+        let done = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+            .args(arguments)
+            .env_clear()
+            .env("HALLKEEP_SERVER", &place.server.base)
+            .env("HALLKEEP_KEY", &key)
+            .output()
+            .unwrap();
+        let text = |all: Vec<u8>| String::from_utf8(all).unwrap();
+        (done.status.success(), text(done.stdout), text(done.stderr))
+    };
+    // Those of the fixture do not open.
+    place.server.database.run("DELETE FROM saml_keys").await;
+    let (ok, _, wrong) = command(&["saml", "new-key"]);
+    assert!(ok, "{wrong}");
+    let (ok, listed, wrong) = command(&["app", "templates"]);
+    assert!(
+        ok && listed.contains("by SAML, asks for workspace"),
+        "{wrong}{listed}"
+    );
+
+    let (ok, before, wrong) = command(&["app", "templates", "github"]);
+    assert!(ok, "{wrong}");
+    for part in [
+        "GitHub, before it is added.",
+        "Before you start:\n  - Single sign-on there is paid for: GitHub Enterprise Cloud",
+        "Sign on URL",
+        "/sign-in",
+        "--blank organization=...",
+    ] {
+        assert!(before.contains(part), "{part}: {before}");
+    }
+    let blank = "organization=northwind-dental";
+    let (ok, added, wrong) = command(&["app", "add", "--template", "github", "--blank", blank]);
+    assert!(ok, "{wrong}");
+    for part in [
+        "Put these into GitHub.",
+        "Public Certificate:\n-----BEGIN CERTIFICATE-----\n",
+        "-----END CERTIFICATE-----",
+        "Read in its documentation, and not tried.",
+    ] {
+        assert!(added.contains(part), "{part}: {added}");
+    }
+    assert!(!added.contains("secret"), "{added}");
+
+    // One with OpenID Connect says what has to be so there too, and has nothing to enter yet.
+    let (ok, google, wrong) = command(&["app", "templates", "google-workspace"]);
+    assert!(
+        ok && google.contains("Before you start:\n  - "),
+        "{wrong}{google}"
+    );
+
+    let mut agent = place.agent(&key);
+    let google = agent.does(
+        "what_is_here",
+        json!({ "what": "templates", "search": "google-workspace" }),
+    );
+    assert!(google["before_you_start"][0].is_string(), "{google}");
+    let one = agent.does(
+        "what_is_here",
+        json!({ "what": "templates", "search": "figma" }),
+    );
+    assert_eq!(one["template"]["connects_with"], "saml", "{one}");
+    let settings = one["enter_in_the_app"]["settings"].to_string();
+    assert!(settings.contains("BEGIN CERTIFICATE"), "{one}");
+    let why = agent.fails(
+        "what_is_here",
+        json!({ "what": "templates", "search": "../people" }),
+    );
+    assert_eq!(why["code"], "value_wrong", "{why}");
+    let added = agent.does(
+        "add_app",
+        json!({ "template": "figma", "blanks": {
+            "entity_id": "https://app.example.com/saml/figma",
+            "acs_address": "https://app.example.com/saml/acs",
+        } }),
+    );
+    let enter = &added["enter_in_the_app"];
+    assert_eq!(
+        enter["before_you_start"].as_array().unwrap().len(),
+        2,
+        "{added}"
+    );
+    assert!(
+        !added["next"].as_str().unwrap().contains("secret"),
+        "{added}"
+    );
+}
+
 /// One app of one template, added all four ways: as the console asks the API, by the command, by an
 /// agent's tool and by a file of settings.
 #[tokio::test(flavor = "multi_thread")]
@@ -498,7 +594,9 @@ async fn a_template_makes_the_same_app_however_it_is_asked() {
     let neither = agent.fails("add_app", json!({ "name": "five" }));
     assert_eq!(neither["code"], "arguments_wrong", "{neither}");
     let why = agent.fails("add_app", json!({ "template": "slack" }));
-    assert!(why.to_string().contains("SAML"), "{why}");
+    assert!(why.to_string().contains("blanks.workspace"), "{why}");
+    let why = agent.fails("add_app", json!({ "template": "microsoft-365" }));
+    assert!(why.to_string().contains("SHA-1"), "{why}");
 
     let file =
         "[apps.four]\ntemplate = \"grafana\"\nblanks = { app_url = \"grafana.example.com\" }\n";

@@ -441,6 +441,9 @@ fn what_a_template_cannot_be_made_of_is_told_with_its_line() {
         let (place, _) = fault(&format!("[apps.a]\n{text}"));
         assert_eq!(place, format!("{at} value_wrong"), "{text}");
     }
+    // A file cannot add an app with SAML from a template yet, and says what can.
+    let (_, said) = fault("[apps.a]\ntemplate = \"slack\"\nblanks = { workspace = \"a\" }\n");
+    assert!(said.contains("hallkeep app add --template slack"), "{said}");
     let text = "[apps.a]\ntemplate = \"grafana\"\nblanks = { app_url = \"a.example.com\" }\npublic = true\npkce_required = false\n";
     assert_eq!(fault(text).0, "5:17 apps.a.pkce_required value_wrong");
 }
