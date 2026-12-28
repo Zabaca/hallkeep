@@ -269,6 +269,16 @@ impl Teller<'_> {
         }
     }
 
+    /// Whether the decision's yes is not all there is to it, and the rest is not known here: what another
+    /// organization's app would call them, and whether it is still told too much.
+    pub(super) fn is_open_unsure(&self, cause: &Cause) -> bool {
+        match cause {
+            Cause::ToldTooMuch => true,
+            Cause::NameOfSomeoneElse => self.is_anothers(),
+            _ => false,
+        }
+    }
+
     /// Why somebody whom the decision lets in does not get in.
     pub(super) fn why_kept_out(&self, cause: &Cause, attempt: Option<&Attempted>) -> String {
         let (app, the_app, them) = (self.app(), self.the_app(), self.them());
@@ -317,7 +327,9 @@ impl Teller<'_> {
             Cause::ToldTooMuch => elsewhere(
                 WhoFixes::Admin,
                 format!(
-                    "Have {app} told of fewer: take the groups or the roles out of its \"saml.attributes\", if it does not need them, or {them} out of groups that they do not need."
+                    "Have {app} told of fewer: take the groups or the roles out of its \"saml.attributes\" with \"PATCH {}/apps/{}\", if it does not need them, or {them} out of groups that they do not need.",
+                    self.at(),
+                    self.app_name()
                 ),
             ),
             _ => self.fix_name(attempt),
@@ -350,10 +362,7 @@ impl Teller<'_> {
             }
             let path = format!("/apps/{}/saml/people", self.app_name());
             RequestShown {
-                fill_in: vec![FillIn {
-                    name: "id",
-                    detail,
-                }],
+                fill_in: vec![FillIn { name: "id", detail }],
                 ..self.request("POST", &path, Some(body))
             }
         };

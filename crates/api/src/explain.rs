@@ -139,7 +139,7 @@ pub struct Explanation {
     #[schema(required = true)]
     fix: Option<Fix>,
     /// What the decision says now, if the person proved all that they are asked for. Null when it is not
-    /// known who it was.
+    /// known who it was, or when it says yes and something else kept them out that cannot be looked up here.
     #[schema(required = true)]
     now: Option<Now>,
     /// What else there is to know.
@@ -484,6 +484,7 @@ impl<'a> Teller<'a> {
         // Whose code it was says nothing of who came here.
         let is_theirs = !attempt.is_some_and(is_of_another_app);
         let opens = self.found.opens.as_ref().filter(|_| is_theirs);
+        let is_unsure = self.is_open_unsure(&cause);
         let is_about_now = attempt.is_none();
         let outcome = match (&cause, is_about_now) {
             (Cause::Opened, false) => Outcome::Opened,
@@ -521,18 +522,20 @@ impl<'a> Teller<'a> {
             why,
             mended,
             fix,
-            now: opens.map(|opens| {
-                let stops = self.found.stops.as_ref();
-                let roles = opens.iter().flatten().filter(|_| stops.is_none());
-                Now {
-                    opens: opens.is_ok() && stops.is_none(),
-                    roles: roles.cloned().collect(),
-                    reason: match opens {
-                        Err(reason) => Some(reason.code()),
-                        Ok(_) => stops.map(|stop| Cause::from(stop).code()),
-                    },
-                }
-            }),
+            now: opens
+                .filter(|opens| opens.is_err() || !is_unsure)
+                .map(|opens| {
+                    let stops = self.found.stops.as_ref();
+                    let roles = opens.iter().flatten().filter(|_| stops.is_none());
+                    Now {
+                        opens: opens.is_ok() && stops.is_none(),
+                        roles: roles.cloned().collect(),
+                        reason: match opens {
+                            Err(reason) => Some(reason.code()),
+                            Ok(_) => stops.map(|stop| Cause::from(stop).code()),
+                        },
+                    }
+                }),
             notes,
         })
     }

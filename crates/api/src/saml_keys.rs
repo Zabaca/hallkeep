@@ -2,8 +2,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    NewSamlKey, Permission, SamlKeyFailure, SamlKeyId, SamlKeyState, SamlKeys, saml_login_id,
-    saml_signs_in_at,
+    AppId, Mention, NewSamlKey, Permission, SamlGiven, SamlKeyFailure, SamlKeyId, SamlKeyState,
+    SamlKeys, saml_login_id, saml_signs_in_at,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
+use crate::plans::words::named;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::rules;
@@ -123,7 +124,21 @@ pub async fn new_key<S: Storage>(call: &Call<S>) -> Result<NewSamlKey, Problem> 
     made.map_err(Problem::failed)?.map_err(Problem::failed)
 }
 
+/// Some by name and the rest as a number.
+pub fn these(given: &SamlGiven, name: impl FnMut(&Mention<AppId>) -> String) -> String {
+    let named: Vec<_> = given.apps.iter().map(name).collect();
+    let named = named.join(", ");
+    match given.more {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
+}
+
 fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
+    Answer::of(&login(call, keys))
+}
+
+fn login<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> SamlLogin {
     let organization = call.organization();
     let id = saml_login_id(&call.issuer, call.by.organization());
     let mut notes = Vec::new();
@@ -162,13 +177,13 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
             format!("If an app wants the certificate before that, make the key now: \"POST /api/v1/organizations/{organization}/saml/keys\"."),
         ));
     }
-    Answer::of(&SamlLogin {
+    SamlLogin {
         sign_in_address: saml_signs_in_at(&id),
         metadata_address: id.clone(),
         id,
         keys: shown,
         notes,
-    })
+    }
 }
 
 /// Of a key that signs nothing. What is wrong with it is in the log, for whoever runs Hallkeep.
@@ -237,7 +252,20 @@ async fn sign<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         }
     }
     let keys = call.storage.sign_with_saml_key(&call.by, wanted, call.now);
-    Ok(answer(&call, Some(&keys.await.map_err(failed)?)))
+    let keys = keys.await.map_err(failed)?;
+    let given = call.storage.saml_given(&call.by).await.map_err(failed)?;
+    let mut login = login(&call, Some(&keys));
+    if !given.apps.is_empty() {
+        let apps = these(&given, |app| {
+            format!("{} ({})", named(&app.title), app.name)
+        });
+        login.notes.push(Note::new(
+            "saml_apps_need_certificate",
+            format!("These apps need the certificate of the key that signs now: {apps}. One that was not given it lets nobody in until it is."),
+            "Open each of them once. The way back is the same request with the other key.",
+        ));
+    }
+    Ok(Answer::of(&login))
 }
 
 async fn end<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

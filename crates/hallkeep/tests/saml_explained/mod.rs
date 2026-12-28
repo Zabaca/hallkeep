@@ -745,6 +745,9 @@ async fn an_admin_of_another_organization_reads_no_more_than_the_page_said() {
     let told = south_helper.explain(&theirs("saml_name_refused").await);
     assert_eq!(told.code(), "name_of_someone_else");
     told.has(&["Ask the organization that Wiki belongs to"]);
+    // Whether they get in by now is not known here, so nobody says that they do.
+    assert_eq!(told.json["now"], Value::Null);
+    assert!(!told.said.contains("As things are now"), "{}", told.said);
     secrets(&told);
     // What the app asked for that they do not do.
     let asks = kind(
@@ -787,11 +790,59 @@ async fn too_many_groups_are_explained() {
     assert!(page.body.contains(&reference), "{}", page.body);
     let told = world.helper.explain(&reference);
     assert_eq!((told.code(), told.who_mends()), ("told_too_much", "admin"));
-    told.has(&["longer than an app takes", "\"saml.attributes\""]);
+    told.has(&[
+        "longer than an app takes",
+        "--attribute",
+        "hallkeep saml change wiki",
+    ]);
     says_nothing_of_oidc(&told);
     world
         .run("UPDATE saml_connections SET attributes = '{}', sources = '{}'")
         .await;
     let page = world.browser.get(&world.wiki.asking("", "")).await;
     world.wiki.answer(&page);
+}
+
+/// Whoever goes over to another key reads which apps let nobody in without its certificate, before and after.
+#[tokio::test]
+async fn going_over_to_another_key_names_the_apps_that_need_it() {
+    let mut world = World::new().await;
+    let needs = "UPDATE organizations SET agents_need_approval = true";
+    world.run(needs).await;
+    let both = world.helper.good("hallkeep saml new-key --json");
+    let both: Value = serde_json::from_str(&both).unwrap();
+    let next = both["keys"][1]["id"].as_str().unwrap();
+    let over = format!("hallkeep saml sign-with {next}");
+    let (good, said) = world.helper.types(&over);
+    assert!(
+        !good && said.contains("The apps that need it: \"Wiki\" (wiki)."),
+        "{said}"
+    );
+
+    let at = format!("/api/v1/organizations/{}/saml", world.wiki.organization);
+    let sign = format!("{at}/keys/{next}/sign");
+    let done = world.browser.post(&sign, &json!({})).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let note = &done.json()["notes"][0];
+    assert_eq!(note["code"], "saml_apps_need_certificate");
+    assert!(
+        note["detail"].as_str().unwrap().contains("Wiki (wiki)"),
+        "{note}"
+    );
+    // It is said to whoever did it, and is nothing that is wrong.
+    assert_eq!(world.browser.get(&at).await.json()["notes"], json!([]));
+    let said = world.helper.good("hallkeep saml sign-with --help");
+    assert!(
+        said.contains("Each app has to have its certificate"),
+        "{said}"
+    );
+    // As a person reads it.
+    world
+        .run("UPDATE organizations SET agents_need_approval = false")
+        .await;
+    let back = both["keys"][0]["id"].as_str().unwrap();
+    let said = world
+        .helper
+        .good(&format!("hallkeep saml sign-with {back}"));
+    assert!(said.contains("Wiki (wiki)"), "{said}");
 }

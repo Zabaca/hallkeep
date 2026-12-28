@@ -447,7 +447,12 @@ pub(crate) fn with_commands(text: &str) -> String {
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
         .collect();
-    parts.join("\"")
+    let text = parts.join("\"");
+    // What an app with SAML alone has is changed by a command of its own.
+    if text.contains("\"--address\"") || text.contains("\"--attribute\"") {
+        return text.replace("\"hallkeep app change ", "\"hallkeep saml change ");
+    }
+    text
 }
 
 fn command_for(request: &str) -> Option<String> {
@@ -476,7 +481,10 @@ fn command_for(request: &str) -> Option<String> {
     ) {
         return Some(given(request));
     }
-    if matches!(request, "saml.answers_anyway" | "saml.naming.meant_for") {
+    if matches!(
+        request,
+        "saml.answers_anyway" | "saml.naming.meant_for" | "saml.addresses" | "saml.attributes"
+    ) {
         return Some(given(request));
     }
     if matches!(request, "saml.checks_requests" | "checks_requests") {

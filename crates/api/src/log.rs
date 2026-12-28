@@ -359,6 +359,25 @@ pub struct Details {
     /// What went with an app that was removed and that nobody can make again. Absent when there was nothing.
     #[schema(nullable = false)]
     for_good: Option<GoneForGood>,
+    // 32f
+    /// Of a request by SAML, which refusal it was, more closely than `why`. The explanation of the sign-in says
+    /// what mends it.
+    #[schema(nullable = false, example = "not_signed")]
+    saml: Option<String>,
+    /// The apps that let nobody in from then on without the certificate of the key that signs.
+    #[schema(nullable = false)]
+    given: Option<AppsGiven>,
+}
+
+/// Apps that somebody has, or ever had.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct AppsGiven {
+    /// By title, and no more than ten.
+    apps: Vec<Short>,
+    /// How many there are beside them.
+    #[schema(example = 0)]
+    more: usize,
 }
 
 /// What goes for good with an app that is removed.
