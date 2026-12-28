@@ -1445,6 +1445,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/templates/{template}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows one app that Hallkeep knows how to connect, with what to do in it before it is added.
+         * @description An app with SAML mostly wants the organization's values first and shows its own after, so its settings are here before it is added. They are the same for every app. Nothing is changed: where there is no key for SAML yet, "notes" says so, and making one is a request of its own. Needs the permission `read`.
+         */
+        get: operations["app_template"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2067,6 +2087,11 @@ export interface components {
              * @example null
              */
             cannot: string | null;
+            /**
+             * @description `oidc` or `saml`. Null when it cannot be connected.
+             * @example oidc
+             */
+            connects_with: string | null;
             fills: components["schemas"]["TemplateFills"] | null;
             /**
              * @description Give this as "template" when the app is added.
@@ -3106,8 +3131,13 @@ export interface components {
         } | {
             group: components["schemas"]["Short"];
         } | components["schemas"]["Short"];
-        /** @description What to put where in an app that a template made. */
+        /** @description What to put where in an app that a template makes. */
         InTheApp: {
+            /**
+             * @description What to read before the first setting: what it costs in the app, and what else has to be so there.
+             * @example []
+             */
+            first: string[];
             /**
              * @description What costs an hour if nobody says it.
              * @example []
@@ -4904,7 +4934,8 @@ export interface components {
              */
             secret: boolean;
             /**
-             * @description What to put there. Null when it holds the secret, which is shown only when it is made.
+             * @description What to put there. Null when it holds the secret, which is shown only when it is made, or the
+             *     certificate for SAML while there is no key.
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             value: string | null;
@@ -5102,8 +5133,18 @@ export interface components {
             find: string;
             /** @example app_url */
             name: string;
+            /**
+             * @description Whether it takes several addresses, with a space or a new line between them.
+             * @example false
+             */
+            several: boolean;
             /** @example Grafana's address */
             title: string;
+            /**
+             * @description What is taken when nothing is given. Null when it has to be given.
+             * @example null
+             */
+            usual: string | null;
         };
         /** @description What a template stands for when an app is added from it. */
         TemplateFills: {
@@ -5124,6 +5165,17 @@ export interface components {
              *     ]
              */
             redirect_addresses: string[];
+        };
+        /** @description One app that Hallkeep knows how to connect, with what to do in it before it is added. */
+        TemplateInFull: components["schemas"]["AppTemplate"] & {
+            /**
+             * @description What to read before anything is done in the app: what it costs there, and what else has to be so.
+             * @example []
+             */
+            first: string[];
+            in_the_app: components["schemas"]["InTheApp"] | null;
+            /** @description What to know of the organization's key for SAML. */
+            notes: components["schemas"]["Note"][];
         };
         /** @description Whether the app has to be paid for before single sign-on works in it. */
         TemplatePlan: {
@@ -7023,6 +7075,7 @@ export interface operations {
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "in_the_app": {
+                     *         "first": [],
                      *         "notes": [],
                      *         "settings": [
                      *           {
@@ -7153,6 +7206,7 @@ export interface operations {
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "in_the_app": {
+                     *         "first": [],
                      *         "notes": [],
                      *         "settings": [
                      *           {
@@ -7530,6 +7584,7 @@ export interface operations {
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "in_the_app": {
+                     *         "first": [],
                      *         "notes": [],
                      *         "settings": [
                      *           {
@@ -7882,6 +7937,7 @@ export interface operations {
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "in_the_app": {
+                     *         "first": [],
                      *         "notes": [],
                      *         "settings": [
                      *           {
@@ -10106,6 +10162,7 @@ export interface operations {
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "in_the_app": {
+                     *         "first": [],
                      *         "notes": [],
                      *         "settings": [
                      *           {
@@ -15990,10 +16047,13 @@ export interface operations {
                      *               "example": "https://grafana.example.com",
                      *               "find": "The address at which people open Grafana.",
                      *               "name": "app_url",
-                     *               "title": "Grafana's address"
+                     *               "several": false,
+                     *               "title": "Grafana's address",
+                     *               "usual": null
                      *             }
                      *           ],
                      *           "cannot": null,
+                     *           "connects_with": "oidc",
                      *           "fills": {
                      *             "groups_in_id_token": true,
                      *             "offline_access": true,
@@ -16017,6 +16077,95 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["Templates"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    app_template: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The name of a template, from `GET .../templates`, or what people call its app. */
+                template: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "blanks": [
+                     *         {
+                     *           "example": "https://grafana.example.com",
+                     *           "find": "The address at which people open Grafana.",
+                     *           "name": "app_url",
+                     *           "several": false,
+                     *           "title": "Grafana's address",
+                     *           "usual": null
+                     *         }
+                     *       ],
+                     *       "cannot": null,
+                     *       "connects_with": "oidc",
+                     *       "fills": {
+                     *         "groups_in_id_token": true,
+                     *         "offline_access": true,
+                     *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
+                     *         "public": false,
+                     *         "redirect_addresses": [
+                     *           "{app_url}/login/generic_oauth"
+                     *         ]
+                     *       },
+                     *       "first": [],
+                     *       "in_the_app": {
+                     *         "first": [],
+                     *         "notes": [],
+                     *         "settings": [
+                     *           {
+                     *             "field": "client_id",
+                     *             "note": null,
+                     *             "optional": false,
+                     *             "secret": false,
+                     *             "value": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           }
+                     *         ],
+                     *         "template": "grafana",
+                     *         "title": "Grafana",
+                     *         "tried": true,
+                     *         "version": "13.4.1",
+                     *         "where": {
+                     *           "address": null,
+                     *           "text": "In the settings, under Authentication, Generic OAuth."
+                     *         }
+                     *       },
+                     *       "name": "grafana",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "plan": {
+                     *         "needs": null,
+                     *         "single_sign_on": "free"
+                     *       },
+                     *       "title": "Grafana",
+                     *       "tried": true,
+                     *       "version": "13.4.1"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["TemplateInFull"];
                 };
             };
             default: components["responses"]["Problem"];

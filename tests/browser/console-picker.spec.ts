@@ -39,8 +39,12 @@ test("an app is found by typing, added with its address, and what to put where i
   await expect(title(page)).toHaveText("Add an app");
   // Any app stands first, and those that cannot be added say why and are not buttons.
   await expect(rows(page).first().getByRole("button")).toContainText("Any app with OpenID Connect");
+  const microsoft = rows(page).filter({ hasText: "Microsoft 365" });
+  await expect(microsoft).toContainText("Cannot be added yet.");
+  await expect(microsoft.getByRole("button")).toHaveCount(0);
+  // An app with SAML has no form here yet.
   const slack = rows(page).filter({ hasText: "Slack" });
-  await expect(slack).toContainText("Cannot be added yet. Slack signs people in by SAML alone");
+  await expect(slack).toContainText('"hallkeep app templates slack" says how it is added.');
   await expect(slack.getByRole("button")).toHaveCount(0);
 
   await find(page).fill("immi");
@@ -125,11 +129,14 @@ test("Enter does nothing on an app that cannot be added, nor before the list has
   await expect(title(page)).toHaveText("Add an app");
   await expect(page).toHaveURL(`${home}/apps?open=new-app`);
   come();
-  await find(page).fill("slack");
-  await expect(rows(page)).toHaveCount(2);
-  await find(page).press("Enter");
-  await expect(page).toHaveURL(`${home}/apps?open=new-app`);
-  await expect(rows(page).filter({ hasText: "Slack" })).toContainText("Cannot be added yet.");
+  // One that Hallkeep cannot connect, and one that has no form here.
+  for (const name of ["Microsoft 365", "Slack"]) {
+    await find(page).fill(name);
+    await expect(rows(page)).toHaveCount(2);
+    await find(page).press("Enter");
+    await expect(page).toHaveURL(`${home}/apps?open=new-app`);
+    await expect(rows(page).filter({ hasText: name }).getByRole("button")).toHaveCount(0);
+  }
 });
 
 test("a name that no template has is kept for the app of any kind", async ({ hallkeep, device: _, page }) => {
