@@ -333,6 +333,61 @@ async fn the_key_for_saml_is_changed_with_the_command() {
     assert!(!ended.contains(&id(0)), "{ended}");
 }
 
+/// Where nobody is asked, the command itself says what goes for good with an app, and removes it only when that was
+/// said too.
+#[tokio::test]
+async fn an_app_goes_for_good_only_when_whoever_types_says_so() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let add = |name: &str| {
+        let back = format!("https://{name}.example.com/back");
+        owner
+            .types(&format!("app add {name} --redirect {back}"))
+            .good();
+    };
+    let known = async |name: &str| {
+        let sql = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+            SELECT organization_id, id, gen_random_uuid(), 'before' FROM apps WHERE name = '{name}'"
+        );
+        server.database.run(sql).await;
+    };
+    // With nothing to lose it goes as ever, whatever is said.
+    for (name, line) in [
+        ("empty", "app remove empty"),
+        ("other", "app remove other --for-good"),
+    ] {
+        add(name);
+        assert!(owner.types(line).good().contains("was removed"));
+    }
+    add("wiki");
+    known("wiki").await;
+    let said = owner.types("app remove wiki").bad(10, "goes_for_good");
+    assert!(said.contains(
+        "Nothing was removed. 1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new."
+    ));
+    assert!(said.contains("say so with --for-good."), "{said}");
+    let said = owner.types("app remove wiki --json");
+    let object: Value = serde_json::from_str(&said.err).unwrap();
+    assert_eq!((said.exit, &object["code"]), (10, &json!("goes_for_good")));
+    owner.types("app show wiki").good();
+    let done = owner.types("app remove wiki --for-good").good();
+    assert!(done.contains("was removed"));
+
+    // Where agents ask, a person reads it on the page, and nothing has to be said here.
+    add("notes");
+    known("notes").await;
+    let asks = "UPDATE organizations SET agents_need_approval = true";
+    server.database.run(asks).await;
+    for line in ["app remove notes", "app remove notes --for-good"] {
+        let heard = owner.types(line);
+        assert_eq!(heard.exit, 9, "{heard:?}");
+        assert!(heard.out.contains("which nobody can make again"));
+    }
+}
+
 /// What someone hears who gets it wrong. The exit code says what kind of thing it was.
 #[tokio::test]
 async fn whoever_gets_it_wrong_is_told_what_to_do() {
@@ -1878,6 +1933,26 @@ async fn an_agent_is_told_that_a_change_waits_and_how_it_went_on() {
         "{said}"
     );
 
+    // Asked again, it waits again, and says that it was refused.
+    let again = owner.types("key create cron-agent --role admin");
+    assert_eq!(again.exit, 9, "{}", again.out);
+    for part in [
+        "Nothing was changed yet.",
+        "A person said no to the same request before.",
+        "Robin Vega said no at ",
+        "The reason then, in their words",
+        "Not before May.",
+    ] {
+        assert!(again.out.contains(part), "{part}\n{}", again.out);
+    }
+    let again = owner.types("key create cron-agent --role admin --json");
+    let again: Value = serde_json::from_str(&again.out).unwrap();
+    let before = &again["approval"]["said_no_before"];
+    assert_eq!(before["reason"], "Not before May.", "{again}");
+    let id = again["approval"]["id"].as_str().unwrap();
+    let said = owner.types(&format!("approval show {id}")).good();
+    assert!(said.contains("Refused before"), "{said}");
+
     // Narrower ones wait too when they change something, and one that only reads does not.
     let narrow = owner.types("key create robot --role admin --read-only");
     let robot = Someone::with(&server.base, &key_in(&narrow.good()));
@@ -2034,7 +2109,7 @@ async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
             "core/users/me" => json!({ "user": { "is_superuser": true } }),
             "admin/version" => json!({ "version_current": "2026.11.1" }),
             "admin/settings" => json!({
-                "default_user_change_email": false, "flags": { "core_default_app_access": true },
+                "default_user_change_email": false, "default_user_change_username": false, "default_user_change_name": false, "event_retention": "days=365", "flags": { "core_default_app_access": true },
             }),
             "core/users" => page(people),
             "core/groups" => page(json!([{
@@ -2121,6 +2196,180 @@ async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
     at
 }
 
+/// Ticket 36d: whoever runs Hallkeep asks, an owner reads who comes and says yes on the page, and nobody else can.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
+    let person = |number: u64, name: &str| {
+        json!({
+            "pk": number, "uuid": Uuid::from_u128(u128::from(number)), "uid": format!("hash-{number}"),
+            "username": format!("login{number}"), "name": name,
+            "email": format!("person{number}@example.com"), "is_active": number != 9, "date_joined": "2020-01-01T09:00:00Z",
+            "type": "internal", "groups": [Uuid::from_u128(2)], "attributes": {},
+        })
+    };
+    let mut odd = person(8, "Sam Writes");
+    odd["attributes"] = json!({ "goauthentik.io/user/can-change-email": true });
+    let all = json!([person(7, "Robin <b>Lee</b>"), odd, person(9, "Gone")]);
+    let people = Arc::new(Mutex::new(all));
+    let authentik = an_authentik(people.clone()).await;
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let types = |more: &str, set: &[(&str, &str)]| {
+        let typed = format!("import authentik people {authentik} {more}");
+        let typed: Vec<_> = typed.split_whitespace().collect();
+        let mut command = support::command(&server.database, &typed);
+        command
+            .env("AUTHENTIK_TOKEN", "open-sesame")
+            .envs(set.iter().copied());
+        let done = command.output().unwrap();
+        let said = [done.stdout, done.stderr].map(|said| String::from_utf8(said).unwrap());
+        (done.status.code().unwrap(), said.concat())
+    };
+    let database = "--authentik-database postgres://hallkeep_import@127.0.0.1:1/authentik";
+    let with_password =
+        "--authentik-database postgres://hallkeep_import:hunter2/@127.0.0.1:1/authentik";
+    let known: &[(&str, &str)] = &[("AUTHENTIK_DATABASE_PASSWORD", "hidden")];
+    for (more, set, exit, code) in [
+        (
+            "--server https://login.example.com",
+            &[][..],
+            2,
+            "machine_and_server_given",
+        ),
+        ("--organization nowhere", &[], 2, "organization_unclear"),
+        ("--unused-days 0", &[], 2, "unused-days"),
+        ("--let-past nothing", &[], 5, "authentik_no_such_flow"),
+        (database, &[], 2, "authentik_database_password_not_given"),
+        (
+            with_password,
+            known,
+            2,
+            "authentik_database_password_in_address",
+        ),
+        (database, known, 1, "authentik_database_unreachable"),
+    ] {
+        let (is, said) = types(more, set);
+        assert!(is == exit && said.contains(code), "{more}: {is} {said}");
+        assert!(
+            !said.contains("hunter2") && !said.contains("hidden"),
+            "{said}"
+        );
+        // The login is there until somebody removes it, also when it was of no use.
+        assert_eq!(said.contains("login-remove.sql"), exit == 1, "{said}");
+    }
+    assert_eq!(
+        server.database.value("SELECT count(*) FROM moves").await,
+        "0"
+    );
+
+    let (exit, said) = types("--json", &[]);
+    assert_eq!(exit, 0, "{said}");
+    let asked: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(
+        (
+            &asked["come"],
+            &asked["stay"],
+            &asked["need_a_letter"],
+            &asked["reminder"]
+        ),
+        (&json!(1), &json!(2), &json!(1), &Value::Null)
+    );
+    let link = asked["link"].as_str().unwrap();
+    let path = &link[link.find("/moves/").unwrap()..];
+    let page = browser.get(path).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    for part in [
+        "Copy 1 person from your old login to the new one?",
+        "<dd>127.0.0.1:",
+        "Robin &#60;b&#62;Lee&#60;/b&#62;",
+        "person7@example.com",
+        "the new login cannot send mail yet",
+        "nobody can tell whether they typed their own address",
+        "Sam Writes",
+        "login9",
+        "3 people are in the old login: 1 comes, 2 stay behind.",
+        "Put this right before any app is switched",
+        "What cannot be undone",
+        "Yes, copy 1 person",
+    ] {
+        assert!(page.body.contains(part), "{part}: {}", page.body);
+    }
+    for never in ["hash-7", "open-sesame"] {
+        assert!(!page.body.contains(never), "{never}: {}", page.body);
+    }
+
+    // Whoever is not signed in signs in first, and to an admin it is not there.
+    let mut nobody = server.browser();
+    let there = nobody.get(path).await;
+    assert!(
+        there.header("location").contains("/sign-in?request="),
+        "{}",
+        there.body
+    );
+    assert_eq!(browser.get(&format!("{path}/people")).await.status, 404);
+    let becomes = |role: &str| {
+        format!(
+            "UPDATE membership_roles SET role_id = (SELECT id FROM roles WHERE app_id IS NULL AND key = '{role}')"
+        )
+    };
+    let is_admin = format!(
+        "SET session_replication_role = replica; {}",
+        becomes("admin")
+    );
+    server.database.run(is_admin).await;
+    assert_eq!(browser.get(path).await.status, 404);
+    let sent = |page: &support::Page| {
+        let seen = support::field(&page.body, "seen");
+        format!("form={}&seen={seen}", page.form_token())
+    };
+    assert_eq!(browser.submit(path, sent(&page)).await.status, 404);
+    let is_owner = format!(
+        "SET session_replication_role = replica; {}",
+        becomes("owner")
+    );
+    server.database.run(is_owner).await;
+
+    // A yes to something else, and one long after they signed in.
+    let agreed = "SELECT count(*) FROM moves WHERE agreed_at IS NOT NULL";
+    let other = format!("form={}&seen={}", page.form_token(), "A".repeat(43));
+    browser.submit(path, other).await;
+    assert_eq!(server.database.value(agreed).await, "0");
+    let long_ago = "SET session_replication_role = replica;
+        UPDATE session_proofs SET proven_at = proven_at - interval '16 minutes'";
+    server.database.run(long_ago).await;
+    browser.submit(path, sent(&page)).await;
+    assert_eq!(server.database.value(agreed).await, "0");
+    let late = browser.get(path).await;
+    assert!(late.body.contains("Sign in again") && !late.body.contains("Yes, copy"));
+    let again = browser.get(&format!("{path}/sign-in")).await;
+    let to_sign_in = again.header("location").to_owned();
+    let to_sign_in = &to_sign_in[to_sign_in.find("/sign-in").unwrap()..];
+    let done = browser.sign_in(to_sign_in, &mut passkey).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+
+    let page = browser.get(path).await;
+    let done = browser.submit(path, sent(&page)).await;
+    assert_eq!(server.database.value(agreed).await, "1", "{}", done.body);
+    let page = browser.get(path).await;
+    assert!(page.body.contains("said yes just now") && !page.body.contains("Yes, copy"));
+    // The print is of what is kept, whatever the database made of the text.
+    let read = "SELECT shown::text FROM moves WHERE agreed_at IS NOT NULL";
+    let read: hallkeep_core::MoveList =
+        serde_json::from_str(&server.database.value(read).await).unwrap();
+    let print = hallkeep_keys::text_print(&serde_json::to_string(&read).unwrap());
+    let kept = "SELECT encode(print, 'hex') FROM moves WHERE agreed_at IS NOT NULL";
+    let print: String = print.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(server.database.value(kept).await, print);
+
+    // Nobody is left who could come.
+    *people.lock().unwrap() = json!([person(9, "Gone")]);
+    let (exit, said) = types("", &[]);
+    assert!(
+        exit == 7 && said.contains("nobody_to_bring"),
+        "{exit} {said}"
+    );
+}
+
 /// Ticket 36b with the command alone: looked at, planned and applied file by file, and checked, before and
 /// after something changed there.
 #[tokio::test(flavor = "multi_thread")]
@@ -2128,7 +2377,7 @@ async fn an_app_comes_from_an_authentik_with_the_command_alone() {
     let person = |number: i64, login: &str, is_active: bool| {
         json!({
             "pk": number, "uuid": Uuid::nil(), "uid": format!("hash-{number}"), "username": login,
-            "name": login, "email": format!("{login}@example.com"), "is_active": is_active,
+            "name": login, "email": format!("{login}@example.com"), "is_active": is_active, "date_joined": "2020-01-01T09:00:00Z",
             "type": "internal", "groups": [Uuid::from_u128(2)], "attributes": {},
         })
     };

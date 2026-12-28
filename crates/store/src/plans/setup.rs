@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AccessId, AgentId, AppId, AppRole, AppThere, FrontCheck, FrontCheckThere, GrantThere, Group,
-    GroupId, GroupThere, Holder, KeyId, KeyThere, Mark, MembershipId, Mention, Named,
+    AccessId, AgentId, AppId, AppRole, AppThere, ForGood, FrontCheck, FrontCheckThere, GrantThere,
+    Group, GroupId, GroupThere, Holder, KeyId, KeyThere, Mark, MembershipId, Mention, Named,
     OrganizationId, OwnApp, PersonThere, Role, RoleId, Rules, Settings, Setup,
 };
 use sqlx::Row;
@@ -91,6 +91,7 @@ pub(super) struct Rows {
     open_to: Vec<PgRow>,
     roles: Vec<PgRow>,
     access: Vec<PgRow>,
+    for_good: HashMap<AppId, ForGood>,
     marks: Vec<PgRow>,
     keys: Vec<PgRow>,
     own_mail: Vec<PgRow>,
@@ -98,6 +99,13 @@ pub(super) struct Rows {
 
 impl Tx<InOrganization> {
     pub(super) async fn setup_rows(&mut self) -> Result<Rows> {
+        let marks = self.rows(MARKS).await?;
+        let mut apps = Vec::new();
+        for (mark, _) in read_marks(&marks)? {
+            if let Mark::App(id) = mark {
+                apps.push(id);
+            }
+        }
         Ok(Rows {
             here: OrganizationId::from_uuid(self.organization()),
             settings: self.settings(None).await?,
@@ -111,7 +119,8 @@ impl Tx<InOrganization> {
             open_to: self.rows(OPEN_TO).await?,
             roles: self.rows(ROLES).await?,
             access: self.rows(ACCESS).await?,
-            marks: self.rows(MARKS).await?,
+            for_good: self.lost_with(&apps).await?,
+            marks,
             keys: self.rows(KEYS).await?,
             own_mail: self.rows(OWN_MAIL).await?,
         })
@@ -129,7 +138,8 @@ impl Rows {
             people: self.read_people()?,
             groups: self.groups.iter().map(group).collect::<Result<_>>()?,
             apps: self.read_apps()?,
-            marks: self.read_marks()?,
+            marks: read_marks(&self.marks)?,
+            for_good: self.for_good.into_iter().collect(),
             keys: self.keys.iter().map(key).collect::<Result<_>>()?,
             own_mail_server: !self.own_mail.is_empty(),
             settings: self.settings,
@@ -241,17 +251,17 @@ impl Rows {
         }
         Ok(apps)
     }
+}
 
-    fn read_marks(&self) -> Result<BTreeMap<Mark, String>> {
-        let mut marks = BTreeMap::new();
-        for row in &self.marks {
-            let kind: String = row.try_get("kind")?;
-            if let Some(mark) = Mark::read(&kind, row.try_get("object_id")?) {
-                marks.insert(mark, row.try_get("file")?);
-            }
+fn read_marks(rows: &[PgRow]) -> Result<BTreeMap<Mark, String>> {
+    let mut marks = BTreeMap::new();
+    for row in rows {
+        let kind: String = row.try_get("kind")?;
+        if let Some(mark) = Mark::read(&kind, row.try_get("object_id")?) {
+            marks.insert(mark, row.try_get("file")?);
         }
-        Ok(marks)
     }
+    Ok(marks)
 }
 
 fn key(row: &PgRow) -> Result<KeyThere> {

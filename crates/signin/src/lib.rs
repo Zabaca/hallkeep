@@ -17,8 +17,8 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
-    AccessStorage, Approvals, Approves, Asks, Invitations, LetsAgentsIn, Means, Sessions, SignIns,
-    Tries, Waiting,
+    AccessStorage, Approvals, Approves, Asks, Invitations, LetsAgentsIn, Means, Moves, Sessions,
+    SignIns, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
@@ -33,6 +33,7 @@ mod hashing;
 mod home;
 mod invitations;
 mod means;
+mod moves;
 mod pages;
 mod passkeys;
 mod problem;
@@ -68,6 +69,7 @@ pub trait Storage:
     + Means
     + Invitations
     + Approvals
+    + Moves
     + Asks
     + Clone
     + 'static
@@ -83,6 +85,7 @@ impl<S> Storage for S where
         + Means
         + Invitations
         + Approvals
+        + Moves
         + Asks
         + Clone
         + 'static
@@ -178,6 +181,7 @@ pub fn routes<S: Storage>(
         .merge(means::routes())
         .merge(invitations::routes())
         .merge(approvals::routes(for_agents.approves))
+        .merge(moves::routes())
         .merge(connect::routes(for_agents.lets_in))
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))

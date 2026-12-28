@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
+    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
     SamlIdHolder, SamlKeyId, SignInRefusal, SignedInBy,
 };
@@ -213,6 +213,9 @@ pub enum Event {
     /// All access to it went with it.
     AppRemoved {
         app: Mention<AppId>,
+        /// What went for good. Nothing in an entry of a version that did not look.
+        #[serde(default, skip_serializing_if = "ForGood::is_nothing")]
+        for_good: ForGood,
     },
     /// The one before stopped working.
     AppSecretMade {
@@ -973,6 +976,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::OutsideLogin;
     use crate::{KnownKind, Missing, SecondStep};
 
     /// These names are in every audit log there is.
@@ -1001,7 +1005,7 @@ mod tests {
             reason,
             sign_in: None,
         };
-        let outside = SignedInBy::OutsideLogin(OrganizationId::from_uuid(id));
+        let outside = SignedInBy::OutsideLogin(OutsideLogin::only(OrganizationId::from_uuid(id)));
         let totp = Proven::SecondStep(SecondStep::Totp);
         let group = Mention {
             id: GroupId::from_uuid(id),
@@ -1045,7 +1049,9 @@ mod tests {
             ),
             (
                 Event::SessionStarted { by: outside },
-                json!({ "kind": "session_started", "by": { "outside_login": id } }),
+                json!({ "kind": "session_started", "by": { "outside_login": {
+                    "id": id, "edition": Uuid::nil(), "counts_for": { "organization": id },
+                } } }),
             ),
             (
                 Event::SessionSteppedUp { with: totp },
@@ -1250,8 +1256,23 @@ mod tests {
                 json!({ "kind": "app_changed", "app": wiki, "changes": changed }),
             ),
             (
-                Event::AppRemoved { app: app.clone() },
+                Event::AppRemoved {
+                    app: app.clone(),
+                    for_good: ForGood::default(),
+                },
                 json!({ "kind": "app_removed", "app": wiki }),
+            ),
+            (
+                Event::AppRemoved {
+                    app: app.clone(),
+                    for_good: ForGood {
+                        ids: 37,
+                        saml: true,
+                        accounts: 3,
+                        accounts_known: true,
+                    },
+                },
+                json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true, "accounts": 3, "accounts_known": true } }),
             ),
             (
                 Event::AppSecretMade { app: app.clone() },

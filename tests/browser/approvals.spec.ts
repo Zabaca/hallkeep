@@ -100,6 +100,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "No, change nothing" }).click();
       await page.getByText("Nothing was changed.").waitFor();
       await look("approval-answered");
+      // Asked again, it waits again, and says above the answers that it was refused.
+      await page.goto(hallkeep.asks(...key.split(" ")));
+      await expect(page.getByText("You said no to the same request just now.")).toBeVisible();
+      await look("approval-asked-again");
       await page.goto(`${hallkeep.address}/apps`);
       await look("apps-with-approvals");
       // Robin ends the agent that asked about Robin. That is said, and leads to where it is done by hand.

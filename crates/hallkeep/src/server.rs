@@ -30,6 +30,7 @@ use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
 
+use crate::bodies::{self, Bodies};
 use crate::connections::{Answer, Connections, Impatient};
 use crate::outgoing::Outgoing;
 use crate::pages::Drawn;
@@ -121,6 +122,7 @@ pub fn router(
 
 fn limited(routes: Router, limit: Duration) -> Router {
     routes
+        .layer(from_fn_with_state(Bodies::default(), bodies::keep))
         .layer(from_fn_with_state(limit, limit_time))
         .layer(CatchPanicLayer::custom(panicked))
         .layer(from_fn(note))
@@ -695,6 +697,46 @@ mod tests {
             let read = stream.read_to_string(&mut said).await;
             assert!(said.ends_with("read"), "{last}: {read:?} {said}");
         }
+    }
+
+    /// Refusal R55, over connections as they are. How room is made is tried in `bodies`.
+    #[tokio::test]
+    async fn requests_that_are_not_all_there_have_an_end_together() {
+        const LONG: usize = 2 * 1024 * 1024;
+        let limits = Limits {
+            request: Duration::from_secs(60),
+            ..SHORT
+        };
+        let reads = async |body: Body| {
+            let read = axum::body::to_bytes(body, usize::MAX).await;
+            read.map_or(0, |read| read.len()).to_string()
+        };
+        let routes = Router::new().route("/", axum::routing::post(reads));
+        let routes = limited(routes, limits.request);
+        let from = |ConnectedFrom(from), _: &_| CameFrom(from);
+        let server = serve_within(routes, limits, from).await;
+        let asks = |length: usize, sent: usize| {
+            let body = "a".repeat(sent);
+            format!(
+                "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            )
+        };
+        // One more than there is room for from one network.
+        let mut ended = tokio::task::JoinSet::new();
+        for _ in 0..5 {
+            let mut one = server.send(&asks(LONG, LONG - 1)).await;
+            ended.spawn(async move {
+                let mut said = [0; 12];
+                one.read_exact(&mut said).await.map(|_| said)
+            });
+        }
+        let said = timeout(Duration::from_secs(4), ended.join_next()).await;
+        assert_eq!(&said.unwrap().unwrap().unwrap().unwrap(), b"HTTP/1.1 503");
+        // What is short is answered all the while.
+        let mut short = server.send(&asks(4, 4)).await;
+        let mut said = String::new();
+        short.read_to_string(&mut said).await.unwrap();
+        assert!(said.ends_with("\r\n\r\n4"), "{said}");
     }
 
     /// An answer without end, which says when nobody sends it any more.

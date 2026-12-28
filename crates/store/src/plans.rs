@@ -209,7 +209,9 @@ impl Store {
             let is = tx.digests(&planned.seen).await?;
             let differs = |at: &&String| seen.get(*at) != is.get(*at);
             let names: BTreeSet<_> = seen.keys().chain(is.keys()).filter(differs).collect();
-            if !names.is_empty() || planned.tells != tells {
+            if !names.is_empty()
+                || planned.tells.clone().without_counts() != tells.clone().without_counts()
+            {
                 if tx.is_allowed() && planned.tells.is_nothing() {
                     return Err(ApprovalFailure::DoneAlready.into());
                 }
@@ -552,7 +554,7 @@ impl<'a> Work<'a> {
             return Err(PlanFailure::Changed(Vec::new()).into());
         };
         self.ended
-            .push(tx.remove_apps(taking, self.by, &apps).await?);
+            .push(tx.remove_apps(taking, self.by, &apps, None).await?);
         Ok(true)
     }
 

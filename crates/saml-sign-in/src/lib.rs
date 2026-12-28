@@ -45,9 +45,9 @@ pub use setup::Setup;
 /// Where a person comes back to from the sign-in pages.
 pub const CONTINUE: &str = "/saml/continue";
 
-/// Bytes of a form with a request in it. What of it is read has a limit of its own, and each letter can take
-/// three in a form.
-const LONGEST_FORM: usize = 3 * hallkeep_saml::LONGEST_REQUEST;
+/// Bytes of a form with a request in it. The longest request that is read has 88 KB as a form writes it, and
+/// real ones have a few thousand.
+const LONGEST_FORM: usize = 96 * 1024;
 
 /// What this needs of the database.
 pub trait Storage:

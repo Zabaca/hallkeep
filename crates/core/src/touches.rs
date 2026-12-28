@@ -52,7 +52,7 @@ pub struct Worse {
 
 /// Where somebody stands with some rules, the best first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Stands {
+pub(crate) enum Stands {
     Ready,
     SecondStep,
     AnotherWay,
@@ -62,7 +62,7 @@ enum Stands {
 impl Has {
     /// How they get in by the rules of the one organization that asks. What another of theirs takes is not
     /// known here, and not told.
-    fn stands_with(&self, rules: &Rules) -> Stands {
+    pub(crate) fn stands_with(&self, rules: &Rules) -> Stands {
         if rules.fault().is_some() {
             return Stands::NoWay;
         }

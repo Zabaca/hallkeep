@@ -240,7 +240,11 @@ struct PlanChanges {
     /// members of a group, is the whole list: whoever is left out of it is told of in the answer and stays,
     /// unless allow_remove is true.
     text: String,
-    /// True to take out whoever and whatever is left out of a list that is named.
+    /// True to take out whoever and whatever is left out of a list that is named. With a file that is kept, an app
+    /// that it names no more is removed. Something can go with the app that nobody can make again: ids of its own by
+    /// which it knows people, its setup for SAML, or what is known of the accounts that people have in it. That
+    /// waits for a person only where agents have to ask. Otherwise it is gone as soon as the plan is applied, so
+    /// ask whoever you act for first.
     #[serde(default)]
     allow_remove: bool,
     /// Leave this out for a change for once, which is the usual. Only when you were asked to keep a
@@ -593,6 +597,7 @@ fn waiting(approval: &Value) -> Value {
     if !why.is_empty() {
         put(&mut shown_as, "why_not_in_their_words", log_entry(why));
     }
+    say_no_before(&mut shown_as, approval);
     let stopped_by = text(approval, "/stopped_by/name");
     if !stopped_by.is_empty() {
         put(&mut shown_as, "agent_ended_by", theirs(stopped_by));
@@ -616,6 +621,29 @@ fn waiting(approval: &Value) -> Value {
     shown_as
 }
 
+/// That a person said no to the same before. The reason is theirs, and marked as that.
+fn say_no_before(shown_as: &mut Value, approval: &Value) {
+    let Some(no) = approval.get("said_no_before").filter(|no| no.is_object()) else {
+        return;
+    };
+    let mut before = json!({
+        "at": own(text(no, "/at")),
+        "times": no.get("times"),
+    });
+    if no.get("or_more") == Some(&Value::Bool(true)) {
+        put(&mut before, "or_more", true.into());
+    }
+    let by = text(no, "/by/name");
+    if !by.is_empty() {
+        put(&mut before, "by", theirs(by));
+    }
+    let why = text(no, "/reason");
+    if !why.is_empty() {
+        put(&mut before, "why_not_in_their_words", log_entry(why));
+    }
+    put(shown_as, "said_no_before", before);
+}
+
 /// What waits, as the answer to the change that does.
 pub fn waits(said: &Value) -> Value {
     let approval = said.get("approval").unwrap_or(&Value::Null);
@@ -634,6 +662,14 @@ pub fn waits(said: &Value) -> Value {
             "Nothing was done yet. Give the page to {role} of the organization, who allows it or not. Nobody answers what is about themselves. Do not send it again: once it is allowed, Hallkeep makes the change itself. what_is_here with what=waiting shows how it went. Meanwhile you may do smaller parts that need nobody's yes, such as taking them out of a group, if the one you act for asked for as much: then what is left waits, and the page shows it."
         ),
     });
+    say_no_before(&mut answer, approval);
+    if answer.get("said_no_before").is_some() {
+        let next = format!(
+            "A person said no to this before: see said_no_before. It is asked again all the same, so tell the one you act for. {}",
+            text(&answer, "/next")
+        );
+        put(&mut answer, "next", next.into());
+    }
     let on_word_of = text(approval, "/on_word_of/name");
     if !on_word_of.is_empty() {
         put(&mut answer, "you_act_for", theirs(on_word_of));

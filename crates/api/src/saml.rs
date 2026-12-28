@@ -46,9 +46,6 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 /// What turning it off, or removing it, does not do.
 pub const STAY_IN: &str = "Whoever is in it already stays in until it ends that itself: an app with SAML is told nothing.";
 
-/// What removing it takes for good.
-pub const GONE: &str = "Its addresses, its certificates and the ids that were given by hand are gone for good. Added again, it may take people who had such an id for somebody new.";
-
 /// How an app is connected with SAML.
 #[derive(Serialize, ToSchema)]
 #[schema(as = Saml)]

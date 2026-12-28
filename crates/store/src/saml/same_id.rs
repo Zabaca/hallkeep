@@ -220,7 +220,7 @@ impl Tx<InOrganization> {
                 SELECT address_key::text AS name FROM memberships WHERE organization_id = $1
                 UNION SELECT subject::text FROM subjects WHERE organization_id = $1
                 UNION SELECT saml_fold(called) FROM saml_person_ids
-                    WHERE organization_id = $1 AND app_id IN (SELECT app_id FROM both_apps)
+                    WHERE organization_id = $1 AND app_id = ANY (ARRAY(SELECT app_id FROM both_apps))
             ), looked_for AS MATERIALIZED (
                 SELECT c.name, b.app_id, saml_name(b.app_id, b.entity_id, c.name) AS hash
                 FROM called c CROSS JOIN both_apps b
@@ -1185,7 +1185,8 @@ mod tests {
                                 let by = &by;
                                 async move {
                                     let mention = tx.saml_app(&Ref::Id(a.app)).await?.app;
-                                    let ended = tx.remove_apps(&taking, by, &[mention]).await?;
+                                    let ended =
+                                        tx.remove_apps(&taking, by, &[mention], None).await?;
                                     Ok((tx, (), ended))
                                 }
                             });
