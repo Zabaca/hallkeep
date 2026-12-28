@@ -13,6 +13,9 @@ const ROBIN: &str = "robin@example.com";
 const JOIN: &str = "/sign-up/as-i-am/join";
 const ELSE: &str = "You cannot sign up with this address";
 
+/// The last line of every page on the way to the app.
+const LINE: &str = "It is for <bdi>Notes</bdi>, an app of <bdi>Northwind Dental</bdi>.</p>";
+
 /// What a page sends with the button of this form, without what somebody fills in.
 fn sent_by(page: &Page, action: &str) -> Vec<(String, String)> {
     let mark = format!("action=\"{ISSUER}{action}\"");
@@ -393,6 +396,7 @@ async fn whoever_belongs_there_or_was_ended_there_reads_so() {
     place.run(&methods("\"email_code\"")).await;
     let has = place.owner.get(&to).await;
     assert!(has.body.contains("You have Notes already"), "{}", has.body);
+    assert!(has.body.contains(LINE), "{}", has.body);
     place.run(&methods("\"passkey\",\"email_code\"")).await;
     // Their access is taken, and they stay.
     place
@@ -463,6 +467,73 @@ async fn whoever_has_a_place_where_the_app_is_from_reads_who_opens_it() {
         }
         assert_eq!(place.value(THERE).await, "");
     }
+}
+
+/// As on every page on the way to an app: the last line says what it is for, before anybody types anything.
+#[tokio::test]
+async fn every_page_of_signing_up_says_which_app_it_is_for_and_whose() {
+    let mut place = Place::with_robin().await;
+    let mut new = place.server.browser();
+    let to = place.signs_up(&mut new).await;
+    let mut pages = vec![
+        new.get(&to).await,
+        new.fill_in(&to, &[("address", "sam")]).await,
+    ];
+    let digits_to = place.asks(&mut new, "sam@example.com").await;
+    pages.push(new.get(&digits_to).await);
+    pages.push(new.fill_in(&digits_to, &[("code", "000000")]).await);
+    let digits = place.digits("sam@example.com", 0).await;
+    let name = new.fill_in(&digits_to, &[("code", &digits)]).await.onward();
+    pages.push(new.get(&name).await);
+    pages.push(new.fill_in(&name, &[("name", " ")]).await);
+
+    let to = place.robin_signs_up().await;
+    let known = place.owner.get(&to).await;
+    let mut too_long = sent_by(&known, JOIN);
+    too_long.push(("given_name".to_owned(), "x".repeat(300)));
+    pages.push(send(&mut place.owner, JOIN, &too_long).await);
+    place
+        .run(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), id, 'vega@example.com', now() FROM people p WHERE EXISTS
+                    (SELECT FROM person_emails e WHERE e.person_id = p.id AND address = 'robin@example.com')",
+        )
+        .await;
+    pages.push(known);
+    pages.push(place.owner.get(&to).await);
+    let id = "SELECT id FROM person_emails WHERE address = 'robin@example.com'";
+    let with = format!("{to}&with={}", place.value(id).await);
+    let known = place.owner.get(&with).await;
+    pages.push(press(&mut place.owner, &known, |_| false).await);
+    place
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE session_proofs SET proven_at = now() - interval '1 hour'",
+        )
+        .await;
+    pages.push(place.owner.get(&to).await);
+    let mut headings = Vec::new();
+    for page in &pages {
+        let heading = page.body.split("<h1").nth(1).unwrap();
+        let heading = heading.split_once('>').unwrap().1;
+        headings.push(heading.split("</h1>").next().unwrap());
+        assert!(page.body.contains(LINE), "{} {headings:?}", page.status);
+    }
+    let all = [
+        "Sign up to Notes",
+        "Sign up to Notes",
+        "Look at your email",
+        "Look at your email",
+        "What are you called?",
+        "What are you called?",
+        "Sign up to Notes as Robin Vega?",
+        "Sign up to Notes as Robin Vega?",
+        "Which address is it?",
+        "This stops working",
+        "Sign up to Notes as Robin Vega?",
+    ];
+    assert_eq!(headings, all);
+    assert!(pages[10].body.contains("Sign in again first"));
 }
 
 /// An invitation that is open to their address says what they are there.
@@ -557,6 +628,7 @@ async fn somebody_new_makes_a_passkey_at_the_last_step() {
     let typed = [("name", "Kim"), ("passkey", "yes")];
     let lost = there.press_without_script(&page, &typed).await;
     assert!(lost.body.contains(SCRIPT_LOST), "{}", lost.body);
+    assert!(lost.body.contains(LINE), "{}", lost.body);
     assert!(lost.body.contains("value=\"Kim\""), "{}", lost.body);
     assert_eq!(place.value(THERE).await, "");
 
@@ -636,6 +708,7 @@ async fn whoever_needs_a_passkey_there_makes_one_on_the_way() {
         .press_without_script(&page, &[("given_name", "Robin")])
         .await;
     assert!(lost.body.contains(SCRIPT_LOST), "{}", lost.body);
+    assert!(lost.body.contains(LINE), "{}", lost.body);
     // The button of a page that needs none does not do without it.
     let without = send(&mut robin, JOIN, &fields).await;
     assert_eq!(without.status, 200, "{}", without.body);

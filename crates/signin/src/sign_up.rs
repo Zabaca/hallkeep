@@ -28,7 +28,7 @@ use uuid::Uuid;
 use crate::invitations::Typed;
 use crate::means::NO_MAIL;
 use crate::means::code::{Address, After, Digits, and_after, wrong_digits};
-use crate::pages::{CodePage, Frame, Wrong, show, show_as};
+use crate::pages::{AskedBy, CodePage, Frame, Wrong, show, show_as};
 use crate::problem::{Held, Problem, Told};
 use crate::setup::{typed_address, typed_title};
 use crate::sign_in::Asked;
@@ -198,7 +198,7 @@ impl<S: Storage> App<S> {
         self.storage.it_worked(attempt).await;
         let name = invited.as_ref().and_then(|one| one.name.clone());
         Ok(NamePage {
-            frame: Frame::of(here),
+            frame: frame_for(here, &takes),
             asked: Asked::default(),
             send_to: format!("/sign-up/{id}/name"),
             takes,
@@ -274,7 +274,7 @@ async fn ask<S: Storage>(
     }
     let takes = app.signs_up_to(&here, &asked).await?;
     show(&SignUpPage {
-        frame: Frame::of(&here),
+        frame: frame_for(&here, &takes),
         asked,
         app: takes.app.title,
         address: After::address(after, &here),
@@ -292,7 +292,7 @@ async fn asked<S: Storage>(
         Ok(address) => address,
         Err(message) => {
             let page = SignUpPage {
-                frame: Frame::of(&here),
+                frame: frame_for(&here, &takes),
                 asked,
                 app: takes.app.title,
                 address: typed.address.trim().to_owned(),
@@ -313,9 +313,23 @@ async fn asked<S: Storage>(
     Ok(response)
 }
 
-fn digits_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
+/// Its last line says what they sign up to, and whose it is.
+fn frame_for(here: &Here, takes: &TakesPeople) -> Frame {
+    Frame::of(here).by(Some(AskedBy {
+        app: takes.app.title.clone(),
+        owner: takes.owner_title.clone(),
+    }))
+}
+
+fn digits_page_of(
+    here: &Here,
+    by: Option<AskedBy>,
+    asked: Asked,
+    id: Uuid,
+    wrong: Option<Wrong>,
+) -> CodePage {
     CodePage {
-        frame: Frame::of(here),
+        frame: Frame::of(here).by(by),
         purpose: CodeFor::SignUp,
         to: here.typed_by(id.as_bytes()),
         send_to: format!("/sign-up/{id}"),
@@ -327,13 +341,14 @@ fn digits_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> 
 
 /// The same for whoever opens it: that digits were asked for says nothing of anyone.
 async fn digits_page<S: Storage>(
-    State(_): State<App<S>>,
+    State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&Asked::of(asked));
-    show(&digits_page_of(&here, asked, id, None))
+    let by = app.on_the_way(&here, &asked).await?;
+    show(&digits_page_of(&here, by, asked, id, None))
 }
 
 async fn typed<S: Storage>(
@@ -367,7 +382,8 @@ async fn typed<S: Storage>(
         let whose = whose.map(|(person, _)| person);
         let reference = app.refused(whose, SignInRefusal::EmailCodeWrong).await?;
         let wrong = Some(wrong_digits(Some(reference)));
-        let page = digits_page_of(&here, asked, id, wrong);
+        let by = app.on_the_way(&here, &asked).await?;
+        let page = digits_page_of(&here, by, asked, id, wrong);
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
@@ -439,7 +455,7 @@ async fn join<S: Storage>(
     };
     if typed.passkey.is_some() {
         return show(&NamePage {
-            frame: Frame::without_script(&here),
+            frame: Frame::without_script(&here).by(page.frame.line.by),
             asked,
             name: name.clone(),
             typed: parts_typed,

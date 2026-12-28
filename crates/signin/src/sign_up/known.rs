@@ -23,7 +23,7 @@ use crate::site::Here;
 use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
-use super::{IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, invited_as, now, only_the_way};
+use super::{IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, frame_for, invited_as, now, only_the_way};
 
 const AT: &str = "/sign-up/as-i-am";
 
@@ -119,7 +119,7 @@ struct Known {
 impl Known {
     fn page(self, here: &Here, asked: Asked, name: String, keeps: &Keeps) -> KnownPage {
         KnownPage {
-            frame: Frame::of(here),
+            frame: frame_for(here, &self.takes),
             asked,
             name,
             session: self.session.id.as_uuid().to_string(),
@@ -184,7 +184,7 @@ impl<S: Storage> App<S> {
             Err(missing) => {
                 let to = here.link(&asked.by_way_of(Own::SignUp).at(missing.page()?));
                 let page = KnownPage {
-                    frame: Frame::of(here),
+                    frame: frame_for(here, &takes),
                     asked: asked.clone(),
                     takes,
                     name: self.name_of(&session).await?,
@@ -209,7 +209,7 @@ impl<S: Storage> App<S> {
         let Some(at) = named else {
             let to = |id| here.link(&format!("{}&with={id}", asked.at("/sign-up")));
             let page = WithPage {
-                frame: Frame::of(here),
+                frame: frame_for(here, &takes),
                 takes,
                 choices: all
                     .into_iter()
@@ -255,7 +255,7 @@ impl<S: Storage> App<S> {
             asked.at("/no-access")
         };
         show(&InAlreadyPage {
-            frame: Frame::of(here),
+            frame: frame_for(here, &takes),
             takes,
             is_open,
             to: here.link(&to),
@@ -373,7 +373,8 @@ pub async fn page_again<S: Storage>(
         Err(instead) => return Ok(instead),
     };
     is_same(&known.session, &sent.session)?;
-    let frame = Frame::without_script(&here);
+    let by = frame_for(&here, &known.takes).line.by;
+    let frame = Frame::without_script(&here).by(by);
     let keeps = sent.ticked.keeps();
     let (typed, _) = Typed::read(&sent.given_name, &sent.family_name);
     if !known.asks.joins.opens.is_empty() && !known.asks.joins.is_unseen(&keeps) {
@@ -435,7 +436,7 @@ pub async fn join<S: Storage>(
     };
     let loses = !joins.lost(&keeps).is_empty() && !sent.ticked.is_sure();
     if joins.needs_passkey(&keeps) || loses {
-        let (frame, to) = (Frame::of(&here), known.joins(&asked));
+        let (frame, to) = (frame_for(&here, &known.takes), known.joins(&asked));
         return show(&stops_page(
             &app,
             frame,
