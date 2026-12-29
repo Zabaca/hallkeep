@@ -636,3 +636,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Letters: a title of 200 letters without a space makes the letter too wide on a phone | `overflow-wrap: anywhere` on the outer part of `letter.html` | ticket 43, PR 253 |
 | With a white or a black look the notice on the sign-in page has no visible box; it reads well | An edge around it | ticket 43, PR 253 |
 | A very wide or very tall picture of an organization is too small to read on a phone | The console says which shape works | ticket 43, PR 253 |
+| Taking out a name: no test notices when the report on ANOTHER person's leaving loses addresses too, when invitations go that were used or were written before they left, or when approvals of invitations go that they never accepted | Four small tests | ticket 34, PR 257 |
+| Taking out a name: where the leaver's last address belonged to somebody else later, whom an agent invited, the request and its answer lose that address; the invitation keeps it and names them | By the invitation and not by the address | ticket 34, PR 257 |
+| Taking out a name: "What the audit log says of it stays" promises less than is done | "Changed only as said above", on the page and in the ticket | ticket 34, PR 257 |
