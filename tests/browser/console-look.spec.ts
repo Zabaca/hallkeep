@@ -35,6 +35,8 @@ test("an admin sets the look of the organization and of one app", async ({
   const frame = panel.locator("iframe");
   await expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
   await expect(frame).toHaveAttribute("inert", "");
+  // Nothing in it would run either: no script, no handler and no address that is one.
+  expect(await frame.getAttribute("srcdoc")).not.toMatch(/<script|javascript:|<[^>]*\son[a-z]+=/i);
   await expect(frame).toHaveAttribute("title", "The sign-in page as it looks, on a phone");
   await expect(view).toHaveAccessibleDescription(
     "What apps without a look of their own show: the sign-in page as Hallkeep draws it. " +
