@@ -48,6 +48,7 @@ fn started(side: &Side, membership: MembershipId) -> StartedBy {
     StartedBy {
         organization: side.organization,
         membership,
+        unless_come: false,
     }
 }
 

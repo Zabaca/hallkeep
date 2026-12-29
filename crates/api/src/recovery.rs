@@ -68,18 +68,24 @@ pub struct RecoveryStarted {
     note: Note,
 }
 
+pub fn needs_mail_server<S>(call: &Call<S>) -> Result<(), Problem> {
+    if call.post.has_server() {
+        return Ok(());
+    }
+    Err(Problem::new(
+        Code::NoMailServer,
+        "Whoever runs Hallkeep has named no mail server, so no link can go out. Nothing was started. An organization's own mail server is never used for this, since an admin could read the link there.",
+        "Ask whoever runs Hallkeep to name a mail server with HALLKEEP_MAIL_HOST. Without one they can make a link for an owner with \"hallkeep recover-owner\".",
+    ))
+}
+
 async fn start<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let person = call.id("person", MembershipId::from_uuid, Thing::Person)?;
-    if !call.post.has_server() {
-        return Err(Problem::new(
-            Code::NoMailServer,
-            "Whoever runs Hallkeep has named no mail server, so no link can go out. Nothing was started. An organization's own mail server is never used for this, since an admin could read the link there.",
-            "Ask whoever runs Hallkeep to name a mail server with HALLKEEP_MAIL_HOST. Without one they can make a link for an owner with \"hallkeep recover-owner\".",
-        ));
-    }
+    needs_mail_server(&call)?;
     let job = recovery_started(StartedBy {
         organization: call.by.organization(),
         membership: person,
+        unless_come: false,
     });
     let now = OffsetDateTime::now_utc();
     let started = call

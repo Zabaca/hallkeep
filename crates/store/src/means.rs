@@ -821,6 +821,8 @@ impl Store {
             let (belongs_to, has) = (tx.belongs_to().await?, tx.has().await?);
             // Only by an admin's word. Whoever asks at the sign-in page can be anybody.
             let is_first = started.is_some() && tx.may_come_by_letter().await?;
+            // Whoever came since does not need it any more.
+            let found = found.filter(|_| is_first || !started.is_some_and(|by| by.unless_come));
             let to = found.map(|(address, Called(name))| ToRecover {
                 person,
                 address,

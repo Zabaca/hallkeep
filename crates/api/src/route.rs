@@ -80,6 +80,8 @@ pub struct Route<S> {
     pub answers: Shape,
     /// Whether it takes a configuration file. Its body is then read only for a few at a time.
     at_a_desk: bool,
+    /// Whether no agent can do it, so that none ever waits for a person to allow it.
+    for_people: bool,
     /// Whether it creates something, and so takes an `Idempotency-Key`.
     pub creates: bool,
     /// Whether it takes an `If-Match`.
@@ -168,6 +170,7 @@ impl<S: Storage> Route<S> {
             longest: LONGEST_BODY,
             answers,
             at_a_desk: false,
+            for_people: false,
             creates: false,
             versioned: false,
             tells_version: false,
@@ -246,7 +249,15 @@ impl<S: Storage> Route<S> {
     /// Whether a person may have to allow it when an agent asks: every change, because which is risky is
     /// judged by what it does. A file is only planned at a desk.
     pub fn can_wait(&self) -> bool {
-        self.method != Method::GET && !self.at_a_desk
+        self.method != Method::GET && !self.at_a_desk && !self.for_people
+    }
+
+    /// What only a person does. The handler turns agents away.
+    pub fn for_people(self) -> Self {
+        Self {
+            for_people: true,
+            ..self
+        }
     }
 
     /// The permission it needs. None only for `/me`.

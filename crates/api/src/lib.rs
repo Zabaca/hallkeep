@@ -21,9 +21,9 @@ use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans, Postbox, SamlApps,
-    SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, Departures, Explains, FrontChecks,
+    Installation, Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans,
+    Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -46,6 +46,7 @@ mod limits;
 mod log;
 mod mail;
 mod me;
+mod not_come;
 mod organization;
 mod people;
 mod plans;
@@ -85,6 +86,7 @@ pub trait Storage:
     + FrontChecks
     + Plans
     + Approvals
+    + Arrivals
     + Explains
     + Answers
     + SamlApps
@@ -111,6 +113,7 @@ impl<S> Storage for S where
         + FrontChecks
         + Plans
         + Approvals
+        + Arrivals
         + Explains
         + Answers
         + SamlApps
@@ -158,6 +161,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
     [
         me::routes(),
         people::routes(),
+        not_come::routes(),
         groups::routes(),
         apps::routes(),
         templates::routes(),

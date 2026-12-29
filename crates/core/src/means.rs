@@ -966,6 +966,10 @@ pub trait Means: Storage {
 pub struct StartedBy {
     pub organization: OrganizationId,
     pub membership: MembershipId,
+    /// Whether it is only for somebody whom a move brought and who has not come yet. When they came before the letter
+    /// goes out, none does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unless_come: bool,
 }
 
 #[cfg(test)]

@@ -1211,6 +1211,7 @@ async fn nobody_says_yes_to_their_own_recovery() {
     let started = StartedBy {
         organization: a.organization,
         membership: whom,
+        unless_come: false,
     };
     let job = NewJob {
         id,
@@ -1297,6 +1298,7 @@ async fn whatever_changes_an_owner_takes_the_word_of_an_owner() {
             started: Some(StartedBy {
                 organization: a.organization,
                 membership: whom,
+                unless_come: false,
             }),
         },
         sealed: None,
