@@ -4,6 +4,8 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+#[path = "sign_up/agreed.rs"]
+mod agreed;
 #[path = "sign_up/fakes.rs"]
 mod fakes;
 #[path = "sign_up/known.rs"]

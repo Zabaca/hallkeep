@@ -7,9 +7,9 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Accepted, AsWhoTheyAre, Decision, FullySignedIn, Keeps, NameParts, NewPasskey, OwnAddress,
-    PersonId, Reason, Session, SignedUp, SignsUp, SignsUpTo, TakesPeople, ToSignUp, Try,
-    WhoSignsUp, decide_access,
+    Accepted, Agreed, AsWhoTheyAre, Decision, FullySignedIn, Keeps, NameParts, NewPasskey,
+    OwnAddress, PersonId, Reason, Session, SignedUp, SignsUp, SignsUpTo, TakesPeople, ToSignUp,
+    Try, WhoSignsUp, decide_access,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -26,8 +26,8 @@ use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 use super::{
-    IS_KNOWN, MADE_MOST, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, WAITS_FOR_MOST, frame_for,
-    invited_as, now, only_the_way, way_to,
+    IS_KNOWN, MADE_MOST, NOT_OPEN, NOT_WITH_THIS, SentAgreed, TERMS_MOVED, THROWN_AWAY,
+    WAITS_FOR_MOST, frame_for, invited_as, now, only_the_way, way_to,
 };
 
 const AT: &str = "/sign-up/as-i-am";
@@ -97,6 +97,8 @@ struct KnownPage {
     theirs: Theirs,
     /// Something of it is new since they were asked.
     is_new: bool,
+    /// The terms or the privacy notice moved since the page that they pressed on.
+    terms_moved: bool,
 }
 
 /// Which address they sign up with, when several count as theirs or none does.
@@ -157,6 +159,7 @@ impl Known {
             typed: Typed::default(),
             theirs: Theirs::of(&self.asks.joins, keeps),
             is_new: false,
+            terms_moved: false,
             takes: self.takes,
         }
     }
@@ -164,6 +167,10 @@ impl Known {
     fn joins(&self, asked: &Asked) -> Joins {
         let mut fields = asked.fields();
         fields.push(("with", self.address.id.to_string()));
+        if let Some(agreed) = Agreed::to(&self.takes.look) {
+            fields.push(("terms", agreed.terms));
+            fields.push(("privacy", agreed.privacy.unwrap_or_default()));
+        }
         Joins {
             at: AT.to_owned(),
             to: self.takes.into_title.clone(),
@@ -226,6 +233,7 @@ impl<S: Storage> App<S> {
                     typed: Typed::default(),
                     theirs: Theirs::default(),
                     is_new: false,
+                    terms_moved: false,
                 };
                 return show(&page).map(Err);
             }
@@ -315,6 +323,7 @@ impl<S: Storage> App<S> {
             to: SignsUpTo::Customer(new.takes.into),
             name: new.name.to_owned(),
             parts: new.parts.clone(),
+            agreed: new.agreed.clone(),
             who: WhoSignsUp::Known {
                 by: full,
                 address: new.address,
@@ -349,6 +358,7 @@ struct SaysKnown<'a> {
     is_invited: bool,
     keeps: &'a Keeps,
     passkey: Option<&'a NewPasskey>,
+    agreed: Option<Agreed>,
 }
 
 /// Where whoever is signed in has an address shown to be theirs, and comes back to signing up.
@@ -425,6 +435,8 @@ pub struct Pressed {
     #[serde(default)]
     family_name: String,
     #[serde(flatten)]
+    agreed: SentAgreed,
+    #[serde(flatten)]
     ticked: Ticked,
 }
 
@@ -449,7 +461,8 @@ pub async fn page_again<S: Storage>(
     let frame = Frame::without_script(&here).on(way_to(&known.takes));
     let keeps = sent.ticked.keeps();
     let (typed, _) = Typed::read(&sent.given_name, &sent.family_name);
-    if !known.asks.joins.opens.is_empty() && !known.asks.joins.is_unseen(&keeps) {
+    let terms_moved = sent.agreed.read(&known.takes).is_none();
+    if !terms_moved && !known.asks.joins.opens.is_empty() && !known.asks.joins.is_unseen(&keeps) {
         let (to, joins) = (known.joins(&asked), &known.asks.joins);
         return show(&stops_page(
             &app,
@@ -466,6 +479,7 @@ pub async fn page_again<S: Storage>(
     show(&KnownPage {
         frame,
         typed,
+        terms_moved,
         ..page
     })
 }
@@ -485,16 +499,19 @@ pub async fn join<S: Storage>(
     let (typed, parts) = Typed::read(&sent.given_name, &sent.family_name);
     let joins = &known.asks.joins;
     let is_new = joins.is_unseen(&keeps);
-    if is_new || sent.ticked.goes_back() {
+    let agreed = sent.agreed.read(&known.takes);
+    let terms_moved = agreed.is_none();
+    if is_new || terms_moved || sent.ticked.goes_back() {
         // Of what is new they have said nothing yet, so they look at all of it again.
         let nothing = Keeps::default();
         let keeps = if is_new { &nothing } else { &keeps };
         let page = KnownPage {
             typed,
             is_new,
+            terms_moved,
             ..known.page(&here, asked, name, keeps)
         };
-        let status = if is_new {
+        let status = if is_new || terms_moved {
             StatusCode::CONFLICT
         } else {
             StatusCode::OK
@@ -527,6 +544,7 @@ pub async fn join<S: Storage>(
         is_invited: known.asks.invited.is_some(),
         keeps: &keeps,
         passkey: None,
+        agreed: agreed.flatten(),
     };
     match app
         .signs_up_as_known(&here, &asked, &known.full, &new)
@@ -562,6 +580,8 @@ pub async fn start<S: Storage>(
     if known.asks.joins.is_unseen(&keeps) {
         return Err(Problem::from(&UNSEEN));
     }
+    let agreed = sent.agreed.read(&known.takes);
+    let agreed = agreed.ok_or(Problem::from(&TERMS_MOVED))?;
     let (typed, parts) = Typed::read(&sent.given_name, &sent.family_name);
     let parts = parts.ok_or_else(|| Problem::Fields(typed.faults()))?;
     let (person, name) = (known.full.person(), app.name_of(&known.session).await?);
@@ -578,6 +598,7 @@ pub async fn start<S: Storage>(
         address: known.address.address,
         is_invited: known.asks.invited.is_some(),
         keeps,
+        agreed,
     };
     app.ask(&here, &step, options).await
 }
@@ -597,6 +618,7 @@ pub async fn finish<S: Storage>(
         address,
         is_invited,
         keeps,
+        agreed,
     } = app.step(&here, answer.step).await?
     else {
         return Err(Problem::StepOver);
@@ -624,6 +646,7 @@ pub async fn finish<S: Storage>(
         is_invited,
         keeps: &keeps,
         passkey: Some(&passkey),
+        agreed,
     };
     let to = app.signs_up_as_known(&here, &asked, &full, &new).await?;
     Ok(go(&to.ok_or(Problem::SignInAgain)?.to, None))

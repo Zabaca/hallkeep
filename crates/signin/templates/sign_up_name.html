@@ -6,9 +6,9 @@
 {% block answer %}
 <form method="post" action="{{ frame.issuer }}{{ send_to }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}{{ send_to }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
-<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}"{% if wrong_name.is_some() %} aria-invalid="true" aria-describedby="name-wrong"{% endif %} data-focus required>{% if let Some(message) = wrong_name %}<p class="wrong" id="name-wrong" role="alert">{{ message }}</p>{% endif %}</div>
+{% include "terms_moved.html" %}<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}"{% if wrong_name.is_some() %} aria-invalid="true" aria-describedby="name-wrong"{% endif %} data-focus required>{% if let Some(message) = wrong_name %}<p class="wrong" id="name-wrong" role="alert">{{ message }}</p>{% endif %}</div>
 {% include "name_parts.html" %}
-<button class="b yes">{% if invited.is_some() %}Join{% else %}Sign up to {{ takes.app.title }}{% endif %}</button>
+{% include "agrees.html" %}<button class="b yes">{% if invited.is_some() %}Join{% else %}Sign up to {{ takes.app.title }}{% endif %}</button>
 <p class="other">Next time a code comes by email again. With a passkey you need none.</p>
 {% include "trouble.html" %}
 <button class="b key" name="passkey" value="yes">{% include "key.html" %}<span>{% if invited.is_some() %}Join{% else %}Sign up{% endif %} with a passkey<small>Your fingerprint, face or screen lock</small></span></button>

@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::title::TITLE_LENGTH;
 use crate::{
-    Acting, AppId, Change, MeansVersion, Mention, NewCustomer, OrganizationId, PersonId, Ref, Role,
-    SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, Storage, title,
+    Acting, AppId, Change, Look, MeansVersion, Mention, NewCustomer, OrganizationId, PersonId, Ref,
+    Role, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, Storage, title,
 };
 
 /// So many domains an app can name.
@@ -146,6 +146,10 @@ pub struct TakesPeople {
     pub is_for_some: bool,
     /// See [`SignUpRules::waits`].
     pub waits: bool,
+    /// How the app looks: its links are on every page of signing up, and what they agree to is taken from it.
+    /// Whoever draws a page asks for it, as for every page of the way in, and whatever else reads this leaves it
+    /// empty.
+    pub look: Look,
 }
 
 /// Whether people can sign up to an app, as whoever looks after it reads it.
@@ -194,7 +198,7 @@ pub enum MaySignUp {
     Yes {
         /// The one that they have shown.
         address: String,
-        takes: TakesPeople,
+        takes: Box<TakesPeople>,
         invited: Option<InvitedThere>,
         /// Somebody there says yes before the app opens. Not for whoever is invited.
         waits: bool,

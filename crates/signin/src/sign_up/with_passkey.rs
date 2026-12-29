@@ -15,7 +15,7 @@ use crate::site::Part;
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
 
-use super::{IS_KNOWN, SaysNew};
+use super::{IS_KNOWN, SaysNew, SentAgreed, TERMS_MOVED};
 
 #[derive(Deserialize)]
 pub struct Fields {
@@ -27,6 +27,8 @@ pub struct Fields {
     given_name: String,
     #[serde(default)]
     family_name: String,
+    #[serde(flatten)]
+    agreed: SentAgreed,
 }
 
 pub async fn start<S: Storage>(
@@ -35,7 +37,7 @@ pub async fn start<S: Storage>(
     Sent(here, fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
     // Before their device makes one that would be for nothing.
-    app.may_go_on(&here, id).await?;
+    let page = app.may_go_on(&here, id).await?;
     let name = typed_title(&fields.name);
     let (typed, parts) = Typed::read(&fields.given_name, &fields.family_name);
     let (Ok(name), Some(parts)) = (&name, parts) else {
@@ -46,6 +48,8 @@ pub async fn start<S: Storage>(
         let all = wrong.into_iter().chain(typed.faults());
         return Err(Problem::Fields(all.collect()));
     };
+    let agreed = fields.agreed.read(&page.takes);
+    let agreed = agreed.ok_or(Problem::from(&TERMS_MOVED))?;
     let person = PersonId::new();
     let passkeys = &here.site.passkeys;
     let (options, state) = passkeys.ask_new(person, name, Vec::new())?;
@@ -59,6 +63,7 @@ pub async fn start<S: Storage>(
         address: String::new(),
         is_invited: false,
         keeps: Keeps::default(),
+        agreed,
     };
     app.ask(&here, &step, options).await
 }
@@ -76,6 +81,7 @@ pub async fn finish<S: Storage>(
         person,
         name,
         parts,
+        agreed,
         ..
     } = app.step(&here, answer.step).await?
     else {
@@ -99,6 +105,7 @@ pub async fn finish<S: Storage>(
         name,
         parts,
         passkey: Some(passkey),
+        agreed,
     };
     app.signs_up_as_new(&here, id, &page, new).await?;
     let session = here.start_session(&app, person, by).await?;

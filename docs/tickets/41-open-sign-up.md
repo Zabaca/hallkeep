@@ -331,6 +331,19 @@ Both settings are there, by API, command and MCP, off until somebody sets them. 
 
 **Not checked:** the pages and the console in a browser, here; how long the list of who waits takes with thousands in it.
 
+## Result of part 7
+
+What somebody agreed to as they signed up (0086). Where the app, or its organization for it, has an address for terms, the last page says beside the button "By signing up you agree to the terms of Northwind Dental, linked on this page", and pressing it writes down the person, the app, both addresses as they stood on that page, and when. Without one nothing is said and nothing kept, also when there is a privacy notice. What stood at the addresses that day Hallkeep does not know.
+
+- **It holds what the server read, not what the form says.** The page sends back where the links stood on it. Where that is not where they stand now, nothing is done: the page is shown again with a line that says so, and a passkey is not made before they have loaded it.
+- **The app's organization keeps it,** since the terms are theirs, also when whoever signed up belongs to a customer of it. It stays when they leave, and when the app is removed. It goes with that organization, 30 days after it ended.
+- **A name that is taken out (34e) leaves it as it is:** it holds no name and no address of theirs, only their id. **The report on somebody who left says nothing of it,** since leaving ends nothing of it.
+- **The pages of signing up have the app's look now,** which they had not: the colour and the links on the side of the question.
+
+**Not there:** nothing reads it yet, neither API, command nor page. Whoever accepts an invitation by its letter is not asked, only whoever signs up.
+
+**Checked with:** `agreed` in the program's sign-up tests, and `sign-up.spec.ts` with a passkey in Chromium.
+
 ## Result of part 4a
 
 What the store does where whoever signs up makes an organization of their own, as its owner (0059). Nobody can turn it on yet: the pages, the API and the command are part 4b.

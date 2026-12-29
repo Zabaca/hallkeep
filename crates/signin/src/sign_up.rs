@@ -17,9 +17,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use hallkeep_core::{
-    AppId, Attempt, CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion, NameParts,
-    NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy, SignedUp, SignsUp,
-    SignsUpTo, TakesPeople, Try, WhoSignsUp,
+    Agreed, AppId, Attempt, CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion,
+    NameParts, NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy,
+    SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp,
 };
 use hallkeep_sign_up::mailbox;
 use serde::Deserialize;
@@ -50,6 +50,14 @@ const NOT_THERE: Told = Told {
     code: "sign_up_not_there",
     title: "Nobody gets in there by signing up",
     detail: "The app asked for one organization, and people get into that one by an invitation alone. Ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
+};
+
+/// For the button for a passkey, whose page stays as it was.
+const TERMS_MOVED: Told = Told {
+    status: StatusCode::CONFLICT,
+    code: "sign_up_terms_moved",
+    title: "The terms or the privacy notice moved while this page was open",
+    detail: "You have not signed up. Load this page again, read them, and press the button.",
 };
 
 const OVER: Told = Told {
@@ -145,6 +153,8 @@ struct NamePage {
     invited: Option<InvitedThere>,
     /// Somebody there says yes before the app opens.
     waits: bool,
+    /// The terms or the privacy notice moved since the page that they pressed on.
+    terms_moved: bool,
     name: String,
     wrong_name: Option<&'static str>,
     typed: Typed,
@@ -193,9 +203,16 @@ impl<S: Storage> App<S> {
         let takes = takes.ok_or(Problem::from(&NOT_OPEN))?;
         // Before anybody signs up: the app's own request would turn them away after it.
         match asked.lets_in_through(takes.into) {
-            true => Ok(takes),
+            true => self.looking(takes).await,
             false => Err(Problem::from(&NOT_THERE)),
         }
+    }
+
+    /// With how the app looks.
+    async fn looking(&self, mut takes: TakesPeople) -> Result<TakesPeople, Problem> {
+        let of = self.storage.of_app(takes.app.id).await;
+        takes.look = of.map_err(Problem::stored::<S>)?.unwrap_or_default().look;
+        Ok(takes)
     }
 
     /// What a letter to somebody who signs up counts under, for whoever types its digits gives most of it back.
@@ -320,13 +337,14 @@ impl<S: Storage> App<S> {
                 takes,
                 invited,
                 waits,
-            } => (address, takes, invited, waits),
+            } => (address, *takes, invited, waits),
             MaySignUp::WrongDomain => return Err(Problem::from(&WRONG_DOMAIN)),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
             MaySignUp::NotWithThis => return Err(Problem::from(&NOT_WITH_THIS)),
             MaySignUp::Over => return Err(Problem::from(&OVER)),
         };
         self.storage.it_worked(attempt).await;
+        let takes = self.looking(takes).await?;
         let name = invited.as_ref().and_then(|one| one.name.clone());
         Ok(NamePage {
             frame: frame_for(here, &takes),
@@ -337,6 +355,7 @@ impl<S: Storage> App<S> {
             name: name.unwrap_or_default(),
             invited,
             waits,
+            terms_moved: false,
             wrong_name: None,
             typed: Typed::default(),
         })
@@ -349,6 +368,7 @@ struct SaysNew {
     name: String,
     parts: NameParts,
     passkey: Option<NewPasskey>,
+    agreed: Option<Agreed>,
 }
 
 impl<S: Storage> App<S> {
@@ -364,6 +384,7 @@ impl<S: Storage> App<S> {
             to: SignsUpTo::Customer(page.takes.into),
             name: new.name,
             parts: new.parts,
+            agreed: new.agreed,
             who: WhoSignsUp::New {
                 person: new.person,
                 means: new.passkey.map(NewMeans::Passkey),
@@ -463,7 +484,30 @@ fn way_to(takes: &TakesPeople) -> Way {
             app: takes.app.title.clone(),
             owner: takes.owner_title.clone(),
         }),
-        ..Way::default()
+        look: takes.look.clone(),
+        owner: takes.owner_title.clone(),
+    }
+}
+
+/// Where the terms and the privacy notice stood on the page that sends this: what its hidden fields hold.
+#[derive(Default, Deserialize)]
+struct SentAgreed {
+    #[serde(default)]
+    terms: String,
+    #[serde(default)]
+    privacy: String,
+}
+
+impl SentAgreed {
+    /// What the page asks to agree to as it stands now, which is what whoever sends this has read. None where it
+    /// has moved since: they look again.
+    fn read(&self, takes: &TakesPeople) -> Option<Option<Agreed>> {
+        let now = Agreed::to(&takes.look);
+        let (terms, privacy) = match &now {
+            Some(now) => (now.terms.as_str(), now.privacy.as_deref().unwrap_or("")),
+            None => ("", ""),
+        };
+        (self.terms == terms && self.privacy == privacy).then_some(now)
     }
 }
 
@@ -569,6 +613,8 @@ struct Named {
     given_name: String,
     #[serde(default)]
     family_name: String,
+    #[serde(flatten)]
+    agreed: SentAgreed,
 }
 
 async fn join<S: Storage>(
@@ -580,6 +626,12 @@ async fn join<S: Storage>(
     let page = app.may_go_on(&here, id).await?;
     let name = typed_title(&typed.name);
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
+    // However the page is shown again, it says so where the terms have moved since.
+    let agreed = typed.agreed.read(&page.takes);
+    let page = NamePage {
+        terms_moved: agreed.is_none(),
+        ..page
+    };
     let (Ok(name), Some(parts)) = (&name, parts) else {
         let page = NamePage {
             asked,
@@ -599,12 +651,22 @@ async fn join<S: Storage>(
             ..page
         });
     }
+    let Some(agreed) = agreed else {
+        let page = NamePage {
+            asked,
+            name: name.clone(),
+            typed: parts_typed,
+            ..page
+        };
+        return show_as(StatusCode::CONFLICT, &page);
+    };
     let person = PersonId::new();
     let new = SaysNew {
         person,
         name: name.clone(),
         parts,
         passkey: None,
+        agreed,
     };
     app.signs_up_as_new(&here, id, &page, new).await?;
     // Nobody new has lost anything.

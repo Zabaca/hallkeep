@@ -113,6 +113,57 @@ test("whoever is invited as the owner reads that, and is it once they have signe
   await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
 });
 
+test("what somebody agrees to stands beside the button, and one that moved is read first", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  await letPeopleSignUp(hallkeep, page);
+  const look = `${hallkeep.address}/api/v1/organizations/northwind-dental/apps/wiki/look`;
+  const set = await page.request.patch(look, {
+    headers: { origin: hallkeep.address },
+    data: {
+      terms_address: "https://example.com/terms",
+      privacy_address: "https://example.com/privacy",
+    },
+  });
+  expect(set.ok(), await set.text()).toBe(true);
+  await page.context().clearCookies();
+  await page.goto(app.address);
+  await page.getByRole("link", { name: "Sign up" }).click();
+  await page.getByLabel("Your email address").fill(SAM);
+  await page.keyboard.press("Enter");
+  await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(SAM));
+  await page.keyboard.press("Enter");
+
+  const agrees = page.getByText(
+    "By signing up you agree to the terms of Northwind Dental, linked on this page.",
+  );
+  await expect(agrees).toBeVisible();
+  const terms = page.getByRole("link", { name: "Terms" });
+  await expect(terms).toHaveAttribute("href", "https://example.com/terms");
+  await looksRight(page, "agrees");
+
+  await hallkeep.database`UPDATE looks SET terms_address = 'https://example.com/terms-of-2027'`;
+  await page.getByLabel("Your name").fill("Sam Ito");
+  await page.getByRole("button", { name: "Sign up with a passkey" }).click();
+  await expect(page.getByRole("alert")).toContainText("moved while this page was open");
+  await page.getByRole("button", { name: "Sign up to Wiki" }).click();
+  await expect(page.getByRole("alert")).toContainText("You have not signed up yet.");
+  await expect(terms).toHaveAttribute("href", "https://example.com/terms-of-2027");
+  await looksRight(page, "terms-moved");
+  await page.getByRole("button", { name: "Sign up with a passkey" }).click();
+  await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+  const [kept] = await hallkeep.database`SELECT terms_address, privacy_address FROM agreements`;
+  expect(kept).toEqual({
+    terms_address: "https://example.com/terms-of-2027",
+    privacy_address: "https://example.com/privacy",
+  });
+});
+
 test("somebody new makes a passkey at the last step, and signs in with it", async ({
   hallkeep,
   device: _,

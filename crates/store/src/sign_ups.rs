@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, InvitedThere, MaySignUp, Mention,
+    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, InvitedThere, Look, MaySignUp, Mention,
     NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpFailure, SignUpRules,
     SignUpRulesChange, SignUpSet, SignUps, TakesPeople,
 };
@@ -126,13 +126,13 @@ impl SignUps for Store {
                 ByAddress::Nobody if !rules.takes(&address) => MaySignUp::WrongDomain,
                 ByAddress::Nobody => MaySignUp::Yes {
                     address,
-                    takes,
+                    takes: Box::new(takes),
                     invited: None,
                     waits: rules.waits,
                 },
                 ByAddress::Invited(used) => MaySignUp::Yes {
                     address,
-                    takes,
+                    takes: Box::new(takes),
                     invited: Some(InvitedThere {
                         role: used.role,
                         name: used.name,
@@ -285,6 +285,7 @@ impl Tx<System> {
                 into_title: name_in(row, "served_title")?,
                 is_for_some: !rules.domains.is_empty(),
                 waits: rules.waits_for_a_yes(),
+                look: Look::default(),
             };
             Ok((takes.app.id.as_uuid(), (takes, rules)))
         };
