@@ -695,6 +695,14 @@ And two more:
 - *From before 0082* the ids count as told where the app is open to others, or where the log says that an organization answered an offer of it or that it was closed to one. What the log no longer has nobody can say.
 - With 10,000 kept ids the first opening takes 0.1 s, and each one after it 4 ms (a debug run on a busy machine, once).
 
+**That somebody opened the app from elsewhere is said of the app, and of nobody.** Whoever came to it through another organization is known to it by another id, so none can be kept for them. As long as such a sign-in is kept, which is a day after its end, no id is kept for the app at all, whoever it was: `app_serves_others`, as while it is open.
+
+- *It is said also when it was nobody of this organization.* An owner who closed the app and keeps ids on the same day waits a day, or asks.
+- *After that day it cannot be seen any more,* as before. So the refusal says to ask the people first, and the guide does too.
+- `check` goes by what this organization itself has seen, and did before.
+
+Refusal: R41, `moving::whoever_opened_it_through_another_organization_gets_no_second_id` in the store, and `moving::that_an_app_was_opened_from_elsewhere_is_said_of_the_app_alone` with the real program.
+
 Refusal: R41, `moving::what_an_app_was_open_to_others_with_stays_for_everybody_alike` in the store, and `moving::a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others` with the real program: page, `check` and log. Each was seen red without the trigger, and the first also without the lock.
 
 ## 36d-2c, before any code
