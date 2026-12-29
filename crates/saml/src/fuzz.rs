@@ -285,7 +285,7 @@ mod tests {
         let places: Vec<_> = of.match_indices('<').map(|(at, _)| at).collect();
         let from = places[from.index(places.len())];
         let to = places[to.index(places.len())];
-        of[from.min(to)..from.max(to)].to_owned()
+        of.get(from.min(to)..from.max(to)).unwrap().to_owned()
     }
 
     #[test]

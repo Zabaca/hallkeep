@@ -134,6 +134,19 @@ fn no_wrapped_answer_gives_the_forged_name_when_nothing_is_counted() {
     assert_eq!(wrapped, 24);
 }
 
+/// The one that stands in the answer is the one that was read.
+#[test]
+fn an_answer_with_another_assertion_than_the_one_that_was_read_is_refused() {
+    let all = cases();
+    let case = all
+        .iter()
+        .find(|case| case.name == "good-assertion")
+        .unwrap();
+    let holds = |id| look::holds(&case.document, &case.login, id, &case.asked);
+    assert_eq!(holds("_assertion-1"), Ok(()));
+    assert_eq!(holds("_assertion-2"), Err(Fault::NotOneAssertion));
+}
+
 /// Writes for each answer that the library takes what it read it from. `xmlsec1` has to have hashed the very same
 /// bytes.
 #[test]

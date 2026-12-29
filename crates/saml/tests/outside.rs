@@ -277,6 +277,7 @@ const RSA: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 #[derive(Clone)]
 struct Assertion {
     id: String,
+    asked: &'static str,
     issued: &'static str,
     until: &'static str,
     name: String,
@@ -287,6 +288,7 @@ struct Assertion {
 fn robin() -> Assertion {
     Assertion {
         id: "_assertion-1".to_owned(),
+        asked: "_a1",
         issued: "2026-12-27T10:00:00Z",
         until: "2026-12-27T10:04:00Z",
         name: format!(r#"<saml:NameID Format="{PERSISTENT}">robin</saml:NameID>"#),
@@ -335,6 +337,7 @@ impl Assertion {
     fn text(&self, signature: &str) -> String {
         let Self {
             id,
+            asked,
             issued,
             until,
             name,
@@ -342,7 +345,7 @@ impl Assertion {
             attributes,
         } = self;
         format!(
-            r#"<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{id}" IssueInstant="{issued}" Version="2.0"><saml:Issuer>{THEM}</saml:Issuer>{signature}<saml:Subject>{name}<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_a1" NotOnOrAfter="{until}" Recipient="{BACK_TO}"></saml:SubjectConfirmationData></saml:SubjectConfirmation></saml:Subject><saml:Conditions><saml:AudienceRestriction><saml:Audience>{US}</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement{statement}><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement>{attributes}</saml:AttributeStatement></saml:Assertion>"#
+            r#"<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{id}" IssueInstant="{issued}" Version="2.0"><saml:Issuer>{THEM}</saml:Issuer>{signature}<saml:Subject>{name}<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="{asked}" NotOnOrAfter="{until}" Recipient="{BACK_TO}"></saml:SubjectConfirmationData></saml:SubjectConfirmation></saml:Subject><saml:Conditions><saml:AudienceRestriction><saml:Audience>{US}</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement{statement}><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement>{attributes}</saml:AttributeStatement></saml:Assertion>"#
         )
     }
 
@@ -772,6 +775,33 @@ fn an_answer_in_lines_is_taken_and_no_other_letters_are() {
         &STANDARD.encode([0xff, 0xfe]),
     ] {
         assert_eq!(read(bad).err(), Some(Fault::Unreadable), "{bad:.20}");
+    }
+}
+
+/// Both are looked for in a database, and one is kept there.
+#[test]
+fn an_id_that_is_not_fit_to_be_kept_is_refused() {
+    let mut odd = robin();
+    for (id, why) in [
+        ("_".repeat(256), None),
+        ("_".repeat(257), Some(Fault::Unreadable)),
+    ] {
+        odd.id = id;
+        assert_eq!(refused(&odd), why);
+    }
+    let login = Login::new(set_up()).unwrap();
+    for (asked, taken) in [
+        ("_a1", true),
+        ("_a:1", false),
+        ("_a%001", false),
+        ("", false),
+    ] {
+        let odd = Assertion { asked, ..robin() };
+        let answer = around(&odd.signed((RSA, &|over| rsa(&KEY, &RSA_PKCS1_SHA256, over))));
+        let answer = answer.replacen(r#" InResponseTo="_a1""#, "", 1);
+        let returned = Returned::read(&posted(&answer), &login, NOW);
+        let why = (!taken).then_some(Fault::AnotherRequest);
+        assert_eq!(returned.err(), why, "{asked}");
     }
 }
 

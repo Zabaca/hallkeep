@@ -634,7 +634,7 @@ static THEIRS: LazyLock<SignaturePolicy> = LazyLock::new(|| {
     policy.max_xml_bytes = LONGEST_POSTED;
     // A quote takes one letter as it is sent, and six in the form that is signed. This is for both places.
     policy.max_canonical_bytes = 4 * LONGEST_POSTED;
-    // The answer's own, and that of the assertion.
+    // The answer's own, and that of the assertion. More would only take time.
     policy.max_signatures = 2;
     policy.min_rsa_bits = SHORTEST_KEY;
     policy
