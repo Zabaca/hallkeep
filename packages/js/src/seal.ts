@@ -20,7 +20,8 @@ function bytes(secret: string): Uint8Array {
   } catch {
     throw wrong;
   }
-  if (read.length < 32) throw wrong;
+  // Of 32 random bytes some 30 differ. One letter over and over is long enough too, and anybody's to guess.
+  if (read.length < 32 || new Set(read).size < 16) throw wrong;
   return read;
 }
 

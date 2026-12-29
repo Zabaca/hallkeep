@@ -91,6 +91,9 @@ codes! {
     // 34
     DepartureNotFound "departure_not_found" NOT_FOUND "There is no report on them",
     DepartureNotWritten "departure_not_written" NOT_FOUND "The report on them was not written",
+    NoLeaveDate "no_leave_date" NOT_FOUND "No date is set on which they leave",
+    LeaveDatePassed "leave_date_passed" CONFLICT "The time has come",
+    LeaveDateDecided "leave_date_decided" FORBIDDEN "Somebody else set your date",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",

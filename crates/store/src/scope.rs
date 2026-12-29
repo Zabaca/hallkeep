@@ -672,6 +672,23 @@ impl Tx<InOrganization> {
         returned?;
         Ok(answer)
     }
+
+    /// The same for a list of ids. It is asked inside a savepoint: when the question fails, the way back fails
+    /// too, and the savepoint takes both back.
+    pub(crate) async fn ids_as(
+        &mut self,
+        id: PersonId,
+        question: QueryScalar<'_, Postgres, Uuid, PgArguments>,
+    ) -> Result<Vec<Uuid>> {
+        let there: Settings = AsPerson(id).into();
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        let found = question.fetch_all(&mut *self.inner).await;
+        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
+        let found = found?;
+        returned?;
+        Ok(found)
+    }
 }
 
 impl Tx<InOrganization> {
