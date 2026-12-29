@@ -618,3 +618,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | SAML metadata, theirs: one Ed25519 certificate beside a good RSA one refuses the whole file, and the sentence does not name the way out | Say that the three values can be typed | PR 248 |
 | `--test mcp`, `two_who_leave_read_the_same_though_one_has_the_app_elsewhere_too` was red once at a load of 40, cause not seen; green alone and in a second whole run | Keep the output when it comes again | PR 247 |
 | An admin of a customer ends an invitation that an app's key made, and the key makes the same one again at once | Think about whether a no to an invitation should hold for some days | PR 247 |
+| The letter with which an app's server invites somebody at a customer says that the customer invites, and the API's list of invitations says `made_by: operator` | Name the app in both; the customer's log does | PR 247 |
+| That an app was taken from somebody at a customer is remembered without an end, and nobody there can see it, nor that the app's key was refused | Show it to the customer's admins, beside the person | PR 247 |
+| `person_not_found` and `access_not_found` send an app's key to lists of the customer that it may not read | A fix of its own for a key at a customer | PR 247 |
