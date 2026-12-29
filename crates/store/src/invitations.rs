@@ -1059,7 +1059,11 @@ impl Tx<InOrganization> {
     /// because the mail server did not say whether it took it. Those count as long as the last of them
     /// does, so there are never more than this says. A recovery that an admin started counts as one to the
     /// address that is shown of the person. It is looked up in the audit log, which is kept for longer.
-    async fn letters_sent(&mut self, address: &str, now: OffsetDateTime) -> Result<(i64, i64)> {
+    pub(crate) async fn letters_sent(
+        &mut self,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<(i64, i64)> {
         let most = i32::try_from(SENT_AGAIN_AFTER.len()).unwrap_or(i32::MAX);
         let sent = sqlx::query_as(
             "SELECT coalesce(sum(letters), 0)::bigint,
@@ -1114,7 +1118,7 @@ impl Tx<InOrganization> {
     }
 
     /// No other change is made in the organization until this one is saved.
-    async fn hold_still(&mut self) -> Result<()> {
+    pub(crate) async fn hold_still(&mut self) -> Result<()> {
         sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
             .bind(self.organization())
             .execute(self.connection())

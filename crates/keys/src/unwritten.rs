@@ -204,6 +204,7 @@ mod tests {
         let started = StartedBy {
             organization: OrganizationId::new(),
             membership: MembershipId::new(),
+            unless_come: false,
         };
         let (one, two) = (recovery_started(started), recovery_started(started));
         assert_eq!(one.key, two.key);
