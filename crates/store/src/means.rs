@@ -27,6 +27,7 @@ use crate::manage::missing;
 use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, System, Tx};
 use crate::sessions::{hold, not_disabled, still_open};
+use crate::sign_ups::SHOWN_LASTS;
 use crate::tokens::Ended;
 use crate::tries::{person as of_person, site};
 
@@ -37,7 +38,7 @@ use crate::tries::{person as of_person, site};
 const CAN_BE_UNDER_WAY: Duration = Duration::days(2);
 
 /// Has nobody's id, for work that is done for someone who is not there.
-fn nobody() -> PersonId {
+pub(crate) fn nobody() -> PersonId {
     PersonId::from_uuid(Uuid::nil())
 }
 
@@ -341,12 +342,13 @@ impl Means for Store {
     async fn use_code(&self, id: Uuid, now: OffsetDateTime) -> Result<Option<UsedCode>> {
         self.system(System::SignIn, |mut tx| async move {
             let address: Option<String> = sqlx::query_scalar(
-                "UPDATE email_codes SET used_at = $2
+                "UPDATE email_codes SET used_at = $2, shown_until = $3
                 WHERE id = $1 AND used_at IS NULL AND expires_at > $2
                 RETURNING address::text",
             )
             .bind(id)
             .bind(now)
+            .bind(now + SHOWN_LASTS)
             .fetch_optional(tx.connection())
             .await?;
             let Some(address) = address else {
@@ -633,14 +635,20 @@ impl Means for Store {
             let Some(found) = found.filter(|found| found.needs.is_none()) else {
                 return Ok((tx, None));
             };
+            // Whoever came as them since the page was made would otherwise stay, and nobody have asked.
+            let keeps_old = recovery.keeps_old;
+            let Some(keeps_old) = keeps_old.or_else(|| found.has_nothing_before().then_some(true))
+            else {
+                return Ok((tx, None));
+            };
             if !tx.use_recovery_link(&recovery.link, now).await? {
                 return Ok((tx, None));
             }
             let is_password = recovery.means.is_password();
-            let keeps_old = recovery.keeps_old;
             if !keeps_old {
                 tx.remove_all("passkeys", &Event::PasskeyRemoved).await?;
                 tx.remove_all("passwords", &Event::PasswordRemoved).await?;
+                tx.take_accounts_off().await?;
                 // Before the sessions, as when someone is disabled, and also those that would outlast
                 // signing out.
                 sqlx::query("SELECT end_admissions_of($1, NULL)")
@@ -821,6 +829,8 @@ impl Store {
             let (belongs_to, has) = (tx.belongs_to().await?, tx.has().await?);
             // Only by an admin's word. Whoever asks at the sign-in page can be anybody.
             let is_first = started.is_some() && tx.may_come_by_letter().await?;
+            // Whoever came since does not need it any more.
+            let found = found.filter(|_| is_first || !started.is_some_and(|by| by.unless_come));
             let to = found.map(|(address, Called(name))| ToRecover {
                 person,
                 address,
@@ -1116,6 +1126,7 @@ impl Tx<AsPerson> {
             step_since,
             codes_made_at,
             addresses,
+            accounts: self.own_accounts().await?,
         })
     }
 
@@ -1142,6 +1153,7 @@ impl Tx<AsPerson> {
                     self = self.take_back(address, Some(session), now).await?;
                     self.gives_no_more(address, now).await?;
                 }
+                Opens::Account(account) => self.take_account_off(account).await?,
             }
         }
         Ok(self)
@@ -1280,6 +1292,16 @@ impl Tx<AsPerson> {
                 }
                 self.remove_all("passwords", &Event::PasswordRemoved)
                     .await?;
+                true
+            }
+            // They have just shown means of their own, so it is not their last way in. Where the organization
+            // takes nothing else, they connect it again.
+            MeansChange::TakeAccountOff { id } => {
+                let accounts = self.own_accounts().await?;
+                let Some(account) = accounts.iter().find(|one| one.id == *id) else {
+                    return Ok(Changed::Gone);
+                };
+                self.take_account_off(account).await?;
                 true
             }
             MeansChange::BeginTotp { id, sealed } => {
@@ -1680,14 +1702,21 @@ impl Tx<AsPerson> {
         let recovery = self.recovery_row(Some((link, browser)), now).await?;
         let (belongs_to, has) = (self.belongs_to().await?, self.has().await?);
         let mut rules = belongs_to.iter().map(|row| &row.rules);
+        let needs = recovery_needs(&belongs_to, &has, &recovery);
         Ok(Some(Recovering {
             person: PersonId::from_uuid(self.person()),
             name,
             address,
-            needs: recovery_needs(&belongs_to, &has, &recovery),
+            accounts: if needs.is_none() {
+                self.own_accounts().await?
+            } else {
+                Vec::new()
+            },
+            needs,
             shown: recovery.shown,
             takes_password: rules.any(|rules| rules.methods.contains(&Method::Password)),
             opens: Vec::new(),
+            is_first: self.may_come_by_letter().await?,
             has,
         }))
     }

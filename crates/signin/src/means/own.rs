@@ -25,7 +25,7 @@ use crate::{App, Storage};
 
 /// How old a sign-in may be to change how one signs in. Whoever finds an open browser is not to make
 /// themselves a way in that lasts.
-const FRESH_FOR: Duration = Duration::minutes(15);
+pub const FRESH_FOR: Duration = Duration::minutes(15);
 
 fn is_fresh(shown_at: OffsetDateTime, now: OffsetDateTime) -> bool {
     now - shown_at < FRESH_FOR
@@ -158,6 +158,7 @@ pub enum Said {
     PasskeyRenamed,
     PasswordSet,
     PasswordRemoved,
+    AccountTakenOff,
     SecondStepSet,
     SecondStepRemoved,
     AddressShown,
@@ -166,7 +167,7 @@ pub enum Said {
 }
 
 impl Said {
-    const ALL: [(Self, &str, &str); 10] = [
+    const ALL: [(Self, &str, &str); 11] = [
         (
             Self::PasskeyAdded,
             "passkey-added",
@@ -191,6 +192,11 @@ impl Said {
             Self::PasswordRemoved,
             "password-removed",
             "Your password is removed. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
+        ),
+        (
+            Self::AccountTakenOff,
+            "account-taken-off",
+            "The account signs you in no more. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
         (
             Self::SecondStepSet,
@@ -264,6 +270,7 @@ pub async fn page<S: Storage>(
     let means = app.storage.own_means(full.person()).await;
     let means = means.map_err(Problem::stored::<S>)?;
     let now = OffsetDateTime::now_utc();
+    let accounts = app.storage.own_accounts(full.person()).await;
     let signed_in = app.storage.own_sessions(full.person(), now).await;
     let mut signed_in = signed_in.map_err(Problem::stored::<S>)?;
     // Where they are now comes first, and the rest stay as they were.
@@ -292,6 +299,7 @@ pub async fn page<S: Storage>(
         takes_step: takes_step || means.has.second_step,
         sends_mail: app.sends_mail,
         means,
+        accounts: accounts.map_err(Problem::stored::<S>)?,
         signed_in,
         has_console,
         current,
@@ -327,6 +335,16 @@ pub async fn remove<S: Storage>(
     let full = fresh_to_change(&app, &here).await?;
     change(&app, &full, &MeansChange::RemovePasskey { id }).await?;
     Ok(Redirect::to(&Said::PasskeyRemoved.page(&here)).into_response())
+}
+
+pub async fn take_account_off<S: Storage>(
+    State(app): State<App<S>>,
+    Part(id): Part<Uuid>,
+    Posted(here, _, Nothing {}): Posted<Nothing>,
+) -> Result<Response, Problem> {
+    let full = fresh_to_change(&app, &here).await?;
+    change(&app, &full, &MeansChange::TakeAccountOff { id }).await?;
+    Ok(Redirect::to(&Said::AccountTakenOff.page(&here)).into_response())
 }
 
 #[derive(Deserialize)]

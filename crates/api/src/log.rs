@@ -12,8 +12,8 @@ use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
-    PlanId, Proven, RequestFault, SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp,
-    day_and_time, decide_inside,
+    PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_WAITS, SamlAccount, SamlIdHolder,
+    SecondStep, SignInRefusal, Thing, Through, ToldApp, day_and_time, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use crate::Storage;
 use crate::approvals::words;
+use crate::approvals::words::whose;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
@@ -213,6 +214,18 @@ pub struct Details {
     /// The organization that whoever signs up to the app becomes a member of.
     #[schema(nullable = false)]
     into: Option<Short>,
+    /// Of which domains an address has to be to sign up. Not there when each could.
+    #[schema(nullable = false, example = json!(["northwind.example"]))]
+    domains: Option<Vec<String>>,
+    /// Whether whoever signs up waits for a yes. Not there when they did not.
+    #[schema(nullable = false)]
+    waits: Option<bool>,
+    /// The organization that was made for the app, of which the app's own id changed.
+    #[schema(nullable = false)]
+    customer: Option<Short>,
+    /// The app's own id for that customer. Left out when it has none any more.
+    #[schema(nullable = false)]
+    their_id: Option<String>,
     /// Who was put in the group or taken out of it, whose membership ended, or who it is about.
     #[schema(nullable = false)]
     member: Option<Who>,
@@ -458,6 +471,9 @@ pub struct OutsideLoginSetUp {
     /// `here_or_invited` or `everybody`.
     #[schema(example = "here_or_invited")]
     lets_in: String,
+    /// True when people came in by it at that time. Absent when nobody could.
+    #[schema(nullable = false)]
+    on: Option<bool>,
 }
 
 /// Apps that somebody has, or ever had.
@@ -776,6 +792,8 @@ fn fields(changes: &[Change]) -> String {
         "help_address" => "the address for help".to_owned(),
         "terms_address" => "the address of the terms".to_owned(),
         "privacy_address" => "the address of the privacy notice".to_owned(),
+        SIGN_UP_DOMAINS => "of which domains".to_owned(),
+        SIGN_UP_WAITS => "whether they wait for a yes".to_owned(),
         other => other.to_owned(),
     };
     let fields: Vec<_> = changes.iter().map(word).collect();
@@ -784,12 +802,15 @@ fn fields(changes: &[Change]) -> String {
 
 /// What an outside login is called, and where it leads whatever it is called.
 fn leads_to(login: &Named<OutsideLoginId>, set_up: &OutsideLoginNoted) -> String {
-    let to = match (&set_up.issuer, set_up.kind.as_str()) {
+    format!("{}, which leads to {}", login.name, where_to(set_up))
+}
+
+pub(crate) fn where_to(set_up: &OutsideLoginNoted) -> &str {
+    match (&set_up.issuer, set_up.kind.as_str()) {
         (Some(issuer), _) => issuer,
         (None, "github") => "GitHub",
         (None, _) => "Google",
-    };
-    format!("{}, which leads to {to}", login.name)
+    }
 }
 
 /// The role in an app that access came with.
@@ -840,6 +861,11 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         }
         ("takes_in_app", _, _, Some(app)) => {
             Some(format!("take in {app} from another organization"))
+        }
+        ("lets_in_stranger", member, _, app) => {
+            let who = member.unwrap_or("somebody");
+            let to = app.unwrap_or_else(|| "an app".to_owned());
+            Some(format!("let {who} into {to}, who signed up from outside"))
         }
         ("shortens_log", ..) => Some("remove old entries of the audit log".to_owned()),
         ("loses_for_good", _, _, Some(app)) => {
@@ -943,7 +969,7 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
             Kind::Fits => ("stays as it is", "stay as they are"),
-            Kind::Asks | Kind::NotTold | Kind::OfOthers | Kind::OfNobody => {
+            Kind::Asks | Kind::NotTold | Kind::Stays | Kind::OfOthers | Kind::OfNobody => {
                 ("is left alone", "are left alone")
             }
         };
@@ -1056,15 +1082,26 @@ pub fn did(event: &Event) -> String {
         Event::OrganizationMade {
             organization,
             for_app: None,
+            ..
         } => format!("made the organization {}", organization.title),
         Event::OrganizationMade {
             organization,
             for_app: Some(one),
-        } => format!(
-            "made the organization {} as a customer of {}",
-            organization.title,
-            app(one)
-        ),
+            their_id,
+            had_by,
+        } => {
+            let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
+                let before = had_by.as_ref().map_or_else(String::new, |had| {
+                    format!(", as it called {} before", whose(had, str::to_owned))
+                });
+                format!(", which calls it {}{before}", quoted(theirs))
+            });
+            format!(
+                "made the organization {} as a customer of {}{theirs}",
+                organization.title,
+                app(one)
+            )
+        }
         Event::OrganizationEnded { organization } => {
             format!("ended the organization {}", organization.title)
         }
@@ -1228,21 +1265,76 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginRemoved { login, set_up } => {
             format!("removed the outside login {}", leads_to(login, set_up))
         }
+        Event::OutsideLoginTurnedOff { login, set_up, .. } => {
+            format!("turned off the outside login {}", leads_to(login, set_up))
+        }
+        Event::OutsideLoginConnected { login } => {
+            format!("connected an account of theirs at {}", login.name)
+        }
+        Event::OutsideLoginDisconnected { login } => {
+            format!("took off the account that they had at {}", login.name)
+        }
+        Event::OutsideLoginFailed {
+            login,
+            why,
+            brought_by_browser,
+        } => {
+            let fault = hallkeep_outside::Fault::named(why);
+            let why = fault.map_or(why.clone(), |fault| fault.to_string());
+            let login = &login.name;
+            if *brought_by_browser {
+                format!(
+                    "could not come in by the outside login {login}. Only the browser says why, and anybody can write that: try the login before you change anything. It says: {why}"
+                )
+            } else {
+                format!("could not come in by the outside login {login}. {why}")
+            }
+        }
         // 32c
         Event::SamlPersonIdChanged {
-            app, member, was, ..
+            app,
+            member,
+            was,
+            there,
+            kept,
+            ..
         } => {
             let others = was.iter().filter(|was| was.id != member.id);
-            let others: Vec<_> = others.map(|was| was.name.as_str()).collect();
+            // Whoever has it at another account still is told after this.
+            let stays = |one: &SamlIdHolder| {
+                *kept && one.at.is_some() && there.iter().any(|held| held.person.id == one.id)
+            };
+            let others: Vec<_> = others.filter(|was| !stays(was)).collect();
+            let elsewhere = others.iter().any(|was| was.at.is_some());
+            let others: Vec<_> = others
+                .into_iter()
+                .map(|was| match &was.at {
+                    Some(at) => format!("{} was in the app {at}", was.name),
+                    None if elsewhere => format!("{} was there", was.name),
+                    None => was.name.clone(),
+                })
+                .collect();
             let was = if was.is_empty() {
                 String::new()
             } else if others.is_empty() {
-                ", back to who they were there".to_owned()
+                // They had it themselves, or nobody but whoever keeps it had it.
+                if was.iter().any(|one| one.id == member.id) {
+                    ", back to who they were there".to_owned()
+                } else {
+                    String::new()
+                }
+            } else if elsewhere {
+                format!(", to who {}", others.join(" and then "))
             } else {
                 format!(", to who {} was there", others.join(" and then "))
             };
+            let there = there.iter().filter(|_| *kept).map(|held| {
+                let (who, at) = (&held.person.name, &held.app.title);
+                format!(", and {who} is called the same in the app {at}")
+            });
+            let there: String = there.collect();
             format!(
-                "changed who {} is in the app {}{was}",
+                "changed who {} is in the app {}{was}{there}",
                 member.name, app.title
             )
         }
@@ -1358,6 +1450,11 @@ pub fn did(event: &Event) -> String {
                 member.name
             )
         }
+        Event::AccountStays { app: one, member } => format!(
+            "leaves the account of {} in {} as it is, because they still have this app",
+            member.name,
+            app(one)
+        ),
         Event::AccountAnswered {
             app: one,
             member,
@@ -1507,13 +1604,67 @@ pub fn did(event: &Event) -> String {
         Event::AppOffered { app: one, to } => {
             format!("offered {} to the organization {}", app(one), to.title)
         }
-        Event::SignUpTurnedOn { app: one, into } => format!(
-            "let people sign up to {}, who then belong to the organization {}",
-            app(one),
-            into.title
-        ),
+        Event::SignUpTurnedOn {
+            app: one,
+            into,
+            domains,
+            waits,
+        } => {
+            let who = if domains.is_empty() {
+                String::new()
+            } else {
+                format!(" with an address at {}", domains.join(", "))
+            };
+            let waits = if *waits {
+                ", and wait there for a yes"
+            } else {
+                ""
+            };
+            format!(
+                "let people{who} sign up to {}, who then belong to the organization {}{waits}",
+                app(one),
+                into.title
+            )
+        }
+        Event::SignUpChanged { app: one, changes } => {
+            format!(
+                "changed who can sign up to {}: {}",
+                app(one),
+                fields(changes)
+            )
+        }
         Event::SignUpTurnedOff { app: one } => {
             format!("let nobody new sign up to {}", app(one))
+        }
+        Event::CustomerChanged {
+            app: one,
+            customer,
+            their_id,
+            was,
+            had_by,
+        } => {
+            let was = was.as_ref().map(|was| quoted(was));
+            match their_id {
+                Some(theirs) => {
+                    let mut before =
+                        was.map_or_else(String::new, |was| format!(", in place of {was}"));
+                    if let Some(had) = had_by {
+                        before += &format!(", as it called {} before", whose(had, str::to_owned));
+                    }
+                    format!(
+                        "wrote down that {} calls the customer {} {}{before}",
+                        app(one),
+                        customer.title,
+                        quoted(theirs)
+                    )
+                }
+                None => format!(
+                    "took off the id {} that {} had for the customer {}",
+                    was.unwrap_or_default(),
+                    app(one),
+                    customer.title
+                ),
+            }
         }
         Event::AppOfferAnswered {
             app: one,
@@ -1875,7 +2026,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{AgentId, SamlIdHolder};
+    use hallkeep_core::{AgentId, SamlNameHeld};
 
     use super::*;
 
@@ -1960,6 +2111,7 @@ mod tests {
             id: MembershipId::new(),
             name: "Kim Park".to_owned(),
             left_at: None,
+            at: None,
         };
         for (was, elsewhere, whose) in [
             (vec![], false, "somebody else"),
@@ -1985,6 +2137,68 @@ mod tests {
                 "could not open the app Wiki, which knows {whose} by what they would be called there"
             );
             assert_eq!(did(&refused), words);
+        }
+    }
+
+    /// Whoever had the name elsewhere was nobody at this app, and whoever keeps it is told once.
+    #[test]
+    fn a_name_that_was_somebodys_elsewhere_is_told_with_where() {
+        let app = |title: &str| Mention {
+            id: AppId::new(),
+            name: title.to_lowercase(),
+            title: title.to_owned(),
+        };
+        let had = |name: &str, at: Option<&str>| SamlIdHolder {
+            id: MembershipId::new(),
+            name: name.to_owned(),
+            left_at: None,
+            at: at.map(str::to_owned),
+        };
+        let (kim, sam) = (had("Kim Park", Some("Notes")), had("Sam Lind", None));
+        let held = SamlNameHeld {
+            app: app("Notes"),
+            person: Named {
+                id: kim.id,
+                name: kim.name.clone(),
+            },
+        };
+        let both = vec![kim.clone(), sam.clone()];
+        for (was, kept, ends) in [
+            (vec![sam.clone()], false, ", to who Sam Lind was there"),
+            (
+                vec![kim.clone()],
+                false,
+                ", to who Kim Park was in the app Notes",
+            ),
+            (
+                both.clone(),
+                false,
+                ", to who Kim Park was in the app Notes and then Sam Lind was there",
+            ),
+            (
+                vec![kim],
+                true,
+                ", and Kim Park is called the same in the app Notes",
+            ),
+            (
+                both,
+                true,
+                ", to who Sam Lind was there, and Kim Park is called the same in the app Notes",
+            ),
+        ] {
+            let changed = Event::SamlPersonIdChanged {
+                app: app("Wiki"),
+                member: Named {
+                    id: MembershipId::new(),
+                    name: "Robin".to_owned(),
+                },
+                was,
+                there: vec![held.clone()],
+                kept,
+                changes: Vec::new(),
+            };
+            let words = format!("changed who Robin is in the app Wiki{ends}");
+            assert_eq!(did(&changed), words);
         }
     }
 

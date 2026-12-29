@@ -2,17 +2,17 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AppId, INVITATION_LASTS, Letter, MailRoute, NewCustomer, NewLink, OrganizationId, Permission,
-    Ref, SignUpSet, Thing, Whose, customers_of,
+    AppId, MOST_SIGN_UP_DOMAINS, NewCustomer, OrganizationId, Permission, Ref, SignUpRulesChange,
+    SignUpSet, Thing, customers_of,
 };
-use hallkeep_keys::{RandomToken, TokenKind, letter};
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::caller::failed;
+use crate::customers::letter_to_owner;
 use crate::description::Shape;
-use crate::invitations::write;
+use crate::fields::{each, flag};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::{Note, Short};
@@ -40,7 +40,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SignUp>(),
             turn_on,
         )
-        .more("The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep.")
+        .more("The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With \"domains\" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With \"waits\" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do.")
         .takes::<SignUpToOpen>(),
         Route::inside(
             Method::DELETE,
@@ -56,13 +56,20 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 }
 
 #[derive(ToSchema)]
-#[schema(example = json!({ "owner": "robin@example.com" }))]
+#[schema(example = json!({ "owner": "robin@example.com", "domains": ["northwind.example"], "waits": true }))]
 #[allow(dead_code, reason = "it describes what `turn_on` reads")]
 pub struct SignUpToOpen {
     /// Who is to own the organization of those who sign up. They get a letter with an invitation. It is needed
     /// the first time, and later it changes nothing.
     #[schema(nullable = false)]
     owner: Option<String>,
+    /// Only addresses at these domains can sign up, each meant exactly and nothing below it. An empty list means
+    /// every address. Left out, it stays as it is, also from before it was turned off.
+    #[schema(nullable = false, max_items = 100)]
+    domains: Option<Vec<String>>,
+    /// Whether whoever signs up waits until somebody there gives them access. Left out, it stays as it is.
+    #[schema(nullable = false)]
+    waits: Option<bool>,
 }
 
 /// Whether people can sign up to an app by themselves.
@@ -78,11 +85,25 @@ pub struct SignUp {
     /// Where whoever signs up belongs. Null until it was turned on for the first time.
     #[schema(required = true)]
     organization: Option<Short>,
+    /// Of which domains an address has to be. Empty when each can sign up.
+    #[schema(example = json!(["northwind.example"]))]
+    domains: Vec<String>,
+    /// Whether whoever signs up waits until somebody there gives them access.
+    #[schema(example = true)]
+    waits: bool,
+    /// How many have signed up and wait for that.
+    #[schema(example = 3)]
+    waiting: u64,
     notes: Vec<Note>,
 }
 
 impl SignUp {
     fn of(set: SignUpSet) -> Self {
+        let is_over = set.on_since.is_none() || !set.rules.waits;
+        let notes = match &set.into {
+            Some(into) if is_over && set.waiting > 0 => vec![still_wait(set.waiting, &into.title)],
+            _ => Vec::new(),
+        };
         Self {
             app: Short::of(set.app, AppId::as_uuid),
             open: set.on_since.is_some(),
@@ -90,9 +111,25 @@ impl SignUp {
             organization: set
                 .into
                 .map(|into| Short::of(into, OrganizationId::as_uuid)),
-            notes: Vec::new(),
+            domains: set.rules.domains.into_iter().collect(),
+            waits: set.rules.waits,
+            waiting: set.waiting,
+            notes,
         }
     }
+}
+
+/// Nobody is let in by another setting: whoever looks after those people says so of each.
+fn still_wait(waiting: u64, into: &str) -> Note {
+    let who = match waiting {
+        1 => "1 person who has signed up still waits".to_owned(),
+        more => format!("{more} people who have signed up still wait"),
+    };
+    Note::new(
+        "still_wait",
+        format!("{who} for a yes in \"{into}\". This lets none of them in."),
+        "Somebody who gives access there says yes or no to each. They are among those who asked for it.",
+    )
 }
 
 fn app<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
@@ -118,6 +155,14 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = app(&call)?;
     let mut body = std::mem::take(&mut call.body);
     let owner = body.may("owner", rules::mail_address);
+    let domains = body.may("domains", |value| {
+        let fewer = "Name fewer, or leave the list empty and let whoever signs up wait for a yes.";
+        each(value, MOST_SIGN_UP_DOMAINS, fewer, rules::domain)
+    });
+    let change = SignUpRulesChange {
+        domains: domains.map(|all| all.into_iter().collect()),
+        waits: body.may("waits", flag),
+    };
     body.done(Some(()))?;
     if !call.post.has_server() {
         return Err(Problem::new(
@@ -135,7 +180,7 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     };
     let set = call
         .storage
-        .let_people_sign_up(&call.by, &app, new.as_ref(), call.now);
+        .let_people_sign_up(&call.by, &app, new.as_ref(), &change, call.now);
     let set = set.await.map_err(failed)?.ok_or_else(needs_owner)?;
     let mut shown = SignUp::of(set);
     if let Some(new) = new {
@@ -151,8 +196,7 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&shown))
 }
 
-/// The organization to make, with the letter to its owner. That goes out by the installation's mail server: the
-/// new one has none, and this one has no business with its invitations.
+/// The organization to make, with the letter to its owner.
 async fn for_them<S: Storage>(
     call: &Call<S>,
     set: &SignUpSet,
@@ -160,26 +204,15 @@ async fn for_them<S: Storage>(
 ) -> Result<NewCustomer, Problem> {
     let id = OrganizationId::new();
     let title = customers_of(&set.app.title);
-    let token = RandomToken::new(TokenKind::Invitation).map_err(Problem::failed)?;
-    let address = format!("{}/invitation/{}", call.issuer, token.expose());
-    let who = call.storage.whoami(&call.by).await.map_err(failed)?;
-    let until = call.now + INVITATION_LASTS;
-    let mail = write(call, &owner, &who.name, &title, address, until);
-    let job = letter(&call.ring, Whose::Organization(id), None, &mail);
-    let letter = Letter {
-        job: job.map_err(Problem::failed)?,
-        through: MailRoute::Installation,
-    };
+    let link = letter_to_owner(call, id, &title, &set.app.title, &owner).await?;
     Ok(NewCustomer {
         id,
         app: set.app.id,
         title,
         owner,
-        link: NewLink {
-            hash: *token.hash().as_bytes(),
-            letter: Some(letter),
-            handed: false,
-        },
+        link,
+        their_id: None,
+        had_by: None,
     })
 }
 

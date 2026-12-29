@@ -12,6 +12,8 @@ pub struct SetUp<'a> {
     pub id: OutsideLoginId,
     /// The other server's entity ID.
     pub them: &'a str,
+    /// Where people sign in there, which a browser is sent to with the request in the address.
+    pub sign_in: &'a str,
     /// Those that the other server signs with: several while it goes over to a new one. No other is ever
     /// taken, whatever comes along with an answer.
     pub certificates: Vec<Certificate>,
@@ -30,6 +32,7 @@ pub struct SetUp<'a> {
 pub struct Login {
     pub(super) id: OutsideLoginId,
     pub(super) them: String,
+    pub(super) sign_in: String,
     pub(super) us: String,
     pub(super) back_to: String,
     pub(super) address_in: Option<String>,
@@ -42,6 +45,7 @@ impl Login {
         let SetUp {
             id,
             them,
+            sign_in,
             certificates,
             us,
             back_to,
@@ -51,8 +55,11 @@ impl Login {
         if !text::is_entity_id(them) {
             return Err(Fault::UnfitIssuer);
         }
-        if !text::is_entity_id(us) || !library::is_address(back_to) {
+        if !is_own(us, back_to) {
             return Err(Fault::UnfitOwn);
+        }
+        if !library::takes_requests(sign_in) {
+            return Err(Fault::UnfitSignIn);
         }
         if certificates.is_empty() {
             return Err(Fault::NoCertificate);
@@ -72,10 +79,16 @@ impl Login {
             id,
             reader: library::Reader::new(them, us, back_to, certificates)?,
             them: them.to_owned(),
+            sign_in: sign_in.to_owned(),
             us: us.to_owned(),
             back_to: back_to.to_owned(),
             address_in: address_in.map(str::to_owned),
             name_in: name_in.map(str::to_owned),
         })
     }
+}
+
+/// Whether it can be our id for a login, and our address.
+pub(super) fn is_own(id: &str, back_to: &str) -> bool {
+    text::is_entity_id(id) && library::is_address(back_to)
 }

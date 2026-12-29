@@ -148,6 +148,8 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["audit-log", "export"]) => "search_log".to_owned(),
         ("GET", ["apps", app, "people"]) => format!("who_can_use with app={app}"),
         // Only a file has them.
+        // Its command comes with 33e-2.
+        (_, ["apps", _, "provisioning"]) => NO_TOOL.to_owned(),
         ("GET", ["apps", _, "roles"]) | ("GET", ["export"]) => shows("file"),
         ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
@@ -165,6 +167,7 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["access"]) => "who_can_use".to_owned(),
         ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
+        ("POST", ["apps", app, "saml", "people"]) => format!("hallkeep saml give-id {app}"),
         ("POST", ["saml", "keys", key, "sign"]) => {
             format!("hallkeep saml sign-with {key} --app")
         }

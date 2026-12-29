@@ -303,6 +303,7 @@ describe("the page that says what went wrong", () => {
     expect(page).not.toContain("<script>");
     expect(page).toContain("opens <b>/o/x%22%3E%3Cscript%3E?a=1&amp;b=2</b>.");
     expect(page).not.toContain("not sent again");
+    expect(page).toContain("<main><h1>You are at another organization</h1>");
     const form = await ask(one.browser.request("/notes", { method: "POST" }));
     expect(form).toContain('name="return_to" value="/"');
     expect(form).toContain("opens the front page. What you sent is not sent again.");

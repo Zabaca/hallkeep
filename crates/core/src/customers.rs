@@ -7,12 +7,14 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
-    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitationId, InvitedThere,
-    Keeps, KeyId, KeyRefused, KeyStorage, Method, NameParts, NewLink, NewMeans, NewPasskey,
-    OrganizationId, Permission, PersonId, Role, Rules, ShownCode, Through, ToJoin, decide_key,
+    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedThere, InvitedTo,
+    Keeps, KeyId, KeyRefused, KeyStorage, Listed, Made, Mention, Method, NameParts, NewLink,
+    NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, Rules,
+    ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -220,6 +222,53 @@ pub struct NewCustomer {
     pub title: String,
     pub owner: String,
     pub link: NewLink,
+    /// The app's own id for it, one for each customer of the app.
+    pub their_id: Option<String>,
+    /// Whoever knows that another customer had that id says which, or nothing is made. An agent need not: it waits
+    /// for a person.
+    pub had_by: Option<OrganizationId>,
+}
+
+/// The customer that the app called by an id before. What it is called is asked each time that it is shown, and
+/// written down nowhere with the event: what somebody had removed is not kept under another name.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HadBy {
+    pub customer: OrganizationId,
+    /// What it was called when its yes was told (ADR 0002), and not what it calls itself now. None as it is
+    /// written down, once it is removed for good, and when nothing here says it any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// It is removed for good.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+impl HadBy {
+    #[must_use]
+    pub const fn new(customer: OrganizationId) -> Self {
+        Self {
+            customer,
+            title: None,
+            gone: false,
+        }
+    }
+}
+
+/// What was read to show it is no part of what happened, or of what was asked for.
+impl PartialEq for HadBy {
+    fn eq(&self, other: &Self) -> bool {
+        self.customer == other.customer
+    }
+}
+
+impl Eq for HadBy {}
+
+/// A customer as whoever manages the app reads it. Nothing of its people is in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Customer {
+    pub organization: Mention<OrganizationId>,
+    pub their_id: Option<String>,
+    pub since: OffsetDateTime,
 }
 
 /// Somebody who signs up to an app.
@@ -254,8 +303,11 @@ pub enum WhoSignsUp<'a> {
     /// Somebody who is signed in. They are asked what is theirs as when they accept an invitation.
     Known {
         by: &'a FullySignedIn,
-        /// It has to count as theirs already.
+        /// It has to count as theirs already, and where the app names domains they have shown it in this browser
+        /// a moment ago as well.
         address: &'a str,
+        /// The hash of the browser's cookie.
+        browser: [u8; 32],
         keeps: &'a Keeps,
         passkey: Option<&'a NewPasskey>,
     },
@@ -267,11 +319,14 @@ pub struct ToSignUp {
     pub joins: ToJoin,
     /// What an invitation says that is open there for the address, once that counts as theirs.
     pub invited: Option<InvitedThere>,
+    /// Somebody there says yes before the app opens. Not for whoever is invited.
+    pub waits: bool,
 }
 
 /// What came of signing up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignedUp {
+    /// They belong there. Whether the app is open to them yet is for the settings of its sign-up to say.
     Joined(OrganizationId),
     /// The app takes nobody in there: nobody turned that on, it is off or gone, or the organization was not made
     /// for it or has closed it.
@@ -285,6 +340,13 @@ pub enum SignedUp {
     NotShown,
     /// The address does not count as theirs.
     NotTheirAddress,
+    /// The app takes addresses of some domains, and it was long ago that they showed this one. Nothing is said
+    /// yet of whether it is of one.
+    ShowAgain,
+    /// The app takes addresses of other domains.
+    WrongDomain,
+    /// They would wait for a yes, and wait for as many answers as anybody can.
+    WaitsForMost,
     /// They belonged there and do not any more. An admin invites them, or they stay out.
     HasLeft,
     /// They stay out for one of the reasons for which nobody accepts an invitation. Nothing was changed.
@@ -304,13 +366,51 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
     /// Makes an organization with its roles, opens the app to it and invites its first owner, all in one step. For
     /// whoever manages the apps of the organization that the app belongs to. It opens an app of theirs to people
     /// outside, as an offer does, so an agent waits for a person's word, whatever its key may do. One that is handed
-    /// the link could be that owner, and a key for named apps is refused that.
+    /// the link could be that owner, and a key for named apps is refused that. Says which organization it is: with
+    /// the same `once` again, the one that was made then.
     fn make_customer(
         &self,
         by: &Acting,
         new: &NewCustomer,
+        once: Option<&Once>,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<InvitationId, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Made<OrganizationId>, Self::Error>> + Send;
+
+    /// The organizations that were made for an app of this one and keep it open, or the one that it calls
+    /// `their_id`.
+    fn customers(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        their_id: Option<&str>,
+        page: Page<OrganizationId>,
+    ) -> impl Future<Output = Result<Listed<Customer>, Self::Error>> + Send;
+
+    fn customer(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: OrganizationId,
+    ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
+
+    /// The app that the caller's organization was made for, as a customer, and whose it is.
+    fn whose_customer(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<Option<InvitedTo>, Self::Error>> + Send;
+
+    /// Writes down the app's own id for a customer of it, or none. `in_place_of` is the one that it has now, and
+    /// none when it has none: otherwise nothing is changed. Of one that another customer had, a person says which
+    /// it was with `had_by`, and an agent waits for a person.
+    fn set_their_id(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: OrganizationId,
+        their_id: Option<&str>,
+        in_place_of: Option<&str>,
+        had_by: Option<OrganizationId>,
+    ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
 
     /// What somebody who is signed in is asked before they sign up, or why they cannot. Nothing is changed.
     fn asked_at_sign_up(
@@ -319,6 +419,7 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         app: AppId,
         to: &SignsUpTo,
         address: &str,
+        browser: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Result<ToSignUp, SignedUp>, Self::Error>> + Send;
 

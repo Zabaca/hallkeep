@@ -25,6 +25,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
             "hallkeep-keys",
             "hallkeep-look",
             "hallkeep-outside",
+            "hallkeep-sign-up",
         ],
     ),
     ("hallkeep-front-check", &["hallkeep-core", "hallkeep-keys"]),
@@ -56,6 +57,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
             "hallkeep-keys",
             "hallkeep-look",
             "hallkeep-outside",
+            "hallkeep-sign-up",
         ],
     ),
     (
@@ -84,6 +86,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
             "hallkeep-outside",
             "hallkeep-saml-sign-in",
             "hallkeep-scim",
+            "hallkeep-sign-up",
             "hallkeep-signin",
             "hallkeep-store",
             "hallkeep-visits",

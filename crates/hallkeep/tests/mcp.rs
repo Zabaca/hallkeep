@@ -106,6 +106,15 @@ impl Place {
                 at = at.replace(part, &self.server.database.value(last).await);
             }
         }
+        if at.contains("{customer}") {
+            let last = format!(
+                "SELECT served_organization_id::text FROM app_organizations
+                WHERE organization_id = '{}' AND made_for_app ORDER BY created_at DESC LIMIT 1",
+                a.organization
+            );
+            let last = format!("SELECT coalesce(({last}), 'no customer')");
+            at = at.replace("{customer}", &self.server.database.value(last).await);
+        }
         at = at
             .replace("{organization}", "org-a")
             .replace("{person}", &a.shared.membership.to_string())
@@ -1224,10 +1233,16 @@ fn without_what_is_new(text: &str) -> String {
         let digits = word.strip_suffix('Z');
         digits.is_some_and(|all| !all.is_empty() && all.bytes().all(|c| c.is_ascii_digit()))
     };
+    // The short name of a customer, `customer-6a1d2b3c4d5e`: the end of its id, which can have no digit.
+    let is_customer = |word: &str| {
+        let end = word.strip_prefix("customer-");
+        end.is_some_and(|end| end.len() == 12 && end.bytes().all(|c| c.is_ascii_hexdigit()))
+    };
     let is_new = |word: &str| {
         let digits = word.bytes().filter(u8::is_ascii_digit).count();
         let bare = word.trim_end_matches(|c| !in_a_word(c));
-        digits > 2 || word.len() > 40 || is_reference(bare) || ends_a_time(bare)
+        let is_made = is_reference(bare) || ends_a_time(bare) || is_customer(bare);
+        digits > 2 || word.len() > 40 || is_made
     };
     let words = text.split_inclusive(|c| !in_a_word(c));
     words
@@ -1247,6 +1262,15 @@ fn a_time_is_new_however_short_its_end_is() {
     }
 }
 
+#[test]
+fn the_name_of_a_new_customer_is_new_also_without_a_digit() {
+    for name in ["customer-6a1d2b3c4d5e", "customer-ebfebdecfdab"] {
+        let text = format!("\"name\": \"{name}\", \"title\": \"customer-facing\"");
+        let left = "\"name\": \"#, \"title\": \"customer-facing\"";
+        assert_eq!(without_what_is_new(&text), left);
+    }
+}
+
 /// Everything about one person as it was, with the address that somebody else wrote for them: whether they
 /// have shown it anywhere, and whether they have said here that it is theirs.
 fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
@@ -1262,9 +1286,9 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
         DELETE FROM known_files; DELETE FROM named_in_files; DELETE FROM named_in_plans;
         DELETE FROM saml_person_ids; DELETE FROM saml_names;
         DELETE FROM sign_ups; DELETE FROM app_organizations WHERE served_organization_id IN
-            (SELECT id FROM organizations WHERE title LIKE 'Customers of %');
-        DELETE FROM organizations WHERE title LIKE 'Customers of %';
-        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
+            (SELECT id FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery');
+        DELETE FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery';
+        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links; DELETE FROM app_their_ids;
         DELETE FROM leaving_dates;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
@@ -1274,11 +1298,14 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
             name = 'shared', created_at = now() - interval '30 days', ended_at = NULL, last_ended_at = NULL, back_since = NULL,
             came_back_at = NULL, changed_at = NULL, changed_by_membership = NULL, changed_by_agent = NULL WHERE id = '{id}';
         {}
+        DELETE FROM known_elsewhere WHERE membership_id = '{id}';
+        INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made)
+            VALUES ('{org}', '{id}', '{who}', 'authentik', 'shared there', 'shared', true);
         INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
-            VALUES (gen_random_uuid(), '{}', '{}', '{id}', '{who}', now(), now() + interval '30 days')",
+            VALUES (gen_random_uuid(), '{org}', '{}', '{id}', '{who}', now(), now() + interval '30 days')",
         if shown { &show } else { "" },
-        a.organization,
-        a.app.as_uuid()
+        a.app.as_uuid(),
+        org = a.organization,
     )
 }
 
@@ -1375,7 +1402,17 @@ async fn all_that_is_told(
                     (said.status, said.body)
                 };
                 let what = format!("{method} {path} {body}, by an agent: {by_an_agent}");
-                assert!(status < 300 || status == 409, "{what}: {status} {said}");
+                // Some things only a person does, which an agent reads whoever it is about.
+                let is_for_people = by_an_agent && said.contains("\"for_people\"");
+                assert!(
+                    status < 300 || status == 409 || is_for_people,
+                    "{what}: {status} {said}"
+                );
+                if *path == "/api/v1/organizations/{organization}/not-come/letters" && !by_an_agent
+                {
+                    let said: Value = serde_json::from_str(&said).unwrap();
+                    assert_eq!(said["sent"][0]["id"], json!(id.to_string()), "{said}");
+                }
                 let page: Option<Value> = serde_json::from_str(&said).ok();
                 let page =
                     page.and_then(|said| said["approval"]["page"].as_str().map(str::to_owned));
@@ -1427,8 +1464,11 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "app") => vec![app],
             (.., "group") => vec!["staff"],
             (.., "search") => vec!["guess", "shared"],
+            // A colour that is tried on the preview of a sign-in page: `#1a7f64`.
+            (.., "colour") => vec!["%231a7f64"],
             (.., "called") => vec!["shared"],
-            (.., "address") => vec!["guess@example.com"],
+            (.., "address" | "their_id") => vec!["guess@example.com"],
+            (.., "domain") => vec!["example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
             // What an app calls itself, compared with the apps here alone: an id that is somebody's address
             // finds the app that calls itself so, whoever's the address is.
@@ -1502,12 +1542,26 @@ fn about_a_person(
             "/api/v1/organizations/{organization}/people/{person}/recovery",
             &nothing,
         ),
+        // Only whoever was brought and has not come gets one, and that they are among these is asked below.
+        ("post", "/not-come/letters") => vec![(None, json!({ "people": [person] }))],
         ("post", "/people/{person}/roles") => vec![(None, role)],
         ("delete", "/people/{person}/roles/{inside_role}") => after(
             "/api/v1/organizations/{organization}/people/{person}/roles",
             &role,
         ),
         ("post", "/plans") => vec![(None, plan)],
+        // The owner of a new customer is written to, and whether the address is somebody's is not said.
+        ("post", "/apps/{app}/customers") => ["guess@example.com", "new@example.com"]
+            .map(|owner| (None, json!({ "title": "Lakeside Bakery", "owner": owner })))
+            .into(),
+        // The app's own id for a customer is any text, also an address.
+        ("patch", "/apps/{app}/customers/{customer}") => vec![(
+            Some((
+                "/api/v1/organizations/{organization}/apps/{app}/customers",
+                json!({ "title": "Lakeside Bakery", "owner": "guess@example.com" }),
+            )),
+            json!({ "their_id": "guess@example.com" }),
+        )],
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }
@@ -1530,6 +1584,11 @@ fn about_a_person(
             None,
             json!({ "saml": { "addresses": [{ "address": "https://wiki.example.com/3" }] } }),
         )],
+        // What it knows of somebody is held against what is sent.
+        ("post", "/apps/{app}/people/known-again") => ["guess-7", "guess@example.com"]
+            .map(|id| json!({ "person": person, "person_there": "guess-7", "id": id, "sign_in_name": "guess@example.com" }))
+            .map(|one| (None, json!({ "people": [one, { "person": person }] })))
+            .into(),
         // An id that is the address of somebody else here is refused, and what they have shown elsewhere is
         // not looked at.
         ("post", "/apps/{app}/saml/people") => vec![
@@ -1552,6 +1611,7 @@ fn about_a_person(
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
+        | ("patch" | "delete", "/apps/{app}/provisioning")
         | ("put" | "delete", "/look/picture" | "/look/picture-dark")
         | ("put" | "delete", "/apps/{app}/look/picture" | "/apps/{app}/look/picture-dark")
         | (
@@ -1571,6 +1631,7 @@ fn about_a_person(
             | "/apps/{app}/secret"
             | "/keys/{key}/renew"
             | "/outside-logins"
+            | "/outside-logins/{outside_login}/turn-off"
             | "/saml/keys"
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",

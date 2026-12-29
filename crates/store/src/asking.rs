@@ -61,7 +61,7 @@ impl Tx<AsPerson> {
     /// list of apps has it. What was given and does not open any more is not here either. Nothing is open to
     /// somebody who is disabled. Nor is what waits by name for an organization that they belong to and that does
     /// not have it, having joined it or come back since: they can ask there now.
-    async fn asked_for(&mut self) -> Result<Vec<AskedFor>> {
+    pub(crate) async fn asked_for(&mut self) -> Result<Vec<AskedFor>> {
         let rows = sqlx::query(
             "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason, q.yes_at,
                 q.named, q.asked_of
@@ -111,7 +111,7 @@ impl Tx<AsPerson> {
 
     /// The same for whatever the reason was that they were turned away: one row, and one job that looks what
     /// can come of it.
-    async fn note_asking(
+    pub(crate) async fn note_asking(
         &mut self,
         app: AppId,
         title: &str,
@@ -385,7 +385,7 @@ macro_rules! select_requests {
         concat!(
             "SELECT r.id, r.why, r.created_at, r.expires_at, r.person_id,
                 m.id AS membership_id, m.name::text AS membership_name, m.address::text,
-                m.address_said,
+                m.address_said, m.is_stranger,
                 EXISTS (SELECT FROM memberships o
                     WHERE o.name_here = m.name_here AND o.id <> m.id AND o.ended_at IS NULL)
                     AS name_is_shared,
@@ -418,6 +418,7 @@ fn read(row: &PgRow) -> Result<Found> {
             // Until it is looked up: see [`Tx::with_verified`].
             address_is_verified: false,
             name_is_shared: row.try_get("name_is_shared")?,
+            is_stranger: row.try_get("is_stranger")?,
         },
         app: mention(row, ["app_id", "app_name", "app_title"], AppId::from_uuid)?,
         why: row.try_get("why")?,
@@ -519,14 +520,7 @@ impl Tx<InOrganization> {
 
     /// One letter to each admin but whoever asks, if nobody else waits for them already.
     async fn tell_admins(&mut self, new: AccessRequestId, but: MembershipId) -> Result<()> {
-        let sends_mail = self.sends_mail
-            || sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM mail_settings WHERE organization_id = $1)",
-            )
-            .bind(self.organization())
-            .fetch_one(self.connection())
-            .await?;
-        if !sends_mail {
+        if !self.can_write().await? {
             return Ok(());
         }
         // Somebody who waits already, and then somebody else than them. Each is found at once, however many
@@ -571,22 +565,50 @@ impl Tx<InOrganization> {
         .bind(first)
         .fetch_all(self.connection())
         .await?;
-        let organization = OrganizationId::from_uuid(self.organization());
         for admin in admins {
-            self.queue(&NewJob {
-                id: JobId::new(),
-                whose: Whose::Organization(organization),
-                app: None,
-                // Where one waits for the mail server already, it says the same.
-                key: format!("who waits, to {admin}"),
-                work: Work::TellWhoWaits {
-                    admin: MembershipId::from_uuid(admin),
-                },
-                sealed: None,
-            })
-            .await?;
+            self.tell_who_waits(MembershipId::from_uuid(admin)).await?;
         }
         Ok(())
+    }
+
+    /// Whoever may answer from now on, and could not before, hears that somebody waits: the letter went to those who
+    /// could when the first of them asked, and there may have been nobody.
+    pub(crate) async fn tell_new_admin(&mut self, admin: MembershipId) -> Result<()> {
+        let somebody_waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM access_requests
+                WHERE organization_id = $1 AND expires_at - now() > '0' AND membership_id <> $2)",
+        )
+        .bind(self.organization())
+        .bind(admin.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        if somebody_waits && self.can_write().await? {
+            self.tell_who_waits(admin).await?;
+        }
+        Ok(())
+    }
+
+    async fn can_write(&mut self) -> Result<bool> {
+        if self.sends_mail {
+            return Ok(true);
+        }
+        let own = "SELECT EXISTS (SELECT FROM mail_settings WHERE organization_id = $1)";
+        let own = sqlx::query_scalar(own).bind(self.organization());
+        Ok(own.fetch_one(self.connection()).await?)
+    }
+
+    async fn tell_who_waits(&mut self, admin: MembershipId) -> Result<()> {
+        let organization = OrganizationId::from_uuid(self.organization());
+        self.queue(&NewJob {
+            id: JobId::new(),
+            whose: Whose::Organization(organization),
+            app: None,
+            // Where one waits for the mail server already, it says the same.
+            key: format!("who waits, to {admin}"),
+            work: Work::TellWhoWaits { admin },
+            sealed: None,
+        })
+        .await
     }
 
     async fn who_waits(
@@ -756,6 +778,7 @@ impl Answers for Store {
             let rows = sqlx::query(select_requests!(
                 "AND ($3::uuid IS NULL OR r.id > $3) AND ($5::uuid IS NULL OR r.app_id = $5)
                 AND ($6::uuid IS NULL OR r.membership_id = $6)
+                AND ($7::text IS NULL OR split_part(m.address_key, '@', -1) = $7)
                 ORDER BY r.id LIMIT $4"
             ))
             .bind(tx.organization())
@@ -764,6 +787,7 @@ impl Answers for Store {
             .bind(rows_of(&page))
             .bind(filter.app.map(AppId::as_uuid))
             .bind(filter.person.map(MembershipId::as_uuid))
+            .bind(&filter.domain)
             .fetch_all(tx.connection())
             .await?;
             let Listed { items, more } = listed(rows, page.limit, read)?;
@@ -1595,6 +1619,45 @@ mod tests {
         }
         assert_eq!(all[..2], all[2..]);
         assert_ne!(all[0], all[1]);
+    }
+
+    /// Whoever asked for an app at two organizations, which the app had named one after the other, is told of each
+    /// yes, by a letter for each.
+    #[tokio::test]
+    async fn whoever_asked_at_two_organizations_is_told_of_each_yes() {
+        let fixture = Fixture::create().await;
+        let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+        let person = a.shared.person.as_uuid();
+        let named = "UPDATE memberships SET name = 'At-' || organization_id";
+        database
+            .run(format!("{named} WHERE person_id = '{person}'"))
+            .await;
+        let app = payroll(&fixture).await;
+        fixture.open_app(app, a.organization, b.organization).await;
+        for side in [a, b] {
+            let (who, named) = (a.shared.person, Some(side.organization));
+            let asked = store.ask_for_access(who, app, "Payroll", None, named, now());
+            asked.await.unwrap();
+        }
+        pass_on(&fixture, now()).await;
+        for side in [a, b] {
+            let request = one(&fixture, side).await.id;
+            let by = Acting::operator(side.organization);
+            let done = store.answer_access_request(&by, request, &YES, now());
+            done.await.unwrap();
+        }
+        let mut names = [a, b].map(|side| format!("At-{}", side.organization));
+        names.sort();
+        assert_eq!(answers(&fixture).await, names.join(" "));
+        for side in [a, b] {
+            let from = side.organization;
+            let asked = format!("SELECT id FROM asked_access WHERE named = '{from}'");
+            let asked = database.value(asked).await;
+            let member = side.shared.membership;
+            let told = store.answer_to_tell(from, member, asked.parse().unwrap(), now());
+            let told = told.await.unwrap().map(|told| told.said);
+            assert_eq!(told, Some(Said::Yes), "{from}");
+        }
     }
 
     /// Only the functions of migration 0037 go by this name, and it opens nothing more than they need.

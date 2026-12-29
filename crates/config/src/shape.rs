@@ -707,7 +707,16 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("end_saml_key", "It ends for good, and is done once."),
     ("read_saml_metadata", "It only looks."),
+    (
+        "change_provisioning",
+        "It takes a token that the app is tried with at once, so it is done by hand.",
+    ),
+    (
+        "remove_provisioning",
+        "It leaves accounts open that nothing here closes after, so it is done by hand.",
+    ),
     ("check_saml_change", "It only looks."),
+    ("are_known_again", "It only looks."),
     (
         "set_saml_person_id",
         "Whose something at an app is, is said by somebody who knows, for one person at a time.",
@@ -745,7 +754,17 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "let_people_sign_up.owner",
         "The first time it makes an organization and invites its owner, which no file does. A file does not say yet whether people can sign up.",
     ),
+    ("let_people_sign_up.domains", "As for letting them."),
+    ("let_people_sign_up.waits", "As for letting them."),
     ("stop_sign_up", "As for letting them."),
+    (
+        "make_customer",
+        "Customers come and go by the thousand, each made with an invitation to its owner. A file is one organization's setup.",
+    ),
+    (
+        "change_customer",
+        "As for making one: it is the app that keeps what it calls them.",
+    ),
     (
         "give_up_app",
         "It ends what two organizations agreed on, and both know of it.",
@@ -764,6 +783,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     (
         "start_recovery",
         "It sends somebody a letter once, and what they do with it is theirs.",
+    ),
+    (
+        "write_to_not_come",
+        "It sends several people a letter once, as for one.",
     ),
     (
         "stop_recovery",
@@ -809,6 +832,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("change_outside_login", "As for adding one."),
     ("remove_outside_login", "As for adding one."),
+    (
+        "turn_off_outside_login",
+        "As for adding one. It cannot wait for a file either.",
+    ),
     ("make_plan", "It is how a file is used."),
     (
         "weigh_rules",
