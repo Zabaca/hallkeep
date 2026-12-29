@@ -73,9 +73,7 @@ const Last = ({ app }: { app: AppInFull }) => {
   const when = inASentence(sent.at);
   return (
     <>
-      <Says>
-        {words.last(sent.actor.name ?? words.somebody, app.title, organization, when)}
-      </Says>
+      <Says>{words.last(sent.actor.name ?? words.somebody, app.title, organization, when)}</Says>
       <p>{words.onlyIt(app.title)}</p>
       {asked !== null && asked.reference !== null && (
         <Stopped
