@@ -2882,3 +2882,77 @@ async fn the_command_that_takes_an_address_back_has_a_plain_word_in_it() {
         assert!(said.contains(&command), "{said}");
     }
 }
+
+/// Ticket 42: whoever is to own an app's new customer reads who sees that they use the app, before they join, and
+/// has it by joining.
+#[tokio::test]
+async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let app = App::add(&mut owner).await;
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM, "their_id": "account-7" });
+    let made = owner
+        .post(&format!("{HERE}/apps/wiki/customers"), &lakeside)
+        .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = made.json()["link"].as_str().unwrap().to_owned();
+    let link = link.strip_prefix(ISSUER).unwrap().to_owned();
+
+    let mut browser = server.browser();
+    let page = browser.get(&link).await;
+    for shown in [
+        "Join Lakeside Bakery",
+        "You can open Wiki once you join.",
+        "Northwind Dental sees who here uses Wiki.",
+    ] {
+        assert!(page.body.contains(shown), "{shown}: {}", page.body);
+    }
+    let mut passkey = Passkey::new();
+    let done = browser.make(&link, called("Sam Ito"), &mut passkey).await;
+    assert_eq!(done.onward(), "/");
+    let claims = app.opened_by(&mut browser).await;
+    assert_eq!(claims["organization"]["id"], made.json()["id"], "{claims}");
+
+    let found = owner
+        .get(&format!("{HERE}/apps/wiki/customers?their_id=account-7"))
+        .await;
+    assert_eq!(found.json()["items"][0]["id"], made.json()["id"]);
+}
+
+/// Ticket 42 and refusal R26: an agent makes no customer without a person's yes, and the yes makes the one that
+/// was shown, by its id.
+#[tokio::test]
+async fn an_agents_customer_is_the_one_that_a_persons_yes_makes() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let key = json!({ "agent": "ops", "role": "admin", "expires_in_days": 1 });
+    let key = owner.post(&format!("{HERE}/keys"), &key).await;
+    let key = key.json()["secret"].as_str().unwrap().to_owned();
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM });
+    let url = format!("{}{HERE}/apps/wiki/customers", server.base);
+    let asked = server.http.post(url).bearer_auth(key).json(&lakeside);
+    let asked = asked.send().await.unwrap();
+    assert_eq!(asked.status().as_u16(), 202);
+    let asked: Value = asked.json().await.unwrap();
+    let there = "SELECT count(*) FROM organizations";
+    assert_eq!(server.database.value(there).await, "1");
+
+    let path = asked["approval"]["page"].as_str().unwrap();
+    let path = path.strip_prefix(ISSUER).unwrap().to_owned();
+    let page = owner.get(&path).await;
+    for shown in ["Lakeside Bakery", "It is not made yet.", "nothing here"] {
+        assert!(page.body.contains(shown), "{shown}: {}", page.body);
+    }
+    let seen = field(&page.body, "seen");
+    let yes = format!("form={}&seen={seen}&answer=yes", page.form_token());
+    let done = owner.submit(&path, yes).await;
+    assert!(done.status < 400, "{}", done.body);
+
+    // What waited has the id of the organization in it, and the yes made that one.
+    let made = "SELECT id FROM organizations WHERE title = 'Lakeside Bakery'";
+    let made = server.database.value(made).await;
+    let kept = format!("SELECT count(*) FROM approvals WHERE change::text LIKE '%{made}%'");
+    assert_eq!(server.database.value(&kept).await, "1", "{made}");
+}
