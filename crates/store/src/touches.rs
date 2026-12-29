@@ -1,7 +1,7 @@
 //! Whom a change of the sign-in rules touches (ticket 24): the questions, which are asked of each member
 //! in their own scope and say of nobody who it was. What comes of them, `core` says.
 
-use hallkeep_core::{Acting, Has, JOINED_LATELY, RulesChange, Touches, Weighing};
+use hallkeep_core::{Acting, Has, JOINED_LATELY, OutsideLoginId, RulesChange, Touches, Weighing};
 use sqlx::postgres::PgRow;
 use sqlx::{Executor, Row};
 use time::OffsetDateTime;
@@ -23,7 +23,9 @@ use crate::scope::{InOrganization, Tx};
 /// - Each question compares with `m.person_id` and gives a value, so it is asked anew for each person. An
 ///   `EXISTS` there could be answered for all at once, in the scope of whoever comes first, and would say of
 ///   everybody else that they have nothing.
-const WHAT_MEMBERS_HAVE: &str = "SELECT has, count(*) AS people FROM (
+macro_rules! what_members_have {
+    ($more:literal) => {
+        concat!("SELECT has, count(*) AS people FROM (
         SELECT CASE WHEN set_config('hallkeep.person', m.person_id::text, true) <> '' THEN ARRAY[
             (SELECT count(*) > 0 FROM passkeys k WHERE k.person_id = m.person_id
                 AND k.passkey_domain = (SELECT passkey_domain FROM issuers)),
@@ -36,11 +38,25 @@ const WHAT_MEMBERS_HAVE: &str = "SELECT has, count(*) AS people FROM (
                 AND e.verified_at IS NULL)
             OR (SELECT count(*) > 0 FROM memberships o WHERE o.person_id = m.person_id
                 AND o.ended_at IS NULL AND NOT EXISTS (SELECT FROM person_emails e
-                    WHERE e.person_id = m.person_id AND e.address_key = o.address_key))
+                    WHERE e.person_id = m.person_id AND e.address_key = o.address_key))",
+            $more, "
         ] END AS has
         FROM memberships m WHERE m.organization_id = $1 AND m.ended_at IS NULL
             AND greatest(m.created_at, m.came_back_at) <= $2 AND m.address_said
-    ) asked GROUP BY has";
+    ) asked GROUP BY has")
+    };
+}
+const WHAT_MEMBERS_HAVE: &str = what_members_have!("");
+
+/// The same, and whether they come in by the outside login $3, and by another one that is on.
+const WHAT_THEY_HAVE_AND_COME_BY: &str = what_members_have!(
+    ",
+            (SELECT count(*) > 0 FROM outside_people o WHERE o.person_id = m.person_id
+                AND o.organization_id = $1 AND o.login_id = $3),
+            (SELECT count(*) > 0 FROM outside_people o JOIN outside_editions e
+                    ON e.organization_id = o.organization_id AND e.login_id = o.login_id
+                WHERE o.person_id = m.person_id AND o.organization_id = $1 AND o.login_id <> $3)"
+);
 
 impl Store {
     /// See [`hallkeep_core::Organizations::weigh_rules`].
@@ -74,6 +90,23 @@ impl Store {
     }
 }
 
+/// What somebody has, by the answers to [`WHAT_MEMBERS_HAVE`].
+fn in_row(
+    [passkey, password, second_step, address, not_shown]: [bool; 5],
+    sends_mail: bool,
+) -> Has {
+    Has {
+        passkeys: usize::from(passkey),
+        // When it was set says nothing here.
+        password_since: password.then_some(OffsetDateTime::UNIX_EPOCH),
+        second_step,
+        recovery_codes: 0,
+        address,
+        gets_codes: address && sends_mail,
+        to_show: sends_mail && not_shown,
+    }
+}
+
 impl Tx<InOrganization> {
     /// How many are only counted: who joined after then, and of the others who have not said that their
     /// address is theirs.
@@ -96,37 +129,57 @@ impl Tx<InOrganization> {
         joined_by: OffsetDateTime,
     ) -> Result<()> {
         let sends_mail = self.sends_mail;
-        for row in self.what_members_have(joined_by).await? {
-            let has: [bool; 5] = row.try_get("has")?;
-            let [passkey, password, second_step, address, not_shown] = has;
-            let has = Has {
-                passkeys: usize::from(passkey),
-                // When it was set says nothing here.
-                password_since: password.then_some(OffsetDateTime::UNIX_EPOCH),
-                second_step,
-                recovery_codes: 0,
-                address,
-                gets_codes: address && sends_mail,
-                to_show: sends_mail && not_shown,
-            };
+        for row in self.what_members_have(joined_by, None).await? {
             let people: i64 = row.try_get("people")?;
-            weighing.add_people(&has, people.unsigned_abs());
+            weighing.add_people(
+                &in_row(row.try_get("has")?, sends_mail),
+                people.unsigned_abs(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The same of those alone who come in by this outside login. Not of whoever comes by another that is on, where
+    /// `another` says that such a one counts.
+    pub(crate) async fn weigh_who_came_by(
+        &mut self,
+        weighing: &mut Weighing<'_>,
+        joined_by: OffsetDateTime,
+        login: OutsideLoginId,
+        another: bool,
+    ) -> Result<()> {
+        let sends_mail = self.sends_mail;
+        for row in self.what_members_have(joined_by, Some(login)).await? {
+            let [a, b, c, d, e, by_it, by_another]: [bool; 7] = row.try_get("has")?;
+            if by_it && !(another && by_another) {
+                let people: i64 = row.try_get("people")?;
+                weighing.add_people(&in_row([a, b, c, d, e], sends_mail), people.unsigned_abs());
+            }
         }
         Ok(())
     }
 
     /// Asks [`WHAT_MEMBERS_HAVE`], and comes back to the organization from the person who was last.
-    async fn what_members_have(&mut self, joined_by: OffsetDateTime) -> Result<Vec<PgRow>> {
+    async fn what_members_have(
+        &mut self,
+        joined_by: OffsetDateTime,
+        login: Option<OutsideLoginId>,
+    ) -> Result<Vec<PgRow>> {
         // Each question is about one person. When Postgres counted a table while it was empty it would read
         // all of it each time, so here it always goes by an index.
         let settings = "SET LOCAL enable_seqscan = off; SET LOCAL jit = off";
         self.connection().execute(settings).await?;
         let organization = self.organization();
-        let rows = sqlx::query(WHAT_MEMBERS_HAVE)
-            .bind(organization)
-            .bind(joined_by)
-            .fetch_all(self.connection())
-            .await;
+        let asked = match login {
+            None => sqlx::query(WHAT_MEMBERS_HAVE)
+                .bind(organization)
+                .bind(joined_by),
+            Some(login) => sqlx::query(WHAT_THEY_HAVE_AND_COME_BY)
+                .bind(organization)
+                .bind(joined_by)
+                .bind(login.as_uuid()),
+        };
+        let rows = asked.fetch_all(self.connection()).await;
         let returned = self.come_back().await;
         // What failed first says why. The way back fails after it in any case.
         let rows = rows?;
@@ -755,7 +808,7 @@ mod tests {
                 .await
                 .unwrap();
             let mut all = Vec::new();
-            for row in tx.what_members_have(now()).await.unwrap() {
+            for row in tx.what_members_have(now(), None).await.unwrap() {
                 let has: [bool; 5] = row.get("has");
                 all.extend(vec![
                     has;

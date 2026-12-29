@@ -465,6 +465,9 @@ pub struct OutsideLoginSetUp {
     /// `here_or_invited` or `everybody`.
     #[schema(example = "here_or_invited")]
     lets_in: String,
+    /// True when people came in by it at that time. Absent when nobody could.
+    #[schema(nullable = false)]
+    on: Option<bool>,
 }
 
 /// Apps that somebody has, or ever had.
@@ -791,12 +794,15 @@ fn fields(changes: &[Change]) -> String {
 
 /// What an outside login is called, and where it leads whatever it is called.
 fn leads_to(login: &Named<OutsideLoginId>, set_up: &OutsideLoginNoted) -> String {
-    let to = match (&set_up.issuer, set_up.kind.as_str()) {
+    format!("{}, which leads to {}", login.name, where_to(set_up))
+}
+
+pub(crate) fn where_to(set_up: &OutsideLoginNoted) -> &str {
+    match (&set_up.issuer, set_up.kind.as_str()) {
         (Some(issuer), _) => issuer,
         (None, "github") => "GitHub",
         (None, _) => "Google",
-    };
-    format!("{}, which leads to {to}", login.name)
+    }
 }
 
 /// The role in an app that access came with.
@@ -1237,6 +1243,9 @@ pub fn did(event: &Event) -> String {
         }
         Event::OutsideLoginRemoved { login, set_up } => {
             format!("removed the outside login {}", leads_to(login, set_up))
+        }
+        Event::OutsideLoginTurnedOff { login, set_up, .. } => {
+            format!("turned off the outside login {}", leads_to(login, set_up))
         }
         Event::OutsideLoginConnected { login } => {
             format!("connected an account of theirs at {}", login.name)
