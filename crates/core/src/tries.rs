@@ -62,17 +62,32 @@ pub enum Try {
     /// Asking for access to an app. Whatever comes of it, they get the same page.
     AccessAsked,
 
-    // 41. A letter to somebody who signs up counts under each of the three.
+    // 41. A letter to somebody who signs up counts under each of the next six.
     /// To this address. Digits that were right give it back.
     SignUpLetter,
     /// From this network, whatever becomes of it: a script that reads its own mail types every code.
     SignUpFrom,
+    /// For all apps together. Digits that were right give it back.
+    SignUpOfAll,
     /// For this app. Digits that were right give it back.
     SignUpOfApp,
+    /// For this app from this network, asked right after [`Try::SignUpOfApp`]. Digits that were right give it back, so
+    /// it counts the letters that nobody answered.
+    SignUpShare,
+    /// To addresses at this domain from this network, whatever becomes of it: whoever has a domain has any number of
+    /// addresses there, and reads their mail.
+    SignUpDomain,
     /// The last button, from this network and whatever becomes of it. All who sign up to one organization wait in
     /// one line, so this is counted before they do.
     SignUp,
+    /// The same with an address at this domain, from everywhere. It is counted here and not with the letters, or a
+    /// stranger could use up what a company has by naming addresses there.
+    SignUpOfDomain,
 }
+
+/// How many letters to people who sign up to one app can be without an answer at once, and as many more in a day. An
+/// operator sets another number.
+pub const SIGN_UP_LETTERS: u32 = 1000;
 
 impl Try {
     /// The name it is counted under.
@@ -96,8 +111,12 @@ impl Try {
             Self::AccessAsked => "access_asked",
             Self::SignUpLetter => "sign_up_letter",
             Self::SignUpFrom => "sign_up_from",
+            Self::SignUpOfAll => "sign_up_of_all",
             Self::SignUpOfApp => "sign_up_of_app",
+            Self::SignUpShare => "sign_up_share",
+            Self::SignUpDomain => "sign_up_domain",
             Self::SignUp => "sign_up",
+            Self::SignUpOfDomain => "sign_up_of_domain",
         }
     }
 }
@@ -126,6 +145,11 @@ pub struct Growing {
 pub struct TryLimits {
     /// From one network, whatever it is about. An office is one, so this is wide.
     pub of_network: Rate,
+    /// Whether that is counted for each thing that it is about by itself.
+    pub is_of_each: bool,
+    /// So many at once from one network in its place, while more than half is used of what the try before it in the
+    /// same step has for everybody. So whoever is there first with many networks leaves room for others.
+    pub when_short: Option<u32>,
     /// About one person or thing from one network. Nobody elsewhere is held back by it.
     pub of_one: Option<Growing>,
     /// About one person from everywhere together, where strangers cannot use it up or where there has
@@ -147,12 +171,19 @@ pub const ASKS: Rate = Rate {
 };
 
 impl Try {
-    /// The numbers are for an office of 500 people behind one address, who all come at the same
-    /// moment, each on the way to two apps.
+    /// As they are when the operator says nothing.
     pub fn limits(self) -> TryLimits {
+        self.limits_with(SIGN_UP_LETTERS)
+    }
+
+    /// The numbers are for an office of 500 people behind one address, who all come at the same
+    /// moment, each on the way to two apps. `letters` is what one app has as [`SIGN_UP_LETTERS`].
+    pub fn limits_with(self, letters: u32) -> TryLimits {
         let rate = |at_once, every| Rate { at_once, every };
         let network = |at_once, every| TryLimits {
             of_network: rate(at_once, every),
+            is_of_each: false,
+            when_short: None,
             of_one: None,
             of_person: None,
         };
@@ -225,7 +256,33 @@ impl Try {
             // It spares the operator's mail server, whose letters would land in spam for everybody. Whoever uses it
             // up keeps everybody new out of this app, and nobody who is here.
             Self::SignUpOfApp => TryLimits {
-                of_person: Some(rate(1000, Duration::seconds(90))),
+                of_person: Some(rate(letters, Duration::DAY / letters.max(1))),
+                ..network(500, Duration::seconds(5))
+            },
+            // One app that is attacked leaves two thirds for all others.
+            Self::SignUpOfAll => TryLimits {
+                of_person: Some(rate(
+                    letters.saturating_mul(3),
+                    Duration::DAY / letters.max(1) / 3,
+                )),
+                ..network(500, Duration::seconds(5))
+            },
+            // An office of 100 people who sign up on the same morning, some of whom ask twice. Four networks use up
+            // half of what an app has, and from then on it takes 25 more for the other half.
+            Self::SignUpShare => TryLimits {
+                is_of_each: true,
+                when_short: Some((letters / 50).max(1)),
+                ..network((letters / 8).max(1), Duration::DAY * 10 / letters.max(1))
+            },
+            // The same office, with addresses at its own domain. A script with a domain of its own has 144 a day after
+            // that, and leaves most of what its network has to the others there.
+            Self::SignUpDomain => TryLimits {
+                is_of_each: true,
+                ..network(120, Duration::minutes(10))
+            },
+            // A large company on its first day.
+            Self::SignUpOfDomain => TryLimits {
+                of_person: Some(rate(500, Duration::MINUTE)),
                 ..network(500, Duration::seconds(5))
             },
             // Half of the line that they wait in, which is done with two in a tenth of a second: no network fills
@@ -339,8 +396,12 @@ mod tests {
             Try::AccessAsked,
             Try::SignUpLetter,
             Try::SignUpFrom,
+            Try::SignUpOfAll,
             Try::SignUpOfApp,
+            Try::SignUpShare,
+            Try::SignUpDomain,
             Try::SignUp,
+            Try::SignUpOfDomain,
         ];
         let mut names = all.map(Try::as_str);
         names.sort_unstable();
@@ -393,9 +454,36 @@ mod tests {
             app.of_person,
             Some(Rate {
                 at_once: 1000,
-                every: Duration::seconds(90)
+                every: Duration::milliseconds(86_400)
             })
         );
+        let all = Try::SignUpOfAll.limits();
+        assert_eq!(
+            all.of_person,
+            Some(Rate {
+                at_once: 3000,
+                every: Duration::milliseconds(28_800)
+            })
+        );
+        // An office of 100 has room for all of them at once. No network has much of an app, and ten of them, each with
+        // all that it can have again, take no more than comes back.
+        let share = Try::SignUpShare.limits();
+        let domain = Try::SignUpDomain.limits();
+        assert!(share.is_of_each && domain.is_of_each);
+        assert_eq!(
+            (share.of_network.at_once, share.when_short),
+            (125, Some(20))
+        );
+        assert_eq!(share.of_network.every, app.of_person.unwrap().every * 10);
+        assert_eq!(domain.of_network.at_once, 120);
+        assert_eq!(domain.when_short, None);
+        assert_eq!(Try::SignUpOfDomain.limits().of_person.unwrap().at_once, 500);
+        // However few an operator allows, there is one.
+        for what in [Try::SignUpOfApp, Try::SignUpOfAll, Try::SignUpShare] {
+            let fewest = what.limits_with(1);
+            assert!(fewest.of_network.at_once >= 1 && fewest.when_short != Some(0));
+            assert!(fewest.of_person.is_none_or(|rate| rate.at_once >= 1));
+        }
         // Fewer than the 100 that wait for one organization at most.
         let last = Try::SignUp.limits();
         assert_eq!(
@@ -407,7 +495,7 @@ mod tests {
         );
         assert_eq!((last.of_one, last.of_person), (None, None));
         // Neither is held back by the network before what is meant to hold it back.
-        for what in [letter, app] {
+        for what in [letter, app, all] {
             assert!(what.of_network.at_once > from.of_network.at_once);
             assert!(what.of_network.every < from.of_network.every);
         }

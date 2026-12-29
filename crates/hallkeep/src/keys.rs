@@ -141,6 +141,14 @@ impl Opened {
         }
     }
 
+    /// The same, with as many letters to people who sign up to one app.
+    pub fn with_sign_up_letters(self, letters: u32) -> Self {
+        Self {
+            store: self.store.with_sign_up_letters(letters),
+            ..self
+        }
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }

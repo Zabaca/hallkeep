@@ -123,10 +123,52 @@ fn plain(about: &[u8]) -> Vec<u8> {
     text.map_or_else(|_| about.to_vec(), String::into_bytes)
 }
 
+/// One of the counts that a try takes from.
+#[derive(Clone, Copy)]
+struct Of {
+    count: Count,
+    rate: Rate,
+    /// See [`TryLimits::when_short`](hallkeep_core::TryLimits::when_short).
+    when_short: Option<u32>,
+    /// Whether it is everybody's together.
+    is_everybodys: bool,
+}
+
+impl Of {
+    fn new(count: Count, rate: Rate) -> Self {
+        Self {
+            count,
+            rate,
+            when_short: None,
+            is_everybodys: false,
+        }
+    }
+
+    /// How many are left alone when what everybody has is short.
+    fn leaves(&self, is_short: bool) -> u32 {
+        let most = self.when_short.filter(|_| is_short);
+        most.map_or(0, |most| self.rate.at_once.saturating_sub(most))
+    }
+
+    /// Whether more than half is used of what everybody has, when the next one is there `then`.
+    fn is_short(&self, then: OffsetDateTime, now: OffsetDateTime) -> bool {
+        let Rate { at_once, every } = self.rate;
+        self.is_everybodys && now - then < every * (at_once.saturating_sub(1) / 2)
+    }
+}
+
+/// What became of one that was to be taken.
+#[derive(Clone, Copy)]
+struct Taken {
+    is_held: bool,
+    /// When there is another one, which is long ago while there are many.
+    next: OffsetDateTime,
+}
+
 /// All that a try counts for.
 struct Counts {
     /// First, so that whoever sends thousands about different things is stopped by this one.
-    rates: Vec<(Count, Rate)>,
+    rates: Vec<Of>,
     growing: Option<(Count, Growing)>,
     /// Who waits for their turn to be counted, and where.
     line: Line,
@@ -142,18 +184,26 @@ enum Line {
 }
 
 impl Counts {
-    fn of(attempt: &Attempt<'_>, known: Option<PersonId>) -> Self {
-        let limits = attempt.what.limits();
+    fn of(attempt: &Attempt<'_>, known: Option<PersonId>, letters: u32) -> Self {
+        let limits = attempt.what.limits_with(letters);
         let kind = attempt.what.as_str();
         let place = known.map_or_else(|| network(attempt.from), person);
         let about = attempt.about.map(plain);
         let mut rates = Vec::with_capacity(2);
         if known.is_some() {
-            rates.push(((kind, place), OWN_TRIES));
+            rates.push(Of::new((kind, place), OWN_TRIES));
         } else {
-            rates.push(((kind, place), limits.of_network));
+            let each = about.as_ref().filter(|_| limits.is_of_each);
+            let place = each.map_or(place, |about| hashed("each", &[&place, about]));
+            rates.push(Of {
+                when_short: limits.when_short,
+                ..Of::new((kind, place), limits.of_network)
+            });
             if let (Some(about), Some(rate)) = (&about, limits.of_person) {
-                rates.push(((kind, hashed("everywhere", &[about])), rate));
+                rates.push(Of {
+                    is_everybodys: true,
+                    ..Of::new((kind, hashed("everywhere", &[about])), rate)
+                });
             }
         }
         let growing = about.zip(limits.of_one);
@@ -173,7 +223,7 @@ impl Counts {
     }
 
     fn all(&self) -> impl Iterator<Item = Count> {
-        let rates = self.rates.iter().map(|(count, _)| *count);
+        let rates = self.rates.iter().map(|of| of.count);
         rates.chain(self.growing.map(|(count, _)| count))
     }
 }
@@ -227,10 +277,7 @@ pub(crate) struct ToNote {
 #[derive(Default)]
 struct Waiting {
     /// Tries, each with its moment. What holds one back is told until when.
-    takes: Vec<(
-        OffsetDateTime,
-        oneshot::Sender<Result<Option<OffsetDateTime>>>,
-    )>,
+    takes: Vec<(OffsetDateTime, oneshot::Sender<Result<Taken>>)>,
     /// Those that worked, which do not count.
     returns: Vec<oneshot::Sender<Result<()>>>,
 }
@@ -348,11 +395,12 @@ fn after(wait: Duration) -> MayTry {
 
 impl Tx<System> {
     /// Takes up to `most` of what there is at this rate. Says how many, and when there is another
-    /// one. What is not taken is not counted.
+    /// one. What is not taken is not counted. So many are left alone, as if they were not there.
     async fn take(
         &mut self,
         (kind, what): Count,
         rate: Rate,
+        leaves: u32,
         most: usize,
         now: OffsetDateTime,
     ) -> Result<(usize, OffsetDateTime)> {
@@ -361,15 +409,15 @@ impl Tx<System> {
         let taken: Option<(i32, OffsetDateTime)> = sqlx::query_as(
             "INSERT INTO tries AS t (kind, what, counted, held_until, kept_until)
             SELECT $1, $2, given, now - so_many + given * every, now + given * every
-            FROM (SELECT $3::timestamptz, $4::interval, $5::interval, least($6, $7))
+            FROM (SELECT $3::timestamptz, $4::interval, $5::interval, least($6, $7 - $8))
                 AS a (now, every, so_many, given)
             ON CONFLICT (kind, what) DO UPDATE SET (counted, held_until, kept_until) = (
                 SELECT given, since + given * $4::interval,
                     since + given * $4::interval + $5::interval
                 FROM (SELECT greatest(t.held_until, $3::timestamptz - $5::interval)) AS b (since),
-                    LATERAL (SELECT least($6, 1 + floor(extract(epoch FROM $3::timestamptz - since)
+                    LATERAL (SELECT least($6, 1 + floor(extract(epoch FROM $3::timestamptz - $8 * $4::interval - since)
                         / extract(epoch FROM $4::interval)))::integer) AS c (given))
-            WHERE t.held_until <= $3
+            WHERE t.held_until <= $3 - $8 * $4::interval
             RETURNING counted, held_until",
         )
         .bind(kind)
@@ -379,12 +427,14 @@ impl Tx<System> {
         .bind(rate.every * rate.at_once.saturating_sub(1))
         .bind(i32::try_from(most).unwrap_or(i32::MAX))
         .bind(i32::try_from(rate.at_once).unwrap_or(i32::MAX))
+        .bind(i32::try_from(leaves).unwrap_or(i32::MAX))
         .fetch_optional(self.connection())
         .await?;
-        match taken {
-            Some((given, until)) => Ok((usize::try_from(given).unwrap_or(0), until)),
-            None => Ok((0, self.held_until((kind, what)).await?)),
-        }
+        let (given, until) = match taken {
+            Some((given, until)) => (usize::try_from(given).unwrap_or(0), until),
+            None => (0, self.held_until((kind, what)).await?),
+        };
+        Ok((given, until + rate.every * leaves))
     }
 
     async fn give_back(&mut self, (kind, what): Count, rate: Rate, count: usize) -> Result<()> {
@@ -531,25 +581,18 @@ impl Store {
         }
     }
 
-    /// Takes one, with all others that want one of the same at this moment. Says until when it has to
-    /// wait when there is none.
-    async fn take(
-        &self,
-        count: Count,
-        rate: Rate,
-        line: Line,
-        now: OffsetDateTime,
-    ) -> Result<Option<OffsetDateTime>> {
+    /// Takes one, with all others that want one of the same at this moment.
+    async fn take(&self, of: Of, leaves: u32, line: Line, now: OffsetDateTime) -> Result<Taken> {
         let (tell, told) = oneshot::channel();
         let add = |together: &mut Waiting| together.takes.push((now, tell));
-        self.see_to(count, rate, line, add);
+        self.see_to(of.count, of.rate, leaves, line, add);
         self.is_told(told).await
     }
 
     async fn give_back(&self, count: Count, rate: Rate, line: Line) -> Result<()> {
         let (tell, told) = oneshot::channel();
         let add = |together: &mut Waiting| together.returns.push(tell);
-        self.see_to(count, rate, line, add);
+        self.see_to(count, rate, 0, line, add);
         self.is_told(told).await
     }
 
@@ -562,8 +605,16 @@ impl Store {
             .map_err(|_| Error::Busy)?
     }
 
-    /// It goes on when whoever came first has gone away, since others wait for it too.
-    fn see_to(&self, count: Count, rate: Rate, line: Line, add: impl FnOnce(&mut Waiting)) {
+    /// It goes on when whoever came first has gone away, since others wait for it too. Those that come at the same
+    /// moment leave as many alone as the first of them.
+    fn see_to(
+        &self,
+        count: Count,
+        rate: Rate,
+        leaves: u32,
+        line: Line,
+        add: impl FnOnce(&mut Waiting),
+    ) {
         if self.memory.join(count, add) {
             let store = self.clone();
             tokio::spawn(async move {
@@ -575,7 +626,7 @@ impl Store {
                         Ok((over, turn)) => {
                             // Apart, so that if it panics there is still someone who sees to the next.
                             let counting = tokio::spawn(async move {
-                                over.count_together(count, rate, waiting).await;
+                                over.count_together(count, rate, leaves, waiting).await;
                                 turn.done();
                             });
                             let _ = counting.await;
@@ -587,7 +638,7 @@ impl Store {
         }
     }
 
-    async fn count_together(&self, count: Count, rate: Rate, waiting: Waiting) {
+    async fn count_together(&self, count: Count, rate: Rate, leaves: u32, waiting: Waiting) {
         let Waiting { takes, returns } = waiting;
         let (wanted, returned) = (takes.len(), returns.len());
         let gives_back = !returns.is_empty();
@@ -597,7 +648,7 @@ impl Store {
                 tx.give_back(count, rate, returned).await?;
             }
             let taken = match now {
-                Some(now) => tx.take(count, rate, wanted, now).await?,
+                Some(now) => tx.take(count, rate, leaves, wanted, now).await?,
                 None => (0, OffsetDateTime::UNIX_EPOCH),
             };
             Ok((tx, taken))
@@ -613,7 +664,10 @@ impl Store {
         }
         for (at, (_, tell)) in takes.into_iter().enumerate() {
             let taken = done.clone();
-            let _ = tell.send(taken.map(|(given, until)| (at >= given).then_some(until)));
+            let _ = tell.send(taken.map(|(given, next)| Taken {
+                is_held: at >= given,
+                next,
+            }));
         }
     }
 
@@ -702,10 +756,10 @@ impl Store {
     /// Takes back what a good try was counted for.
     async fn put_right(&self, attempt: &Attempt<'_>) -> Result<()> {
         let known = at_last(|| self.known_there(attempt)).await?;
-        let counts = &Counts::of(attempt, known);
+        let counts = &Counts::of(attempt, known, self.sign_up_letters);
         let rates = async {
-            for (count, rate) in &counts.rates {
-                at_last(|| self.give_back(*count, *rate, counts.line)).await?;
+            for of in &counts.rates {
+                at_last(|| self.give_back(of.count, of.rate, counts.line)).await?;
             }
             Ok(())
         };
@@ -748,7 +802,10 @@ impl Waiting {
     fn has_no_turn(self, line: Line) {
         for (now, tell) in self.takes {
             let _ = tell.send(match line {
-                Line::Trying(_) => Ok(Some(now + NO_ROOM)),
+                Line::Trying(_) => Ok(Taken {
+                    is_held: true,
+                    next: now + NO_ROOM,
+                }),
                 // They were let in and did not ask too much: it is Hallkeep that has too much to do.
                 Line::Calling(..) => Err(Error::Busy),
             });
@@ -774,14 +831,20 @@ impl Store {
         }
         let mut held = None;
         let mut taken = Vec::new();
+        let mut was_short = false;
         'rates: for (at, counts) in all.iter().enumerate() {
-            for (count, rate) in &counts.rates {
-                if let Some(until) = self.take(*count, *rate, counts.line, now).await? {
-                    held = Some((at, until));
+            let mut is_short = false;
+            for of in &counts.rates {
+                let took = self.take(*of, of.leaves(was_short), counts.line, now);
+                let took = took.await?;
+                if took.is_held {
+                    held = Some((at, took.next));
                     break 'rates;
                 }
-                taken.push((*count, *rate, counts.line));
+                is_short |= of.is_short(took.next, now);
+                taken.push((of.count, of.rate, counts.line));
             }
+            was_short = is_short;
         }
         // Last, because it cannot be given back: one more makes the next wait longer.
         for (at, counts) in all.iter().enumerate() {
@@ -804,7 +867,9 @@ impl Store {
 impl Tries for Store {
     async fn may_try(&self, attempt: Attempt<'_>, now: OffsetDateTime) -> Result<MayTry> {
         let known = self.known_there(&attempt).await?;
-        let held = self.count_all(&[Counts::of(&attempt, known)], now).await?;
+        let held = self
+            .count_all(&[Counts::of(&attempt, known, self.sign_up_letters)], now)
+            .await?;
         Ok(held.map_or(MayTry::Now, |(_, until)| {
             self.memory.refuse(&attempt, until - now)
         }))
@@ -817,7 +882,11 @@ impl Tries for Store {
     ) -> Result<std::result::Result<(), (usize, Duration)>> {
         let mut all = Vec::with_capacity(attempts.len());
         for attempt in attempts {
-            all.push(Counts::of(attempt, self.known_there(attempt).await?));
+            all.push(Counts::of(
+                attempt,
+                self.known_there(attempt).await?,
+                self.sign_up_letters,
+            ));
         }
         let Some((at, until)) = self.count_all(&all, now).await? else {
             return Ok(Ok(()));
@@ -868,7 +937,8 @@ impl Asking for Store {
             None => {
                 let (id, who) = self.known.line_of(&caller);
                 let line = Line::Calling(id, who);
-                self.take(count, ASKS, line, now).await?
+                let took = self.take(Of::new(count, ASKS), 0, line, now).await?;
+                took.is_held.then_some(took.next)
             }
         };
         Ok(held.map_or(MayTry::Now, |until| after(until - now)))
@@ -879,8 +949,8 @@ impl Asking for Store {
 mod tests {
 
     use hallkeep_core::{
-        CameAs, Connections, Mention, Place, Reason, Refused as TurnedAway, RequestFault, Sessions,
-        SignIns, SignedInBy,
+        CameAs, Connections, Mention, Place, Reason, Refused as TurnedAway, RequestFault,
+        SIGN_UP_LETTERS, Sessions, SignIns, SignedInBy,
     };
     use tokio::task::JoinSet;
 
@@ -1211,6 +1281,75 @@ mod tests {
         let held = copy(&fixture).await.may_try_all(&all(ELSEWHERE), at).await;
         assert_eq!(held.unwrap(), Err((1, Duration::seconds(61))));
         assert_eq!(left().await, before);
+    }
+
+    /// Refusal: one network uses up neither what an app has for everybody nor, with others of its owner's, what is
+    /// left of it. Whoever comes from anywhere else gets their letter.
+    #[tokio::test]
+    async fn a_network_has_a_share_of_an_app_and_less_of_it_while_that_is_short() {
+        let fixture = Fixture::create().await;
+        let (store, at) = (&fixture.store, now());
+        let letter = |app, from| {
+            [
+                about(Try::SignUpOfApp, app, from),
+                about(Try::SignUpShare, app, from),
+            ]
+        };
+        let gets = async |app: &'static str, from: &'static str, at| {
+            let mut good = 0;
+            while store.may_try_all(&letter(app, from), at).await.unwrap() == Ok(()) {
+                good += 1;
+                assert!(good < 2_000, "this never ends");
+            }
+            good
+        };
+        let (one, office) = ("192.0.2.1", "198.51.100.1");
+        assert_eq!(gets("notes", one, at).await, 125);
+        // It is the share that holds it back, and only at this app.
+        let held = store.may_try_all(&letter("notes", one), at).await;
+        assert!(matches!(held, Ok(Err((1, _)))), "{held:?}");
+        assert_eq!(gets("wiki", one, at).await, 125);
+        // An office where 30 wait for their digits, before there is little left.
+        for _ in 0..30 {
+            let went = store.may_try_all(&letter("notes", office), at).await;
+            assert_eq!(went, Ok(Ok(())));
+        }
+        for from in ["192.0.2.2", "192.0.2.3"] {
+            assert_eq!(gets("notes", from, at).await, 125);
+        }
+        // 405 are used. The next has what is left until half of them are, and one to see it by.
+        assert_eq!(gets("notes", "192.0.2.4", at).await, 95);
+        assert_eq!(gets("notes", "192.0.2.5", at).await, 20);
+        assert_eq!(gets("notes", "2001:db8::1", at).await, 20);
+        // The office has more than that already. Each who types their digits makes room for one who comes after.
+        assert_eq!(gets("notes", office, at).await, 0);
+        for _ in 0..11 {
+            for attempt in letter("notes", office) {
+                store.it_worked(attempt).await;
+            }
+        }
+        assert_eq!(gets("notes", office, at).await, 1);
+        // At another app nothing is short.
+        assert_eq!(gets("wiki", office, at).await, 125);
+        // It is over when enough has come back: after half a day, and a network has more again by then.
+        let later = at + Duration::hours(12);
+        assert_eq!(gets("notes", "192.0.2.6", later).await, 125);
+    }
+
+    /// Whoever runs it says how many letters each app has.
+    #[tokio::test]
+    async fn an_operator_says_how_many_letters_an_app_has_for_people_who_sign_up() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_sign_up_letters(10);
+        let at = now();
+        for (what, most) in [
+            (Try::SignUpOfApp, 10),
+            (Try::SignUpOfAll, 30),
+            (Try::SignUpShare, 1),
+        ] {
+            let attempt = about(what, "notes", "192.0.2.1");
+            assert_eq!(use_up(&store, attempt, at).await, most, "{what:?}");
+        }
     }
 
     #[tokio::test]
@@ -1793,8 +1932,8 @@ mod tests {
         let patience = std::time::Duration::from_millis(100);
         let store = fixture.store.with_patience(patience);
         let robin = about(Try::Password, "robin", "192.0.2.1");
-        for (count, _) in Counts::of(&robin, None).rates {
-            assert!(store.memory.join(count, |_| ()));
+        for of in Counts::of(&robin, None, SIGN_UP_LETTERS).rates {
+            assert!(store.memory.join(of.count, |_| ()));
         }
         let started = Instant::now();
         let told = store.may_try(robin, now()).await;

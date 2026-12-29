@@ -293,6 +293,7 @@ impl Store {
             memory: Arc::default(),
             pages: Arc::default(),
             letters_a_day: hallkeep_core::LETTERS_IN_A_DAY,
+            sign_up_letters: hallkeep_core::SIGN_UP_LETTERS,
             #[cfg(any(test, feature = "testing"))]
             begun: Arc::default(),
         }
