@@ -85,6 +85,14 @@ pub trait OutsideSaml: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<SamlWaits>, Self::Error>> + Send;
 
+    /// What was begun at this login by the request with this SHA-256 of its id, while it waits. It stays there.
+    fn saml_begun(
+        &self,
+        login: OutsideLoginId,
+        request: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<BegunOutside>, Self::Error>> + Send;
+
     /// Keeps an answer for as long as its request waits, in the place of the one before. False when nobody at that
     /// login waits for it.
     fn keep_saml_answer(

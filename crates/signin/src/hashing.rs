@@ -147,7 +147,7 @@ impl Inner {
 }
 
 /// Where someone comes from. IPv6 gives each customer the second half of the address to themselves.
-fn network(from: Option<CameFrom>) -> Option<IpAddr> {
+pub fn network(from: Option<CameFrom>) -> Option<IpAddr> {
     from.map(|CameFrom(address)| match address.to_canonical() {
         IpAddr::V6(address) => IpAddr::V6((address.to_bits() >> 64 << 64).into()),
         address => address,

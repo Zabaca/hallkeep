@@ -30,6 +30,7 @@ accounts_once_known | siud |      |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
+app_access_taken  | siud |      |      |      |
 app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
@@ -44,6 +45,7 @@ audit_log         | si   | i    | i    |      | operator si, upkeep si
 audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
+customers_by_sign_up | si   |      |      |      | sign_in s
 departure_apps    | si   |      |      |      |
 departures        | si   |      |      |      |
 email_codes       |      |      |      |      | sign_in siu

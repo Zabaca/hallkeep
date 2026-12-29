@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use askama::Template;
 use axum::body::Bytes;
@@ -17,28 +18,35 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{
-    Acting, Attempt, BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId, OutsideAccount,
-    OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideWay, Permission, PersonId,
-    SamlAnswer, SamlCounts, TheirSaml, Try, host_in, outside_saml_answers_at, outside_saml_id,
-    outside_tried_at, shown_fingerprint,
+    Acting, Attempt, BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId,
+    OutsideAccount, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideWay,
+    Permission, PersonId, SamlAnswer, SamlCounts, TheirSaml, Try, host_in, outside_saml_answers_at,
+    outside_saml_id, outside_tried_at, shown_fingerprint,
 };
-use hallkeep_keys::{RandomToken, TokenKind, text_print};
+use hallkeep_keys::{RandomToken, Sealed, TokenKind, outside_begun_place, text_print};
 use hallkeep_outside::{
     Fault as Theirs, WHOEVER_RUNS_IT, Whose as WhoseThere, found_at, they_learn, who_could_come,
 };
 use hallkeep_saml::Certificate;
-use hallkeep_saml::outside::{Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose};
+use hallkeep_saml::outside::{
+    Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose, seems_to_answer,
+};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::timeout;
 use url::form_urlencoded;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::approvals::stored_or_missing;
 use crate::coming::Going;
+use crate::hashing::network;
 use crate::outside::{
-    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, Turns, leading_nowhere, not_gone, who_here,
+    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, leading_nowhere, not_gone, who_here,
 };
 use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::Problem;
@@ -52,6 +60,8 @@ const LONGEST_FORM: usize = LONGEST_POSTED + 64 * 1024;
 /// thousandth of a second, and the worst some megabytes.
 const AT_ONCE: usize = 2;
 const AT_ONCE_FOR_ONE: usize = 1;
+/// How long somebody waits for their turn.
+const WAITS: Duration = Duration::from_secs(3);
 /// How many logins are kept ready to read with. One more takes the place of another.
 const MOST_READY: usize = 100;
 
@@ -74,18 +84,10 @@ pub fn route_for_strangers<S: Storage>() -> Router<App<S>> {
 }
 
 /// What answers are read with, as this copy has it.
+#[derive(Default)]
 pub struct Reads {
     ready: Mutex<HashMap<OutsideLoginId, (i64, Arc<Login>)>>,
-    turns: Turns<Option<IpAddr>>,
-}
-
-impl Default for Reads {
-    fn default() -> Self {
-        Self {
-            ready: Mutex::default(),
-            turns: Turns::new(AT_ONCE, AT_ONCE_FOR_ONE),
-        }
-    }
+    turns: Turns,
 }
 
 impl Reads {
@@ -129,12 +131,37 @@ impl Reads {
     }
 }
 
-/// Where somebody comes from. Whoever has one network of IPv6 has all addresses in it.
-fn network(from: Option<CameFrom>) -> Option<IpAddr> {
-    from.map(|CameFrom(address)| match address.to_canonical() {
-        IpAddr::V4(address) => address.into(),
-        IpAddr::V6(address) => IpAddr::V6((address.to_bits() >> 64 << 64).into()),
-    })
+/// Whose turn it is to have an answer read, where one network alone cannot have them all.
+struct Turns {
+    all: Arc<Semaphore>,
+    /// Those of each network that somebody has or waits for now.
+    of_one: Mutex<HashMap<Option<IpAddr>, Arc<Semaphore>>>,
+}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self {
+            all: Arc::new(Semaphore::new(AT_ONCE)),
+            of_one: Mutex::default(),
+        }
+    }
+}
+
+impl Turns {
+    /// None when it did not come in time. Whoever waits for one of their own takes none of all others'.
+    async fn wait(&self, of: Option<IpAddr>) -> Option<[OwnedSemaphorePermit; 2]> {
+        let own = {
+            let mut of_one = self.of_one.lock().unwrap_or_else(PoisonError::into_inner);
+            of_one.retain(|_, turns| Arc::strong_count(turns) > 1);
+            let new = || Arc::new(Semaphore::new(AT_ONCE_FOR_ONE));
+            of_one.entry(of).or_insert_with(new).clone()
+        };
+        let both = async {
+            let own = own.acquire_owned().await.ok()?;
+            Some([own, self.all.clone().acquire_owned().await.ok()?])
+        };
+        timeout(WAITS, both).await.ok().flatten()
+    }
 }
 
 /// What stands in for what is not there is refused by the crate, with the words for it.
@@ -338,13 +365,13 @@ async fn answer<S: Storage>(
     let installation = installation.map_err(Problem::stored::<S>)?;
     let origin = installation.ok_or(Problem::NotSetUp)?.issuer;
     let on_to = |path: String| Redirect::to(&format!("{origin}{path}")).into_response();
-    let refused = |why: &str| on_to(format!("/outside/saml/{login}/no?why={why}"));
+    let nobody_waits = || on_to(format!("/outside/saml/{login}/no"));
     // To the second, as it is kept.
     let now = OffsetDateTime::now_utc().replace_nanosecond(0);
     let now = now.map_err(Problem::failed)?;
     let waits = app.storage.saml_waits(login, now).await;
     let Some(waits) = waits.map_err(Problem::stored::<S>)? else {
-        return Ok(refused(OVER));
+        return Ok(nobody_waits());
     };
     let form = Bytes::from_request(request, &app).await;
     let form = form.map_err(|why| match why.into_response().status() {
@@ -361,7 +388,13 @@ async fn answer<S: Storage>(
             if fault.whose() == Whose::Ours {
                 tracing::error!(%login, "an answer by SAML could not be read: {fault}");
             }
-            return Ok(refused(&fault.name()));
+            let refused = Refused {
+                fault: fault.name(),
+                request: seems_to_answer(&posted).map(|request| text_print(&request)),
+                at: now.unix_timestamp(),
+            };
+            let sealed = URL_SAFE_NO_PAD.encode(app.seal(login, OF_NO_ROW, &refused)?);
+            return Ok(on_to(format!("/outside/saml/{login}/no?why={sealed}")));
         }
     };
     let row = Uuid::now_v7();
@@ -380,7 +413,7 @@ async fn answer<S: Storage>(
     let kept = app.storage.keep_saml_answer(&kept, now).await;
     Ok(match kept.map_err(Problem::stored::<S>)? {
         true => on_to(format!("/outside/answer/{}", value.expose())),
-        false => refused(&Fault::AnotherRequest.name()),
+        false => nobody_waits(),
     })
 }
 
@@ -393,8 +426,35 @@ fn posted(form: &[u8]) -> Option<Zeroizing<String>> {
     answers.next().is_none().then_some(answer)
 }
 
-/// What the address says of somebody for whom nobody waits. It is no name of a fault, so nothing more is told.
-const OVER: &str = "over";
+/// Why an answer was refused, as it goes on in the address: sealed, so that nobody writes one.
+#[derive(Serialize, Deserialize)]
+struct Refused {
+    fault: String,
+    /// The SHA-256 of the request that it says it is to. Whoever posted it wrote that.
+    request: Option<[u8; 32]>,
+    at: i64,
+}
+
+/// What a refusal is sealed for, beside what waits.
+const OF_NO_ROW: Uuid = Uuid::nil();
+
+impl Refused {
+    /// None for what is not one of this login, or not of now.
+    fn read<S: Storage>(
+        app: &App<S>,
+        login: OutsideLoginId,
+        why: &str,
+        now: OffsetDateTime,
+    ) -> Option<(Fault, Option<[u8; 32]>)> {
+        let sealed = Sealed::from_bytes(URL_SAFE_NO_PAD.decode(why).ok()?);
+        let place = outside_begun_place(login, OF_NO_ROW);
+        let opened = app.ring.open(&place, &sealed).ok()?;
+        let refused: Self = serde_json::from_slice(opened.expose()).ok()?;
+        let at = OffsetDateTime::from_unix_timestamp(refused.at).ok()?;
+        let fault = Fault::named(&refused.fault)?;
+        (now - at < BEGUN_LASTS).then_some((fault, refused.request))
+    }
+}
 
 async fn back<S: Storage>(
     State(app): State<App<S>>,
@@ -472,6 +532,66 @@ impl Answer {
     }
 }
 
+/// Somebody who set off to sign in, in the browser in which they did.
+struct Leaver {
+    way: OutsideWay,
+    begun: Begun,
+    going: Going,
+    there: Here,
+}
+
+/// Until it is known whose it is, nothing is said of any login.
+async fn who_left<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    begun: BegunSignIn,
+) -> Result<Result<Leaver, Theirs>, Problem> {
+    let login = begun.login;
+    let Some(way) = app.way_as_it_was(login).await? else {
+        return Ok(Err(Theirs::Over));
+    };
+    let Left { begun, going } = app.unseal(login.id, begun.id, begun.sealed)?;
+    let there = here.as_browser(going.browser);
+    Ok(there.ok_or(Theirs::AnotherBrowser).map(|there| Leaver {
+        way,
+        begun,
+        going,
+        there,
+    }))
+}
+
+/// Somebody who set off to try a login, in the browser in which they did, and may still try it.
+struct Trier {
+    by: Acting,
+    login: OutsideLoginSettings,
+    begun: Begun,
+}
+
+async fn who_tries<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    begun: BegunTry,
+) -> Result<Result<Trier, Theirs>, Problem> {
+    let kept: Kept = app.unseal(begun.login, begun.id, begun.sealed)?;
+    if here.as_browser(kept.browser).is_none() {
+        return Ok(Err(Theirs::AnotherBrowser));
+    }
+    let Some(session) = here.session(app).await? else {
+        return Ok(Err(Theirs::Over));
+    };
+    if session.person != begun.person {
+        return Ok(Err(Theirs::AnotherBrowser));
+    }
+    let by = app.inside(&session, begun.organization).await?;
+    let by = by.ok_or_else(|| Problem::from(&NOT_TO_TRY))?;
+    let OutsideLoginToTry { settings, .. } = app.to_try(&by, &begun.login.to_string()).await?;
+    Ok(Ok(Trier {
+        by,
+        login: settings,
+        begun: kept.begun,
+    }))
+}
+
 async fn signs_in<S: Storage>(
     app: &App<S>,
     here: &Here,
@@ -479,16 +599,16 @@ async fn signs_in<S: Storage>(
     mut posted: Answer,
     now: OffsetDateTime,
 ) -> Result<Response, Problem> {
-    let login = begun.login;
-    let Some(way) = app.way_as_it_was(login).await? else {
-        return coming::over(here, Theirs::Over);
+    let Leaver {
+        way,
+        begun,
+        going,
+        there,
+    } = match who_left(app, here, begun).await? {
+        Ok(who) => who,
+        Err(fault) => return coming::over(here, fault),
     };
-    let left: Left = app.unseal(login.id, begun.id, begun.sealed)?;
-    let going = left.going;
-    let Some(there) = here.as_browser(going.browser) else {
-        return coming::over(here, Theirs::AnotherBrowser);
-    };
-    let read = posted.read(app, here, &way.login.settings, &left.begun);
+    let read = posted.read(app, here, &way.login.settings, &begun);
     let said = match read.await? {
         Ok(said) => said,
         Err(fault) => return coming::not_in(app, here, &way, Some(&going), fault.into()).await,
@@ -503,7 +623,8 @@ async fn signs_in<S: Storage>(
         by_saml: true,
     };
     let came = || Ok(coming::Came::by_saml(&said, going.clone()));
-    coming::came_in(app, (here, &there), &way, &going, &account, came).await
+    let came_in = coming::came_in(app, (here, &there), &way, &going, &account, came);
+    Ok(came_in.await?.0)
 }
 
 async fn tries<S: Storage>(
@@ -513,32 +634,26 @@ async fn tries<S: Storage>(
     mut posted: Answer,
     now: OffsetDateTime,
 ) -> Result<Response, Problem> {
-    let over = |fault| coming::over(here, fault);
-    let (login, organization) = (begun.login, begun.organization);
-    let kept: Kept = app.unseal(login, begun.id, begun.sealed)?;
-    if here.as_browser(kept.browser).is_none() {
-        return over(Theirs::AnotherBrowser);
-    }
-    let Some(session) = here.session(app).await? else {
-        return over(Theirs::Over);
+    let (login, version) = (begun.login, begun.version);
+    let Trier {
+        by,
+        login: settings,
+        begun,
+    } = match who_tries(app, here, begun).await? {
+        Ok(who) => who,
+        Err(fault) => return coming::over(here, fault),
     };
-    if session.person != begun.person {
-        return over(Theirs::AnotherBrowser);
-    }
-    let by = app.inside(&session, organization).await?;
-    let by = by.ok_or_else(|| Problem::from(&NOT_TO_TRY))?;
-    let OutsideLoginToTry { settings, .. } = app.to_try(&by, &login.to_string()).await?;
-    let again = outside_tried_at(&here.site.issuer, organization, login);
+    let again = outside_tried_at(&here.site.issuer, by.organization(), login);
     let failed = |trouble: Trouble| {
         let why = &trouble.detail;
         tracing::info!(%login, "an outside login was tried, and nothing came of it: {why}");
         not_gone(here, &settings.title, again.clone(), trouble)
     };
     let is_over = || Trouble::said(Theirs::Over.whose(), Theirs::Over.to_string());
-    if settings.version != begun.version {
+    if settings.version != version {
         return failed(is_over());
     }
-    let said = match posted.read(app, here, &settings, &kept.begun).await? {
+    let said = match posted.read(app, here, &settings, &begun).await? {
         Ok(said) => said,
         Err(fault) => return failed(trouble(fault)),
     };
@@ -606,57 +721,84 @@ struct OneStepPage {
     another_way: String,
 }
 
-/// Why nothing came of an answer. **The address can be anybody's,** so it says one of our own names or nothing. What
-/// that means is told to an admin alone, while somebody waits at the login. Others are told of a login that is on
-/// whose it is to mend.
+/// Why nothing came of an answer. Anybody can post one, and lead somebody else here with it. **So whoever set off with
+/// the request that it names is told why, and nobody else:** a reason can say what to change in the settings. Of an
+/// answer that names none it is told only where that asks for no such change.
 async fn no<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(login): Part<String>,
     query: Result<Query<Why>, QueryRejection>,
+) -> Response {
+    let why = query.ok().and_then(|Query(Why { why })| why);
+    leading_nowhere(why_not(&app, here, &login, why).await)
+}
+
+async fn why_not<S: Storage>(
+    app: &App<S>,
+    here: Here,
+    login: &str,
+    why: Option<String>,
 ) -> Result<Response, Problem> {
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
-    let over = || coming::over(&here, Theirs::Over);
-    let why = query.ok().and_then(|Query(Why { why })| why);
-    let fault = why.as_deref().and_then(Fault::named);
+    let over = |fault| coming::over(&here, fault);
     let Ok(login) = login.parse::<OutsideLoginId>() else {
-        return over();
+        return over(Theirs::Over);
     };
-    if fault.is_none() && why.as_deref() != Some(OVER) {
-        return over();
+    let now = OffsetDateTime::now_utc();
+    let refused = why.and_then(|why| Refused::read(app, login, &why, now));
+    // The browser says so, whatever the other server said.
+    let brought = |fault: Fault| coming::Why {
+        brought_by_browser: true,
+        ..fault.into()
+    };
+    let begun = match refused {
+        Some((_, Some(request))) => app.storage.saml_begun(login, request, now).await,
+        _ => Ok(None),
+    };
+    match (refused, begun.map_err(Problem::stored::<S>)?) {
+        (Some((fault, _)), Some(BegunOutside::Try(begun))) => {
+            return match who_tries(app, &here, begun).await? {
+                Ok(Trier { by, login, .. }) => {
+                    let again = outside_tried_at(&here.site.issuer, by.organization(), login.id);
+                    not_gone(&here, &login.title, again, trouble(fault))
+                }
+                Err(fault) => over(fault),
+            };
+        }
+        (Some((fault, _)), Some(BegunOutside::SignIn(begun))) => {
+            return match who_left(app, &here, begun).await? {
+                Ok(Leaver { way, going, .. }) => {
+                    coming::not_in(app, &here, &way, Some(&going), brought(fault)).await
+                }
+                Err(fault) => over(fault),
+            };
+        }
+        _ => {}
     }
-    let waits = app.storage.saml_waits(login, OffsetDateTime::now_utc());
-    let waits = waits.await.map_err(Problem::stored::<S>)?;
-    if let (Some(fault), Some(waits)) = (fault, &waits)
-        && is_admin(&app, &here, waits.organization).await?
+    let told = refused.filter(|(fault, named)| named.is_none() && fault.whose() == Whose::Theirs);
+    let told = told.map(|(fault, _)| fault);
+    if let Some(way) = app.way(login).await? {
+        if let Some(fault) = told {
+            return coming::not_in(app, &here, &way, None, brought(fault)).await;
+        }
+        let page = OneStepPage {
+            frame: Frame::of(&here),
+            login: way.login.settings.title,
+            place: way.place,
+            on: here.link(&coming::way_to(login)),
+            another_way: here.link(coming::SIGN_IN),
+        };
+        return show_as(StatusCode::BAD_REQUEST, &page);
+    }
+    let waits = app.storage.saml_waits(login, now).await;
+    if let (Some(fault), Some(waits)) = (told, waits.map_err(Problem::stored::<S>)?)
+        && is_admin(app, &here, waits.organization).await?
     {
         let again = outside_tried_at(&here.site.issuer, waits.organization, login);
         return not_gone(&here, &waits.login.title, again, trouble(fault));
     }
-    let Some(way) = app.way(login).await? else {
-        return over();
-    };
-    match fault.filter(|_| waits.is_some()) {
-        None | Some(Fault::AnotherRequest) => show_as(
-            StatusCode::BAD_REQUEST,
-            &OneStepPage {
-                frame: Frame::of(&here),
-                login: way.login.settings.title,
-                place: way.place,
-                on: here.link(&coming::way_to(login)),
-                another_way: here.link(coming::SIGN_IN),
-            },
-        ),
-        // Whoever runs Hallkeep has it in the program's log, from when the answer was there.
-        Some(fault) if fault.whose() == Whose::Ours => over(),
-        Some(fault) => {
-            let why = coming::Why {
-                brought_by_browser: true,
-                ..fault.into()
-            };
-            coming::not_in(&app, &here, &way, None, why).await
-        }
-    }
+    over(Theirs::Over)
 }
 
 /// Whether whoever is here may try a login of this organization.

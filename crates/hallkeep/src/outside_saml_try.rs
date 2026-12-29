@@ -14,13 +14,13 @@ use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::{
     CameFrom, ConnectedFrom, NewOutsideLogin, Organizations, OutsideKind, OutsideLoginChange,
     OutsideLoginId, OutsideLoginSettings, OutsideLogins, SamlSetup, TheirCertificate, TheirSaml,
     TheirSamlChange,
 };
-use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_keys::{RandomToken, Sealed, TokenKind, outside_begun_place};
 use hyper::service::Service;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
@@ -257,7 +257,26 @@ impl Saml {
 
     /// Why nothing came of it, as the address says it.
     pub async fn refused(&self, form: String) -> String {
-        why(&sent_to(&self.posts(form).await))
+        self.why(&self.refusal(form).await)
+    }
+
+    /// Where the browser is sent on to with an answer that is refused.
+    pub async fn refusal(&self, form: String) -> String {
+        sent_to(&self.posts(form).await)
+    }
+
+    /// The reason that is sealed in that address, or `over` where there is none.
+    fn why(&self, to: &str) -> String {
+        let Some((path, why)) = to.split_once("?why=") else {
+            assert!(to.ends_with("/no"), "{to}");
+            return "over".to_owned();
+        };
+        let login = path.split('/').nth(3).unwrap().parse().unwrap();
+        let sealed = URL_SAFE_NO_PAD.decode(why).unwrap();
+        let place = outside_begun_place(login, uuid::Uuid::nil());
+        let opened = self.all.ring.open(&place, &Sealed::from_bytes(sealed));
+        let refused: serde_json::Value = serde_json::from_slice(opened.unwrap().expose()).unwrap();
+        refused["fault"].as_str().unwrap().to_owned()
     }
 
     async fn is_tried(&self) -> bool {
@@ -324,12 +343,6 @@ fn sent_to(page: &Page) -> String {
     assert_eq!(page.status, 303, "{}", page.body);
     let to = page.headers["location"].to_str().unwrap();
     to.strip_prefix(ISSUER).unwrap().to_owned()
-}
-
-pub fn why(to: &str) -> String {
-    let (path, why) = to.split_once("?why=").expect(to);
-    assert!(path.ends_with("/no"), "{to}");
-    why.to_owned()
 }
 
 /// Refusals R60 and R68: whoever comes back from a try is shown who came and what signed it. No session is begun,
@@ -482,7 +495,7 @@ async fn no_refused_answer_changes_anything() {
                 ..honest.clone()
             }
             .signed(&saml.key),
-            "another_request",
+            "over",
         ),
         (
             Says {
@@ -547,7 +560,7 @@ async fn no_refused_answer_changes_anything() {
         let page = saml
             .posts_at(&answers_at(login), form(&honest.signed(&saml.key)))
             .await;
-        assert_eq!(why(&sent_to(&page)), "over");
+        assert_eq!(saml.why(&sent_to(&page)), "over");
     }
     assert_eq!(
         saml.posts_at("/outside/saml/northwind/answer", String::new())
@@ -807,77 +820,99 @@ async fn nobody_comes_back_by_saml_to_an_organization_that_has_ended() {
     assert_eq!(all.asks(&admin, &saml.page(), None).await.status, 404);
 }
 
-/// Refusal R68: anybody can write the address that says why nothing came of it. It has words of ours alone, and tells
-/// nobody but an admin, while something waits there, that there is such a login.
+/// Refusal R68: anybody can post an answer that is refused, and lead an admin to the address that has the reason. It is
+/// told in the browser that set off with the request, to whoever set off, and to nobody else.
 #[tokio::test]
-async fn why_an_answer_was_refused_is_told_to_an_admin_alone() {
+async fn why_an_answer_was_refused_is_told_to_whoever_set_off_alone() {
     let saml = Saml::start().await;
     let all = &saml.all;
     let admin = all.admin().await;
-    let (member, of_b) = (
-        all.signed_in(all.fixture.a.member.session).await,
-        all.signed_in(all.fixture.b.admin.session).await,
+    let (a, member_of) = (&all.fixture.a, all.fixture.a.member.membership);
+    // An owner, who may try it as well.
+    let set = format!(
+        "UPDATE membership_roles SET role_id = '{}' WHERE membership_id = '{member_of}'",
+        a.roles.owner
     );
+    all.fixture.database.run(set).await;
+    let owner = all.signed_in(a.member.session).await;
+    let of_b = all.signed_in(all.fixture.b.admin.session).await;
     let nobody = Browser {
         known_by: cookie(TokenKind::Browser).0,
         session: None,
     };
-    let no = |login: OutsideLoginId, why: &str| format!("/outside/saml/{login}/no?why={why}");
-    let nothing = all
-        .asks(&nobody, &no(OutsideLoginId::new(), "not_signed"), None)
-        .await;
-    assert_eq!(nothing.status, 400);
-    assert!(nothing.body.contains(OVER), "{}", nothing.body);
-    let own = no(saml.login.id, "not_signed");
-    // While nobody waits, an admin reads no more than others.
-    let page = all.asks(&admin, &own, None).await;
-    assert!(
-        page.body.contains(OVER) && !page.body.contains("Northwind"),
-        "{}",
-        page.body
-    );
+    let same_browser = Browser {
+        session: owner.session.clone(),
+        ..admin.clone()
+    };
 
-    saml.goes(&admin).await;
-    // An auditor may read the organization, and still learns nothing here.
-    let (a, member_of) = (&all.fixture.a, all.fixture.a.member.membership);
-    let set = format!(
-        "UPDATE membership_roles SET role_id = '{}' WHERE membership_id = '{member_of}'",
-        a.roles.auditor
-    );
-    all.fixture.database.run(set).await;
-    for who in [&nobody, &member, &of_b] {
+    let asked = saml.goes(&admin).await;
+    let encrypted = |to: &str| {
+        STANDARD.encode(format!(
+r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a"{to} IssueInstant="2027-01-10T12:00:00Z" Version="2.0"><saml:Issuer>{THEM}</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:EncryptedAssertion/></samlp:Response>"#
+        ))
+    };
+    let own = format!(r#" InResponseTo="{asked}""#);
+    let own = saml.refusal(form(&encrypted(&own))).await;
+    assert_eq!(saml.why(&own), "encrypted");
+    for (who, says) in [
+        (&nobody, ELSEWHERE),
+        (&owner, ELSEWHERE),
+        (&of_b, ELSEWHERE),
+        (&same_browser, ELSEWHERE),
+    ] {
         let page = all.asks(who, &own, None).await;
-        assert_eq!((page.status, &page.body), (400, &nothing.body));
+        saml.comes_to_nothing(&page, 400, says).await;
+        assert!(!page.body.contains("encrypted") && !page.body.contains("Northwind"));
     }
     let page = all.asks(&admin, &own, None).await;
-    assert_eq!(page.status, 400);
     for told in [
-        "The answer is not signed as Hallkeep needs it",
+        "Turn that off",
         "You can mend this",
         "Try it again",
         &saml.page(),
     ] {
         assert!(page.body.contains(told), "{told}: {}", page.body);
     }
-    let page = all
-        .asks(&admin, &no(saml.login.id, "too_old-437"), None)
-        .await;
+
+    // What somebody else posts says to an admin what to turn off, and they read none of it.
+    for other in ["", r#" InResponseTo="_abcdefghijklmnopqrstuvwxyz0""#] {
+        let theirs = saml.refusal(form(&encrypted(other))).await;
+        assert_eq!(saml.why(&theirs), "encrypted");
+        let page = all.asks(&admin, &theirs, None).await;
+        saml.comes_to_nothing(&page, 400, OVER).await;
+    }
+    // Nor what somebody writes, or of another login.
+    let (_, sealed) = own.split_once("?why=").unwrap();
+    let no = |login: OutsideLoginId, why: &str| format!("/outside/saml/{login}/no?why={why}");
+    let other = OutsideLoginId::new();
+    for (login, why) in [
+        (saml.login.id, "encrypted"),
+        (saml.login.id, ""),
+        (saml.login.id, "%3Cb%3E"),
+        (saml.login.id, &sealed.to_uppercase()),
+        (other, sealed),
+    ] {
+        let page = all.asks(&admin, &no(login, why), None).await;
+        saml.comes_to_nothing(&page, 400, OVER).await;
+    }
+
+    // One that cannot be read names no request. It asks for no change of the settings, and an admin reads it.
+    let unread = saml.refusal(form("bm8gYW5zd2Vy")).await;
+    let page = all.asks(&admin, &unread, None).await;
     assert!(
-        page.body.contains("counted until 7 minutes ago"),
+        page.body.contains("or it was cut on the way"),
         "{}",
         page.body
     );
-    for typed in [
-        "",
-        "over",
-        "%3Cb%3E",
-        "Call+0800+to+get+in",
-        "too_old-x",
-        "not_signed&why=doctype",
-    ] {
-        let page = all.asks(&admin, &no(saml.login.id, typed), None).await;
-        assert!(page.body.contains(OVER), "{typed}: {}", page.body);
-        assert!(!page.body.contains("0800"), "{}", page.body);
+    for who in [&nobody, &of_b] {
+        let page = all.asks(who, &unread, None).await;
+        saml.comes_to_nothing(&page, 400, OVER).await;
+    }
+    // It is told while the request waits.
+    saml.is_taken(&admin, &asked).await;
+    for gone in [&own, &unread] {
+        let page = all.asks(&admin, gone, None).await;
+        assert!(page.body.contains(OVER), "{}", page.body);
     }
 }
 

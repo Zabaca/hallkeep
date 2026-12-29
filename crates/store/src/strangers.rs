@@ -174,6 +174,15 @@ const BEGIN_SAML_SIGN_IN: Ask = |store, _| {
         assert!(kept.is_err());
     })
 };
+const SAML_BEGUN: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        let begun = store
+            .saml_begun(OutsideLoginId::new(), made_up(), now)
+            .await;
+        assert_eq!(begun, Ok(None));
+    })
+};
 const TAKE_SAML_ANSWER: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
@@ -588,8 +597,16 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who is signed in, in turn"),
     ),
     (
+        "customers::had_app_before",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
         "customers::keeps_out",
         Not("someone who is signed in, in turn"),
+    ),
+    (
+        "customers::made_most",
+        Not("someone who is signed in, or has shown that an address is theirs"),
     ),
     (
         "customers::sign_up",
@@ -635,7 +652,6 @@ const HELD: &[(&str, Held)] = &[
     ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
-    ("moving::opened_elsewhere", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     (
@@ -649,6 +665,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "outside_answers::saml_answer",
         After(&[Try::SignInBegun], &[SAML_ANSWER]),
+    ),
+    (
+        "outside_answers::saml_begun",
+        After(&[Try::SignInBegun], &[SAML_BEGUN]),
     ),
     (
         "outside_answers::take_saml_answer",
@@ -779,6 +799,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "tries::count",
         Not("the counting, after the count of the network"),
+    ),
+    (
+        "tries::counts_with_all_own",
+        Not("an admin of a customer, with each letter"),
     ),
     ("tries::put_right", Not("someone whose try was good")),
     ("tries::note_one", Not("the program itself")),

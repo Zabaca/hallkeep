@@ -17,7 +17,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::{KEY, OTHER};
 use hallkeep_core::OutsideLoginId;
-use hallkeep_saml::outside::{Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose};
+use hallkeep_saml::outside::{
+    Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose, seems_to_answer,
+};
 use hallkeep_saml::{Certificate, NewKey};
 use serde_json::{Value, json};
 use time::format_description::well_known::Rfc3339;
@@ -1100,4 +1102,29 @@ fn nothing_that_was_sent_is_printed() {
     for theirs in ["robin", "Robin", "_assertion-1", "Password"] {
         assert!(!printed.contains(theirs), "{printed}");
     }
+}
+
+/// It is asked of answers that nobody has signed.
+#[test]
+fn a_refused_answer_names_a_request_or_none() {
+    let named = |document: &str| seems_to_answer(&STANDARD.encode(document));
+    for (document, request) in [
+        (
+            r#"<a InResponseTo="_one"><b InResponseTo="_two"/></a>"#,
+            Some("_one"),
+        ),
+        ("<a InResponseTo='_one'/>", Some("_one")),
+        (
+            r#"<a InResponseTo="" b="c"><b InResponseTo="_two"/></a>"#,
+            Some("_two"),
+        ),
+        (r#"<a InResponseTo="_o ne"/>"#, None),
+        (r#"<a InResponseTo="_one"#, Some("_one")),
+        ("<a InResponseTo=", None),
+        ("<a/>", None),
+        ("", None),
+    ] {
+        assert_eq!(named(document).as_deref(), request, "{document}");
+    }
+    assert_eq!(seems_to_answer("%%%"), None);
 }

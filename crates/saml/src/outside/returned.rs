@@ -69,6 +69,17 @@ impl Returned {
     }
 }
 
+/// The request that an answer says it is to, also one that was refused. **Anybody can have written it,** so it is good
+/// for nothing but to find whom the refusal is told to.
+pub fn seems_to_answer(posted: &str) -> Option<String> {
+    let document = decoded(posted).ok()?;
+    let mut named = document.split("InResponseTo=").skip(1);
+    named.find_map(|rest| {
+        let id = rest.strip_prefix(['"', '\''])?.split(['"', '\'']).next()?;
+        is_id(id).then(|| id.to_owned())
+    })
+}
+
 impl fmt::Debug for Returned {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Returned")

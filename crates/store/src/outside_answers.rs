@@ -2,8 +2,8 @@
 //! that is known here.
 
 use hallkeep_core::{
-    BegunSignIn, BegunTry, CameFrom, OrganizationId, OutsideLoginId, OutsideSaml, SamlAnswer,
-    SamlCounts, SamlReturned, SamlWaits,
+    BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId, OutsideLoginId,
+    OutsideSaml, SamlAnswer, SamlCounts, SamlReturned, SamlWaits,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -61,6 +61,28 @@ impl OutsideSaml for Store {
                 login,
             };
             Ok((tx.enter(System::SignIn).await?, Some(waits)))
+        })
+        .await
+    }
+
+    async fn saml_begun(
+        &self,
+        login: OutsideLoginId,
+        request: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<BegunOutside>> {
+        self.system(System::SignIn, |mut tx| async move {
+            let row = sqlx::query(
+                "SELECT * FROM outside_begun WHERE state_hash = $1 AND login_id = $2
+                    AND what IN ('saml_try', 'saml_sign_in') AND expires_at > $3",
+            )
+            .bind(request.as_slice())
+            .bind(login.as_uuid())
+            .bind(now)
+            .fetch_optional(tx.connection())
+            .await?;
+            let begun = row.map(|row| begun(&row)).transpose()?;
+            Ok((tx, begun))
         })
         .await
     }
@@ -176,7 +198,8 @@ impl OutsideSaml for Store {
             .bind(tx.organization())
             .bind(login)
             .bind(counts.assertion.as_slice())
-            .bind(counts.until)
+            // As long as any request waits that is there now: another answer with it can be kept already.
+            .bind(counts.until.max(now + BEGUN_LASTS))
             .execute(tx.connection())
             .await?;
             let is_new = new.rows_affected() == 1;
@@ -203,7 +226,7 @@ impl OutsideSaml for Store {
 #[cfg(test)]
 mod tests {
     use aws_lc_rs::digest::{SHA256, digest};
-    use hallkeep_core::{BEGUN_LASTS, BegunOutside, OutsideLogin, OutsidePeople};
+    use hallkeep_core::{OutsideLogin, OutsidePeople};
 
     use super::*;
     use crate::testing::{Fixture, Side};
@@ -366,6 +389,19 @@ mod tests {
         ] {
             let kept = answer(id, request, request + 10);
             assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
+            assert_eq!(
+                store.saml_begun(id, [request; 32], now()).await,
+                Ok(Some(begun.clone()))
+            );
+            let over = now() + BEGUN_LASTS;
+            for (login, asked, at) in [
+                (OutsideLoginId::new(), [request; 32], now()),
+                (id, [9; 32], now()),
+                (id, kept.value, now()),
+                (id, [request; 32], over),
+            ] {
+                assert_eq!(store.saml_begun(login, asked, at).await, Ok(None));
+            }
             // No address of the other kinds finds it.
             assert_eq!(
                 store.take_outside_begun([request; 32], now()).await,
@@ -528,6 +564,28 @@ mod tests {
             let after = fixture.database.value(signed(a)).await;
             assert_eq!(after != before, moves, "{minutes}");
         }
+    }
+
+    /// Refusal R68: two answers with one assertion are kept, and the browser of the second comes back as late as it can.
+    /// By then the first is older than any answer that is taken, and it is still known.
+    #[tokio::test]
+    async fn an_assertion_is_remembered_for_as_long_as_a_request_waits() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let begun = begins(&fixture, a, 1).await;
+        let kept = answer(begun.login, 1, 2);
+        assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
+        let old = SamlCounts {
+            until: now() - Duration::SECOND,
+            ..counts(7)
+        };
+        assert_eq!(
+            store.take_saml_answer(kept.value, &old, now()).await,
+            Ok(true)
+        );
+        let known = "SELECT expires_at > now() + interval '9 minutes 50 seconds' FROM saml_seen
+            WHERE assertion_hash = decode(repeat('07', 32), 'hex')";
+        assert_eq!(fixture.database.value(known).await, "true");
     }
 
     /// Refusal R53: nobody comes back into an organization that has ended.

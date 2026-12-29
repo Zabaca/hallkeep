@@ -300,6 +300,15 @@ impl Fixture {
         let (shared, shared_session) = person(&mut db, "shared").await;
         let a = side(&mut db, "a", issuer, shared, shared_session).await;
         let b = side(&mut db, "b", issuer, shared, shared_session).await;
+        // As if two of a had made them by signing up to a's app, so that each has something that the other may not see.
+        // The letters of both are counted for that, see `was_made_by_no_sign_up`.
+        for (made, by) in [(&a, &a.member), (&b, &a.admin)] {
+            let sql = "INSERT INTO customers_by_sign_up (organization_id, counts_for, app_id, person_id, address_hash)
+                VALUES ($1, $2, $2, $3, sha256($1::text::bytea))";
+            let sql = sqlx::query(sql).bind(made.organization.as_uuid());
+            let sql = sql.bind(a.app.as_uuid()).bind(by.person.as_uuid());
+            insert(&mut db, sql).await;
+        }
         database.keep(db).await;
         Self {
             store,
@@ -321,6 +330,11 @@ impl Fixture {
             FROM memberships m WHERE m.ended_at IS NOT NULL AND NOT EXISTS (SELECT FROM audit_log l
                 WHERE l.kind = 'membership_ended' AND l.details -> 'member' ->> 'id' = m.id::text)";
         self.database.run(sql).await;
+    }
+
+    /// Has the organizations send as many letters as any that nobody made by signing up.
+    pub async fn was_made_by_no_sign_up(&self) {
+        self.database.run("DELETE FROM customers_by_sign_up").await;
     }
 
     /// For a test of what agents do once they may.
@@ -789,6 +803,7 @@ async fn side(
         "INSERT INTO log_to_read (organization_id, known_since) VALUES ($1, '2026-01-01')",
         "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",
         "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
+        "INSERT INTO app_access_taken (organization_id, app_id, membership_id) VALUES ($1, $2, $7)",
         "INSERT INTO app_their_ids (organization_id, app_id, their_id, customer_id) VALUES ($1, $2, 'acct-1', gen_random_uuid())",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {

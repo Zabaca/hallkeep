@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{Mention, OutsideLoginId, PendingRequest, Visitor, Waiting};
 use hallkeep_keys::{TokenHash, TokenKind};
 use hallkeep_store::testing::end_membership;
@@ -14,7 +16,7 @@ use crate::outside_coming::{
     connects, location, noted, on, press, session_of, stranger, unknown, way, who,
 };
 use crate::outside_saml_try::{ELSEWHERE, OVER, Saml, Says, form, key};
-use crate::outside_try::{Browser, ISSUER, Log, Page, leads_nowhere};
+use crate::outside_try::{Browser, ISSUER, Page, leads_nowhere};
 
 const STEP: &str = "One more step";
 
@@ -39,10 +41,6 @@ async fn comes(saml: &Saml, browser: &Browser) -> Page {
     let asked = leaves(saml, browser).await;
     let to = saml.posted(&saml.says(&asked)).await;
     saml.all.asks(browser, &to, None).await
-}
-
-fn no(login: OutsideLoginId, why: &str) -> String {
-    format!("/outside/saml/{login}/no?why={why}")
 }
 
 /// Nobody came in, and this is what they read.
@@ -221,7 +219,7 @@ async fn last(saml: &Saml) -> (String, String) {
 }
 
 /// Refusal R68: somebody whose sign-in came to nothing reads whose it is to mend, and an admin finds it by its number,
-/// with the word that anybody can write it. The answer itself is used for nothing.
+/// with the word that anybody can have written it. The answer itself is used for nothing.
 #[tokio::test]
 async fn why_nobody_came_in_by_saml_is_told_to_them_and_found_by_the_admins() {
     let saml = start().await;
@@ -233,97 +231,96 @@ async fn why_nobody_came_in_by_saml_is_told_to_them_and_found_by_the_admins() {
         them: "https://another.example".to_owned(),
         ..honest.clone()
     };
-    for (posted, why, says) in [
+    let turned_away = STANDARD.encode(format!(
+        r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" InResponseTo="{asked}" ID="_a" Version="2.0"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Responder"/></samlp:Status></samlp:Response>"#
+    ));
+    let set_up_wrong = "Something is set up wrong between Northwind and Organization a";
+    let refusals = [
+        (honest.signed(&key(all)), "not_signed", set_up_wrong),
+        (another.signed(&saml.key), "another_issuer", set_up_wrong),
         (
-            honest.signed(&key(all)),
-            "not_signed",
-            "Something is set up wrong between Northwind and Organization a",
-        ),
-        (
-            another.signed(&saml.key),
-            "another_issuer",
-            "Something is set up wrong between Northwind and Organization a",
+            turned_away,
+            "they_refused",
+            "The other server let nobody in.",
         ),
         (
             "bm8gYW5zd2Vy".to_owned(),
             "unreadable",
             "Northwind did not answer as it should",
         ),
-    ] {
+    ];
+    for (lines, (posted, why, says)) in refusals.into_iter().enumerate() {
         assert_eq!(saml.refused(form(&posted)).await, why);
-        let page = all.asks(&browser, &no(saml.login.id, why), None).await;
+        let to = saml.refusal(form(&posted)).await;
+        // Nobody else reads it, nor makes a line of it.
+        if why != "unreadable" {
+            for other in [&stranger(), &all.admin().await] {
+                let page = all.asks(other, &to, None).await;
+                is_nobody(&page, 400, ELSEWHERE);
+                assert!(!page.body.contains("Northwind"), "{}", page.body);
+            }
+        }
+        assert_eq!(noted(all, "outside_login_failed").await, lines.to_string());
+        let page = all.asks(&browser, &to, None).await;
         is_nobody(&page, 400, says);
-        assert!(
-            page.body
-                .contains("Begin again in the app that you came from.")
-        );
         let (written, number) = last(&saml).await;
         assert_eq!(written, format!("saml_{why} true"));
         assert!(page.body.contains(&number), "{number}: {}", page.body);
+        // Of one that names no request it is not known where they were going.
+        let knows = !page
+            .body
+            .contains("Begin again in the app that you came from.");
+        assert_eq!(knows, why != "unreadable", "{}", page.body);
     }
-    // They were turned away there, which can be how it is set up.
-    let page = all
-        .asks(&browser, &no(saml.login.id, "they_refused"), None)
-        .await;
-    is_nobody(&page, 400, "The other server let nobody in.");
-    assert_eq!(last(&saml).await.0, "saml_they_refused true");
-
-    // What anybody types makes no fault of ours, and no line for the admins.
-    let written = noted(all, "outside_login_failed").await;
-    let log = Log::default();
-    let writes = log.clone();
-    let listens = tracing_subscriber::fmt()
-        .with_writer(move || writes.clone())
-        .finish();
-    let listens = tracing::subscriber::set_default(listens);
-    for typed in ["library", "unfit_own", "Call+0800", ""] {
-        let page = all.asks(&browser, &no(saml.login.id, typed), None).await;
-        is_nobody(&page, 400, OVER);
-        assert!(!page.body.contains("Northwind"), "{}", page.body);
-    }
-    drop(listens);
-    let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert!(!logged.contains("ERROR"), "{logged}");
-    assert_eq!(noted(all, "outside_login_failed").await, written);
     // Whoever waits still waits.
     let to = saml.posted(&honest).await;
     location(&all.asks(&browser, &to, None).await);
 }
 
 /// Refusal R68: an answer to nothing signs nobody in, whoever sent it. Whoever comes by it is led to where a sign-in
-/// begins, at a login that is on alone.
+/// begins, at a login that is on alone, and reads no reason that somebody else can have sent them.
 #[tokio::test]
 async fn whoever_comes_from_their_side_is_asked_to_begin_here() {
     let saml = start().await;
     let all = &saml.all;
     let browser = stranger();
-    let unasked = || form(&saml.says("_nobody").signed(&saml.key));
     let on_to = format!("href=\"{ISSUER}{}\"", way(saml.login.id));
-    let is_led = async |why: &str| {
-        let page = all.asks(&browser, &no(saml.login.id, why), None).await;
+    let is_led = async |to: &str| {
+        let page = all.asks(&browser, to, None).await;
         is_nobody(&page, 400, STEP);
-        assert!(page.body.contains(&on_to), "{}", page.body);
-        assert!(page.body.contains("Go on with Northwind"), "{}", page.body);
-        assert!(page.body.contains("Organization a signs in only"));
+        for told in [
+            &on_to,
+            "Go on with Northwind",
+            "Organization a signs in only",
+        ] {
+            assert!(page.body.contains(told), "{told}: {}", page.body);
+        }
+        assert_eq!(noted(all, "outside_login_failed").await, "0");
     };
+    let unasked = |asked: &str| form(&saml.says(asked).signed(&saml.key));
     // Nobody waits there, so it is not read.
-    assert_eq!(saml.refused(unasked()).await, "over");
-    is_led("over").await;
-    // Nor does anything else count then that somebody types.
-    is_led("not_signed").await;
+    let to = saml.refusal(unasked("_nobody")).await;
+    assert!(to.ends_with("/no"), "{to}");
+    is_led(&to).await;
+    is_led(&format!("{to}?why=not_signed")).await;
     // Somebody else does.
     leaves(&saml, &stranger()).await;
     let waits = saml.waiting().await;
-    assert_eq!(saml.refused(unasked()).await, "another_request");
-    is_led("another_request").await;
+    for asked in ["", "_nobody"] {
+        is_led(&saml.refusal(unasked(asked)).await).await;
+        let made_up = form(&saml.says(asked).signed(&key(all)));
+        is_led(&saml.refusal(made_up).await).await;
+    }
     assert_eq!(saml.waiting().await, waits);
-    assert_eq!(noted(all, "outside_login_failed").await, "0");
 
     let off = "UPDATE outside_logins SET disabled_at = now()".to_owned();
     all.fixture.database.run(off).await;
-    let page = all.asks(&browser, &no(saml.login.id, "over"), None).await;
+    let page = all.asks(&browser, &to, None).await;
     is_nobody(&page, 400, OVER);
-    let nothing = no(OutsideLoginId::new(), "over");
+    let nothing = to.replace(
+        &saml.login.id.to_string(),
+        &OutsideLoginId::new().to_string(),
+    );
     assert_eq!(all.asks(&browser, &nothing, None).await.body, page.body);
 }
 
@@ -362,7 +359,9 @@ async fn a_sign_in_by_saml_leads_on_to_the_app_and_can_ask_for_another_account()
     let page = format!("/sign-in?request={kept}");
     let page = all.asks(&browser, &page, None).await.body;
     let link = format!("{}?request={kept}", way(saml.login.id));
-    let shown = format!("href=\"{ISSUER}{link}\"");
+    let shown = format!(
+        "href=\"{ISSUER}{link}\"><span>Go on with Northwind<small>At sso.northwind.example, the login of Organization a"
+    );
     assert!(page.contains(&shown), "{page}");
     for (path, asks_again) in [(link.clone(), false), (format!("{link}&another=1"), true)] {
         let page = all.asks(&browser, &path, None).await;

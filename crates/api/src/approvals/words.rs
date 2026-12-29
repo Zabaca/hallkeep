@@ -156,6 +156,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             for_app: Some(app),
             their_id,
             had_by,
+            had_app: _,
         } => {
             // By it the app finds its customer, so the list of what waits says it as well.
             let theirs = their_id.as_ref();
@@ -1026,7 +1027,7 @@ fn shall(event: &Event, asked: &Asked) -> String {
         ..
     } = event
         && asked.events.iter().any(
-            |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.id == organization.id),
+            |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.as_ref().is_some_and(|into| into.id == organization.id)),
         )
     {
         return format!(
@@ -1288,13 +1289,15 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
             of(app)
         ),
-        Event::AccessGiven { app, to, role } => format!(
+        Event::AccessGiven { app, to, role, .. } => format!(
             "Give {} access to the app {}{}.",
             holder(to),
             of(app),
             with(role.as_ref())
         ),
-        Event::AccessTaken { app, from, role } => format!(
+        Event::AccessTaken {
+            app, from, role, ..
+        } => format!(
             "Take access to the app {}{} from {}.",
             of(app),
             with(role.as_ref()),
@@ -1450,7 +1453,18 @@ fn will(event: &Event, known: &[Known]) -> String {
         ),
         Event::SignUpTurnedOn {
             app,
-            into,
+            into: None,
+            domains,
+            ..
+        } => format!(
+            "Let anybody who has an email address{} sign up to the app {}, whom nobody here has invited. Each makes an organization of their own, a new customer of the app, and is its owner. That includes people whose membership here or at another customer was ended.{}",
+            at_one_of(domains),
+            of(app),
+            settings::APART
+        ),
+        Event::SignUpTurnedOn {
+            app,
+            into: Some(into),
             domains,
             waits,
         } => format!(
@@ -1475,6 +1489,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             for_app: Some(app),
             their_id,
             had_by,
+            had_app: _,
         } => {
             let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
                 let theirs = quoted(theirs);
@@ -2073,6 +2088,7 @@ mod tests {
                 app: app("Wiki"),
                 to: Holder::Person(one),
                 role: None,
+                by_app: None,
             }])
         };
         assert_eq!(
@@ -2093,7 +2109,7 @@ mod tests {
         };
         let mut on = asked(vec![Event::SignUpTurnedOn {
             app: app("Wiki"),
-            into,
+            into: Some(into),
             domains: vec!["a.example".to_owned(), "b.example".to_owned()],
             waits: true,
         }]);
@@ -2126,6 +2142,37 @@ mod tests {
                 "Change who can sign up to the app \"Wiki\" (wiki). Whoever has any address can sign up. Before: Only whoever has an address at \"a.example\". Whoever signs up can open it at once. Before: waits for a yes there before they can open it."
             ]
         );
+    }
+
+    /// All of it rests on the word of whoever asks, so whoever says yes reads it, however it is turned on.
+    #[test]
+    fn whoever_says_yes_to_customers_of_their_own_reads_what_was_said_of_the_app() {
+        let on = Event::SignUpTurnedOn {
+            app: app("Wiki"),
+            into: None,
+            domains: vec!["a.example".to_owned()],
+            waits: false,
+        };
+        let changed = Event::SignUpChanged {
+            app: app("Wiki"),
+            changes: vec![Change {
+                field: hallkeep_core::SIGN_UP_OWN.to_owned(),
+                from: "false".to_owned(),
+                to: "true".to_owned(),
+            }],
+        };
+        for event in [on, changed] {
+            let mut asked = asked(vec![event]);
+            asked.risks = [Risk::OpensToOthers].into();
+            let said = says(&asked, &ops()).concat();
+            for part in [
+                "makes an organization of their own",
+                "Whoever asks for this says that the app keeps its customers apart by \"organization\".",
+                "whoever was ended at one customer gets back what they had",
+            ] {
+                assert!(said.contains(part), "{part}: {said}");
+            }
+        }
     }
 
     #[test]
@@ -2788,12 +2835,13 @@ mod tests {
         let made = Event::OrganizationMade {
             organization: into.clone(),
             for_app: Some(app("Wiki")),
+            had_app: false,
             their_id: None,
             had_by: None,
         };
         let on = Event::SignUpTurnedOn {
             app: app("Wiki"),
-            into,
+            into: Some(into),
             domains: Vec::new(),
             waits: false,
         };
@@ -2835,6 +2883,7 @@ mod tests {
                 title: "Lakeside Bakery".to_owned(),
             },
             for_app: Some(app("Wiki")),
+            had_app: false,
             their_id: None,
             had_by: None,
         };
@@ -2847,6 +2896,7 @@ mod tests {
             groups: Vec::new(),
             by_hand: false,
             handed: false,
+            by_app: None,
         }];
         assert_eq!(
             title(&asked),

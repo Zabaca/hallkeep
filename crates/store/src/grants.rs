@@ -126,6 +126,7 @@ impl Tx<InOrganization> {
             app: app.name,
             to: grant.to.clone(),
             role: role.map(|role| role.name),
+            by_app: None,
         };
         self.record(by.actor(), &event).await?;
         Ok(grant)

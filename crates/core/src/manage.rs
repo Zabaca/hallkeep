@@ -15,7 +15,7 @@ use crate::{
     EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, InvitationFailure, KeyId,
     LeaveDate, MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
     OrganizationId, OutsideLoginFailure, PlanFailure, Role, RoleId, SamlConnection, SamlFailure,
-    SamlKeyFailure, Session, Storage, provisioning::ProvisioningFailure,
+    SamlKeyFailure, Session, SignUpFailure, Storage, provisioning::ProvisioningFailure,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -573,11 +573,16 @@ pub enum Failure {
     NameTaken,
     /// Another customer of the app has this `their_id`.
     TheirIdTaken,
+    /// An app's key does not let in somebody who left, from whom an admin took the app, or who waits for a yes there
+    /// or had a no. Nor does it invite anybody new where new people wait for a yes.
+    TheirAdminDecides,
+    /// An app's key takes what was given by name, and nothing that comes through a group.
+    AccessThroughGroup,
     /// The customer's `their_id` is not the one that the change says it takes the place of.
     TheirIdIsAnother,
     /// Another customer had this `their_id`, and the change does not say that it knows which.
     TheirIdWasAnothers(HadBy),
-    /// The app is turned off, so nobody could open what would be made for it.
+    /// The app is turned off, so nobody could open what would be made for it, or its key was at work.
     CustomerAppOff,
     AlreadyInGroup,
     AlreadyHasAccess,
@@ -636,6 +641,7 @@ pub enum Failure {
     Saml(SamlFailure),
     Provisioning(ProvisioningFailure),
     OutsideLogin(OutsideLoginFailure),
+    SignUp(SignUpFailure),
 }
 
 /// What the API needs of the database.

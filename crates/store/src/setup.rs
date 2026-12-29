@@ -1503,9 +1503,10 @@ mod tests {
             let url = database.url_as(&login);
             if is_last {
                 // It makes these policies for what was there. Whatever makes its own came to main after it, as
-                // do 0077 and 0085, which build on a table of one of those.
+                // do 0077, 0084 and 0085, which build on tables of some of those.
                 let is_after = |one: &Migration| {
-                    [77, 85].contains(&one.version) || one.sql.as_str().contains("removal_reads")
+                    [77, 84, 85].contains(&one.version)
+                        || one.sql.as_str().contains("removal_reads")
                 };
                 migrate_only(|one| !is_after(one), &url).await;
                 let table = "SET search_path = hallkeep;

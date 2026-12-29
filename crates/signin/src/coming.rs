@@ -17,9 +17,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    BegunSignIn, Connected, FAULT_BY_SAML, NobodyCame, OutsideAccount, OutsideButton, OutsideLogin,
-    OutsideLoginId, OutsideWay, PendingRequest, Proven, Session, SignInRefusal, SignedInBy, Try,
-    UnknownAccount, WhoseLogins,
+    BegunSignIn, Connected, FAULT_BY_SAML, NobodyCame, OrganizationId, OutsideAccount,
+    OutsideButton, OutsideLogin, OutsideLoginId, OutsideWay, PendingRequest, Proven, Session,
+    SignInRefusal, SignedInBy, Try, UnknownAccount, WhoseLogins,
 };
 use hallkeep_keys::{Sealed, new_reference, outside_begun_place};
 use hallkeep_outside::{Asked as AskedThere, Fault, Returned, Said, Sends, Whose};
@@ -227,15 +227,24 @@ struct ConnectPage {
     belongs: bool,
 }
 
+/// An outside login on a page, and where its button leads.
+pub struct WayOut {
+    pub button: OutsideButton,
+    pub at: String,
+}
+
 impl<S: Storage> App<S> {
-    /// The outside logins that a sign-in page shows. `session` is who is signed in already, and for whom that was not
-    /// enough.
-    pub async fn outside_buttons(
+    /// The outside logins that a page shows. `session` is who is signed in already, and for whom that was not enough.
+    /// `wanted_by` is the organization that asks for its own login beside all that they have shown by themselves: then
+    /// they are that one's, however lately somebody came by them.
+    pub async fn outside_ways(
         &self,
+        here: &Here,
         asked: &Asked,
         request: Option<&PendingRequest>,
         session: Option<&Session>,
-    ) -> Result<Vec<OutsideButton>, Problem> {
+        wanted_by: Option<OrganizationId>,
+    ) -> Result<Vec<WayOut>, Problem> {
         // These ask for means of one's own, and no outside login is one.
         let wants_own = |request: &PendingRequest| {
             let to = &request.continue_at;
@@ -245,23 +254,27 @@ impl<S: Storage> App<S> {
             return Ok(Vec::new());
         }
         let app = request.and_then(|request| request.app.as_ref());
-        let of = match (asked.through(), app) {
+        let of = match (wanted_by.or_else(|| asked.through()), app) {
             (Some(organization), _) => WhoseLogins::Organization(organization),
             (None, Some(app)) => WhoseLogins::App(app.id),
             (None, None) => WhoseLogins::TheOnlyOne,
         };
         let shown = self.storage.outside_buttons(of).await;
         let mut shown = shown.map_err(Problem::stored::<S>)?;
-        // Whoever came by one a moment ago is asked for something that it does not prove.
+        // Whoever came by one a moment ago is asked for something that it does not prove, until they have shown that.
         let now = OffsetDateTime::now_utc();
         let proofs = session.map_or(&[][..], |session| &session.proofs);
         shown.retain(|button| {
-            !proofs.iter().any(|proof| {
+            wanted_by.is_some() || !proofs.iter().any(|proof| {
                 let is_it = matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(by)) if by.id == button.login);
                 is_it && now - proof.at < FRESH_FOR
             })
         });
-        Ok(shown)
+        let way = |button: OutsideButton| WayOut {
+            at: here.link(&asked.at(&way_to(button.login))),
+            button,
+        };
+        Ok(shown.into_iter().map(way).collect())
     }
 
     pub fn seal(
@@ -301,10 +314,12 @@ impl<S: Storage> App<S> {
     }
 }
 
-fn of_way(way: &OutsideWay) -> Known<'_> {
+fn of_way<'a>(here: &Here, way: &'a OutsideWay) -> Known<'a> {
     Known {
         organization: way.organization,
         settings: &way.login.settings,
+        from: here.from,
+        is_tried: false,
     }
 }
 
@@ -491,7 +506,7 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let now = OffsetDateTime::now_utc();
     let login = way.proves();
-    let server = match others.server(of_way(&way), &used, now).await? {
+    let server = match others.server(of_way(&here, &way), &used, now).await? {
         Ok(server) => server,
         Err(not) => return failed(not.fault).await,
     };
@@ -547,7 +562,7 @@ pub async fn comes<S: Storage, O: Sends>(
     let said = said(
         &there,
         others,
-        of_way(&way),
+        of_way(here, &way),
         &used,
         &left.begun,
         returned,
@@ -564,11 +579,16 @@ pub async fn comes<S: Storage, O: Sends>(
         by_saml: false,
     };
     let came = || Came::of(&said, going.clone());
-    came_in(app, (here, &there), &way, &going, &account, came).await
+    let (page, is_in) = came_in(app, (here, &there), &way, &going, &account, came).await?;
+    if is_in {
+        others.let_in(of_way(here, &way));
+    }
+    Ok(page)
 }
 
 /// Signs in whoever is known by this account, or asks whose it is. `there` is the browser as it set off, whose cookie
 /// can be an app's request's own and gone soon. `came` is asked only of an account that nobody is known by.
+/// With the answer goes whether they are signed in.
 pub async fn came_in<S: Storage>(
     app: &App<S>,
     (here, there): (&Here, &Here),
@@ -576,29 +596,33 @@ pub async fn came_in<S: Storage>(
     going: &Going,
     account: &OutsideAccount,
     came: impl FnOnce() -> Result<Came, Fault>,
-) -> Result<Response, Problem> {
+) -> Result<(Response, bool), Problem> {
     let login = way.proves();
     let now = OffsetDateTime::now_utc();
     let known = app.storage.person_of_account(login, account, now).await;
     let Some((person, version)) = known.map_err(Problem::stored::<S>)? else {
-        return match came() {
-            Ok(came) => waits(app, here, login, &came).await,
-            Err(fault) => not_in(app, here, way, Some(going), fault.into()).await,
+        let page = match came() {
+            Ok(came) => waits(app, here, login, &came).await?,
+            Err(fault) => not_in(app, here, way, Some(going), fault.into()).await?,
         };
+        return Ok((page, false));
     };
     let by = SignedInBy::OutsideLogin(login);
     let shown = there.shown(app, person, by, None, version, now).await?;
     let why = match shown {
         Ok(cookie) => {
             let onward = app.goes_to(there, &going.asked).await?;
-            return Ok(with_cookie(&onward.to, cookie));
+            return Ok((with_cookie(&onward.to, cookie), true));
         }
         Err(why) => why,
     };
-    match why {
-        SignInRefusal::OutsideLoginChanged => over(here, Fault::Over),
+    let page = match why {
+        SignInRefusal::OutsideLoginChanged => over(here, Fault::Over)?,
         SignInRefusal::NotAMember => {
-            let reference = app.refused(Some(person), why).await?;
+            // Whoever can do something about it is an admin there, so it is that organization's log that has it.
+            let reference = new_reference().map_err(Problem::failed)?;
+            let noted = app.storage.outside_login_refused(login, person, &reference);
+            noted.await.map_err(Problem::stored::<S>)?;
             let place = &way.place;
             let page = NotInPage {
                 frame: Frame::of(here),
@@ -608,10 +632,11 @@ pub async fn came_in<S: Storage>(
                 again: None,
                 another_way: going.another_way(here),
             };
-            show_as(StatusCode::FORBIDDEN, &page)
+            show_as(StatusCode::FORBIDDEN, &page)?
         }
-        why => Err(app.no_session(here, person, why).await?),
-    }
+        why => return Err(app.no_session(here, person, why).await?),
+    };
+    Ok((page, false))
 }
 
 /// Keeps an account that nobody here is known by, and leads on to the page about it: this address has a code in it.
