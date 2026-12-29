@@ -3,6 +3,8 @@
 #
 #   scripts/demo           starts it, and prints what there is and how to get in
 #   scripts/demo link      prints another link with which the owner makes a passkey
+#   scripts/demo customer APP
+#                          opens an app to a second organization, with the word of the people in it
 #   scripts/demo end       ends all of it
 #   scripts/demo --help    says more, also how Grafana is connected
 set -euo pipefail
@@ -44,6 +46,9 @@ other ports.
   scripts/demo           Starts it, and prints the owner's link, a key for an agent and Grafana's
                          password. When it runs already, prints the same again.
   scripts/demo link      Prints another link for the owner. One works once, and for an hour.
+  scripts/demo customer APP
+                         Opens an app that you added to a second organization, Lakeside Bakery, and
+                         prints links for its owner and for Ana Duarte, who is at both.
   scripts/demo end       Ends all of it. What was built and the images stay.
 
 All that is in it came through the pages and the API, as if people had done it. They joined with
@@ -118,7 +123,7 @@ database() {
 }
 
 owners_link() {
-  HALLKEEP_DATABASE_URL="$(database)" "$program" recover-owner | grep -Eo 'https?://[^ ]+/recover/[^ ]+'
+  HALLKEEP_DATABASE_URL="$(database)" "$program" recover-owner --organization northwind-dental | grep -Eo 'https?://[^ ]+/recover/[^ ]+'
 }
 
 case "${1:-}" in
@@ -135,6 +140,12 @@ case "${1:-}" in
   link)
     [ -f "$here/said" ] || fail "it does not run. Start it with scripts/demo."
     owners_link
+    exit
+    ;;
+  customer)
+    [ -f "$here/said" ] || fail "it does not run. Start it with scripts/demo."
+    [ -n "${2:-}" ] || fail "say which app: scripts/demo customer APP, with its short name."
+    HALLKEEP_DATABASE_URL="$(database)" bun scripts/demo-customer.ts "$address" "$program" "$2"
     exit
     ;;
   *) fail "there is no \"$1\". scripts/demo --help says what there is." ;;

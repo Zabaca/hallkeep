@@ -410,6 +410,12 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
                 *value = json!(id);
             }
         }
+        let people = fields.get_mut("people").and_then(Value::as_array_mut);
+        for one in people.into_iter().flatten() {
+            if let Some(person) = one.get_mut("person") {
+                *person = json!(ids["person"]);
+            }
+        }
         // Taken by the fixture itself.
         if route.id == "add_group" {
             fields["name"] = json!("sales");

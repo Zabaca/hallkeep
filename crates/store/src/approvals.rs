@@ -123,6 +123,13 @@ impl Watched {
         }
     }
 
+    /// Whoever says yes to it needs this role, whatever the log says of the change.
+    pub(crate) fn saw_that_it_takes(&mut self, role: Role) {
+        if self.who.is_some() {
+            self.did.takes = self.did.takes.max(Some(role));
+        }
+    }
+
     pub(crate) fn saw_elsewhere(&mut self, what: &[(OrganizationId, Event)], gain: bool) {
         if self.who.is_some() {
             let what = what.iter().cloned();
@@ -329,6 +336,11 @@ impl Tx<InOrganization> {
         app: AppId,
     ) -> Result<()> {
         self.still_may(by, permission).await?;
+        self.key_is_for(by, app).await
+    }
+
+    /// Refuses a key that is good for other apps alone. It holds nothing, so it does for what only reads too.
+    pub(crate) async fn key_is_for(&mut self, by: &Acting, app: AppId) -> Result<()> {
         if let (Actor::Agent(_), Through::Key(key)) = (by.actor(), by.through())
             && let Who::Agent { apps, .. } = self.agent_with(key).await?
             && apps.is_some_and(|apps| !apps.contains(&app))

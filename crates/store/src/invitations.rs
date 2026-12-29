@@ -4294,7 +4294,10 @@ pub(crate) mod tests {
             whose: Whose::Nobody,
             app: None,
             key: id.to_string(),
-            work: Work::SendCode { code: id },
+            work: Work::SendCode {
+                code: id,
+                signs_up: false,
+            },
             sealed: None,
         };
         store.keep_code(&code, &job, None, now()).await.unwrap();

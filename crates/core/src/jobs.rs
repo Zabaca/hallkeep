@@ -41,7 +41,12 @@ pub enum Work {
         started: Option<StartedBy>,
     },
     /// Sends the six digits of a code, which are kept sealed in its own row (12).
-    SendCode { code: Uuid },
+    SendCode {
+        code: Uuid,
+        /// For somebody who signs up. Those have places of their own, so they hold up nobody who signs in.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        signs_up: bool,
+    },
     /// Sends the [`crate::Mail`] that is sealed with it through the mail server of whoever runs the
     /// installation (13).
     SendMail,
@@ -577,9 +582,13 @@ pub trait Jobs: Storage {
     /// too, but never the other way round: one to an address that nobody has never fails, so a new one that
     /// went sooner or later by what failed would say who is known. Of those that wait it is one from each network
     /// or person in turn, and whoever had theirs goes behind all that did not.
+    ///
+    /// Of the new ones, `of_sign_ups` are for people who sign up, while there are others. Each kind has what the
+    /// other leaves, so a flood of one never takes the places of the other.
     fn take_letters(
         &self,
         new: usize,
+        of_sign_ups: usize,
         again: usize,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;

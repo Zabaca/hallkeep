@@ -252,6 +252,7 @@ impl All {
             Arc::new(apps),
         );
         let others = hallkeep_signin::Others {
+            domains: hallkeep_sign_up::Domains::default(),
             approves: api.approver(),
             lets_in: hallkeep_mcp::letting_in(store.clone(), crate::outgoing::outgoing("")),
             sends: Asks(theirs.clone()),

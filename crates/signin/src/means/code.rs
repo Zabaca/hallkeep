@@ -100,7 +100,7 @@ impl<S: Storage> App<S> {
             sealed: seal_digits(&self.ring, id, &digits, says_to).map_err(Problem::failed)?,
         };
         let now = OffsetDateTime::now_utc();
-        let job = code_asked(id);
+        let job = code_asked(id, purpose == CodeFor::SignUp);
         let kept = self.storage.keep_code(&code, &job, here.from, now);
         kept.await.map_err(Problem::stored::<S>)?;
         Ok(id)

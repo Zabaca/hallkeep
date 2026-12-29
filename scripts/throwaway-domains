@@ -5,7 +5,7 @@
 //   scripts/throwaway-domains [commit]
 //
 // It says what came and what went. Read that before it is committed: a domain that many people have their
-// address at would keep all of them out.
+// address at would keep all of them out. A whole ending such as co.uk turns the tests of crates/sign-up red.
 
 import { fileURLToPath } from "node:url";
 
@@ -44,6 +44,6 @@ const head = [
   "# It is in the public domain (CC0 1.0). Made by scripts/throwaway-domains: change nothing here by hand.",
 ];
 await Bun.write(file, `${[...head, ...domains].join("\n")}\n`);
-for (const domain of came.length > 200 ? [] : came) console.log(`+ ${domain}`);
+for (const domain of came) console.log(`+ ${domain}`);
 for (const domain of gone) console.log(`- ${domain}`);
 console.log(`${domains.length} domains in ${file}: ${came.length} came, ${gone.length} went.`);

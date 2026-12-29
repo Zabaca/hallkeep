@@ -33,9 +33,12 @@ interface Seen {
 const AT: Record<string, Differs["id"]> = {
   saml_names_changed: "naming",
   another_account_over: "addresses",
+  saml_names_meet: "addresses",
   saml_id_shared: "id",
   saml_answered_anyway: "anyway",
 };
+/** Those that say who can sign in no more. */
+const WHO_WAITS = ["another_account_over", "saml_names_meet"];
 /** Those that are over when it is said that the app is another account. */
 const OF_ACCOUNTS = ["another_account_over", "saml_id_shared"];
 
@@ -214,9 +217,9 @@ const corrections = (app: string, { was, does }: Seen): Correction[] => {
     const people = its.find((one) => one.code === "saml_names_changed");
     // Its first sentence says how many, and is what is ticked.
     const [many, ...rest] = people?.detail.split(/(?<=\.) /) ?? [];
-    const waits = does.people_who_would_wait;
-    const loses =
-      many ?? (waits > 0 && line.id === "addresses" ? `${words.wait(waits)}.` : undefined);
+    // Two apps meet by an address or by an id alone.
+    const waits = its.some((one) => WHO_WAITS.includes(one.code)) ? does.people_who_would_wait : 0;
+    const loses = many ?? (waits > 0 ? `${words.wait(waits)}.` : undefined);
     const effect =
       many === undefined ? [words.effects[line.id], ...said] : [...rest, words.wayBack(app)];
     return {
