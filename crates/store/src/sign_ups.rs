@@ -171,11 +171,10 @@ impl SignUps for Store {
                 let (tx, is) = tx.with_who_waits(is).await?;
                 return Ok((tx, Some(is)));
             }
-            // Turned on again it goes on with the same organization. That one stays as it is when each makes their
-            // own from then on, and is not theirs any more.
+            // Turned on again it goes on with the same organization, also after a time when each made their own.
             let into = match (&is.into, new) {
-                _ if rules.own => None,
                 (Some(into), _) => Some(into.id),
+                _ if rules.own => None,
                 (None, None) => return Ok((tx, None)),
                 (None, Some(new)) => {
                     let new = NewCustomer {
@@ -187,9 +186,9 @@ impl SignUps for Store {
                 }
             };
             sqlx::query(
-                "INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since, domains, waits)
-                VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (organization_id, app_id)
-                DO UPDATE SET into_organization_id = $3, on_since = $4, domains = $5, waits = $6",
+                "INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since, domains, waits, own)
+                VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (organization_id, app_id)
+                DO UPDATE SET into_organization_id = $3, on_since = $4, domains = $5, waits = $6, own = $7",
             )
             .bind(tx.organization())
             .bind(is.app.id.as_uuid())
@@ -197,6 +196,7 @@ impl SignUps for Store {
             .bind(is.on_since.unwrap_or(now))
             .bind(rules.domains.iter().collect::<Vec<_>>())
             .bind(rules.waits)
+            .bind(rules.own)
             .execute(tx.connection())
             .await?;
             let was_on = is.on_since.is_some();
@@ -207,7 +207,7 @@ impl SignUps for Store {
             } else {
                 Event::SignUpTurnedOn {
                     app,
-                    into: is.into.clone(),
+                    into: is.into.clone().filter(|_| !rules.own),
                     domains: rules.domains.into_iter().collect(),
                     waits: rules.waits,
                 }
@@ -259,12 +259,12 @@ impl Tx<System> {
     ) -> Result<HashMap<Uuid, (TakesPeople, SignUpRules)>> {
         let rows = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, o.owner_title::text, o.served_title::text,
-                s.into_organization_id, s.domains, s.waits, false AS own
+                s.into_organization_id, s.domains, s.waits, s.own
             FROM sign_ups s
             JOIN apps a ON a.id = s.app_id AND a.disabled_at IS NULL
             JOIN app_organizations o ON o.app_id = s.app_id
                 AND o.served_organization_id = s.into_organization_id AND o.made_for_app
-            WHERE s.app_id = ANY($1) AND s.on_since IS NOT NULL
+            WHERE s.app_id = ANY($1) AND s.on_since IS NOT NULL AND NOT s.own
                 AND NOT EXISTS (SELECT FROM organization_ends e
                     WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
         )
@@ -288,44 +288,41 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
-    /// Where the organization that they go into has ended it is as if it was never turned on.
+    /// Where the organization that they go into has ended, or is gone, it is off, and not where each makes their own. Who can sign up stays as it was set:
+    /// whoever turns it on again is not to let in more people by that.
     async fn sign_up_of(&mut self, app: Mention<AppId>) -> Result<SignUpSet> {
         let row = sqlx::query(
-            "SELECT s.on_since, s.domains, s.waits, s.into_organization_id IS NULL AS own,
-                o.served_organization_id, o.served_name::text, o.served_title::text
+            "SELECT s.on_since, s.domains, s.waits, s.own, o.served_organization_id, o.served_name::text,
+                o.served_title::text
             FROM sign_ups s LEFT JOIN app_organizations o ON o.organization_id = s.organization_id
                 AND o.app_id = s.app_id AND o.served_organization_id = s.into_organization_id
                 AND o.made_for_app
-            WHERE s.organization_id = $1 AND s.app_id = $2
-                AND (s.into_organization_id IS NULL OR o.app_id IS NOT NULL)
                 AND NOT EXISTS (SELECT FROM organization_ends e
-                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
+                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)
+            WHERE s.organization_id = $1 AND s.app_id = $2",
         )
         .bind(self.organization())
         .bind(app.id.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        let of_into = ["served_organization_id", "served_name", "served_title"];
-        Ok(match row {
-            Some(row) => {
-                let rules = rules_in(&row)?;
-                let into = || mention(&row, of_into, OrganizationId::from_uuid);
-                SignUpSet {
-                    app,
-                    on_since: row.try_get("on_since")?,
-                    into: (!rules.own).then(into).transpose()?,
-                    rules,
-                    waiting: 0,
-                }
-            }
-            None => SignUpSet {
-                app,
-                on_since: None,
-                into: None,
-                rules: SignUpRules::default(),
-                waiting: 0,
-            },
-        })
+        let mut set = SignUpSet {
+            app,
+            on_since: None,
+            into: None,
+            rules: SignUpRules::default(),
+            waiting: 0,
+        };
+        let Some(row) = row else { return Ok(set) };
+        set.rules = rules_in(&row)?;
+        let into: Option<Uuid> = row.try_get("served_organization_id")?;
+        if into.is_some() || set.rules.own {
+            set.on_since = row.try_get("on_since")?;
+        }
+        if into.is_some() {
+            let of_into = ["served_organization_id", "served_name", "served_title"];
+            set.into = Some(mention(&row, of_into, OrganizationId::from_uuid)?);
+        }
+        Ok(set)
     }
 
     async fn sign_up_set_of(mut self, app: Mention<AppId>) -> Result<(Self, SignUpSet)> {
@@ -659,9 +656,11 @@ mod tests {
         assert_eq!(open.may(code).await, MaySignUp::NotOpen);
         assert_eq!(open.signs_up(code).await, SignedUp::NotOpen);
         assert_eq!(
-            open.value("SELECT count(*) FROM sign_ups WHERE app_id = '{app}'")
-                .await,
-            "0"
+            open.value(
+                "SELECT coalesce(into_organization_id::text, 'nowhere') FROM sign_ups WHERE app_id = '{app}'"
+            )
+            .await,
+            "nowhere"
         );
     }
 

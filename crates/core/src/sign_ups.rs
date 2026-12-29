@@ -141,7 +141,7 @@ pub struct SignUpSet {
     pub app: Mention<AppId>,
     /// Since when it is on. None while it is off.
     pub on_since: Option<OffsetDateTime>,
-    /// The organization that was made for them, which stays when it is turned off. None where each makes their own.
+    /// The organization that was made for them, which stays when it is turned off and while each makes their own.
     pub into: Option<Mention<OrganizationId>>,
     /// These stay as well.
     pub rules: SignUpRules,

@@ -166,6 +166,12 @@ async fn whoever_is_known_shows_the_address_again_on_the_way() {
     let to = place.robin_signs_up().await;
     let page = place.owner.get(&to).await;
     assert!(page.body.contains(says), "{}", page.body);
+    // Whoever is signed in signs up with no other address before they have shown it here. That is done there, and
+    // brings them back.
+    let request = to.split_once('?').unwrap().1;
+    let ways_in = format!("/ways-in?{request}&then=sign-up").replace('&', "&#38;");
+    let ways_in = format!("href=\"{}{ways_in}\"", crate::support::ISSUER);
+    assert!(page.body.contains(&ways_in), "{}", page.body);
     let fields = sent_by(&page, SHOW);
     let digits_at = send(&mut place.owner, SHOW, &fields).await.onward();
     let digits = place.digits("robin@example.com", 0).await;
@@ -174,6 +180,7 @@ async fn whoever_is_known_shows_the_address_again_on_the_way() {
     let page = place.owner.get(&back).await;
     assert_eq!(page.status, 403, "{}", page.body);
     assert!(page.body.contains("This address cannot sign up"));
+    assert!(page.body.contains("href=\"/ways-in\""), "{}", page.body);
 }
 
 #[tokio::test]

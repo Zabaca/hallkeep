@@ -322,9 +322,8 @@ impl Tx<System> {
         let owner = OrganizationId::from_uuid(row.try_get("organization_id")?);
         let mut tx = self.in_organization(owner).await?;
         let rules = sqlx::query(
-            "SELECT domains, waits, true AS own FROM sign_ups
-            WHERE organization_id = $1 AND app_id = $2 AND on_since IS NOT NULL
-                AND into_organization_id IS NULL
+            "SELECT domains, waits, own FROM sign_ups
+            WHERE organization_id = $1 AND app_id = $2 AND on_since IS NOT NULL AND own
             FOR SHARE",
         )
         .bind(tx.organization())
@@ -487,10 +486,10 @@ impl Tx<InOrganization> {
     async fn app_that_takes_people(&mut self, app: AppId) -> Result<Option<ForApp>> {
         let row = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, o.organization_id, o.owner_title::text,
-                s.domains, s.waits, false AS own
+                s.domains, s.waits, s.own
             FROM app_organizations o JOIN apps a ON a.id = o.app_id
             JOIN sign_ups s ON s.app_id = o.app_id AND s.into_organization_id = $1
-                AND s.on_since IS NOT NULL
+                AND s.on_since IS NOT NULL AND NOT s.own
             WHERE o.served_organization_id = $1 AND o.app_id = $2 AND o.made_for_app
                 AND a.disabled_at IS NULL",
         )
@@ -1047,7 +1046,7 @@ pub(crate) mod tests {
             SELECT organization_id, app_id, served_organization_id, now() FROM app_organizations
             WHERE served_organization_id = '{customer}' AND made_for_app
             ON CONFLICT (organization_id, app_id)
-                DO UPDATE SET into_organization_id = excluded.into_organization_id, on_since = now()"
+                DO UPDATE SET into_organization_id = excluded.into_organization_id, on_since = now(), own = false"
         );
         fixture.database.run(sql).await;
     }
@@ -1058,10 +1057,9 @@ pub(crate) mod tests {
             return takes(fixture, *id).await;
         }
         let sql = format!(
-            "INSERT INTO sign_ups (organization_id, app_id, on_since)
-            SELECT organization_id, id, now() FROM apps WHERE id = '{app}'
-            ON CONFLICT (organization_id, app_id)
-                DO UPDATE SET into_organization_id = NULL, on_since = now()"
+            "INSERT INTO sign_ups (organization_id, app_id, on_since, own)
+            SELECT organization_id, id, now(), true FROM apps WHERE id = '{app}'
+            ON CONFLICT (organization_id, app_id) DO UPDATE SET on_since = now(), own = true"
         );
         fixture.database.run(sql).await;
     }

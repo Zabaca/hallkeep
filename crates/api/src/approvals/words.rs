@@ -41,6 +41,7 @@ pub fn title(asked: &Asked) -> String {
                 let who = count(asked.lose, "person", "people");
                 format!("Take access from {who}")
             }
+            Risk::LetsInStranger => "Let somebody in who signed up from outside".to_owned(),
             _ if asked.events.iter().any(opens) => "Open an app to another organization".to_owned(),
             _ => "Take access from another organization".to_owned(),
         };

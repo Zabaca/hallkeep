@@ -271,7 +271,7 @@ async fn customers_of_their_own_take_the_makers_word() {
     let refused = async |change: &SignUpRulesChange, why| {
         let done = own.set(change).await;
         assert_eq!(done, Err(Failure::SignUp(why).into()), "{change:?}");
-        let there = "SELECT count(*) FROM sign_ups WHERE into_organization_id IS NULL";
+        let there = "SELECT count(*) FROM sign_ups WHERE own";
         assert_eq!(own.value(there).await, "0", "{change:?}");
     };
     let without = SignUpRulesChange {
@@ -328,6 +328,72 @@ async fn customers_of_their_own_take_the_makers_word() {
     let noted = "SELECT details ->> 'changes' FROM audit_log WHERE kind = 'sign_up_changed'";
     let noted = own.value(noted).await;
     assert!(noted.contains(SIGN_UP_OWN), "{noted}");
+}
+
+/// Refusal: while each makes their own nobody goes into the one that was for all, and once that has ended or is gone it
+/// changes nothing for them. Before that, they go into the same one again when it is turned back.
+#[tokio::test]
+async fn while_each_makes_their_own_nobody_goes_into_the_one_for_all() {
+    let fixture = Fixture::create().await;
+    let own = Own { fixture };
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let admin = inside(store, a, &a.admin).await;
+    let (app, new) = (Ref::Id(a.app), customer(a.app, 1));
+    let set = store.let_people_sign_up(&admin, &app, Some(&new), &AS_IT_IS, now());
+    assert!(set.await.unwrap().unwrap().on_since.is_some());
+    let for_all = SignsUpTo::Customer(new.id);
+    let joined = stranger(store, a.app, &for_all, ROBIN).await;
+    assert_eq!(joined, SignedUp::Joined(new.id));
+
+    let set = own.set(&OWN).await.unwrap().unwrap();
+    assert!(set.rules.own);
+    assert_eq!(set.into.map(|into| into.id), Some(new.id));
+    assert_eq!(store.takes_people(a.app).await.unwrap(), None);
+    let kept_out = stranger(store, a.app, &for_all, "kim@example.com").await;
+    assert_eq!(kept_out, SignedUp::NotOpen);
+    let made = own.comes("lee@example.com").await;
+    assert!(
+        matches!(made, SignedUp::Joined(id) if id != new.id),
+        "{made:?}"
+    );
+
+    let one = SignUpRulesChange {
+        own: Some(false),
+        ..AS_IT_IS
+    };
+    let set = own.set(&one).await.unwrap().unwrap();
+    assert_eq!(set.into.map(|into| into.id), Some(new.id));
+    let joined = stranger(store, a.app, &for_all, "kim@example.com").await;
+    assert_eq!(joined, SignedUp::Joined(new.id));
+    let kept_out = own.comes("sam@example.com").await;
+    assert_eq!(kept_out, SignedUp::NotOpen);
+
+    // Turned on like this, the log and whoever is asked for a yes read of no organization that they go into.
+    store.let_nobody_sign_up(&admin, &app).await.unwrap();
+    own.set(&OWN).await.unwrap().unwrap();
+    let noted =
+        "SELECT string_agg(coalesce(details -> 'into' ->> 'id', 'their own'), ' ' ORDER BY id)
+        FROM audit_log WHERE kind = 'sign_up_turned_on'";
+    assert_eq!(own.value(noted).await, format!("{} their own", new.id));
+    let ends = format!(
+        "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{}', now())",
+        new.id
+    );
+    own.fixture.database.run(ends).await;
+    for (nth, gone) in [false, true].into_iter().enumerate() {
+        if gone {
+            let long_ago = "SET session_replication_role = replica;
+                UPDATE organization_ends SET ended_at = now() - interval '31 days'";
+            own.fixture.database.run(long_ago).await;
+            assert_eq!(store.remove_ended().await, Ok(vec![new.id]));
+        }
+        let set = store.sign_up_set(&admin, &app).await.unwrap();
+        assert!(set.rules.own && set.on_since.is_some() && set.into.is_none());
+        let made = own.comes(&format!("new{nth}@example.com")).await;
+        assert!(matches!(made, SignedUp::Joined(_)), "{made:?}");
+        // To go back it takes an owner for another one.
+        assert_eq!(own.set(&one).await, Ok(None));
+    }
 }
 
 /// Refusal: one person makes only so many of them for an app, also when two are made at once and when they ended those

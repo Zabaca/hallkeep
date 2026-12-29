@@ -466,6 +466,14 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who is signed in, in turn"),
     ),
     (
+        "customers::had_app_before",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
+        "customers::keeps_out",
+        Not("someone who is signed in, in turn"),
+    ),
+    (
         "customers::sign_up",
         Not("someone who has shown that an address is theirs"),
     ),
@@ -609,6 +617,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "tries::count",
         Not("the counting, after the count of the network"),
+    ),
+    (
+        "tries::counts_with_all_own",
+        Not("an admin of a customer, with each letter"),
     ),
     ("tries::put_right", Not("someone whose try was good")),
     ("tries::note_one", Not("the program itself")),

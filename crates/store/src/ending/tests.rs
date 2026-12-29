@@ -1006,7 +1006,8 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
         .collect();
     let missing = async || {
         let mut there = rows_of(&fixture, a).await;
-        // These go by what Postgres itself does with them, by the function for the log, and a day after they came.
+        // These go by what Postgres itself does with them, by the function for the log, and a day after they came. A
+        // row for signing up stays, without the one that people went into.
         there.retain(|(one, _)| {
             ![
                 "audit_log.organization_id",
@@ -1015,6 +1016,7 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
                 "offers_taken_back.served_organization_id",
                 "organization_ends.organization_id",
                 "recovery_links.started_in",
+                "sign_ups.into_organization_id",
             ]
             .contains(&one.as_str())
                 && !listed.contains(one)

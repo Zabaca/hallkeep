@@ -1,6 +1,9 @@
 -- Whoever signs up to an app can make an organization of their own by it, as its owner (ticket 41, refusals R52 and
--- R57). There is none then that they all go into, so the row names none, and that is what says it.
-ALTER TABLE sign_ups ALTER COLUMN into_organization_id DROP NOT NULL;
+-- R57). There need be none then that they all go into. Where there was one the row goes on naming it: turned back, they
+-- go into that one again. 0060 lets the column be empty too, and either of the two can come first.
+ALTER TABLE sign_ups
+    ADD COLUMN own boolean NOT NULL DEFAULT false,
+    ALTER COLUMN into_organization_id DROP NOT NULL;
 
 -- Who made which customer by signing up. One person makes only so many, and their letters are counted together, as
 -- nobody at the app's organization has looked at any of them.
