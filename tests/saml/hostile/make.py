@@ -52,12 +52,13 @@ OLIVE = "olive@northwind.example"
 SAYS = {
     # The signature on the one read is good. What is wrong is that there is another one.
     "wrapped-3": "one-assertion",
-    # What stands where the reader looks was never signed, whatever else is odd about it.
+    # Nobody signed the one that stands where it is read.
     "in-advice": "signature",
-    "two-signed": "signature",
     "signature-under-xml-xmlns": "signature",
+    # There is no one signature over what the answer says, or it is over two things.
+    "two-signed": "signature",
     "two-references": "signature",
-    # A change in what was signed.
+    # What is signed stands in something that is no SAML answer, and nobody signed that.
     "another-namespace": "signature",
     "another-root": "signature",
     # The way of signing that they name is not one that we take, so nothing is looked up or counted.

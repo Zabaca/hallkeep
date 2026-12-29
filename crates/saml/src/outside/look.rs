@@ -62,6 +62,7 @@ pub(super) fn truer(why: Fault, document: &str) -> Fault {
         Fault::AnotherRequest if encrypted > 0 => Fault::Encrypted,
         Fault::AnotherRequest if all == 0 => Fault::NotOneAssertion,
         Fault::Unreadable if all > 1 => Fault::NotOneAssertion,
+        Fault::Unreadable if answer.has_more_in("AttributeValue") => Fault::NoText,
         why => why,
     }
 }

@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::SystemRandom;
@@ -23,13 +23,17 @@ use time::{Duration, OffsetDateTime};
 
 // Those that others made.
 
-fn folder(of: &str) -> PathBuf {
-    let saml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/saml");
-    saml.join(of)
+/// Each named by itself: that is how `scripts/touched` finds what this reads.
+const HOSTILE: &str = "../../tests/saml/hostile/answers";
+const SENT: &str = "../../tests/saml/sent";
+
+fn file(folder: &str, name: &str) -> Vec<u8> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
+    std::fs::read(folder.join(name)).unwrap()
 }
 
-fn listed(file: &str) -> Value {
-    serde_json::from_str(&std::fs::read_to_string(folder(file)).unwrap()).unwrap()
+fn listed(folder: &str) -> Value {
+    serde_json::from_slice(&file(folder, "cases.json")).unwrap()
 }
 
 /// The word of `cases.json` for a refusal.
@@ -46,15 +50,14 @@ fn word(why: Fault) -> &'static str {
         Fault::TooOld { .. } | Fault::NotYet { .. } | Fault::NoTime => "time",
         Fault::TheyRefused => "status",
         Fault::NoName | Fault::PassingName | Fault::NameOfAnother => "name",
-        Fault::Unreadable | Fault::Doctype | Fault::TooLong => "form",
+        Fault::Unreadable | Fault::Doctype | Fault::TooLong | Fault::NoText => "form",
         other => panic!("{other:?}"),
     }
 }
 
 fn judge(of: &str, case: &Value, given: &Value) {
     let given = |name: &str| given[name].as_str().unwrap();
-    let file = |name: &str| std::fs::read(folder(of).join(name)).unwrap();
-    let certificate = String::from_utf8(file(given("certificate"))).unwrap();
+    let certificate = String::from_utf8(file(of, given("certificate"))).unwrap();
     let login = Login::new(SetUp {
         them: given("them"),
         certificates: vec![Certificate::from_text(&certificate).unwrap()],
@@ -64,7 +67,7 @@ fn judge(of: &str, case: &Value, given: &Value) {
         name_in: None,
     });
     let now = OffsetDateTime::parse(given("at"), &Rfc3339).unwrap();
-    let posted = STANDARD.encode(file(&format!("{}.xml", case["name"].as_str().unwrap())));
+    let posted = STANDARD.encode(file(of, &format!("{}.xml", case["name"].as_str().unwrap())));
     let said = Returned::read(&posted, &login.unwrap(), now);
     let said = said.and_then(|returned| returned.of(given("asked")));
     let reads = case.get("says").map_or_else(
@@ -113,17 +116,15 @@ macro_rules! every_answer {
 
 /// Judges the one of this name. Without one it gives all names.
 fn hostile(name: Option<&str>) -> Vec<String> {
-    let list = listed("hostile/answers/cases.json");
+    let list = listed(HOSTILE);
     let cases = list["cases"].as_array().unwrap();
-    each(cases, name, |case| {
-        judge("hostile/answers", case, &list["given"])
-    })
+    each(cases, name, |case| judge(HOSTILE, case, &list["given"]))
 }
 
 fn sent(name: Option<&str>) -> Vec<String> {
-    let list = listed("sent/cases.json");
+    let list = listed(SENT);
     each(list.as_array().unwrap(), name, |case| {
-        judge("sent", case, &case["given"])
+        judge(SENT, case, &case["given"])
     })
 }
 
@@ -701,13 +702,13 @@ fn of_two_certificates_either_counts_and_it_is_told_which() {
 /// not.
 #[test]
 fn a_certificate_that_may_sign_others_counts_beside_one_that_may_not() {
-    let list = listed("sent/cases.json");
+    let list = listed(SENT);
     let mut cases = list.as_array().unwrap().iter();
     let case = cases
         .find(|case| case["name"] == "simplesamlphp-mail")
         .unwrap();
     let given = |name: &str| case["given"][name].as_str().unwrap();
-    let text = std::fs::read_to_string(folder("sent").join(given("certificate"))).unwrap();
+    let text = String::from_utf8(file(SENT, given("certificate"))).unwrap();
     let theirs = Certificate::from_text(&text).unwrap();
     let login = Login::new(SetUp {
         them: given("them"),
@@ -717,7 +718,7 @@ fn a_certificate_that_may_sign_others_counts_beside_one_that_may_not() {
         address_in: Some("mail"),
         name_in: None,
     });
-    let answer = std::fs::read(folder("sent/simplesamlphp-mail.xml")).unwrap();
+    let answer = file(SENT, "simplesamlphp-mail.xml");
     let returned = Returned::read(&STANDARD.encode(answer), &login.unwrap(), at(given("at")));
     let said = returned.unwrap().of(given("asked")).unwrap();
     assert_eq!(said.certificate(), &theirs);
@@ -776,6 +777,18 @@ fn an_answer_in_lines_is_taken_and_no_other_letters_are() {
     ] {
         assert_eq!(read(bad).err(), Some(Fault::Unreadable), "{bad:.20}");
     }
+}
+
+/// The library reads no such value, whether or not anybody asked for it. Shibboleth has one
+/// (`eduPersonTargetedID`), so the refusal says what to do.
+#[test]
+fn an_attribute_with_an_element_in_it_is_refused_with_what_to_do() {
+    let mail = attribute("mail", &["robin@example.com"]);
+    let other = |inside: &str| refused(&told(mail.clone() + &attribute("other", &[inside])));
+    for inside in ["<saml:NameID>x</saml:NameID>", "a<saml:x></saml:x>b"] {
+        assert_eq!(other(inside), Some(Fault::NoText), "{inside}");
+    }
+    assert_eq!(other(""), None);
 }
 
 /// Both are looked for in a database, and one is kept there.

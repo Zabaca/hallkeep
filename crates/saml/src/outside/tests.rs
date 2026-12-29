@@ -1,6 +1,6 @@
 //! What cannot be seen from outside of the crate: the library by itself, without the second look.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -23,14 +23,14 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    let saml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/saml");
+    let of_ours = Path::new(env!("CARGO_MANIFEST_DIR"));
     let list = |folder: &Path| -> Value {
         serde_json::from_str(&std::fs::read_to_string(folder.join("cases.json")).unwrap()).unwrap()
     };
-    let hostile = saml.join("hostile/answers");
-    let sent = saml.join("sent");
+    let hostile = of_ours.join("../../tests/saml/hostile/answers");
+    let sent = of_ours.join("../../tests/saml/sent");
     let (all, real) = (list(&hostile), list(&sent));
-    let of = |folder: &PathBuf, case: &Value, given: &Value| {
+    let of = |folder: &Path, case: &Value, given: &Value| {
         let given = |name: &str| given[name].as_str().unwrap().to_owned();
         let name = case["name"].as_str().unwrap().to_owned();
         let document = std::fs::read(folder.join(format!("{name}.xml"))).unwrap();
@@ -54,10 +54,9 @@ fn cases() -> Vec<Case> {
             signed: signed.map(|name| name.as_str().unwrap().to_owned()),
         }
     };
-    let hostile = all["cases"].as_array().unwrap().iter();
-    let hostile = hostile.map(|case| of(&saml.join("hostile/answers"), case, &all["given"]));
+    let made = all["cases"].as_array().unwrap().iter();
     let real = real.as_array().unwrap().iter();
-    hostile
+    made.map(|case| of(&hostile, case, &all["given"]))
         .chain(real.map(|case| of(&sent, case, &case["given"])))
         .collect()
 }

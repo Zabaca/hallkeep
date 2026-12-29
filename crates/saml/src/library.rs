@@ -904,6 +904,14 @@ impl Element {
         };
         self.children.iter().map(one).sum()
     }
+
+    /// Whether one of this name, however deep, has elements in it.
+    pub fn has_more_in(&self, name: &str) -> bool {
+        let one = |(of, child): &(String, Self)| {
+            (of == name && !child.children.is_empty()) || child.has_more_in(name)
+        };
+        self.children.iter().any(one)
+    }
 }
 
 impl<'de> Deserialize<'de> for Element {

@@ -41,3 +41,47 @@ Whole sign-ins from Keycloak, SimpleSAMLphp and authentik as the customer's serv
 
 - **A certificate past its date is taken by `samael`,** so ours says what happens then: the owner of the login is warned long before, and whether it goes on after that day is a rule in words, here and beside the switch.
 - An answer that nobody asked for names no request, so it cannot pass the comparison after the 303. Whoever builds "starting from their side" says what stands in its place, or leaves it out.
+
+## Result of 45b, the reading alone
+
+Built 2026-12-29: `outside` in `crates/saml`, with nothing that calls it yet. Its page (`src/outside.rs`) has the steps and what whoever uses it has to hold. No route, table, page or switch.
+
+**What the rest of 45 has to know**
+
+| | |
+|---|---|
+| Which request | `Returned::read` takes the posted text and checks all but one thing. `asked()` then names the request, read from the signed part, so a stranger's rubbish never reaches the database. `of(request)` gives the `Said` |
+| Keeping it for the 303 | Nothing but a checked answer makes a `Said`, so it cannot be stored. Keep the posted text sealed and read it again with the time at which it came |
+| Once | The login and `Said::assertion` until and with `Said::remember_until`: six minutes after it was issued at most, whatever end the answer gives itself |
+| The login | Our id and our address are different for each login. `Said::came_back_to` tells two organizations apart that use one server |
+| A certificate past its last day | It goes on counting. SAML uses one only to carry a key, and what counts is whether an admin still trusts that. `Certificate::ends` is for the warning long before, and beside the switch stand the words "Sign-ins go on after this day. Remove the certificate when the other server has a new one" |
+| The page for an admin | Say that a NameID which is an email address goes to somebody else with the address |
+
+**Decided here**
+
+- **The certificates each stand alone.** Of several in one entry `samael` drops those that may sign others, and SimpleSAMLphp's may.
+- **A name that carries a qualifier of another server or another app is refused.** Two people can have one name in two places, and only the qualifier says so.
+- **An address given twice is refused** also when one attribute holds two values.
+- **What nobody signed may leave things out.** An answer around the signed assertion that names no address, issuer or request is taken, and one that names others is refused.
+- **A "no" that nobody signed is told as a "no".** Many servers do not sign it, and it is no fault of the certificate.
+
+**What `cases.json` says and what we say first.** `refuses` is as it was. `says` is new, and differs in 14, and in the real one that SimpleSAMLphp sends as it comes:
+
+| Case | Written before | We say | Why that is true as well |
+|---|---|---|---|
+| `wrapped-3` | signature | one-assertion | The one that is read is signed well. There is another one |
+| `in-advice`, `signature-under-xml-xmlns` | form | signature | Nobody signed the one that stands where it is read |
+| `two-signed` | one-assertion | signature | There is no one signature over what the answer says. Our words name the one assertion that has to be there |
+| `two-references` | form | signature | A signature has to be over one thing, and this one is over two |
+| `another-namespace`, `another-root` | form | signature | What is signed stands in something that is no SAML answer, and nobody signed that |
+| `covers-another-site`, `covers-a-file` | signature | algorithm | The list of steps is not one that we take, so nothing is looked up |
+| `name-left-out`, `a-program-in-it` | form | algorithm | A rule or a program in the signature is a way of signing that we do not take |
+| `void-digest`, `void-signature` | signature | form | A namespace that is no whole address |
+| `no-name` | form | name | It is the name that is empty |
+| `simplesamlphp-default` | takes | name | Its name is `transient`, another one each time. It has to be set to one that stays |
+
+"certificate" and "signature" are one refusal of ours: telling them apart would ask the certificate in the message.
+
+**Not taken, and honest servers that it meets:** an answer in which any attribute holds XML in place of text, such as Shibboleth's `eduPersonTargetedID`. The library reads no such value. The refusal says to leave it out.
+
+**Left:** everything under "What is accepted" that needs a database or a browser, the weekly job, the eight-hour run, and the night run of the fuzzers, which the repository does not have yet for any target.

@@ -72,6 +72,11 @@ pub enum Fault {
     )]
     SeveralAddresses,
 
+    #[error(
+        "An attribute in the answer holds more XML in place of text, which Hallkeep does not read. Set the other server to leave that one out. Shibboleth's eduPersonTargetedID is one."
+    )]
+    NoText,
+
     // The other server is not what it should be.
     #[error(
         "The answer is longer than Hallkeep reads. The other server may be sending every group: send only what is needed."
@@ -134,7 +139,8 @@ impl Fault {
             | Self::NoName
             | Self::PassingName
             | Self::NameOfAnother
-            | Self::SeveralAddresses => Whose::Admin,
+            | Self::SeveralAddresses
+            | Self::NoText => Whose::Admin,
             Self::TooLong
             | Self::Unreadable
             | Self::Doctype
