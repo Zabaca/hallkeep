@@ -638,6 +638,47 @@ fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() 
     }
 }
 
+/// Refusal: an app that is told another sign-in name of somebody than theirs there is in no sentence that sounds as if
+/// all were well with it, whatever it knows people by, and whether they come, stay behind or are gone.
+#[test]
+fn an_app_that_is_told_a_name_that_stays_is_not_said_to_be_right() {
+    let right = "everybody will find their own things again";
+    let nobody = "nobody who comes can open it";
+    let login = "person1".to_owned();
+    let mut taken = list(3);
+    let one = taken.people.get_mut(&id(1)).unwrap();
+    one.login = "kim".to_owned();
+    one.login_here = Some(LoginHere {
+        login: login.clone(),
+        stays: Some(WhyLoginStays::Taken),
+    });
+    let mut behind = list(3);
+    behind.set_came_before(vec![CameFromThere {
+        id_there: id(7),
+        name: "Person 7".to_owned(),
+        address: "person7@example.com".to_owned(),
+        login,
+    }]);
+    for mut list in [taken, behind] {
+        assert!(format!("{:?}", read_with_mail(&list)).contains(right));
+        list.apps[0].tells_login = true;
+        let shown = format!("{:?}", read_with_mail(&list));
+        assert!(
+            !shown.contains(right) && shown.contains("do not switch Wiki"),
+            "{shown}"
+        );
+        // Nothing is copied of it for anybody, and it is told the name all the same.
+        let everybody = list.people.keys().cloned();
+        let without = everybody.map(|id| (id, WhyNoId::CameWithAnotherLogin));
+        list.apps[0].without = without.collect();
+        list.apps[0].lose_nothing = list.people.keys().cloned().collect();
+        let shown = format!("{:?}", read_with_mail(&list));
+        assert!(!shown.contains(nobody), "{shown}");
+        list.apps[0].open_here = 0;
+        assert!(format!("{:?}", read_with_mail(&list)).contains(nobody));
+    }
+}
+
 /// Refusal: nobody gets another sign-in name here that the owner did not read, and it is said before the yes which
 /// one takes the place of which.
 #[test]

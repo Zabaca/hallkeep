@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use hallkeep_authentik::{DigitsKey, Password, Reading};
 use hallkeep_cli::{Exit, PeopleToBring, Problem, Source, no_file, write_the_rest};
 use hallkeep_core::{
-    Beside, Brought, CameBefore, Comes, ComesIn, ComesPassword, HereAlready, Meets, Mention,
-    MoveId, MoveList, MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
+    Beside, Brought, CameBefore, Comes, ComesIn, ComesPassword, HereAlready, LoginHere, Meets,
+    Mention, MoveId, MoveList, MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
     WhyLoginStays,
 };
 use hallkeep_keys::{KeyRing, Place, RingWarning};
@@ -61,6 +61,25 @@ impl Named {
             Some((why, fix)) => (format!("{why}."), fix.to_owned()),
             None => (said, String::new()),
         }
+    }
+
+    fn keeps_login(person: &PersonComes, here: &LoginHere, why: MoveRefused) -> Self {
+        let (says, mut fix) = match why {
+            MoveRefused::OtherLogin => (
+                "That is not as the owner read it, so nothing was changed.".to_owned(),
+                "Have an owner read the list again: their yes puts it right, unless an app was told it."
+                    .to_owned(),
+            ),
+            why => Self::why_of(why),
+        };
+        if why != MoveRefused::NameTold {
+            fix += " Until then, do not switch an app that is told one.";
+        }
+        let why = format!(
+            "They came with the sign-in name {}, and have {} there by now. {says}",
+            here.login, person.login
+        );
+        Self::of(person, "came_with_another_login", why, fix)
     }
 
     fn who_came_before(one: &CameBefore) -> Self {
@@ -196,7 +215,10 @@ pub async fn bring(
             "Below is why, with what to do about each of them.",
         );
         let named = done.left_out.iter().map(Named::json).collect();
-        let words = list("Not brought:", &done.left_out);
+        let mut words = list("Not brought:", &done.left_out);
+        if !done.other_login.is_empty() {
+            words += &format!("\n\n{}", other_logins(&done));
+        }
         return Err(problem.naming("not_brought", named, words));
     }
     let files = match &asked.into {
@@ -209,6 +231,7 @@ pub async fn bring(
         by: (id, print),
         agreed: &agreed,
         now: &now,
+        other_logins: done.other_login.len(),
     };
     let mut kept = Vec::new();
     let apps = apps.keep(&mut kept).await.map_err(|problem| {
@@ -315,7 +338,7 @@ impl MoveIn<'_> {
         let passwords = reading.passwords();
         let mut done = Done::default();
         // Before anybody new comes, who can have a name that is let go of here.
-        let not_right = self.put_names_right(&mut done).await?;
+        let tried = self.put_names_right(&mut done).await?;
         for (id_there, person) in &self.agreed.people {
             let held = match self.agreed.held(self.now, id_there) {
                 Ok(held) => held,
@@ -355,15 +378,6 @@ impl MoveIn<'_> {
                 }
             }
             let now = self.now.people.get(id_there);
-            if let Some(here) = now.and_then(|one| one.login_here.as_ref())
-                && self.now.told_logins().next().is_some()
-                && let Some(why) = self.keeps_login(id_there, &not_right)
-            {
-                let (why, fix) = Named::why_of(why);
-                let why = format!("They came with the sign-in name {}. {why}", here.login);
-                let code = "came_with_another_login";
-                done.other_login.push(Named::of(person, code, why, fix));
-            }
             let is_here =
                 now.is_some_and(|one| matches!(one.here, HereAlready::Member | HereAlready::Came));
             if !has_password && !is_here {
@@ -379,6 +393,14 @@ impl MoveIn<'_> {
             }
         }
         if self.now.told_logins().next().is_some() {
+            // Also of whoever was left out, or of whom the owner did not read: they can be here from an earlier run.
+            for (id_there, person) in &self.now.people {
+                if let Some(here) = &person.login_here
+                    && let Some(why) = keeps_login(id_there, here, &tried)
+                {
+                    done.other_login.push(Named::keeps_login(person, here, why));
+                }
+            }
             done.other_login
                 .extend(self.now.came_before.iter().map(Named::who_came_before));
         }
@@ -393,11 +415,11 @@ impl MoveIn<'_> {
     }
 
     /// The sign-in names of those who came with another one, where the owner read that it is put right and all is
-    /// as they read it. The answer is who does not get theirs.
+    /// as they read it. The answer is of whom that was tried, and why somebody does not get theirs.
     async fn put_names_right(
         &self,
         done: &mut Done,
-    ) -> Result<BTreeMap<String, MoveRefused>, Problem> {
+    ) -> Result<BTreeMap<String, Option<MoveRefused>>, Problem> {
         let logins = self.agreed.people.iter().filter(|(id, _)| {
             is_put_right(self.agreed, id)
                 && is_put_right(self.now, id)
@@ -417,24 +439,11 @@ impl MoveIn<'_> {
             .map_err(stored)?
             .map_err(|refused| refused_as(refused, Exit::Conflict))?;
         done.names_right = logins.len() - refused.len();
-        Ok(refused)
-    }
-
-    /// Why somebody who came with another sign-in name keeps it. None when it was put right by this run.
-    fn keeps_login(
-        &self,
-        id_there: &str,
-        not_right: &BTreeMap<String, MoveRefused>,
-    ) -> Option<MoveRefused> {
-        let here = self.now.people.get(id_there)?.login_here.as_ref()?;
-        match &here.stays {
-            Some(WhyLoginStays::Told(_)) => Some(MoveRefused::NameTold),
-            Some(WhyLoginStays::Taken) => Some(MoveRefused::NameTaken),
-            Some(WhyLoginStays::TheyWriteIt) => Some(MoveRefused::NameWritten),
-            // The owner did not read that it is put right.
-            None if !is_put_right(self.agreed, id_there) => Some(MoveRefused::OtherLogin),
-            None => not_right.get(id_there).copied(),
-        }
+        let tried = logins.into_keys().map(|id| {
+            let why = refused.get(&id).copied();
+            (id, why)
+        });
+        Ok(tried.collect())
     }
 
     /// The outer error ends all of it. The inner one is about this person.
@@ -501,6 +510,24 @@ impl MoveIn<'_> {
             id,
             sealed: sealed.as_bytes().to_vec(),
         })
+    }
+}
+
+/// Why somebody who came with another sign-in name keeps it. None when it was put right by this run.
+fn keeps_login(
+    id_there: &str,
+    here: &LoginHere,
+    tried: &BTreeMap<String, Option<MoveRefused>>,
+) -> Option<MoveRefused> {
+    match &here.stays {
+        Some(WhyLoginStays::Told(_)) => Some(MoveRefused::NameTold),
+        Some(WhyLoginStays::Taken) => Some(MoveRefused::NameTaken),
+        Some(WhyLoginStays::TheyWriteIt) => Some(MoveRefused::NameWritten),
+        // Where it was not tried, the owner did not read that it is put right.
+        None => tried
+            .get(id_there)
+            .copied()
+            .unwrap_or(Some(MoveRefused::OtherLogin)),
     }
 }
 
@@ -631,12 +658,13 @@ fn words(done: &Done, agreed: &MoveList, to: &Mention<OrganizationId>) -> Vec<St
         said.push(list(title, &done.need_a_letter));
     }
     if !done.other_login.is_empty() {
-        said.push(list(
-            "Have another sign-in name there by now:",
-            &done.other_login,
-        ));
+        said.push(other_logins(done));
     }
     said
+}
+
+fn other_logins(done: &Done) -> String {
+    list("Have another sign-in name there by now:", &done.other_login)
 }
 
 /// It is so for everybody, and not for one person.

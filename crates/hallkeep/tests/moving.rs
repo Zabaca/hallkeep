@@ -480,7 +480,7 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
     assert_eq!(there.value(kept).await, expected);
     let (_, said) = there.types(&format!("--move {id}"));
     for part in [
-        "Wiki (wiki): it knows 2 of 5 again.",
+        "Wiki (wiki): an id is kept of 2 of 5.",
         "3 are not, and would start from nothing in it:",
         "Another Id (person2@example.com)",
         "Kim Aziz (person1@example.com): hash-1",
@@ -739,9 +739,13 @@ async fn a_later_yes_puts_a_sign_in_name_right_until_an_app_was_told_it() {
     let done = there.brings(&second, "");
     assert_eq!(done["sign_in_names_put_right"], 1);
     assert_eq!(names(&done["not_brought"]), [("Kim Aziz", "changed_there")]);
+    // Whoever is left out is here from before all the same, and an app is told the name here.
     assert_eq!(
         names(&done["other_sign_in_name"]),
-        [("Lee Hart", "came_with_another_login")]
+        [
+            ("Kim Aziz", "came_with_another_login"),
+            ("Lee Hart", "came_with_another_login")
+        ]
     );
     let after = "login1 hash-1, login2 hash-2, max hash-3, login4 hash-4";
     assert_eq!(there.value(kept).await, after);
@@ -779,7 +783,7 @@ async fn a_later_yes_puts_a_sign_in_name_right_until_an_app_was_told_it() {
     let (_, said) = there.types(&format!("--move {third}"));
     assert!(
         said.contains(
-            "They came with the sign-in name max. An app was told the sign-in name with which they came"
+            "They came with the sign-in name max, and have max.roth there by now. An app was told the sign-in name with which they came"
         ),
         "{said}"
     );
@@ -1397,6 +1401,79 @@ async fn whoever_can_write_their_sign_in_name_keeps_the_one_that_they_came_with(
             .value("SELECT string_agg(name_there, ' ' ORDER BY id_there) FROM known_elsewhere");
         assert_eq!(kept.await, "login1 login2");
     }
+}
+
+/// Refusal R41: an app that is told a sign-in name of somebody who has another one there is not said to know everybody
+/// again, also when the ids are right and when they were left out of this run. And nobody gets a name of which the
+/// owner read that it stays, also when nothing is in its way any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_is_told_a_name_that_stays_is_not_said_to_be_right() {
+    let all = ["Kim Aziz", "Lee Hart", "Max Roth", "Ann Same"];
+    let all = all.iter().zip(1..).map(|(name, number)| {
+        let mut one = person(number, name);
+        one["is_told_by_login"] = json!(true);
+        one
+    });
+    let mut there = Move::of(all.collect()).await;
+    there.whole().await;
+    let people = there.people.clone();
+    let set = |at: usize, key: &str, to: Value| people.lock().unwrap()[at][key] = to;
+    // Max left, and Kim has their name there by now. It is still that of Max here.
+    set(2, "username", json!("max"));
+    set(2, "is_active", json!(false));
+    set(0, "username", json!("login3"));
+    set(1, "username", json!("lee"));
+    // Ann can change theirs, until the owner has read it.
+    set(3, "username", json!("ann"));
+    let writes = json!({ "goauthentik.io/user/can-change-username": true });
+    set(3, "attributes", writes);
+    let (id, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    assert!(
+        page.contains("can change the one at the old login themselves"),
+        "{page}"
+    );
+    there.says_yes(&path).await;
+    set(3, "attributes", json!({}));
+    set(1, "username", json!("lee.hart"));
+
+    let done = there.brings(&id, "");
+    assert_eq!(names(&done["not_brought"]), [("Lee Hart", "changed_there")]);
+    let others = [
+        ("Ann Same", "came_with_another_login"),
+        ("Kim Aziz", "came_with_another_login"),
+        ("Lee Hart", "came_with_another_login"),
+        ("Max Roth", "gone_there"),
+    ];
+    assert_eq!(names(&done["other_sign_in_name"]), others);
+    assert_eq!(done["apps"][0]["kept"], done["apps"][0]["of"]);
+    assert_eq!(done["apps"][0]["told_another_sign_in_name"], 4);
+    let kept = "SELECT string_agg(name_there, ' ' ORDER BY id_there) FROM known_elsewhere";
+    assert_eq!(there.value(kept).await, "login1 login2 login3 login4");
+    let (_, said) = there.types(&format!("--move {id}"));
+    for says in [
+        "They came with the sign-in name login1, and have login3 there by now.",
+        "They came with the sign-in name login2, and have lee.hart there by now. That is not as the owner read it",
+        "Until then, do not switch an app that is told one.",
+        "4 people have another one here than there, as said above. Where the one here is not their own, do not switch this app",
+    ] {
+        assert!(said.contains(says), "{says}: {said}");
+    }
+    assert!(
+        !said.contains(" again.\n") && !said.contains("it knows"),
+        "{said}"
+    );
+
+    // Max is back, each has a name of their own there, and the owner reads it. Then it is right.
+    set(2, "username", json!("login3"));
+    set(2, "is_active", json!(true));
+    set(0, "username", json!("kim"));
+    let (id, path) = there.asks();
+    there.says_yes(&path).await;
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(said.contains("it knows 4 of 4 again."), "{said}");
+    assert!(!said.contains("do not switch"), "{said}");
+    assert_eq!(there.value(kept).await, "kim lee.hart login3 ann");
 }
 
 /// Once ids are kept, a later page on which nothing can be read of the app does not make the command say that there

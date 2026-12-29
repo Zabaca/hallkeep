@@ -859,6 +859,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 ids.is_empty()
                     && list.who_loses(app).next().is_none()
                     && list.knows_by_the_one_here(app).next().is_none()
+                    && (app.open_here == 0 || !list.is_told_another_login(app))
             }
         };
         let left_out = if is_opened_by_none {
@@ -890,7 +891,8 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 titles(but)
             ),
         };
-        let loses_nobody = list.who_loses(app).next().is_none()
+        let loses_nobody = !list.is_told_another_login(app)
+            && list.who_loses(app).next().is_none()
             && list.knows_by_the_one_here(app).next().is_none();
         // Of one that nobody can open yet it would sound as if they could.
         if !ids.is_empty() && loses_nobody && !is_in_doubt(list, app) && app.open_here > 0 {
