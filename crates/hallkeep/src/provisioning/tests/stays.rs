@@ -356,6 +356,7 @@ async fn a_preview_says_which_account_can_be_an_earlier_persons() {
         let what = format!("{closing:?} {was_made} {is_open_there}");
         let (peer, world, _) = all_have_one(STRICT, closing).await;
         let id = has_address(&peer, ROBINS).await;
+        let robin = world.fixture.a.member.membership;
         world.is_open_elsewhere(Through::AnotherOrganization).await;
         world.has_it_elsewhere(Through::AnotherOrganization).await;
         world.was_told_of_kim(ROBINS, "now()").await;
@@ -371,10 +372,21 @@ async fn a_preview_says_which_account_can_be_an_earlier_persons() {
             .run("UPDATE provisioning SET agreed_at = NULL; DELETE FROM jobs")
             .await;
         world.robin_leaves().await;
+        if !is_open_there {
+            // It was turned off to be deleted by a yes, before anybody knew.
+            let close = json!({ "account": {
+                "id": id, "external_id": robin, "name": null, "user_name": ROBINS, "addresses": [ROBINS], "is_open": false,
+            }, "by": "external_id", "strange": [], "how": "delete" });
+            let waits = json!({ "step": { "close": close } });
+            world
+                .run(&format!(
+                    "UPDATE app_accounts SET waits = '{waits}', waits_since = now() WHERE account_id = '{id}'"
+                ))
+                .await;
+        }
         let before = one(&peer, &id).await;
         let preview = world.reads(&peer).await;
         let lines = world.lines(preview).await;
-        let robin = world.fixture.a.member.membership;
         let of_robin = |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.id == robin);
         let line = lines.iter().find(of_robin).unwrap();
         assert_eq!((line.kind, line.can_be_anothers), expected, "{what}");

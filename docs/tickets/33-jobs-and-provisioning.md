@@ -532,6 +532,6 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **One place is one, however its address is written:** with letters as numbers, with small or large ones in those, with a dot after the host, or with a slash too many. Which host a token was given for is asked as before.
 - **A list goes on where it stopped** by the place of the last line, and one that is no place is refused.
 
-**Tried:** 25 guards were taken out one at a time. 21 made a test fail, and for the other four there is a test now.
+**Tried:** 32 guards were taken out one at a time. 27 made a test fail, and for the other five there is a test now.
 
 **Known:** the reasons that a line gives speak of a yes, and `good_until` says how long one can come. Until 33e-1c there is no way to give one, which the connection itself says.
