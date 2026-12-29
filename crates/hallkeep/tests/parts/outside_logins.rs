@@ -57,10 +57,14 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
         ),
         (
             "outside_login_connected",
-            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+            r#"{ "login": { "id": "{id}", "name": "Google" }, "address": "robin@example.com" }"#,
         ),
         (
             "outside_login_disconnected",
+            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+        ),
+        (
+            "outside_login_refused",
             r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
         ),
         (

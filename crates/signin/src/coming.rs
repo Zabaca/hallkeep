@@ -93,7 +93,7 @@ impl Going {
     }
 }
 
-pub fn way_to(login: OutsideLoginId) -> String {
+fn way_to(login: OutsideLoginId) -> String {
     format!("/outside/go/{login}")
 }
 
@@ -203,15 +203,23 @@ struct ConnectPage {
     belongs: bool,
 }
 
+/// An outside login on a page, and where its button leads.
+pub struct WayOut {
+    pub button: OutsideButton,
+    pub at: String,
+}
+
 impl<S: Storage> App<S> {
-    /// The outside logins that a sign-in page shows. `session` is who is signed in already, and for whom that was not
-    /// enough.
-    pub async fn outside_buttons(
+    /// The outside logins that a page shows. `session` is who is signed in already, and for whom that was not enough.
+    /// `has_shown` says that they have shown all that they can by themselves for this request.
+    pub async fn outside_ways(
         &self,
+        here: &Here,
         asked: &Asked,
         request: Option<&PendingRequest>,
         session: Option<&Session>,
-    ) -> Result<Vec<OutsideButton>, Problem> {
+        has_shown: bool,
+    ) -> Result<Vec<WayOut>, Problem> {
         // These ask for means of one's own, and no outside login is one.
         let wants_own = |request: &PendingRequest| {
             let to = &request.continue_at;
@@ -228,16 +236,20 @@ impl<S: Storage> App<S> {
         };
         let shown = self.storage.outside_buttons(of).await;
         let mut shown = shown.map_err(Problem::stored::<S>)?;
-        // Whoever came by one a moment ago is asked for something that it does not prove.
+        // Whoever came by one a moment ago is asked for something that it does not prove, until they have shown that.
         let now = OffsetDateTime::now_utc();
         let proofs = session.map_or(&[][..], |session| &session.proofs);
         shown.retain(|button| {
-            !proofs.iter().any(|proof| {
+            has_shown || !proofs.iter().any(|proof| {
                 let is_it = matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(by)) if by.id == button.login);
                 is_it && now - proof.at < FRESH_FOR
             })
         });
-        Ok(shown)
+        let way = |button: OutsideButton| WayOut {
+            at: here.link(&asked.at(&way_to(button.login))),
+            button,
+        };
+        Ok(shown.into_iter().map(way).collect())
     }
 
     fn seal(
@@ -277,10 +289,12 @@ impl<S: Storage> App<S> {
     }
 }
 
-fn of_way(way: &OutsideWay) -> Known<'_> {
+fn of_way<'a>(here: &Here, way: &'a OutsideWay) -> Known<'a> {
     Known {
         organization: way.organization,
         settings: &way.login.settings,
+        from: here.from,
+        is_tried: false,
     }
 }
 
@@ -389,7 +403,7 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let now = OffsetDateTime::now_utc();
     let login = way.proves();
-    let server = match others.server(of_way(&way), &used, now).await? {
+    let server = match others.server(of_way(&here, &way), &used, now).await? {
         Ok(server) => server,
         Err(not) => return failed(not.fault).await,
     };
@@ -445,7 +459,7 @@ pub async fn comes<S: Storage, O: Sends>(
     let said = said(
         &there,
         others,
-        of_way(&way),
+        of_way(here, &way),
         &used,
         &left.begun,
         returned,
@@ -480,7 +494,10 @@ pub async fn comes<S: Storage, O: Sends>(
     match why {
         SignInRefusal::OutsideLoginChanged => over(here, Fault::Over),
         SignInRefusal::NotAMember => {
-            let reference = app.refused(Some(person), why).await?;
+            // Whoever can do something about it is an admin there, so it is that organization's log that has it.
+            let reference = new_reference().map_err(Problem::failed)?;
+            let noted = app.storage.outside_login_refused(login, person, &reference);
+            noted.await.map_err(Problem::stored::<S>)?;
             let place = &way.place;
             let page = NotInPage {
                 frame: Frame::of(here),

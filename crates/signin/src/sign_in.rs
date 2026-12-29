@@ -478,13 +478,20 @@ async fn shown<S: Storage>(
     });
     let ways = offered.ways;
     let request_now = request.as_ref().map(|(_, request)| request);
-    let outside = app
-        .outside_buttons(&asked, request_now, session.as_ref())
-        .await?;
     let asked = Asked {
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
     };
+    // The app sent them back although they have shown something of their own since it asked.
+    let is_shown = request.as_ref().is_some_and(|(id, request)| {
+        let own = session
+            .as_ref()
+            .and_then(|session| session.last_shown(true));
+        request.app.is_some() && own.is_some_and(|own| own >= id.made_at())
+    });
+    let outside = app
+        .outside_ways(here, &asked, request_now, session.as_ref(), is_shown)
+        .await?;
     let on_the_way_to = request.and_then(|(_, request)| request.app);
     // Whoever is signed in is offered it on the page that turns them away.
     let takes_new = match &on_the_way_to {
@@ -510,6 +517,7 @@ async fn shown<S: Storage>(
             .instead
             .map(|next| (next, here.link(&asked.at(page_of(next))))),
         outside,
+        is_shown,
         takes_password: here.site.takes.password && ways.password,
         takes_code: here.site.takes.email_code && ways.email_code && app.sends_mail,
         asked,

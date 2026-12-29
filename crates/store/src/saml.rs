@@ -1021,12 +1021,14 @@ impl Tx<AsPerson> {
         } else {
             None
         };
+        let (mut tx, login) = tx.login_of(granted).await?;
         let event = Event::AppOpened {
             app: granted.app().clone(),
             scopes: Vec::new(),
             email,
             sign_in: Some(sign_in),
             with: granted.proofs().iter().map(|proof| proof.proven).collect(),
+            login,
             not_kept: opening.not_kept.to_vec(),
         };
         tx.record(Some(granted.place()), None, &event).await?;

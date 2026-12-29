@@ -751,6 +751,11 @@ fn event(kind: &str, details: &Value) -> Option<Event> {
     serde_json::from_value(Value::Object(event)).ok()
 }
 
+/// Which account at an outside login, by what its server says.
+fn account(address: Option<&str>) -> String {
+    address.map_or_else(String::new, |address| format!(" ({address})"))
+}
+
 fn sentence(who: &str, kind: &str, event: Option<&Event>) -> String {
     match event {
         Some(event) => format!("{who} {}.", did(event)),
@@ -999,8 +1004,12 @@ pub fn did(event: &Event) -> String {
             app: one,
             email,
             not_kept,
+            login,
             ..
         } => {
+            let by = login.as_ref().map_or_else(String::new, |login| {
+                format!(", by the outside login {}", login.name)
+            });
             let more = match email {
                 None | Some(EmailTold::Told) => "",
                 Some(EmailTold::NotShown) => {
@@ -1025,7 +1034,7 @@ pub fn did(event: &Event) -> String {
                 let asked = not_kept.join(" and ");
                 format!(". It asked for {asked}, which Hallkeep does not keep to")
             };
-            format!("was signed in to {}{more}{not_kept}", app(one))
+            format!("was signed in to {}{by}{more}{not_kept}", app(one))
         }
         Event::AppRequestRefused {
             app: one,
@@ -1247,12 +1256,20 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginTurnedOff { login, set_up, .. } => {
             format!("turned off the outside login {}", leads_to(login, set_up))
         }
-        Event::OutsideLoginConnected { login } => {
-            format!("connected an account of theirs at {}", login.name)
-        }
-        Event::OutsideLoginDisconnected { login } => {
-            format!("took off the account that they had at {}", login.name)
-        }
+        Event::OutsideLoginConnected { login, address } => format!(
+            "connected an account of theirs at {}{}",
+            login.name,
+            account(address.as_deref())
+        ),
+        Event::OutsideLoginDisconnected { login, address } => format!(
+            "took off the account that they had at {}{}",
+            login.name,
+            account(address.as_deref())
+        ),
+        Event::OutsideLoginRefused { login } => format!(
+            "came by the outside login {}, and was not let in: they do not belong here any more",
+            login.name
+        ),
         Event::OutsideLoginFailed {
             login,
             why,
@@ -2256,6 +2273,7 @@ mod tests {
             sign_in: None,
             with: Vec::new(),
             not_kept: Vec::new(),
+            login: None,
         };
         for (event, said) in [
             (

@@ -359,6 +359,14 @@ pub async fn no_access<S: Storage>(
             NoAccess::NotGiven
         }
     };
+    let outside = match why {
+        NoAccess::AnotherProof => {
+            let (request, session) = (Some(&request), Some(&session));
+            app.outside_ways(&here, &asked, request, session, false)
+                .await?
+        }
+        _ => Vec::new(),
+    };
     let is_not_given = why == NoAccess::NotGiven;
     // Also where the login that they came in by opens nothing here: signing in in a way of their own is the way
     // on from both.
@@ -420,6 +428,7 @@ pub async fn no_access<S: Storage>(
         takes_people,
         asks_in,
         to_show: to_show.next().filter(|_| is_next),
+        outside,
         asks: ask.into_iter().collect(),
         request: id.to_string(),
         reference,

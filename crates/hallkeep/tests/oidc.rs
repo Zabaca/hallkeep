@@ -1760,6 +1760,53 @@ async fn an_outside_login_is_no_sign_in_from_just_now() {
     assert_eq!(browser.get(&back).await.onward(), sign_in);
 }
 
+/// Refusal R60: an organization takes its outside login alone, and an app asks for a sign-in from just now, which that
+/// login is none of. They show their passkey and then come by the login again, in whichever order, and are in. The
+/// passkey makes the login's older proof no younger.
+#[tokio::test]
+async fn an_app_asks_again_where_only_the_outside_login_is_taken() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server.comes_by_an_outside_login().await;
+    let only = r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}';
+        UPDATE session_proofs SET proven_at = now() - interval '5 minutes'"#;
+    server.database.run(only).await;
+    app.code(&browser.get(&app.asking(&[])).await);
+    // Whoever turns the login off later finds whom it let into which app.
+    let by = "SELECT count(*)::text FROM audit_log e JOIN outside_logins l
+        ON e.details->'login' = jsonb_build_object('id', l.id, 'name', l.title) WHERE e.kind = 'app_opened'";
+    assert_eq!(server.database.value(by).await, "1");
+
+    for asks in [("prompt", "login"), ("max_age", "60")] {
+        let sign_in = browser.get(&app.asking(&[asks])).await.onward();
+        let page = browser.get(&sign_in).await;
+        assert!(page.body.contains("Use your passkey"), "{asks:?}");
+        assert!(!page.body.contains("/outside/go/"), "{asks:?}");
+        let back = browser.sign_in(&sign_in, &mut passkey).await.onward();
+        // Five minutes are too long ago for what counts there.
+        let sign_in = browser.get(&back).await.onward();
+        assert!(sign_in.contains("/sign-in?"), "{asks:?}: {sign_in}");
+        let page = browser.get(&sign_in).await;
+        assert!(page.body.contains("/outside/go/"), "{asks:?}");
+        assert!(page.body.contains("Wiki also asks for the login of"));
+        assert!(!page.body.contains("Use your passkey"), "{asks:?}");
+        let again = "UPDATE session_proofs SET proven_at = now() WHERE method = 'outside_login'";
+        server.database.run(again).await;
+        app.code(&browser.get(&back).await);
+        let old = "UPDATE session_proofs SET proven_at = now() - interval '5 minutes'";
+        server.database.run(old).await;
+    }
+
+    // Whoever has nothing but a passkey in this session is led to the login by the page that turns them away.
+    let none = "DELETE FROM session_proofs WHERE method = 'outside_login'";
+    server.database.run(none).await;
+    let turned_away = browser.get(&app.asking(&[])).await.onward();
+    let page = browser.get(&turned_away).await;
+    assert!(page.body.contains("asks for another way to sign in"));
+    assert!(page.body.contains("/outside/go/"), "{}", page.body);
+}
+
 /// An app can insist on how someone signed in. It then gets that or an error, and never a sign-in of
 /// another kind that it would have to look for.
 #[tokio::test]

@@ -231,12 +231,14 @@ impl Connections for Store {
             tx.create_code(granted, session, code).await?;
             tx.came_through(granted.app().id, granted.place().organization)
                 .await?;
+            let (mut tx, login) = tx.login_of(granted).await?;
             let event = Event::AppOpened {
                 app: granted.app().clone(),
                 scopes: code.scopes.clone(),
                 email,
                 sign_in: Some(sid),
                 with: granted.proofs().iter().map(|proof| proof.proven).collect(),
+                login,
                 not_kept: Vec::new(),
             };
             tx.record(Some(granted.place()), None, &event).await?;

@@ -376,6 +376,25 @@ Built 2026-12-29, on part 2a. Part 2b is cut in two: this one turns a login off,
 - The console has no button for it: part 4.
 - What an organization of thousands waits for the counts was not measured. They end after five seconds. Whoever turns it off themselves waits for no count.
 
+## Result of part 2b-2, what has to hold before one is on
+
+Built 2026-12-29, on 2b-1, with no migration. Nothing of it turns a login on: that is 2b-3 (0075).
+
+- **Whose turn it is to ask the other server.** 50 questions at once, 10 for one organization, 20 from one network. A network from which somebody signed in within 14 days goes first, one that nothing is known of next with no more than 3 at once, and one whose codes the other server refused last: three noes, each within a minute of the one before, and all such networks of an organization have 5 of its 10 turns together. A sign-in takes one no away. Only the other server's no counts, and no "Cancel" and no answer of ours. Somebody waits for 7 s, where it was 3.
+- **Measured** through the pages, 60 people of one office at one moment, a server that takes 1 s for each: all 60 are in after 6 to 7 s, with nobody else there and with 1, 5 or 40 networks beside them whose codes are refused. Before, 40 of 60 were in with nobody else there. An office that nobody signed in from before has less of a claim, and can wait longer.
+- **Borne:** somebody inside an office's own network can slow that office, for one organization and for as long as it goes on. A few refused codes there slow nobody.
+- What is known of networks is in the memory of each copy of the program and gone when it starts again.
+- **A server that does not answer** when it is looked up is not asked again for 10 s, for that login and its version, so a changed address is asked at once, and an admin's try always asks. With 5 or 8 silent servers 80 of 80 people of another organization were in. An answer that fails to come to a code makes nobody silent, since anybody can bring a code: the server is only looked up anew, once in 10 s. GitHub has nothing to look up, and is taken for silent by such an answer.
+- **An outside login and means of one's own stand beside each other in a session, each with its own time.** A passkey shown now makes an older sign-in by the login no younger, so where the rules take only the login, an app that asks for a new sign-in gets one there. The page that says "Wiki asks for another way to sign in" has the button to it.
+- **A button says at which host its login is,** "At login.northwind.example, the login of Northwind Dental", for every login but Google and GitHub, whose hosts stand in the program. No other login is called one of those two names, in whatever letters that read the same.
+- **The log of the organization says more.** Which outside login somebody opened an app by (`login` in `app_opened`). Which account somebody connected or took off, by the address that came: the page of "Connect" says that the admins can read that. And whoever was ended here and comes by the login is in it with the number that they read (`outside_login_refused`), where before only whoever runs Hallkeep found it.
+
+**Not there yet**
+
+- Where the rules take a passkey too, somebody who has none is not sent to the login by `prompt=login`: part 5.
+- The table of letters that read the same is short, and grows by hand.
+- Titles from before are not looked at again. 2b-3 does that when one is turned on.
+
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
 - **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.

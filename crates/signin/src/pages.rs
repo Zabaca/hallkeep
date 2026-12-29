@@ -7,13 +7,14 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, CodeFor, ConnectedAccount, Has, Home, Look, Method, Next, OfApp, OutsideButton,
-    OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId,
-    SetUp, Show, ToShow,
+    AskedState, CodeFor, ConnectedAccount, Has, Home, Look, Method, Next, OfApp, OwnAddress,
+    OwnKey, OwnMeans, OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId, SetUp, Show,
+    ToShow,
 };
 
 use crate::asking::Ask;
 use crate::assets;
+use crate::coming::WayOut;
 use crate::means::in_form;
 use crate::problem::{Problem, protect};
 use crate::setup::Fields;
@@ -315,7 +316,9 @@ pub struct SignInPage {
     pub has_password: bool,
     /// Where they make a passkey, when they have none and it would do as well as what is asked for.
     pub new_passkey: Option<String>,
-    pub outside: Vec<OutsideButton>,
+    pub outside: Vec<WayOut>,
+    /// They have shown all that they can by themselves, and what they are opening asks for one of these besides.
+    pub is_shown: bool,
     pub takes_password: bool,
     pub takes_code: bool,
     /// The app takes people whom nobody invited.
@@ -359,6 +362,7 @@ pub fn preview(of: &Preview) -> Result<String, askama::Error> {
         takes_code: false,
         takes_new: false,
         outside: Vec::new(),
+        is_shown: false,
         preview: true,
     }
     .render()
@@ -390,8 +394,8 @@ const BY_PASSWORD: &str = "Use your password";
 const BY_CODE: &str = "Get a code by email";
 
 impl SignInPage {
-    fn way_to(&self, button: &OutsideButton) -> String {
-        crate::coming::way_to(button.login)
+    fn asks_for_outside(&self) -> bool {
+        self.is_shown && !self.outside.is_empty()
     }
 
     /// Whether nothing but a passkey helps somebody who may have lost it, so that the way back stands in the
@@ -714,6 +718,8 @@ pub struct NoAccessPage {
     pub said_yes: bool,
     /// What the app will not be told, once it opens.
     pub to_show: Option<ToShow>,
+    /// Where another way to sign in is what is missing, the outside logins that it can be.
+    pub outside: Vec<WayOut>,
     /// None or one: their asking for this app.
     pub asks: Vec<Ask>,
     pub request: String,
@@ -819,6 +825,10 @@ impl NoAccessPage {
     /// Whether the button to ask is here, which then is the one that leads on.
     fn can_ask(&self) -> bool {
         self.asks.iter().any(|ask| ask.may)
+    }
+
+    fn asks_for_outside(&self) -> bool {
+        !self.can_ask() && !self.leads_on()
     }
 }
 
