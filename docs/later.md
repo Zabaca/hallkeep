@@ -622,3 +622,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | That an app was taken from somebody at a customer is remembered without an end, and nobody there can see it, nor that the app's key was refused | Show it to the customer's admins, beside the person | PR 247 |
 | `person_not_found` and `access_not_found` send an app's key to lists of the customer that it may not read | A fix of its own for a key at a customer | PR 247 |
 | `plans::whoever_accepts_an_app_while_it_is_removed_is_told` was red once at a load of 40 (`NotFound(Offer)`), then green six times alone. By reading: the test takes any one waiter for the accepting one, so the removal can come first, and what it then hears is true too. Not seen | Wait for the accepting statement by its name | PR 249 |
+| The pages for signing up to an app show no look, and signing in to the same app does | The same look, with 41's part 4b or 7 | ticket 43, 43h |
