@@ -591,6 +591,36 @@ async fn asked_first(browser: &mut Browser, app: &App) -> (String, Page) {
     (to, page)
 }
 
+/// A request can name another organization than the app's. The button for that one's login says whose it is.
+#[tokio::test]
+async fn a_button_for_an_outside_login_says_whose_it_is() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let other = hallkeep_core::OrganizationId::new();
+    let made = format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{other}', 'other', 'The Other Company')"
+    );
+    server.database.run(made).await;
+    server.database.outside_login(other).await;
+    let button = "<small>The login of The Other Company</small>";
+    for (names, is_there) in [
+        (vec![("organization", other.to_string())], true),
+        (vec![], false),
+    ] {
+        let names: Vec<_> = names
+            .iter()
+            .map(|(name, is)| (*name, is.as_str()))
+            .collect();
+        let mut stranger = server.browser();
+        let to = stranger.get(&app.asking(&names)).await.onward();
+        let page = stranger.get(&to).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert_eq!(page.body.contains(button), is_there, "{}", page.body);
+        assert_eq!(page.body.contains("/outside/go/"), is_there);
+    }
+}
+
 /// They press "Not now", or "Go on without it", and the app is told nothing.
 async fn go_on_without(browser: &mut Browser, server: &Server, app: &App, to: &str, page: &Page) {
     let (_, on) = to.split_once('?').unwrap();
@@ -1811,6 +1841,27 @@ async fn an_app_can_ask_for_a_fresh_sign_in_or_for_none() {
         .await;
     let page = browser.get(&app.asking(&old)).await;
     assert_eq!(app.error(&page), "login_required");
+}
+
+/// Refusal R60: coming back from another server shows that a browser was open there. An app that asks for a sign-in
+/// from just now does not get that for one, and any other app opens.
+#[tokio::test]
+async fn an_outside_login_is_no_sign_in_from_just_now() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let old = "UPDATE session_proofs SET proven_at = proven_at - interval '1 hour'";
+    server.database.run(old).await;
+    server.comes_by_an_outside_login().await;
+    app.code(&browser.get(&app.asking(&[])).await);
+    let quiet = app.asking(&[("prompt", "none"), ("max_age", "60")]);
+    let page = browser.get(&quiet).await;
+    assert_eq!(app.error(&page), "login_required");
+    let sign_in = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let sign_in = sign_in.onward();
+    server.comes_by_an_outside_login().await;
+    let back = sign_in.replace("/sign-in", "/oauth/continue");
+    assert_eq!(browser.get(&back).await.onward(), sign_in);
 }
 
 /// An app can insist on how someone signed in. It then gets that or an error, and never a sign-in of

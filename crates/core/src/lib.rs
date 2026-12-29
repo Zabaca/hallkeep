@@ -107,6 +107,7 @@ mod id;
 mod invitations;
 mod jobs;
 mod json;
+mod leave_dates;
 mod look;
 mod mail;
 mod manage;
@@ -119,6 +120,7 @@ mod oidc;
 mod organization;
 mod outside_login;
 mod outside_logins;
+mod outside_people;
 mod plans;
 mod printed;
 pub mod provisioning;
@@ -144,8 +146,8 @@ pub use access::{
     decide_inside, decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
-    Actor, Answered, Change, CodesGone, EmailTold, Entry, EntryActor, EntryFilter, Event, Gravest,
-    Named, NotKept, RequestFault, ToldApp, Word,
+    Actor, Answered, Change, CodesGone, DateBefore, EmailTold, Entry, EntryActor, EntryFilter,
+    Event, Gravest, Named, NotKept, RequestFault, ToldApp, Word,
 };
 pub use id::*;
 pub use manage::{
@@ -186,6 +188,7 @@ pub use front_check::*;
 pub use invitations::*;
 pub use jobs::*;
 pub use json::json_takes;
+pub use leave_dates::*;
 pub use look::*;
 pub use mail::*;
 pub use marks::{by_others, without_marks};
@@ -196,6 +199,7 @@ pub use moving::*;
 pub use organization::*;
 pub use outside_login::*;
 pub use outside_logins::*;
+pub use outside_people::*;
 pub use plans::*;
 pub use printed::*;
 pub use saml::*;

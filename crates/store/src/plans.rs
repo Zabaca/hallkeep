@@ -266,7 +266,9 @@ impl Store {
                     tx.hold_ways(part).await?;
                 }
                 for run in part.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
-                    tx = work.run(tx, run).await?;
+                    // On the heap, since it is as large as the largest of all steps, and stands on the stack under
+                    // each of them.
+                    tx = Box::pin(work.run(tx, run)).await?;
                 }
             }
             work.tell_shared(&mut tx).await?;

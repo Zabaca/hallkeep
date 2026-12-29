@@ -65,6 +65,7 @@ last_chosen       |      | siud | siud |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
 last_turns        |      |      |      |      | jobs siud
+leaving_dates     | siud |      |      |      | jobs s
 log_to_read       | s    |      |      |      | upkeep s
 looks             | siud | s    |      |      |
 mail_settings     | siud |      |      |      | jobs s
@@ -80,8 +81,9 @@ oidc_connections  | siud |      |      |      | find_app s
 organization_ends |      |      |      |      | operator s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_begun     | i    |      |      |      | sign_in sd
-outside_editions  | sid  | s    |      |      |
+outside_editions  | sid  | s    |      |      | sign_in s
 outside_logins    | siud |      |      |      |
+outside_people    |      | siu  | s    |      | find_person s
 outside_secrets   | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
@@ -456,11 +458,13 @@ async fn may(store: &Store, scope: Settings, table: &Table, rows: &[String]) -> 
 }
 
 /// Everybody typed their password too in each session, which is all that they may take out of one. Each password
-/// was brought here and its day is over, or upkeep would find none.
+/// was brought here and its day is over, or upkeep would find none. Each date of leaving has come, or the program
+/// would find none.
 async fn show_passwords(fixture: &Fixture) {
     let typed = "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
         SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions;
-        UPDATE passwords SET unused_until = now() - interval '1 day'";
+        UPDATE passwords SET unused_until = now() - interval '1 day';
+        UPDATE leaving_dates SET leaves_at = now()";
     fixture.database.run(typed).await;
 }
 

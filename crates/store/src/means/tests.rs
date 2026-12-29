@@ -2604,3 +2604,25 @@ async fn as_much_is_done_for_an_address_that_nobody_has() {
     assert!(known.1.len() > 3 && known.2.len() > 3, "{known:?}");
     assert_eq!((known.1, known.2, known.3), (nobody.1, nobody.2, nobody.3));
 }
+
+/// Refusal R60: an account that somebody else connected is gone when the recovery is, also for whoever is on their way
+/// back with it.
+#[tokio::test]
+async fn nobody_comes_in_by_an_account_that_a_recovery_removes() {
+    use crate::outside_people::tests::{comes_as_it_goes, connects};
+
+    let fixture = Fixture::create().await;
+    fixture.database.run("DELETE FROM outside_people").await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let done = connects(store, &a.member, a.outside, "0042").await;
+    assert_eq!(done, hallkeep_core::Connected::Done);
+    send(&fixture, Some(a), LINK).await;
+    comes_as_it_goes(&fixture, a.outside, "0042", async {
+        let recovery = RecoverWith {
+            keeps_old: false,
+            ..recover_with(a.member.person, a_passkey(9))
+        };
+        assert!(store.recover(&recovery, now()).await.unwrap().is_some());
+    })
+    .await;
+}

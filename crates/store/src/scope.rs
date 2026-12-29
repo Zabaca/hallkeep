@@ -672,6 +672,23 @@ impl Tx<InOrganization> {
         returned?;
         Ok(answer)
     }
+
+    /// The same for a list of ids. It is asked inside a savepoint: when the question fails, the way back fails
+    /// too, and the savepoint takes both back.
+    pub(crate) async fn ids_as(
+        &mut self,
+        id: PersonId,
+        question: QueryScalar<'_, Postgres, Uuid, PgArguments>,
+    ) -> Result<Vec<Uuid>> {
+        let there: Settings = AsPerson(id).into();
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        let found = question.fetch_all(&mut *self.inner).await;
+        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
+        let found = found?;
+        returned?;
+        Ok(found)
+    }
 }
 
 impl Tx<InOrganization> {
@@ -751,14 +768,17 @@ impl Tx<InOrganization> {
     }
 }
 
-impl Tx<System> {
+impl<S: Copy> Tx<S> {
     /// Asks the same in the scope of each organization, and comes back, all in one trip. One that has ended has no
     /// answer. It is not refused as at the door, or all others in the same trip would have none either.
     pub(crate) async fn of_each_organization(
         &mut self,
         organizations: &BTreeSet<Uuid>,
         question: impl Fn(Uuid) -> String,
-    ) -> Result<Vec<PgRow>> {
+    ) -> Result<Vec<PgRow>>
+    where
+        S: Into<Settings>,
+    {
         let mut asked = String::new();
         for id in organizations {
             let there: Settings = InOrganization::new(OrganizationId::from_uuid(*id)).into();

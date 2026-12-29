@@ -676,6 +676,8 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
         (System::FindInvitation, "invitations"),
         (System::FindInvitation, "approvals"),
         (System::Operator, "memberships"),
+        (System::SignIn, "outside_editions"),
+        (System::FindPerson, "outside_people"),
     ];
     let ground = async |app: AppId| {
         let ground = format!("SELECT hallkeep.ground('{app}', '{}')", a.organization);

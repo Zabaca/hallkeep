@@ -42,6 +42,7 @@ mod invitations;
 mod jobs;
 mod keys;
 mod large;
+mod leave_dates;
 mod looks;
 mod mail;
 mod manage;
@@ -51,6 +52,7 @@ mod oidc;
 mod organization;
 #[cfg(test)]
 mod outside_logins;
+mod outside_people;
 mod outside_settings;
 mod people;
 mod plans;
@@ -176,6 +178,7 @@ struct Pages {
     apps_shown: Together<hallkeep_core::AppId, hallkeep_core::OfApp>,
     /// The look of the only organization.
     only_look: Together<(), (String, hallkeep_core::Look)>,
+    outside_buttons: Together<hallkeep_core::WhoseLogins, Vec<hallkeep_core::OutsideButton>>,
     /// The pictures of looks, by their organizations and hashes.
     pictures: Together<(Uuid, String), Arc<[u8]>>,
     /// Apps behind a front check, by their hosts.

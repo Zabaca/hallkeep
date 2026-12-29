@@ -29,8 +29,8 @@ use tokio::task::JoinSet;
 use url::{Url, form_urlencoded};
 use zeroize::Zeroizing;
 
-const ISSUER: &str = "https://login.example.com";
-const THEIRS: &str = "https://login.northwind.example/of/people";
+pub const ISSUER: &str = "https://login.example.com";
+pub const THEIRS: &str = "https://login.northwind.example/of/people";
 const US: &str = "hallkeep-at-northwind";
 const OUR_SECRET: &str = "our-secret-there";
 const THEIR_CODE: &str = "a-code-of-theirs";
@@ -38,25 +38,29 @@ const THEIR_TOKEN: &str = "a-token-of-theirs";
 
 /// One of each kind of what it can do wrong. The crate's own tests have all of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Does {
+pub enum Does {
     AllRight,
     SignsWithAnotherKey,
     AnswersAnotherSignIn,
     SpeaksToAnotherApp,
     SpeaksForAnotherServer,
     RefusesOurSecret,
+    RefusesWhatWeAsk,
     AnswersNothing,
     IsAway,
     KeepsTheAddress,
+    HasNotVerifiedIt,
 }
 
-struct Theirs {
+pub struct Theirs {
     key: EcdsaKeyPair,
     a_strangers: EcdsaKeyPair,
     does: Mutex<Does>,
+    /// Its own id for whoever signs in there now, and the address that it gives for them.
+    who: Mutex<(String, String)>,
     /// What each browser was sent with, by its code.
     began: Mutex<HashMap<String, HashMap<String, String>>>,
-    asked: Mutex<Vec<String>>,
+    pub asked: Mutex<Vec<String>>,
 }
 
 fn in_base64(bytes: impl AsRef<[u8]>) -> String {
@@ -70,21 +74,27 @@ impl Theirs {
             key: key(),
             a_strangers: key(),
             does: Mutex::new(Does::AllRight),
+            who: Mutex::new(("Robin-0042".into(), "robin@northwind.example".into())),
             began: Mutex::default(),
             asked: Mutex::default(),
         }
     }
 
-    fn now(&self, does: Does) {
+    pub fn now(&self, does: Does) {
         *self.does.lock().unwrap() = does;
+    }
+
+    pub fn is(&self, subject: &str, address: &str) {
+        *self.who.lock().unwrap() = (subject.to_owned(), address.to_owned());
     }
 
     fn token(&self, began: &HashMap<String, String>, does: Does) -> String {
         let now = OffsetDateTime::now_utc().unix_timestamp();
+        let (subject, address) = self.who.lock().unwrap().clone();
         let mut claims = json!({
-            "iss": THEIRS, "sub": "Robin-0042", "aud": US, "nonce": began["nonce"],
+            "iss": THEIRS, "sub": subject, "aud": US, "nonce": began["nonce"],
             "iat": now, "exp": now + 300, "name": "Robin <Vega>",
-            "email": "robin@northwind.example", "email_verified": true,
+            "email": address, "email_verified": does != Does::HasNotVerifiedIt,
         });
         let mut say = |name: &str, value: &str| claims[name] = value.into();
         match does {
@@ -144,6 +154,9 @@ impl Theirs {
             "/token" if does == Does::RefusesOurSecret => {
                 (401, json!({ "error": "invalid_client" }))
             }
+            "/token" if does == Does::RefusesWhatWeAsk => {
+                (400, json!({ "error": "invalid_scope" }))
+            }
             "/token" => {
                 let form = question.form.as_ref().unwrap();
                 let form: HashMap<String, String> = form_urlencoded::parse(form.as_bytes())
@@ -184,12 +197,12 @@ impl Sends for Asks {
 
 /// A browser: what tells it from others, and the session that it has.
 #[derive(Clone)]
-struct Browser {
-    known_by: String,
-    session: Option<String>,
+pub struct Browser {
+    pub known_by: String,
+    pub session: Option<String>,
 }
 
-fn cookie(kind: TokenKind) -> (String, String) {
+pub fn cookie(kind: TokenKind) -> (String, String) {
     let token = RandomToken::new(kind).unwrap();
     let hash = token.hash();
     let hash = hash.as_bytes().iter().map(|byte| format!("{byte:02x}"));
@@ -199,24 +212,24 @@ fn cookie(kind: TokenKind) -> (String, String) {
 }
 
 #[derive(Debug)]
-struct Page {
-    status: u16,
-    headers: HeaderMap,
-    body: String,
+pub struct Page {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: String,
 }
 
-struct All {
-    fixture: Fixture,
-    ring: Arc<KeyRing>,
+pub struct All {
+    pub fixture: Fixture,
+    pub ring: Arc<KeyRing>,
     routes: TowerToHyperService<Router>,
     api: TowerToHyperService<Router>,
-    theirs: Arc<Theirs>,
-    login: OutsideLoginSettings,
-    by: Acting,
+    pub theirs: Arc<Theirs>,
+    pub login: OutsideLoginSettings,
+    pub by: Acting,
 }
 
 impl All {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let fixture = Fixture::create().await;
         let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
         let theirs = Arc::new(Theirs::new());
@@ -264,7 +277,7 @@ impl All {
         }
     }
 
-    async fn signed_in(&self, session: SessionId) -> Browser {
+    pub async fn signed_in(&self, session: SessionId) -> Browser {
         let (shown, hash) = cookie(TokenKind::Session);
         let session = session.as_uuid();
         let set = format!(
@@ -277,11 +290,11 @@ impl All {
         }
     }
 
-    async fn admin(&self) -> Browser {
+    pub async fn admin(&self) -> Browser {
         self.signed_in(self.fixture.a.admin.session).await
     }
 
-    async fn asks(&self, browser: &Browser, path: &str, form: Option<String>) -> Page {
+    pub async fn asks(&self, browser: &Browser, path: &str, form: Option<String>) -> Page {
         let path = path.strip_prefix(ISSUER).unwrap_or(path);
         let session = browser.session.as_deref().unwrap_or("a=b");
         let from = CameFrom([192, 0, 2, 1].into());
@@ -318,7 +331,7 @@ impl All {
     }
 
     /// Goes there from the page of the login, and gives what the other server sends them back with.
-    async fn goes(&self, browser: &Browser) -> String {
+    pub async fn goes(&self, browser: &Browser) -> String {
         let page = self.asks(browser, &self.page(), None).await;
         assert_eq!(page.status, 200, "{}", page.body);
         let (_, form) = page
@@ -330,7 +343,12 @@ impl All {
         assert_eq!(page.status, 200, "{}", page.body);
         let (_, to) = page.body.split_once("content=\"0;url=").unwrap();
         let to = to.split('"').next().unwrap();
-        let to = Url::parse(&to.replace("&#38;", "&").replace("&amp;", "&")).unwrap();
+        self.there(&to.replace("&#38;", "&").replace("&amp;", "&"))
+    }
+
+    /// What the other server sends somebody back with whom we sent to this address.
+    pub fn there(&self, to: &str) -> String {
+        let to = Url::parse(to).unwrap();
         assert_eq!(to.path(), "/authorize");
         let began: HashMap<String, String> = to.query_pairs().into_owned().collect();
         let redirect = format!("{ISSUER}{}", self.back());
@@ -348,7 +366,7 @@ impl All {
         query
     }
 
-    async fn returns(&self, browser: &Browser, query: &str) -> Page {
+    pub async fn returns(&self, browser: &Browser, query: &str) -> Page {
         let path = format!("{}?{query}", self.back());
         self.asks(browser, &path, None).await
     }
@@ -385,7 +403,12 @@ impl All {
     }
 }
 
-async fn add(fixture: &Fixture, ring: &KeyRing, by: &Acting, issuer: &str) -> OutsideLoginSettings {
+pub async fn add(
+    fixture: &Fixture,
+    ring: &KeyRing,
+    by: &Acting,
+    issuer: &str,
+) -> OutsideLoginSettings {
     let id = OutsideLoginId::new();
     let place = outside_secret_place(by.organization(), id);
     let secret = ring.seal(&place, OUR_SECRET.as_bytes()).unwrap();
@@ -407,7 +430,7 @@ async fn add(fixture: &Fixture, ring: &KeyRing, by: &Acting, issuer: &str) -> Ou
 }
 
 /// The code is in the address of the page, and a session is nothing that it gives.
-fn leads_nowhere(page: &Page) {
+pub fn leads_nowhere(page: &Page) {
     assert_eq!(page.headers["referrer-policy"], "no-referrer");
     assert_eq!(page.headers["cache-control"], "no-store");
     let session = cookie(TokenKind::Session).0;
@@ -559,7 +582,8 @@ async fn a_try_counts_for_the_login_as_it_was() {
     let over = "This sign-in is over";
 
     let query = all.goes(&admin).await;
-    let expired = "UPDATE outside_begun SET expires_at = now()";
+    // Well before now, since the program looks at a clock of its own.
+    let expired = "UPDATE outside_begun SET expires_at = now() - interval '1 minute'";
     all.fixture.database.run(expired).await;
     all.is_refused(&all.returns(&admin, &query).await, over)
         .await;
@@ -836,6 +860,8 @@ async fn what_a_browser_brings_back_is_written_down_nowhere() {
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writes.clone())
         .finish();
+    // While there is only one, a line that another test comes by first is taken for one that nobody listens to.
+    let _another = tracing::Dispatch::new(tracing_subscriber::registry());
     let _here = tracing::subscriber::set_default(listens);
     let all = All::start().await;
     let admin = all.admin().await;
