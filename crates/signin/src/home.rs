@@ -7,17 +7,19 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    AppId, Decision, Home, JustShown, Mention, Missing, Next, OrganizationId, OwnMeans,
-    PendingRequest, PersonId, Proven, Reason, Refused, Role, Session, SetUp, Show, SignedInBy,
-    Takes, Try, decide_access, decide_inside_each, recovered_lately,
+    AppId, AsWhoTheyAre, Decision, Home, HomePlace, JustShown, Mention, Missing, Next,
+    OrganizationId, OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, Session,
+    SetUp, Show, SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each,
+    recovered_lately,
 };
 use hallkeep_keys::reference_of;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
+use crate::asking::Ask;
 use crate::means::{Said, fresh, fresh_to_change, next_shown, page_for};
-use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, YesPage, show};
+use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, ToThem, YesPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, Onward, Own, onward};
@@ -358,7 +360,21 @@ pub async fn no_access<S: Storage>(
         }
     };
     let is_not_given = why == NoAccess::NotGiven;
-    let takes_new = is_not_given && app.takes_new(wanted.id, &asked).await?;
+    // Also where the login that they came in by opens nothing here: signing in in a way of their own is the way
+    // on from both.
+    let has_no_own = why == NoAccess::AnotherProof && !session.has_own_sign_in();
+    let takes = match is_not_given || has_no_own {
+        true => app.takes_new(wanted.id, &asked).await?,
+        false => None,
+    };
+    let why = match takes {
+        Some(_) => NoAccess::NotGiven,
+        None => why,
+    };
+    let takes_people = match takes {
+        Some(takes) => Some(app.is_to_them(&here, &session, &asked, takes).await?),
+        None => None,
+    };
     // The app names the organization. That it is open to them through another is then neither a yes to say
     // here nor a way on.
     let said_yes = said_yes && !(is_not_given && asked.named().is_some());
@@ -380,9 +396,20 @@ pub async fn no_access<S: Storage>(
         .home(&session)
         .await
         .map_err(Problem::stored::<S>)?;
+    // Asking goes to those whom they belong to, or to the one that the app named alone. Where that is nobody, the
+    // page of an app that takes people has no button for it.
+    let is_asked = |place: &HomePlace| asked.named().is_none_or(|named| named == place.id);
+    let reaches_nobody = takes_people.is_some() && !home.places.iter().any(is_asked);
+    let ask = ask.flatten().map(|ask| Ask {
+        is_beside: takes_people.as_ref().is_some_and(ToThem::leads_on),
+        may: ask.may && !reaches_nobody,
+        ..ask
+    });
     // Where an address is what is missing, that is said already.
     let is_next = matches!(&why, NoAccess::Next(next, _) if *next != Next::SetUp(SetUp::Address));
     let mut to_show = home.to_show.into_iter();
+    let asks_in = home.places.into_iter().map(|place| place.organization);
+    let asks_in = asks_in.filter(|_| asked.named().is_none()).collect();
     let way = app.named(Some(&wanted)).await?;
     show(&NoAccessPage {
         frame: Frame::of(&here).on(way),
@@ -390,12 +417,44 @@ pub async fn no_access<S: Storage>(
         app: wanted.title,
         said_yes,
         why,
-        takes_new,
+        takes_people,
+        asks_in,
         to_show: to_show.next().filter(|_| is_next),
-        asks: ask.flatten().into_iter().collect(),
+        asks: ask.into_iter().collect(),
         request: id.to_string(),
         reference,
     })
+}
+
+impl<S: Storage> App<S> {
+    async fn is_to_them(
+        &self,
+        here: &Here,
+        session: &Session,
+        asked: &Asked,
+        takes: TakesPeople,
+    ) -> Result<ToThem, Problem> {
+        let at = here.link(&asked.at("/sign-up"));
+        // The page without access says the same to every session that has no sign-in of its own.
+        if !session.has_own_sign_in() {
+            return Ok(ToThem::InTheirOwnWay { at });
+        }
+        let stands = self
+            .storage
+            .as_who_they_are(session.person, takes.app.id, takes.into);
+        Ok(match stands.await.map_err(Problem::stored::<S>)? {
+            AsWhoTheyAre::MaySignUp => ToThem::SignUp { at },
+            AsWhoTheyAre::GoesByOwner => ToThem::ByOwner {
+                title: takes.owner_title,
+            },
+            AsWhoTheyAre::BelongsThere => ToThem::BelongsThere {
+                title: takes.into_title,
+            },
+            AsWhoTheyAre::WasThere => ToThem::WasThere {
+                title: takes.into_title,
+            },
+        })
+    }
 }
 
 async fn yes_page<S: Storage>(

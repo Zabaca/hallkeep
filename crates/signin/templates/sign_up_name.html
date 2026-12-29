@@ -1,13 +1,16 @@
 {% extends "door.html" %}
-{% block script %}<script src="/assets/{{ frame.assets }}/scripts/focus.js" defer></script>{% endblock %}
+{% block script %}<script src="/assets/{{ frame.assets }}/scripts/focus.js" defer></script><script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endblock %}
 {% block title %}What are you called?{% endblock %}
 {% block question %}What are you called?{% endblock %}
 {% block more %}<p class="lede">{% if invited.is_some() %}You are invited to {{ takes.into_title }}{% if let Some(what) = self.as_what() %}, as {{ what }}{% endif %}. {% endif %}{{ takes.owner_title }} sees who here uses {{ takes.app.title }}.</p>{% endblock %}
 {% block answer %}
-<form method="post" action="{{ frame.issuer }}{{ send_to }}" novalidate>
+<form method="post" action="{{ frame.issuer }}{{ send_to }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}{{ send_to }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
 <div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}"{% if wrong_name.is_some() %} aria-invalid="true" aria-describedby="name-wrong"{% endif %} data-focus required>{% if let Some(message) = wrong_name %}<p class="wrong" id="name-wrong" role="alert">{{ message }}</p>{% endif %}</div>
 {% include "name_parts.html" %}
 <button class="b yes">{% if invited.is_some() %}Join{% else %}Sign up to {{ takes.app.title }}{% endif %}</button>
+<p class="other">Next time a code comes by email again. With a passkey you need none.</p>
+{% include "trouble.html" %}
+<button class="b key" name="passkey" value="yes">{% include "key.html" %}<span>{% if invited.is_some() %}Join{% else %}Sign up{% endif %} with a passkey<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
 {% endblock %}

@@ -31,7 +31,7 @@ words!(
         DeleteAtOnce = "delete_at_once",
         /// One is made for them.
         Make = "make",
-        /// One is there that has their address and nobody else's. It becomes theirs.
+        /// One is there that has their address and nobody else's. It becomes theirs, and is opened again if it is closed.
         Match = "match",
         /// What the app says of them is another name, address or id than it should be, or it is closed.
         Change = "change",
@@ -61,6 +61,16 @@ words!(
         Deletions = "deletions",
     }
 );
+
+impl Kind {
+    /// Whether the account is not as it should be, and it waits for nobody that it is put right.
+    pub fn is_put_right(self) -> bool {
+        matches!(
+            self,
+            Self::DeleteAtOnce | Self::Make | Self::Change | Self::TurnOff
+        )
+    }
+}
 
 impl Part {
     pub fn covers(self, kind: Kind) -> bool {

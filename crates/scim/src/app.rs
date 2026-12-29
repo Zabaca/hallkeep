@@ -265,6 +265,15 @@ impl App {
         self.closing
     }
 
+    /// The same app, where an account is turned off for now, also when closing is deleting. It is for one that a person has
+    /// to say yes to first.
+    pub fn turning_off(&self) -> Self {
+        Self {
+            closing: Closing::Deactivate,
+            ..self.clone()
+        }
+    }
+
     /// Whether there is an app at the address that lets the token in. It asks for one account and keeps
     /// nothing.
     pub async fn check(&self, sends: &impl Sends, now: OffsetDateTime) -> Result<(), Fault> {
@@ -592,6 +601,16 @@ impl App {
         }
         for filter in questions {
             self.add_to(&mut found, sends, person, filter, now).await?;
+        }
+        if person.should == Should::HaveNone && self.closing == Closing::Delete {
+            // A list can say less than the account does, and what is deleted is the very account that was seen.
+            for one in &mut found.accounts {
+                if person.account.as_ref() != Some(&one.id)
+                    && let Some(read) = self.read_one(sends, &one.id, now).await?
+                {
+                    *one = read.account;
+                }
+            }
         }
         Ok(found)
     }
