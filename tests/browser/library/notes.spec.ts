@@ -184,8 +184,8 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     expect(await api("GET", lakeside, "nothing")).toBe(401);
     expect(await api("GET", lakeside, baker)).toBe(200);
     expect(await api("POST", lakeside, baker)).toBe(201);
-    expect(await api("GET", harbor, baker)).not.toBe(200);
-    expect(await api("POST", harbor, baker)).not.toBe(201);
+    expect(await api("GET", harbor, baker)).toBe(409);
+    expect(await api("POST", harbor, baker)).toBe(409);
     expect(await api("GET", harbor, seller)).toBe(200);
     expect(await api("POST", harbor, seller)).toBe(403);
 
@@ -195,8 +195,7 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await expect(remove(ana)).toHaveCount(2);
     hallkeep.manage("lakeside-bakery");
     await hallkeep.agentsWaitForNobody();
-    hallkeep.run("access", "grant", "--app", "notes", "--person", "ana@example.com");
-    hallkeep.run("access", "remove", "--app", "notes", "--group", "bakers");
+    hallkeep.run("group", "remove-member", "editors", "--person", "ana@example.com");
     await remove(ana).last().click();
     await expect(ana.getByRole("heading", { name: "You read the notes here" })).toBeVisible();
     await ana.getByRole("link", { name: "Back to the notes" }).click();

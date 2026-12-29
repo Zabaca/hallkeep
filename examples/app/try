@@ -36,8 +36,8 @@ Open Ana's two in the same browser: it is one Ana, with one passkey.
 
 $(cat "$demo/notes.said")
 
-The links of June and Theo work for an hour. To take a role away or give one, sign in as one of them
-at $issuer/console.
+The links of June and Theo work for an hour. Whoever is in the group Editors writes notes:
+they change that at $issuer/console.
 
 Then open Notes at $notes, in Chrome or Firefox. Safari keeps no sign-in without https.
 Ctrl-C ends Notes, and scripts/demo end ends the rest.

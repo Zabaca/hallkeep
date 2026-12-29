@@ -64,10 +64,11 @@ const app = await robin.change("/apps", {
 });
 await robin.change("/apps/notes/roles", { name: "editor", title: "Editor" });
 
-/** Makes a customer whose owner writes notes, and invites Ana Duarte into one of its groups. */
-async function customer(name: string, title: string, runs: string, group: { name: string; title: string; role?: string }) {
-  const address = (person: string) => `${person.split(" ")[0]?.toLowerCase()}@example.com`;
-  const made = hallkeep("organization", "create", title, "--name", name, "--owner", address(runs));
+const addressOf = (person: string) => `${person.split(" ")[0]?.toLowerCase()}@example.com`;
+
+/** Makes a customer whose owner writes notes, and invites Ana Duarte into some of its groups. */
+async function customer(name: string, title: string, runs: string, groupsOfAna: ("staff" | "editors")[]) {
+  const made = hallkeep("organization", "create", title, "--name", name, "--owner", addressOf(runs));
   const owner = await new Owner(name).comeInBy(linkIn(made), { name: runs });
 
   // Notes is offered to them, and they take it.
@@ -75,23 +76,22 @@ async function customer(name: string, title: string, runs: string, group: { name
   const offer = await robin.change("/apps/notes/offers", { to: id });
   await owner.change(`/offers/${offer.id}/accept`, {});
 
-  // Who opens it, and who writes in it, is theirs to say.
+  // Who opens it, and who writes in it, is theirs to say. They do it by groups, so that later it is enough
+  // to put somebody into one or take them out.
+  await owner.change("/groups", { name: "staff", title: "Staff" });
+  await owner.change("/groups", { name: "editors", title: "Editors" });
+  await owner.change("/access", { app: app.id, group: "staff" });
+  await owner.change("/access", { app: app.id, group: "editors", role: "editor" });
   const { items } = (await owner.look("/people")) as { items: { id: string }[] };
-  await owner.change("/access", { app: app.id, person: items[0]?.id, role: "editor" });
-  await owner.change("/groups", { name: group.name, title: group.title });
-  await owner.change("/access", { app: app.id, group: group.name, ...(group.role && { role: group.role }) });
-  const ana = { name: "Ana Duarte", address: address("Ana Duarte"), groups: [group.name], send: false };
+  await owner.change("/groups/editors/members", { person: items[0]?.id });
+  const ana = { name: "Ana Duarte", address: addressOf("Ana Duarte"), groups: groupsOfAna, send: false };
   const { link } = await owner.change("/invitations", ana);
-  const does = group.role ? "writes notes" : "reads notes";
-  return `  Ana Duarte, who ${does}\n    ${link}\n  ${runs}, who runs it and writes notes\n    ${recovery(name)}\n`;
+  const does = groupsOfAna.includes("editors") ? "writes notes" : "reads notes";
+  return `${title}\n  Ana Duarte, who ${does}\n    ${link}\n  ${runs}, who runs it and writes notes\n    ${recovery(name)}\n`;
 }
 
-const lakeside = await customer("lakeside-bakery", "Lakeside Bakery", "June Abara", {
-  name: "bakers",
-  title: "Bakers",
-  role: "editor",
-});
-const harbor = await customer("harbor-books", "Harbor Books", "Theo Lind", { name: "sellers", title: "Sellers" });
+const lakeside = await customer("lakeside-bakery", "Lakeside Bakery", "June Abara", ["staff", "editors"]);
+const harbor = await customer("harbor-books", "Harbor Books", "Theo Lind", ["staff"]);
 
 const { client_id, client_secret } = app.settings as { client_id: string; client_secret: string };
 const settings = {
@@ -104,4 +104,4 @@ const settings = {
 const lines = Object.entries(settings).map(([name, value]) => `${name}=${value}\n`);
 writeFileSync(file, lines.join(""), { mode: 0o600 });
 
-console.log(`Lakeside Bakery\n${lakeside}\nHarbor Books\n${harbor}`);
+console.log(`${lakeside}\n${harbor}`);

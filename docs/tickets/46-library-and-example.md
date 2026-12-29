@@ -122,3 +122,22 @@ Signing in and being asked which customer; the notes of one and never the other'
 - An app that names no organization in its addresses gets no help from this: `session(request)` alone says who is there now.
 - A store can be behind only for other copies of the app, as Workers KV is. One process does not see that.
 - Whoever goes over loses what they typed in the form that was turned away, but for the browser's way back.
+
+## Result of 46b-2 (2026-12-29)
+
+**`examples/app/try` starts Notes,** on the Hallkeep of `scripts/demo`, with Lakeside Bakery and Harbor Books in it, and prints a link for each person. It shows what is listed above under "What the example shows", and its README has five things to try and a table of what to take from it. One test in a browser goes through all of it with the real program (`tests/browser/library/notes.spec.ts`, in `scripts/test-js`). It fills Hallkeep with the script that `try` uses, so that this cannot break unseen.
+
+**Decided while building**
+
+- **One role, `editor`,** and not two as in the paper: whoever has the app without it reads. A second role would have asked for a page for somebody with neither.
+- **The role goes by a group, Editors.** Then a customer's owner gives and takes it in the console, by putting somebody into the group.
+- **Removing a note asks Hallkeep first** (`refresh`), since it cannot be undone. Writing one goes by the session, which can be five minutes old.
+- **Notes is at `127.0.0.1` and Hallkeep at `localhost`,** because a browser keeps cookies by the name and not by the port.
+- `scripts/demo` lets Hallkeep reach `127.0.0.0/8`, or it could not tell Notes that somebody signed out. Its browser is in a file of its own now, for both scripts that fill one.
+
+**Missing, named and not built**
+
+1. **A customer's owner does not see an app that was opened to them in their console:** "No apps yet". `GET .../apps` lists only those that belong to the organization. So who may open it is said with `hallkeep access` or the API alone, and the owner has to be told of the app's id.
+2. **The console lets somebody in to an app without asking for a role,** also where the app has roles.
+
+**Weak:** the notes and the sign-ins are in memory, so the example shows no database. The words and the comments say what a table needs.
