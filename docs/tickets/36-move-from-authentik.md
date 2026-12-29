@@ -624,6 +624,13 @@ And two more:
 - *Whoever wrote their sign-in name themselves, by authentik's log, is named with it as what is known,* first and apart from those of whom nobody can say, because they are older than the log or because it does not tell what was before. The page says it wherever it named both alike: at the apps that are told one, at the names that a yes puts right, and where it is not settled yet whether an app is told one. So it holds for whoever comes for the first time too. The command names them before an app is switched, and says of no such app that it knows everybody again. An owner may say yes to it all the same: whoever is really called that has to have a way.
 - *The test of somebody who opened the app through another organization* went in through the app's own. It goes through the other one now, holds that by the log, and is red when the trigger counts only its own.
 
+**Second round (hk-r12-1, on ff2c766f).** Main is joined up to 73f8f9fb.
+
+- *"Kim wrote this sign-in name themselves" was also said of a name that an admin had given them since,* because the log knows of a change. It is known only of a name that they saved and still have. Of whoever wrote another one before, the page says that they may have.
+- *The command now says of how many nobody can tell* whether they wrote theirs, and which page names them. `--json` has `may_have_written_sign_in_name`, a number.
+- *Whoever is disabled in authentik or gone from it* stood under "Have another sign-in name there by now". They have a heading of their own, and `gone_there` in `--json`. At each app they still count in `told_another_sign_in_name`: it is told a name that cannot be looked up there any more.
+- *Whom the command names as having written theirs* is held by a test now: whoever is here, also when this run left them out, and nobody who is not here.
+
 ## 36d-2c, before any code
 
 Written 2026-12-28 on top of 36d-2b. Read in the code that is there; nothing was run. It takes the place of "If the owner changes their mind the same day" where the two differ.
