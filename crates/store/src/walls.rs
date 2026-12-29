@@ -32,7 +32,7 @@ agents            | siud |      |      |      |
 app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
-app_person_ids    | si   | s    | s    |      |
+app_person_ids    | sid  | s    | s    |      |
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
 app_their_ids     | siud |      |      |      |
 approvals         | siu  |      |      |      | find_invitation s
@@ -59,7 +59,7 @@ kept_hosts        |      |      |      |      | operator sid, upkeep s
 key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
-known_elsewhere   | si   | su   | su   |      |
+known_elsewhere   | siu  | su   | su   |      |
 known_files       | siud |      |      |      |
 last_chosen       |      | siud | siud |      |
 last_opened       | s    |      |      |      |

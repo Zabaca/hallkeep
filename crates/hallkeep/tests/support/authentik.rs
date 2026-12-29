@@ -31,6 +31,30 @@ pub async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
                 "default_user_change_email": false, "default_user_change_username": false, "default_user_change_name": false, "event_retention": "days=365", "flags": { "core_default_app_access": true },
             }),
             "core/users" => page(people),
+            // Whoever `wrote_login` had another before, and saved this one themselves.
+            "events/events" => {
+                let is_of = |action: &str| {
+                    !query.contains("action=") || query.contains(&format!("action={action}&"))
+                };
+                let people = people.as_array().unwrap().iter();
+                let of_each = people.filter(|one| one["wrote_login"].is_string()).flat_map(|one| {
+                    let entry = |id: u64, action: &str, at: &str, login: &Value, context: Value| {
+                        json!({
+                            "pk": Uuid::from_u128(u128::from(one["pk"].as_u64().unwrap() * 10 + id)),
+                            "action": action, "created": at, "context": context, "app": "x",
+                            "user": { "pk": one["pk"], "username": login, "email": one["email"] },
+                        })
+                    };
+                    let wrote = json!({ "username": one["wrote_login"], "email": one["email"] });
+                    [
+                        entry(1, "login", "2026-06-02T09:00:00Z", &json!("before"), json!({})),
+                        entry(2, "user_write", "2026-06-03T09:00:00Z", &json!("before"), wrote),
+                    ]
+                });
+                let of_a_kind = of_each.filter(|one| is_of(one["action"].as_str().unwrap()));
+                let is_of_a_model = query.contains("context_model_pk");
+                page(of_a_kind.filter(|_| !is_of_a_model).collect())
+            }
             "core/groups" => page(json!([{
                 "pk": clinic, "name": "Clinic", "is_superuser": false, "parents": [], "attributes": {},
             }])),

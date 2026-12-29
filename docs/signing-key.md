@@ -75,4 +75,6 @@ While apps stay with the key from before, the metadata names both certificates, 
 
 **One that takes only the last lets nobody in as soon as it reads the metadata again,** from step 1 on, since the new certificate is the last. passport-saml-metadata 5.0.0 for Node does that as it comes. Send such an app over first, right after step 1: `hallkeep saml sign-with <id> --app <app>`. Or have it take all: `multipleCerts: true` in that library.
 
+The console does all of this too: Settings, "The certificate that apps trust".
+
 **When somebody else may have the key, do not go app by app.** Say `hallkeep saml sign-with <id>` with neither option, and then `hallkeep saml end-key <id of the key from before>`. Nobody gets in to an app until it has the new certificate. Ending the key here is not enough: whoever has it can sign in as anybody at each app that still trusts its certificate, so take that out of every app first of all.

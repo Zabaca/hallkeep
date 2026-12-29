@@ -640,6 +640,11 @@ pub enum Event {
     BroughtPasswordEnded {
         member: Named<MembershipId>,
     },
+    /// An app that is told what they sign in as is told another name than the one with which they came. No app was
+    /// told that one.
+    BroughtNameChanged {
+        member: Named<MembershipId>,
+    },
     /// The app knows them by the id that they had there before it came here.
     AppPersonIdKept {
         app: Mention<AppId>,
@@ -1008,6 +1013,7 @@ impl Event {
             | Self::MoveAgreed { .. }
             | Self::MemberBrought { .. }
             | Self::BroughtPasswordEnded { .. }
+            | Self::BroughtNameChanged { .. }
             | Self::AppPersonIdKept { .. }
             // 32d
             | Self::SamlNameRefused { .. }
@@ -1121,6 +1127,7 @@ impl Event {
         "move_agreed",
         "member_brought",
         "brought_password_ended",
+        "brought_name_changed",
         "app_person_id_kept",
         "saml_name_refused",
         "saml_answer_too_long",
@@ -1981,6 +1988,12 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "brought_password_ended", "member": robin }),
+            ),
+            (
+                Event::BroughtNameChanged {
+                    member: member.clone(),
+                },
+                json!({ "kind": "brought_name_changed", "member": robin }),
             ),
             (
                 Event::AppPersonIdKept {

@@ -1804,6 +1804,39 @@ mod tests {
         assert_eq!(database.value(kept).await, expected);
     }
 
+    /// Refusal: an id from before 0051 can be put right only where it is known that no app was told it. What is known of
+    /// a sign-in goes with the log, after 30 days at the earliest, so one that is older counts as told.
+    #[tokio::test]
+    async fn an_id_from_before_counts_as_told_where_nobody_can_say() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(51, &url).await;
+        let rows = "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) SELECT md5(name)::uuid, name, name
+                FROM (VALUES ('org'), ('other')) AS of (name);
+            CREATE TEMP TABLE ids (name text, days integer, opened_at text);
+            INSERT INTO ids VALUES ('young', 29, NULL), ('old', 31, NULL), ('opened', 1, 'org'),
+                ('through-another', 1, 'other');
+            INSERT INTO people (id, name) SELECT md5(name)::uuid, name FROM ids;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT md5(at || i.name)::uuid, md5(at)::uuid, md5(i.name)::uuid, i.name, i.name || '@example.com'
+                FROM ids i, (VALUES ('org'), ('other')) AS of (at);
+            INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+                SELECT md5(opened_at)::uuid, md5(opened_at || name)::uuid, md5('wiki')::uuid, now(), 'wiki', 'Wiki'
+                FROM ids WHERE opened_at IS NOT NULL;
+            INSERT INTO app_person_ids (organization_id, app_id, person_id, called, created_at)
+                SELECT md5('org')::uuid, md5('wiki')::uuid, md5(name)::uuid, name, now() - make_interval(days => days)
+                FROM ids";
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let told =
+            "SELECT string_agg(called, ' ' ORDER BY called) FROM app_person_ids WHERE told_at IS ";
+        let expected = "old opened through-another";
+        assert_eq!(database.value(format!("{told} NOT NULL")).await, expected);
+        assert_eq!(database.value(format!("{told} NULL")).await, "young");
+    }
+
     /// The log from before is read after the start, in parts, and until then it is said since when all is known.
     /// Whoever signs in meanwhile loses nothing by it, nor does one of two copies that read at once.
     #[tokio::test]
