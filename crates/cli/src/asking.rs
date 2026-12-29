@@ -52,7 +52,7 @@ pub enum AccessRequestCommand {
         /// Its id, from "hallkeep access-request list"
         #[arg(required_unless_present = "domain")]
         id: Option<String>,
-        /// Say no to everyone who signed up by themselves with an address at this domain, and at none below it
+        /// Say no to everyone who came by themselves with an address at this domain, and at none below it
         #[arg(long, conflicts_with = "id")]
         domain: Option<String>,
         /// Of those, only who asked for this app: its short name or id
@@ -162,7 +162,7 @@ async fn decline_all(
     Ok(Said::new(
         json!({ "items": said_no }),
         |done| match items(done, "/items").len() {
-            0 => "Nobody who signed up by themselves waits with an address there.".to_owned(),
+            0 => "Nobody who came by themselves waits with an address there.".to_owned(),
             1 => "The answer is no for 1 request.".to_owned(),
             many => format!("The answer is no for {many} requests."),
         },
@@ -190,7 +190,7 @@ fn waiting(list: &Value) -> String {
                 notes.push("somebody else has this name");
             }
             if flag(request, "/person/is_from_outside") {
-                notes.push("signed up from outside");
+                notes.push("came by themselves");
             }
             [
                 text(request, "/person/name"),

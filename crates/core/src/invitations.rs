@@ -668,6 +668,8 @@ pub enum InvitationFailure {
     TooManyLetters(i64),
     /// It has sent [`LETTERS_TO_ONE_IN_A_DAY`] to this address.
     TooManyLettersToOne,
+    /// The customers of the organization's apps have sent that many to this address between them.
+    TooManyLettersToOneForApps,
     /// Somebody made the organization by signing up to an app, and it has sent as many as one of those may in a day,
     /// which is this many.
     TooManyLettersOfOwn(i64),

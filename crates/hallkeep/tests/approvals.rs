@@ -242,7 +242,7 @@ async fn an_app_that_only_colleagues_get_is_not_named_with_somebody_from_outside
     let button = button.split("</button>").next().unwrap();
     assert_eq!(
         button,
-        "<button class=\"b yes\">Yes, let somebody in who signed up from outside, and more"
+        "<button class=\"b yes\">Yes, let somebody in who came by themselves, and more"
     );
     assert!(page.contains("Kim New"), "{page}");
     let noted = "SELECT details ->> 'app' FROM audit_log
@@ -270,7 +270,7 @@ async fn only_kim_came_from_outside(kim: uuid::Uuid) {
     let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
     let path = place.post(&apply, json!({}), &agent).await.page();
     let page = admin.get(&path).await.body;
-    let outside = ", who signed up from outside";
+    let outside = ", who came by themselves";
     let said: Vec<_> = page.match_indices(outside).collect();
     assert!(!said.is_empty(), "{page}");
     for (at, _) in said {

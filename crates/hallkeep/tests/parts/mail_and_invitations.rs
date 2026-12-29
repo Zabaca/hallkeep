@@ -13,6 +13,8 @@ PATCH  /api/v1/organizations/{organization}/people/{person}               manage
 GET    /api/v1/organizations/{organization}/mail/failed-letters           read
 DELETE /api/v1/organizations/{organization}/people/{person}               manage_people
 GET    /api/v1/organizations/{organization}/people/{person}/departure     read_audit_log
+PUT    /api/v1/organizations/{organization}/people/{person}/departure/ticks manage_people
+DELETE /api/v1/organizations/{organization}/people/{person}/departure/ticks manage_people
 GET    /api/v1/organizations/{organization}/people/{person}/name          read_audit_log
 DELETE /api/v1/organizations/{organization}/people/{person}/name          manage_people
 PUT    /api/v1/organizations/{organization}/people/{person}/leaving       manage_people
@@ -35,10 +37,20 @@ DELETE /api/v1/organizations/{organization}/mail                          change
                 'person', jsonb_build_object('id', id, 'name', name), 'address', address,
                 'left', jsonb_build_object('at', '2026-01-10T09:30:00Z', 'by', 'Operator', 'kept_until', '2027-01-10T09:30:00Z'),
                 'roles', '[]'::jsonb, 'groups', '[]'::jsonb, 'apps', '[]'::jsonb, 'keys', '[]'::jsonb,
-                'invitations', '[]'::jsonb, 'log_since', '2026-01-10T09:30:00Z', 'unread', '[]'::jsonb)
+                'invitations', jsonb_build_array(jsonb_build_object(
+                    'id', '0193e0a2-0000-7000-8000-000000000034', 'address', 'sam@example.com')), 'log_since', '2026-01-10T09:30:00Z', 'unread', '[]'::jsonb)
             FROM memberships WHERE organization_id = '{organization}' AND name LIKE 'admin%'",
     ],
-    held: 8,
+    instead: &[(
+        "tick_departure_line",
+        "line",
+        "invitation:0193e0a2-0000-7000-8000-000000000034",
+    )],
+    queries: &[(
+        "untick_departure_line",
+        "line=invitation:0193e0a2-0000-7000-8000-000000000034",
+    )],
+    held: 10,
     headers: &[
         "change_mail If-Match",
         "change_person If-Match",
@@ -72,6 +84,14 @@ DELETE /api/v1/organizations/{organization}/mail                          change
             r#"{ "member": { "id": "{id}", "name": "Robin" } }"#,
         ),
         ("address_given_up", r#"{ "address": "a@example.com" }"#),
+        (
+            "departure_ticked",
+            r#"{ "member": { "id": "{id}", "name": "Robin" }, "line": { "kind": "invitation", "invitation": "{id}" } }"#,
+        ),
+        (
+            "departure_unticked",
+            r#"{ "member": { "id": "{id}", "name": "Robin" }, "line": { "kind": "file", "file": "hallkeep.toml" } }"#,
+        ),
         (
             "mail_settings_changed",
             r#"{ "changes": [{ "field": "title", "from": "a", "to": "b" }] }"#,

@@ -8,7 +8,7 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use crate::commands::Once;
-use crate::departures::{before, departure};
+use crate::departures::{before, departure, ticked};
 use crate::organization::{ItsVersion, given, some_of};
 use crate::place::Place;
 use crate::problem::{Exit, Problem, with_commands};
@@ -108,6 +108,21 @@ pub enum Membership {
         /// They have not left. Show what would end if they did
         #[arg(long)]
         before: bool,
+    },
+    /// Tick a line of the report on somebody who left, once it is done: such as an account that you removed in
+    /// an app. It changes nothing but the report, which says who ticked it.
+    Tick {
+        /// Their email address or id
+        person: String,
+        /// The line, as the report has it
+        line: String,
+    },
+    /// Take back the tick of a line of the report on somebody who left.
+    Untick {
+        /// Their email address or id
+        person: String,
+        /// The line, as the report has it
+        line: String,
     },
 }
 
@@ -307,6 +322,21 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             let id = person_among(server, person, true).await?;
             let ask = Ask::get(&["people", &id, "departure"]);
             Ok(Said::new(server.ask(ask).await?, departure))
+        }
+        Membership::Tick { person, line } => {
+            let id = person_among(server, person, true).await?;
+            let body = json!({ "line": line });
+            let ask = Ask::put(&["people", &id, "departure", "ticks"], body);
+            Ok(Said::new(server.ask(ask).await?, |line| {
+                format!("{} is ticked: {}.", text(line, "/line"), ticked(line))
+            }))
+        }
+        Membership::Untick { person, line } => {
+            let id = person_among(server, person, true).await?;
+            let ask = Ask::delete(&["people", &id, "departure", "ticks"]).with("line", Some(line));
+            Ok(Said::new(server.ask(ask).await?, |line| {
+                format!("{} is not ticked any more.", text(line, "/line"))
+            }))
         }
     }
 }

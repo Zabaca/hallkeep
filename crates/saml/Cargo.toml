@@ -17,6 +17,7 @@ base64.workspace = true
 hallkeep-core.workspace = true
 samael.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 time.workspace = true
 zeroize.workspace = true
@@ -25,7 +26,6 @@ zeroize.workspace = true
 flate2.workspace = true
 proptest.workspace = true
 rcgen.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true
