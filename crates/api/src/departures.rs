@@ -213,7 +213,8 @@ impl From<SignInsLeft> for SignInsShown {
 #[schema(example = "by_hand")]
 #[allow(dead_code, reason = "33f says the others")]
 pub enum AccountLeft {
-    /// If they have one, somebody has to remove it there. Hallkeep cannot see it.
+    /// If they have one, somebody has to remove it there. Hallkeep cannot see it. If they have the app through
+    /// another organization too, it is the same account: ask them before you remove it.
     ByHand,
     /// Hallkeep closed it, and then read in the app that it is closed.
     Closed,
@@ -225,6 +226,8 @@ pub enum AccountLeft {
     NotSure,
     /// Hallkeep looks after the accounts in this app, and knows of none of theirs.
     NoneKnown,
+    /// They are a customer of the app as well, and have it as that: leave the account that they have there.
+    Customer,
 }
 
 /// A configuration file that names them.
@@ -331,7 +334,11 @@ impl From<AppLeft> for AppLeftShown {
             last_opened_at: left.last_opened_at,
             sign_ins: left.sign_ins.into(),
             front_check: left.has_front_check,
-            account: AccountLeft::ByHand,
+            account: if left.is_customer {
+                AccountLeft::Customer
+            } else {
+                AccountLeft::ByHand
+            },
         }
     }
 }
