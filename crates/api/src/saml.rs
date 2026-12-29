@@ -306,8 +306,9 @@ pub struct SamlToAdd {
     answers_anyway: Option<bool>,
     /// Another app has or had this id, and this one is another account at the service, with people of its own,
     /// such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
-    /// person at the other. It cannot be taken back. It is over when one of the two gets another address. It takes
-    /// a role that reaches everybody whom the other one knows, so an owner's where one of them is an owner.
+    /// person at the other. It cannot be taken back. It is over when one of the two gets another address or
+    /// id. A name that somebody has at the other one takes a role that reaches them here too, and at one address it is
+    /// one person's.
     #[schema(nullable = false)]
     another_account: Option<bool>,
 }
@@ -320,8 +321,7 @@ pub struct SamlToAdd {
     reason = "it describes what `check` and `change` in `apps` read"
 )]
 pub struct SamlToChange {
-    /// An app whose people were given ids by hand, or that was said to be another account, keeps its id. Once
-    /// people came to it, another id takes a role that reaches each of them.
+    /// An app whose people were given ids by hand, or that was said to be another account, keeps its id.
     #[schema(max_length = 1024, nullable = false)]
     id: Option<String>,
     /// All of them, in their order: those that are left out stop working.
@@ -349,8 +349,7 @@ pub struct SamlToChange {
     #[schema(nullable = false)]
     answers_anyway: Option<bool>,
     /// With true, it is another account at its service than every app that has or had its id, with people of
-    /// its own. It cannot be taken back. It takes a role that reaches everybody whom those know, so an owner's
-    /// where one of them is an owner.
+    /// its own. It cannot be taken back.
     #[schema(nullable = false)]
     another_account: Option<bool>,
 }

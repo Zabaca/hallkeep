@@ -2165,6 +2165,8 @@ mod tests {
             },
             member: member.clone(),
             was,
+            there: Vec::new(),
+            kept: false,
             changes: Vec::new(),
         };
         let nobodys = given(Vec::new());

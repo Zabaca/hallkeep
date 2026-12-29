@@ -1,6 +1,7 @@
 //! Apps with one id. Our rows can be several, and the real app that reads what they are told is one: it knows
 //! its own id, the organization's key and the names of people. So whoever sets up another one with an id that was
-//! there before says what the first one is told, and an agent waits for a person with that (ticket 32d).
+//! there before says what the first one is told, and an agent waits for a person with that (ticket 32d). Which of them
+//! share their names is in [`super::place`].
 
 use std::collections::HashSet;
 
@@ -1910,32 +1911,32 @@ mod tests {
 
     /// How two apps come to be one place that were none, with somebody of one name at each.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Meets {
-        GetsTheId,
-        GetsTheIdAndSaysSo,
-        GetsTheAddress,
-        GetsItWrittenOtherwise,
-        GetsTheAddressOfOneThatIsGone,
+    enum Gets {
+        Id,
+        IdSaid,
+        Address,
+        AddressWrittenOtherwise,
+        AddressOfOneGone,
     }
 
-    impl Meets {
+    impl Gets {
         const ALL: [Self; 5] = [
-            Self::GetsTheId,
-            Self::GetsTheIdAndSaysSo,
-            Self::GetsTheAddress,
-            Self::GetsItWrittenOtherwise,
-            Self::GetsTheAddressOfOneThatIsGone,
+            Self::Id,
+            Self::IdSaid,
+            Self::Address,
+            Self::AddressWrittenOtherwise,
+            Self::AddressOfOneGone,
         ];
 
         fn change(self) -> SamlChange {
             match self {
-                Self::GetsTheId => with_id(ID),
-                Self::GetsTheIdAndSaysSo => SamlChange {
+                Self::Id => with_id(ID),
+                Self::IdSaid => SamlChange {
                     another_account: true,
                     ..with_id(ID)
                 },
-                Self::GetsTheAddress | Self::GetsTheAddressOfOneThatIsGone => answers_at(ANSWERS),
-                Self::GetsItWrittenOtherwise => answers_at("https://notes.example.com/SAML/?x"),
+                Self::Address | Self::AddressOfOneGone => answers_at(ANSWERS),
+                Self::AddressWrittenOtherwise => answers_at("https://notes.example.com/SAML/?x"),
             }
         }
     }
@@ -1962,7 +1963,7 @@ mod tests {
     /// Refusal R44. Each of the two waits for a word from then on, so whoever does that reaches both.
     #[tokio::test]
     async fn two_apps_come_to_one_place_by_a_role_that_reaches_who_shares_a_name() {
-        for how in Meets::ALL {
+        for how in Gets::ALL {
             for who in ["an admin", "a stranger", "the same"] {
                 let fixture = shown().await;
                 let (store, a) = (&fixture.store, &fixture.a);
@@ -1974,7 +1975,7 @@ mod tests {
                 };
                 let [first, second] = two_places(&fixture, &by, other).await;
                 if let Ref::Id(first) = first
-                    && how == Meets::GetsTheAddressOfOneThatIsGone
+                    && how == Gets::AddressOfOneGone
                 {
                     remove(store, a, first).await;
                 }

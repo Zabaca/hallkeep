@@ -844,4 +844,32 @@ async fn somebody_is_given_the_id_that_the_app_knows() {
     let mut knowing = give(sam, "robin-7");
     knowing["was"] = json!([robin.to_string()]);
     api.post(&at, knowing, &admin).await.good();
+
+    // At another account of the service it is said what becomes of it there, and the answer says both ways.
+    let mut other = notes();
+    other["name"] = json!("notes-2");
+    other["title"] = json!("Notes 2");
+    other["saml"]["addresses"][0]["address"] = json!("https://notes.example.com/second");
+    other["saml"]["another_account"] = json!(true);
+    api.post(APPS, other, &admin).await.good();
+    let there = format!("{APPS}/notes-2/saml/people");
+    let mut knowing = give(robin, "robin-7");
+    knowing["was"] = json!([robin.to_string(), sam.to_string()]);
+    let open = api.post(&there, knowing.clone(), &admin).await;
+    assert_eq!(
+        (open.status, open.problem().as_str()),
+        (409, "saml_person_id_was_taken")
+    );
+    for said in [
+        "is also called \\\"robin-7\\\" at \\\"Notes\\\", which has the same id. If both are one account, both would be the same person there.",
+        "`kept`",
+        "`given_up`",
+    ] {
+        assert!(open.text.contains(said), "{}", open.text);
+    }
+    knowing["at_other_accounts"] = json!("both");
+    let unfit = api.post(&there, knowing.clone(), &admin).await;
+    assert_eq!(unfit.status, 422, "{}", unfit.text);
+    knowing["at_other_accounts"] = json!("kept");
+    api.post(&there, knowing, &admin).await.good();
 }

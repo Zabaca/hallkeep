@@ -588,7 +588,7 @@ export interface paths {
         put?: never;
         /**
          * Gives somebody the id by which an app with SAML knows them already.
-         * @description Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in "was". Needs the permission `manage_apps`.
+         * @description Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in "was". Where somebody has it at another account of the service, "at_other_accounts" says whether they keep it. Needs the permission `manage_apps`.
          */
         post: operations["set_saml_person_id"];
         delete?: never;
@@ -4288,6 +4288,12 @@ export interface components {
          *     }
          */
         PersonIdToSet: {
+            /**
+             * @description What becomes of the id where somebody else has it at another account of the service, which is an app here with
+             *     the same id: `kept`, and both have it, each at their own, or `given_up`, and they have it there no more. An
+             *     answer that refuses it for this names them. If the two are one account, two who keep it are one person there.
+             */
+            at_other_accounts?: string;
             /** @description The one by which the app knows them already. */
             id_there: string;
             /**
@@ -5140,8 +5146,9 @@ export interface components {
             /**
              * @description Another app has or had this id, and this one is another account at the service, with people of its own,
              *     such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
-             *     person at the other. It cannot be taken back. It is over when one of the two gets another address. It takes
-             *     a role that reaches everybody whom the other one knows, so an owner's where one of them is an owner.
+             *     person at the other. It cannot be taken back. It is over when one of the two gets another address or
+             *     id. A name that somebody has at the other one takes a role that reaches them here too, and at one address it is
+             *     one person's.
              */
             another_account?: boolean;
             /**
@@ -5181,8 +5188,7 @@ export interface components {
             addresses?: components["schemas"]["SamlAddressToSet"][];
             /**
              * @description With true, it is another account at its service than every app that has or had its id, with people of
-             *     its own. It cannot be taken back. It takes a role that reaches everybody whom those know, so an owner's
-             *     where one of them is an owner.
+             *     its own. It cannot be taken back.
              */
             another_account?: boolean;
             /**
@@ -5200,10 +5206,7 @@ export interface components {
              *     which Hallkeep does not check, and nobody would get in.
              */
             checks_requests?: boolean;
-            /**
-             * @description An app whose people were given ids by hand, or that was said to be another account, keeps its id. Once
-             *     people came to it, another id takes a role that reaches each of them.
-             */
+            /** @description An app whose people were given ids by hand, or that was said to be another account, keeps its id. */
             id?: string;
             /** @description Whoever is called something else is somebody else to the app. */
             naming?: components["schemas"]["SamlNamingToSet"];
