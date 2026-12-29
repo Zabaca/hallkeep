@@ -13,7 +13,7 @@ All that the links here lead to is at https://github.com/Zabaca/hallkeep.
 | **Who uses the app** | Your own colleagues only: one organization, yours. Or several customers: each is an organization with its own people, and Ana Duarte can be at two of them |
 | **Which roles it has** | A role is the app's own, such as `editor`. Say for each what somebody can do who has it, and what somebody can do who has the app and no role. Fewer are better: one is often enough |
 | **What cannot be undone** | Deleting, paying, sending. There the app asks Hallkeep at that moment whether the person still has the role |
-| **Whose is what is there already** | Data from before belongs to nobody. Say which organization gets it |
+| **Whose is what is there already** | Data from before belongs to nobody. Say which organization gets it, by the id that the real Hallkeep has for it: a Hallkeep to try on has another one |
 
 Groups are not for this. An organization makes its own, and one of a customer's can be called anything. A customer gives a group of theirs a role in your app, and the app sees the role.
 
@@ -24,13 +24,13 @@ Groups are not for this. An organization makes its own, and one of a customer's 
 3. **It keeps everything by the organization's id** and looks for it by that. Nobody's `sub` is enough: it is the same at every organization that they are at.
 4. **It looks at the role where something is done,** and not only where the button is drawn.
 5. **It takes a form only from its own pages.**
-6. **It lets no browser keep a page behind signing in** (`cache-control: no-store`). Otherwise the button Back shows it after signing out, to whoever sits there next.
+6. **It lets no page behind signing in be seen again without asking.** `cache-control: no-store` empties the button Back once somebody signed out in the app. When they signed out in Hallkeep, or lost the app, it does not in Chromium, so a page also asks who is there when it is shown again. [The README has the lines](../../packages/js/README.md#a-page-that-is-seen-again), and with React the library does it.
 
 What goes wrong without the second and the third is quiet: somebody reads or changes the data of another customer, and nothing says so. So try the app with two organizations before you give it to anybody, also when you have one customer.
 
 ## What it cannot count on
 
-- **A role that was taken away works for up to five minutes more.** Hallkeep tells an app at once when somebody loses it altogether or signs out, and not when their role changes. `refresh` asks now.
+- **A role that was taken away works for up to five minutes more,** while somebody still has the app. Taking the whole app away counts at once, since Hallkeep tells the app. Before what cannot be undone the app calls `refresh`, which asks now.
 - **What an organization calls itself is typed by somebody there.** Show it as text. It can change, and two can have the same, so find nothing by it and know nobody by it.
 - **An email address is not who somebody is.** It is there only when Hallkeep knows that it is theirs, it can change, and it can be another one at another organization.
 - **A browser has one sign-in.** Whoever goes over to another customer in one tab has done so in all of them. The library notices when you ask for the organization, and has the page with the way back.
@@ -52,6 +52,7 @@ An organization that is there already takes your app by an offer. You run `hallk
 
 ## Before it is for real
 
+- **The data from before, moved once,** to the id that `hallkeep organization show` says at the real Hallkeep. Each Hallkeep has ids of its own, so what was moved to that of one to try on belongs to nobody in the real one, and nobody sees it. Try the move on a copy, throw the copy away, and never go on with a database that was filled in a trial.
 - **An app of its own in Hallkeep for each place that it runs,** such as `notes` and `notes-dev`. Then no secret of your machine opens the real one, and each is told of its own sign-outs.
 - **`https`,** and the addresses of the real place given when the app is added. Once people have access, an agent that adds another address waits for a person to say yes.
 - **A store that every copy of the app shares.** The one in the memory of a process is for trying: a restart signs everybody out.

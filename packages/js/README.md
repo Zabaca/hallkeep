@@ -1,6 +1,6 @@
 # @hallkeep/js
 
-Sign people in to a TypeScript app with Hallkeep, on Node 22 and later, Bun and Cloudflare Workers. It is for code that runs on a server. This is the reference. [An app of your own](../../docs/apps/README.md) says what to decide and in which order to go, and [the page for agents](../../docs/apps/agents.md) is for an agent that does it. It is not on npm yet: build it with `bun install && bun run build`, and depend on it by path (`"@hallkeep/js": "file:../hallkeep/packages/js"`).
+Sign people in to a TypeScript app with Hallkeep, on Node 22 and later, Bun and Cloudflare Workers. It is for code that runs on a server. This is the reference. [An app of your own](../../docs/apps/README.md) says what to decide and in which order to go, and [the page for agents](../../docs/apps/agents.md) is for an agent that does it. It is not on npm yet: build it with `bun install && bun run build`, and depend on it by path (`"@hallkeep/js": "file:../hallkeep/packages/js"`). npm makes a link to that folder: build again and the app has it, but `node_modules` there has to stay, and an app with React finds a second React in it. `npm install --install-links` makes a copy in its place, and so does Bun.
 
 ## 1. Tell Hallkeep of the app
 
@@ -48,7 +48,7 @@ async function app(request: Request): Promise<Response> {
          ${session.hasRole("editor") ? "<p>You may write here.</p>" : ""}
          <form method="post" action="${hallkeep.signOutPath}"><button>Sign out</button></form>`
       : `<a href="${hallkeep.signInPath("/")}">Sign in</a>`;
-    // Kept by no browser: the button Back would show it to whoever sits there after them.
+    // Or the button Back shows it to whoever sits there after them: see "A page that is seen again".
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   } catch (error) {
     if (error instanceof HallkeepError) return hallkeep.problem(error, request); // such as: Hallkeep did not answer
@@ -185,6 +185,35 @@ At Hallkeep this is the parameter `organization` of the request to sign in, for 
 
 `signUpPath()` leads to signing up, for an app that takes people who are new (`hallkeep app sign-up notes --owner ops@example.com`).
 
+## A page that is seen again
+
+**`cache-control: no-store` belongs on every page behind signing in, and is not enough.** With it, no browser shows a page again once somebody signed out in this app or went over to another customer there. Chromium keeps such a page all the same, and its button Back shows it as it was, for as long as none of your app's cookies changed (tried with 161). None does when they sign out in Hallkeep itself or in another app, or lose the app. A page that stays open in a tab does not know it either.
+
+So each page asks again. React's provider, below, does it by itself. Without React, put this into every page behind signing in, with `who` written as text:
+
+```html
+<script src="/back.js" data-who="${session.person.sub}"></script>
+```
+
+```js
+// back.js
+const { who } = document.currentScript.dataset;
+function again() {
+  document.documentElement.hidden = true;
+  location.reload();
+}
+addEventListener("pageshow", (event) => event.persisted && again());
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return;
+  const answer = await fetch("/auth/me", { cache: "no-store" }).catch(() => undefined);
+  if (!answer?.ok) return; // that says nothing about who is there
+  const { visitor } = await answer.json();
+  if (visitor?.person.sub !== who) again();
+});
+```
+
+The page is read again when Back shows it, and when somebody comes back to its tab and it is no longer theirs. When it is still the same person, what they typed stays. The server decides either way.
+
 ## What you get
 
 - `session.person` has `sub`, `name`, `email` and `emailVerified`. `sub` never changes. `email` is there only when Hallkeep knows that the address is theirs, and another organization can show another one.
@@ -218,11 +247,7 @@ function Page() {
 <HallkeepProvider from={from}><Page /></HallkeepProvider>
 ```
 
-Send every page that has it in it so that no browser keeps it. Otherwise the back button shows the page of whoever was there last, for a moment also when somebody else sits there now:
-
-```ts
-new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-```
+Send every page that has it in it with `cache-control: no-store`. The provider asks again when Back shows a page, and until the answer is there it is the page of whoever was there last.
 
 **What a page knows decides what is shown, and never what is allowed.** Anybody can change what their own browser says, so the server looks at `session` and its roles each time.
 

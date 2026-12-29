@@ -123,7 +123,7 @@ database() {
 }
 
 owners_link() {
-  HALLKEEP_DATABASE_URL="$(database)" "$program" recover-owner | grep -Eo 'https?://[^ ]+/recover/[^ ]+'
+  HALLKEEP_DATABASE_URL="$(database)" "$program" recover-owner --organization northwind-dental | grep -Eo 'https?://[^ ]+/recover/[^ ]+'
 }
 
 case "${1:-}" in

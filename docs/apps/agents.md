@@ -13,9 +13,19 @@ Read the app first: every address that it answers, where it keeps data, what rea
 | The address of the Hallkeep, and a key: `HALLKEEP_SERVER` and `HALLKEEP_KEY` | You cannot go on. `hallkeep whoami` says whether they work |
 | Do only your colleagues use the app, or several customers? | Only colleagues, but keep the data by organization all the same |
 | What may somebody do who has no role, and what takes one? | Everybody who has the app reads. Changing anything takes the role `editor` |
-| Whose is the data that is there already? | The organization that `hallkeep organization show` names. Say that you did so |
+| Whose is the data that is there already? | The organization that `hallkeep organization show` names. Say that you did so. Its id is another one in each Hallkeep: see step 3 of "Change the app" |
+| Is this the Hallkeep that the app will use for real, or one to try on? | One to try on |
 
 `hallkeep` is one program. Where it is not on the path, ask for it, or build it in the repository of Hallkeep with `cargo build` (`target/debug/hallkeep`).
+
+**The library is on no registry yet.** It is built and installed by its path:
+
+```sh
+(cd ../hallkeep/packages/js && bun install && bun run build)
+npm install --install-links ../hallkeep/packages/js
+```
+
+`--install-links` makes a copy. Without it npm only links to the folder, which then has to stay as it is, and an app with React gets two of them. After a change in the library, build it and install it again.
 
 ## 2. Add the app to Hallkeep
 
@@ -36,6 +46,7 @@ The secret is in that file and is never shown again. Do not print it. Put it whe
 echo >> .env   # what is there may not end its last line
 jq -r '"HALLKEEP_ISSUER=\(.settings.issuer)\nHALLKEEP_CLIENT_ID=\(.settings.client_id)\nHALLKEEP_CLIENT_SECRET=\(.settings.client_secret)"' hallkeep-app.json >> .env
 echo "HALLKEEP_SECRET=$(openssl rand -base64 32)" >> .env
+echo "APP_URL=http://localhost:3000" >> .env   # the app's own address, for `url` in step 3
 rm hallkeep-app.json
 ```
 
@@ -50,7 +61,7 @@ hallkeep access grant --app tasks-dev --person robin@example.com --role editor
 
 **Exit code 9 means that a person has to say yes.** Nothing was done, and a link was printed. Give it to your person, and do not send the command again: Hallkeep does it when they have said yes. `hallkeep approval show <id>` says what has become of it. Do not look for another way to the same thing.
 
-**Another customer** is `hallkeep app customers add tasks-dev --title "Lakeside Bakery" --owner june@example.com`, once your person wants a real one. It always waits for a person (9), and that is right. Do not wait with it: nothing in the app needs to know a customer beforehand, so go on with step 3. The tests of step 4 have two organizations without it, and so does `scripts/demo`, below.
+**Another customer** is `hallkeep app customers add tasks-dev --title "Lakeside Bakery" --owner june@example.com`, once your person wants a real one. With your key it is never done at once, and that is right: it waits for a person (9), or where that Hallkeep has no mail server, as `scripts/demo` has none, it is refused with `no_mail_server` (6), and only somebody at that machine can add one. Do not wait with it: nothing in the app needs to know a customer beforehand, so go on with step 3. The tests of step 4 have two organizations without it, and so does `scripts/demo`, below.
 
 ## 3. Change the app
 
@@ -67,6 +78,8 @@ In this order. Each step leaves an app that runs.
    A setting that is missing stops the app at the start, with its name. The library refuses `http` in `issuer` and `url` unless it is `localhost`, and a `secret` of less than 32 bytes in base64.
 2. **`handle` before everything,** also before whatever reads a request's body: Hallkeep tells of a sign-out in one. The README has it for Bun, Node, Express and Workers.
 3. **Give all data an organization.** A column `organization_id` in every table that people see something of, filled for what is there, and never empty. Then **the organization is the first argument of every function that reads or writes,** and stands in every `WHERE`, also where there is an id: `WHERE organization_id = ? AND id = ?`. Do it so that a call without it does not compile. Node and Bun only take the types out and check none, so let the tests run `tsc --noEmit` too, or have each of these functions throw when the organization is empty.
+
+   **Data that is there already is moved once, to the id that the real Hallkeep has.** An organization has another id in every Hallkeep, so what is moved to the id of one to try on belongs to nobody in the real one: it is all there, and no page shows it. So the id is a setting that whoever runs the move gives, and is written nowhere in it. Move a copy to try, and throw it away: never go on with a database that was used at another Hallkeep. The move stops when it finds an organization in the data already.
 4. **Ask for the session at every address,** and refuse without it. Go through the list of step 1 and leave none out: pages, forms, what scripts fetch, files, sockets.
 
    ```ts
@@ -78,11 +91,11 @@ In this order. Each step leaves an app that runs.
 
    Without a session a page leads to `hallkeep.signInPath(path, { organization })`, and what a script fetches gets 401.
 5. **From there on use `session.organization.id`,** and not the address, the body or a header.
-6. **Look at the role in each address that changes something:** `session.hasRole("editor")`, else 403. Before what cannot be undone, such as deleting, take `refresh` in the place of `session`. Hide the button as well, for whoever reads only.
+6. **Look at the role in each address that changes something:** `session.hasRole("editor")`, else 403. **A role that is taken away alone counts at the next refresh, up to five minutes later, while the whole app that is taken away counts at once:** so before what cannot be undone, such as deleting, take `refresh` in the place of `session`, which asks Hallkeep at that moment. Hide the button as well, for whoever reads only.
 7. **Turn away what another host sends:** whatever is not `GET` or `HEAD` needs `Sec-Fetch-Site: same-origin`. Where that header is missing, `Origin` has to be the app's own address. Anything else gets 403. The README has the three lines, under "Your own forms".
 8. **Who did it** is `session.person.sub`, with `session.person.name` to show. Take away any field where people typed who they are.
 9. **Catch `HallkeepError`** around all of it: `hallkeep.problem(error, request)` for a page, `error.response()` for a script or an API. Do not turn it into "not signed in": somebody who is at another customer in this browser, or whose Hallkeep does not answer, is signed in.
-10. **Send `cache-control: no-store`** with every page, file and answer behind signing in. Without it the button Back shows them after signing out, to whoever sits there next.
+10. **Send `cache-control: no-store`** with every page, file and answer behind signing in, **and let each page ask again when it is seen again.** The first empties the button Back once somebody signed out in the app. It does not in Chromium when they signed out in Hallkeep or lost the app, because no cookie changed. The lines for it are in the README, under "A page that is seen again"; `HallkeepProvider` does it by itself.
 11. **Let no error end the app.** Express 4 does not catch what an `async` function throws, and then one address of another organization ends Node for everybody. The README has `caught` for it.
 12. **Signing out** is a form that sends a `POST` to `hallkeep.signOutPath`. With several customers there is one more, to `hallkeep.switchPath`.
 
@@ -132,9 +145,9 @@ function signedIn(id: string, roles: string[], now = roles): Hallkeep {
 - [ ] Somebody without the role: 403 at every address that changes something, also without the button.
 - [ ] **A role that was taken away a minute ago:** with `signedIn(id, ["editor"], [])`, each address that does what cannot be undone gives 403, and nothing is gone. It goes red when one of them takes `session` in the place of `refresh`.
 - [ ] A `POST` with `Sec-Fetch-Site: same-site`, one with neither that nor `Origin`, and one with only the `Origin` of another host: 403.
-- [ ] Every address of your list that gives data sends `cache-control: no-store`.
+- [ ] Every address of your list that gives data sends `cache-control: no-store`, and every page has the script that asks again, or the provider.
 - [ ] A name and a title with `<` in them stand in every page as text.
-- [ ] The data from before belongs to the organization that you were told, after the change ran on a copy of it.
+- [ ] The data from before belongs to the organization whose id was given, after the change ran on a copy of it. Run again, it changes nothing.
 
 **With the real Hallkeep,** still without a person:
 
@@ -153,7 +166,11 @@ scripts/demo                      # prints the address, and a key for you
 scripts/demo customer tasks-dev   # once the app and its roles are there
 ```
 
-The second opens the app to another organization, Lakeside Bakery, and prints three links: Ana Duarte's at Northwind Dental, where she has every role, Ana's at Lakeside Bakery, where she has none, and June Abara's, who owns Lakeside Bakery and has every role. So there is one person at two organizations, and somebody whose data she must not reach. With `npm install --no-save playwright` and `npx playwright install chromium`:
+The second opens the app to another organization, Lakeside Bakery, and prints three links: Ana Duarte's at Northwind Dental, where she has every role, Ana's at Lakeside Bakery, where she has none, and June Abara's, who owns Lakeside Bakery and has every role. So there is one person at two organizations, and somebody whose data she must not reach. The app was added by you, and its owner here is Robin Vega.
+
+**Ana has the app at Northwind Dental through a group, `app-writers`,** and at Lakeside Bakery through `app-readers`. To see that somebody is out, take her out of the group: `hallkeep group remove-member app-writers --person ana@example.com`. Access that is taken from her alone takes nothing then. `hallkeep access who tasks-dev` says through what each person has the app, and `hallkeep access what ana@example.com` the same for one person.
+
+**To say yes as Robin** (exit code 9), take `scripts/demo link`. It prints a link that lets you in as them, once and within an hour, so it is one more `person(link)` in the script below, which then opens the link that the command printed. With `npm install --no-save playwright` and `npx playwright install chromium`:
 
 ```js
 // people.mjs: node people.mjs LINK LINK LINK, in the order in which they were printed. Each works once.

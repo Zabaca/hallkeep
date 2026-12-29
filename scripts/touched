@@ -192,8 +192,9 @@ place() {
       need everything
       for one in "${judges[@]}"; do need judge "$one"; done
       ;;
-    # A demo that people start. Only the example is filled with its browser.
+    # A demo that people start. The example is filled with its browser, and no test starts the other.
     scripts/demo-browser.ts) need library ;;
+    scripts/demo-customer.ts) need source ;;
     scripts/* | .github/* | .cargo/* | .config/* | Cargo.toml | clippy.toml | rust-toolchain.toml) need everything ;;
 
     # The console by itself, and its pages in the real program.

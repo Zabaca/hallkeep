@@ -79,5 +79,6 @@ Ana Duarte at Lakeside Bakery, with the app and no role
 June Abara, who owns Lakeside Bakery, with ${has}
   ${link("recover-owner", "--organization", "lakeside-bakery")}
 
-June's works for an hour.
+June's works for an hour. The owner's link of Northwind Dental that was printed before works no more:
+scripts/demo link prints another.
 `);

@@ -39,3 +39,8 @@ test("the stand-in for an app's own tests does what the library does", async () 
   // And the app as it is made there has nobody signed in, without a Hallkeep.
   expect(await page.hallkeep.session(new Request("http://localhost:3000/"))).toBeNull();
 });
+
+test("the README asks again as the example does", async () => {
+  const [readme, back] = await Promise.all(["packages/js/README.md", "examples/app/back.js"].map((one) => Bun.file(`${import.meta.dir}/../../../${one}`).text()));
+  expect(readme).toContain(back!.replace(/^(\/\/.*\n)+/, ""));
+});

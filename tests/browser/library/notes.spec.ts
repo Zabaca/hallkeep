@@ -251,7 +251,16 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await expect(tab.getByRole("status")).toHaveText("1 note");
     await expect(tab.getByText("The oven is <b>off</b> on Friday")).toBeVisible();
     await expect(tab.getByRole("link", { name: "Back to the notes" })).toBeVisible();
+    // The pages without React leave what somebody typed when it is still them, wherever they are.
+    const seenAgain = (page: Page) => page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+    const plain = await ana.context().newPage();
+    await plain.goto(`${notes.url}${lakeside}`);
+    await plain.evaluate(() => document.body.append("Typed by Ana"));
     await goesTo("Harbor Books");
+    const asked = plain.waitForResponse("**/auth/me");
+    await seenAgain(plain);
+    await (await asked).finished();
+    await expect(plain.getByText("Typed by Ana")).toBeVisible();
     await comesBack();
     await expect(tab.getByRole("alert")).toContainText("This page is of Lakeside Bakery.");
     await expect(tab.getByRole("main").getByRole("heading", { name: "You are at Harbor Books" })).toBeFocused();
@@ -288,6 +297,10 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await expect(keep(theo)).toHaveCount(0);
 
     // Signed out in Hallkeep, she is out of Notes.
+    const shownBack = await ana.context().newPage();
+    await plain.goto(notes.url);
+    await shownBack.goto(notes.url);
+    for (const page of [plain, shownBack]) await expect(page.getByRole("heading", { name: "Notes of Lakeside Bakery" })).toBeVisible();
     await ana.goto(`${hallkeep.address}/apps`);
     await ana.getByRole("button", { name: "Sign out" }).click();
     await expect
@@ -300,6 +313,11 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await comesBack();
     await expect(tab.getByRole("alert")).toContainText("You are signed out");
     await expect(tab.getByText("The oven is")).toHaveCount(0);
+    // Nor of those without React: on coming back to the tab, and with the button Back, which sends this event
+    // in a browser that kept the page.
+    await seenAgain(plain);
+    await shownBack.evaluate(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    for (const page of [plain, shownBack]) await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
     // An address of one customer leads back to that one, and Hallkeep does not ask which.
     await ana.goto(`${notes.url}${harbor}`);
     await ana.getByRole("button", { name: "Use your passkey" }).click();
