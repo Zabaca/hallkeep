@@ -53,7 +53,7 @@ Nine login servers published 309 security advisories in three years. The largest
 
 - **The claim has the `title` as well,** in the ID token, at userinfo and in what the front check tells, on the same terms as the short name. That of a customer is `customer-` and twelve digits, which an app can show to nobody. The title is free text that the organization writes, two can have the same, and it changes: an app shows it as text and knows nobody and nothing by it.
 - **An access token and the answer about a token (introspection) name the organization by its id alone:** `"organization": { "id": "..." }`. An API that checks tokens by itself could not tell the people of two organizations apart, and one that would have to ask userinfo each time leaves it out. The id can stand in a token for five minutes because it never changes for a sign-in. Roles, groups and what the organization is called do change, so they are at userinfo and not here.
-- **A token from before this has none.** An API that needs the organization refuses such a token; it is over in five minutes. The answer about it does say the organization, since that comes from the decision and not from the token.
+- **A token from before this has none.** An API that needs the organization refuses such a token; it is over in five minutes. The answer about it does say the organization, since that comes from the decision and not from the token. While copies of the version before run beside new ones, one of those can answer without it: an API that needs it then asks again, and does not refuse.
 
 ## Amended 2026-12-28: an app can name the organization
 
