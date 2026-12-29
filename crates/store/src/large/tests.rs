@@ -700,6 +700,7 @@ fn calls(ready: &Ready) -> Vec<Case> {
             .apps(
                 &by,
                 None,
+                None,
                 Page {
                     after: None,
                     limit: 50
@@ -712,6 +713,7 @@ fn calls(ready: &Ready) -> Vec<Case> {
             .apps(
                 &by,
                 Some(&Words(vec!["app-29".to_owned()])),
+                None,
                 Page {
                     after: None,
                     limit: 50
@@ -726,6 +728,7 @@ fn calls(ready: &Ready) -> Vec<Case> {
             let apps = store
                 .apps(
                     &by,
+                    None,
                     None,
                     Page {
                         after: None,

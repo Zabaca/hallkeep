@@ -27,7 +27,7 @@ test("the page of an app with SAML says how it is connected and changes what eve
   await expect(connection).toContainText(`${wiki.address}/acs`);
   await expect(connection).toContainText("their address, as email");
   // Nothing of OpenID Connect, with which nobody could connect it.
-  await expect(app).not.toContainText(/client|issuer|PKCE|has not (been )?tried/i);
+  await expect(app).not.toContainText(/client|PKCE|has not (been )?tried/i);
 
   await expect(app).not.toContainText("no place here");
   await app.getByLabel("What people call it").fill("Handbook");

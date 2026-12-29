@@ -286,13 +286,17 @@ impl EverybodyStorage for Store {
             let rows = sqlx::query(
                 "SELECT m.id, false AS is_invited,
                     CASE WHEN m.ended_at IS NULL THEN m.address::text END AS address,
-                    k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id
+                    k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
+                    -- As `handed_over` of the program reads it.
+                    CASE WHEN (k.waits #>> '{agreed,until}')::bigint > extract(epoch FROM now()) THEN coalesce(
+                        k.waits #>> '{agreed,step,unclear,somebody_elses,who,member}',
+                        k.waits #>> '{agreed,step,unclear,several_people,who,0,member}')::uuid END AS gets_from
                 FROM memberships m
                 LEFT JOIN app_accounts k ON k.organization_id = m.organization_id
                     AND k.app_id = $2 AND k.membership_id = m.id
                 WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL)
                 UNION ALL
-                SELECT i.id, true, i.address::text, NULL, '{}', NULL FROM invitations i
+                SELECT i.id, true, i.address::text, NULL, '{}', NULL, NULL FROM invitations i
                 WHERE i.organization_id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL
                     AND i.expires_at > now()
                     AND NOT EXISTS (SELECT FROM memberships m
@@ -315,6 +319,9 @@ impl EverybodyStorage for Store {
                     account: row.try_get("account_id")?,
                     known_as: row.try_get("known_as")?,
                     other_id: row.try_get("other_id")?,
+                    gets_from: row
+                        .try_get::<Option<Uuid>, _>("gets_from")?
+                        .map(MembershipId::from_uuid),
                 })
             };
             let all = rows.iter().map(read).collect::<Result<_>>()?;
