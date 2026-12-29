@@ -437,3 +437,20 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The page of an app with SAML: after the app was closed to somebody's organization and opened again, the red line stays until somebody of this organization is sent there | It goes once what stopped them is mended | PR 213 |
 | The page of an app with SAML: "Nobody was given one yet" also stands where an ID was given and taken back | "Nobody has one" | PR 213 |
 | Whoever left as an owner and comes back as a member counts as a member at once, also for what they had in an app as an owner; they accept the invitation themselves | Weigh it with 34 | PR 211 |
+| The report on leaving: no test notices when `customer_of` counts a membership that has ended (`m.ended_at IS NULL`) | One case, with 34c | PR 212 |
+| The report on leaving: `customer_of` runs outside the time limits that each other part has. No harm was found, with locks held and with 300 places | With 34c | PR 212 |
+| A new certificate for SAML, when more than ten apps would go over: ten are named and the rest is a number, which the yes leaves out, so a yes to "10 and 2 more" also counts for 10 and 5 more. The question does say "every app that uses SAML" | Keep the number, or a print of all ids, in what the yes is for | PR 199 |
+| A new certificate for SAML: the note "These apps are answered with this key now" comes from the look before the change; an app that somebody else moved in between is missing there. The log has it | Take the list of the change itself | PR 199 |
+| A new certificate for SAML: no test notices when the log names every app that somebody was given with `apps_stay`, nor when `setup.rs` opens the organization's key in place of the app's | A test for each | PR 199 |
+| The page of an app with SAML: no test notices when the tick for `people_who_would_wait` is taken out (`Change.tsx`, `loses`) | A case | PR 213 |
+| The page of an app with SAML: after "Leave it as it is" the focus is on the body | Give it back to the button that opened it | PR 213 |
+| The page of an app with SAML, when somebody else changed the same field: "Look again at what this does" leads to a yes that saves nothing until "Keep mine" or "Use theirs" is pressed further up | Say that first. Nothing is lost | PR 213 |
+| The page of an app with SAML: from `unspecified` to a permanent ID and back gives `email`; only the command brings `unspecified` back | With the row on `unspecified` from PR 208, which is now seen here too | PR 213 |
+| The page of an app with SAML: "under Advanced" is said to whoever is under Advanced already | Words | PR 213 |
+| Provisioning: where an account goes to a new person by the exception for one who has left, the app's account is rewritten but here it stays the old one's, so the job says "Look at a new one" for ever and a new preview with a yes changes nothing | Let the yes settle whose it is here too; with 33e to 33g | PR 211 |
+| Provisioning: an account in which nothing has to be changed is "fits", and the yes to the whole covers it also when it carries a strange address. Nothing is written, and it stays the old one's | Show the address; a test whose account has the same name already | PR 211 |
+| Provisioning: an admin's yes to the whole can close an owner's account that has our id of somebody who lost the app. It is meant, since it can be taken back, and the preview shows the address | Weigh it with 33g | PR 211 |
+| An invitation that brings an app: with the app turned off, the page still says "You can open Wiki once you join" | Leave the sentence out while the app is off | PR 214 |
+| Two customers of an app with one title are told apart in the list by id alone where they have no `their_id` | Say when each was made, in the console's list (42f) | PR 214 |
+| Making customers: twelve in a row with one owner's address send twelve letters there | 42e's limit of 5, which does not come after the switch | PR 214 |
+| Making customers: no test notices when `CustomerChanged` is no longer in the list of what is about an app; a key for named apps is then refused more, not less | A case | PR 214 |
