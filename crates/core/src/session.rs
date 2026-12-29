@@ -139,6 +139,15 @@ impl Session {
     pub fn has_own_sign_in(&self) -> bool {
         own_sign_in(&self.proofs)
     }
+
+    /// When they last showed something. **An outside login does not say that somebody is there now,** only that
+    /// their browser was let in at that server at some time. So whoever asks for a sign-in from `just_now` hears of
+    /// what they showed by themselves.
+    pub fn last_shown(&self, just_now: bool) -> Option<OffsetDateTime> {
+        let proofs = self.proofs.iter();
+        let counts = proofs.filter(|proof| !just_now || proof.proven.is_own());
+        counts.map(|proof| proof.at).max()
+    }
 }
 
 /// Whether one of these is a sign-in by some means of the person's own, however long ago.
@@ -416,7 +425,7 @@ impl Proven {
     }
 
     /// Whether it is the person's own, and not an organization's word for them.
-    fn is_own(self) -> bool {
+    pub(crate) fn is_own(self) -> bool {
         !matches!(self, Self::SignIn(SignedInBy::OutsideLogin(_)))
     }
 

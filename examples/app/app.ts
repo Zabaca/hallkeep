@@ -7,7 +7,7 @@
 
 import { createHallkeep, HallkeepError, memoryStore } from "@hallkeep/js";
 import * as notes from "./notes.ts";
-import { board, front, page, told } from "./pages.ts";
+import { board, front, page, search, told } from "./pages.ts";
 
 function setting(name: string): string {
   const value = process.env[name];
@@ -31,22 +31,31 @@ const hallkeep = createHallkeep({
 const show = (title: string, body: Parameters<typeof page>[2], status?: number) => page(issuer, title, body, status);
 const go = (to: string) => new Response(null, { status: 303, headers: { location: to, "cache-control": "no-store" } });
 
+// The one page that is made in the browser (search.tsx), put together once when Notes starts.
+const made = await Bun.build({ entrypoints: [`${import.meta.dir}/search.tsx`], target: "browser", minify: true, define: { "process.env.NODE_ENV": '"production"' } });
+const script = await made.outputs[0]!.text();
+
 /** The cookie does not come with another site's form. This turns away one of a sister host too. */
 function isFromHere(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site");
   return site ? site === "same-origin" : request.headers.get("origin") === new URL(url).origin;
 }
 
+/** Whoever asks for the head of a page gets that of the same page. */
+const methodOf = (request: Request) => (request.method === "HEAD" ? "GET" : request.method);
+
 /** Everything under /o/<organization>/, for somebody who is signed in at that organization. */
 async function at(organization: string, rest: string[], request: Request): Promise<Response> {
-  const paths = { notes: `/o/${organization}/notes`, change: hallkeep.switchPath, signOut: hallkeep.signOutPath };
-  const does = `${request.method} ${rest.length > 1 ? `${rest[0]}/:note/${rest[2]}` : rest[0]}`;
+  const paths = { notes: `/o/${organization}/notes`, search: `/o/${organization}/search`, change: hallkeep.switchPath, signOut: hallkeep.signOutPath };
+  const does = `${methodOf(request)} ${rest.length > 1 ? `${rest[0]}/:note/${rest[2]}` : rest[0]}`;
 
   // Whoever changed over to another organization in another tab gets an error here, which `app` below
   // answers with a page. So nothing after this line is ever about another customer than the address says.
   const session = await hallkeep.session(request, { organization });
   const signIn = () => go(hallkeep.signInPath(paths.notes, { organization }));
   if (!session) return signIn();
+
+  if (does === "GET search") return show("Search", search(hallkeep.forBrowser(session), notes.list(session.organization.id), paths.notes));
 
   // From here on by what Hallkeep says, and no more by the address.
   const here = session.organization.id;
@@ -63,8 +72,9 @@ async function at(organization: string, rest: string[], request: Request): Promi
 
   if (does === "POST notes") {
     const sent = await request.formData().catch(() => null);
-    if (!sent) return show("Not a form", told("This could not be read", "Send the form of the page. Nothing was kept.", paths.notes), 400);
-    const typed = String(sent.get("text") ?? "");
+    const typed = sent?.get("text") ?? "";
+    // Or it is a file.
+    if (!sent || typeof typed !== "string") return show("Not a form", told("This could not be read", "Send the form of the page. Nothing was kept.", paths.notes), 400);
     const by = { sub: session.person.sub, name: session.person.name ?? "Somebody" };
     const wrong = notes.add(here, by, typed);
     return wrong ? shown({ wrong, typed }) : go(paths.notes);
@@ -121,8 +131,9 @@ export async function app(request: Request): Promise<Response> {
     if (answer) return answer;
 
     if (isApi && parts[1] === "o" && parts[2] && parts[3] === "notes" && parts.length === 4) return await api(parts[2], request);
+    if (parts[0] === "search.js") return new Response(script, { headers: { "content-type": "text/javascript; charset=utf-8" } });
     if (parts[0] === "o" && parts[1]) return await at(parts[1], parts.slice(2), request);
-    if (parts[0] !== "" || request.method !== "GET") return nothing("/");
+    if (parts[0] !== "" || methodOf(request) !== "GET") return nothing("/");
 
     const session = await hallkeep.session(request);
     if (session) return go(`/o/${session.organization.id}/notes`);

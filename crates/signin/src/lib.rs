@@ -18,7 +18,7 @@ use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
     AccessStorage, Approvals, Approves, Asks, Customers, Invitations, LetsAgentsIn, Means, Moves,
-    OutsideLogins, Sessions, SignIns, SignUps, Tries, Waiting,
+    OutsideLogins, OutsidePeople, Sessions, SignIns, SignUps, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_outside::Sends;
@@ -29,6 +29,7 @@ mod answer_page;
 mod approvals;
 mod asking;
 mod assets;
+mod coming;
 mod connect;
 mod hashing;
 mod home;
@@ -81,6 +82,7 @@ pub trait Storage:
     + Moves
     + Asks
     + OutsideLogins
+    + OutsidePeople
     + Clone
     + 'static
 {
@@ -100,6 +102,7 @@ impl<S> Storage for S where
         + Moves
         + Asks
         + OutsideLogins
+        + OutsidePeople
         + Clone
         + 'static
 {
@@ -202,6 +205,7 @@ pub fn routes<S: Storage>(
         .merge(moves::routes())
         .merge(connect::routes(others.lets_in))
         .merge(outside::routes(others.sends))
+        .merge(coming::routes())
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))
