@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# scripts/get-age <folder>: puts age and age-keygen there, for a machine of GitHub's. Of one version, by its sum.
+set -euo pipefail
+version=1.4.0
+sum=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+
+mkdir -p "$1"
+file="$1/age.tar.gz"
+curl --fail --silent --show-error --location --retry 3 --output "$file" \
+  "https://github.com/FiloSottile/age/releases/download/v$version/age-v$version-linux-amd64.tar.gz"
+echo "$sum  $file" | sha256sum --check --quiet
+tar -xzf "$file" -C "$1" --strip-components=1 age/age age/age-keygen

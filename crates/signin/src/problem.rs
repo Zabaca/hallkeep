@@ -47,7 +47,11 @@ impl From<&'static Told> for Problem {
 pub enum Held {
     Address,
     Network,
+    /// The app, or all apps together. Which of the two is in the log alone: it says that others here are flooded.
     App,
+    /// At the last button.
+    Domain,
+    Mailbox,
 }
 
 impl Held {
@@ -68,10 +72,24 @@ impl Held {
                 ),
             ),
             Self::App => (
-                "sign_up_app_held",
-                "Many are signing up to this app",
+                "sign_up_held",
+                "Many are signing up just now",
                 format!(
                     "Nothing is wrong with your address, and no letter was sent. Try again {wait}. Whoever has been here before signs in as always."
+                ),
+            ),
+            Self::Domain => (
+                "sign_up_domain_held",
+                "Many are signing up with addresses like yours",
+                format!(
+                    "You have not signed up yet. Go back and try again {wait}. Do it within the hour, or you begin anew. Whoever is invited does not wait."
+                ),
+            ),
+            Self::Mailbox => (
+                "sign_up_mailbox_held",
+                "Several people have signed up with this mailbox",
+                format!(
+                    "What stands behind a + in an address makes no other mailbox of it. You have not signed up. Sign in with the address that you signed up with before, or open the app again {wait}. Whoever is invited does not wait."
                 ),
             ),
         }
@@ -552,11 +570,13 @@ mod tests {
     fn whoever_waits_for_a_moment_did_nothing_too_often() {
         let tried = |wait| Problem::TooManyTries { wait };
         let held = |by| move |wait| Problem::SignUpHeld { by, wait };
-        let all: [(&dyn Fn(Duration) -> Problem, &str); 4] = [
+        let all: [(&dyn Fn(Duration) -> Problem, &str); 6] = [
             (&tried, "too_many_tries"),
             (&held(Held::Address), "sign_up_address_held"),
             (&held(Held::Network), "sign_up_network_held"),
-            (&held(Held::App), "sign_up_app_held"),
+            (&held(Held::App), "sign_up_held"),
+            (&held(Held::Domain), "sign_up_domain_held"),
+            (&held(Held::Mailbox), "sign_up_mailbox_held"),
         ];
         for (problem, code) in all {
             assert_eq!(problem(A_MOMENT).shown().code, "try_again");

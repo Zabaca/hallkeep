@@ -5,6 +5,8 @@ import { certificateNow } from "../apps/saml/certificate/now.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { Loaded } from "../kit/Loaded.tsx";
 import { type Load, ready } from "../lib/load.ts";
+import { words as lookWords } from "../look/Look.words.ts";
+import { summary } from "../look/look.ts";
 import { lastingNow, signInNow } from "./summaries.ts";
 import { notUsual } from "./usual.ts";
 import { words } from "./words.ts";
@@ -27,6 +29,7 @@ export default function Settings() {
   const settings = useRead("", {});
   const rules = useRead("/rules", {});
   const mail = useRead("/mail", {});
+  const look = useRead("/look", {});
   const saml = useRead("/saml", {});
   // The others are shown without it where it does not come.
   const trusted = saml.load.state === "ready" ? certificateNow(saml.load.value) : undefined;
@@ -35,6 +38,7 @@ export default function Settings() {
     settings.load.state === "ready" &&
     rules.load.state === "ready" &&
     mail.load.state === "ready" &&
+    look.load.state === "ready" &&
     saml.load.state !== "loading"
       ? ready(
           (() => {
@@ -102,6 +106,13 @@ export default function Settings() {
                 setBy: bySettings,
               },
               {
+                id: "setting.look",
+                title: lookWords.title,
+                now: summary(look.load.value),
+                unusual: false,
+                setBy: bySettings,
+              },
+              {
                 id: "setting.name",
                 title: words.groups.name,
                 now: `${settings.load.value.title} · ${settings.load.value.name}`,
@@ -119,7 +130,9 @@ export default function Settings() {
           ? rules.load
           : mail.load.state === "failed"
             ? mail.load
-            : { state: "loading" };
+            : look.load.state === "failed"
+              ? look.load
+              : { state: "loading" };
 
   const notes = rules.load.state === "ready" ? rules.load.value.notes : [];
 

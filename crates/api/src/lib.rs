@@ -22,10 +22,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::provisioning::{AppSetup, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, Explains,
-    FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management,
-    Means, Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions,
-    SignIns, SignUps, Tries,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, DrawsPreview,
+    Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing,
+    Management, Means, Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins,
+    SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -45,6 +45,7 @@ mod groups;
 mod invitations;
 mod json;
 mod keys;
+mod known_again;
 mod leave_dates;
 mod limits;
 mod log;
@@ -147,6 +148,7 @@ struct App<S> {
     post: Arc<dyn Postbox>,
     /// What knows SAML, and reaches the metadata of apps.
     saml: Arc<dyn SamlSetup>,
+    draws: Arc<dyn DrawsPreview>,
     /// What knows SCIM, and reaches apps.
     provisioning: Arc<dyn AppSetup>,
     tests: Arc<mail::Tests>,
@@ -190,6 +192,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         leave_dates::routes(),
         mail::routes(),
         organization::routes(),
+        known_again::routes(),
         sign_ups::routes(),
         customers::routes(),
         front_check::routes(),
@@ -244,6 +247,7 @@ impl<S: Storage> Api<S> {
         ring: Arc<KeyRing>,
         post: Arc<dyn Postbox>,
         saml: Arc<dyn SamlSetup>,
+        draws: Arc<dyn DrawsPreview>,
         provisioning: Arc<dyn AppSetup>,
     ) -> Self {
         Self {
@@ -252,6 +256,7 @@ impl<S: Storage> Api<S> {
                 ring,
                 post,
                 saml,
+                draws,
                 provisioning,
                 tests: Arc::default(),
                 issuer: OnceLock::new(),

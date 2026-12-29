@@ -513,6 +513,7 @@ fn flags(at: &str, body: &Value) -> Option<Vec<String>> {
             "person" => "--person",
             "id_there" => "--id-there",
             "was" => "--was",
+            "at_other_accounts" => "--at-other-accounts",
             "saml.checks_requests" => "--checks-requests",
             "saml.addresses" => "--address",
             "to" => "--to",
