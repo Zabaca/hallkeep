@@ -26,7 +26,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A move from authentik gets no file when one single list in it names some 40,000 people, since it would pass the 1 MiB that a plan reads | That list has to become a group in authentik first. The refusal says so | 36b, PR 127 |
 | Apps with SAML, LDAP and proxies were not opened through authentik's own pages in the comparison with it, only OpenID Connect | A difference there would be found by whoever moves | 36a |
 | `kım` and `kim` count as two people's names at an app with SAML, but are one in an app that compares in capitals | In all of Unicode the only such letter. An admin who gives both can meet it | PR 116 |
-| An app with SAML that knows people by an attribute, not by the name, gets nothing from an id that was taken over from elsewhere | They are new there. The page of 32g should say it | PR 116 |
 | "Going on to …" stays in the browser after an app with its own kind of address (`com.example.app:`) was opened, and its button, pressed late, says "This sign-in is over" | Reads wrong, and opening the app again helps. With a web app it is met only when that is slow | PR 118 |
 | The command cannot start or stop somebody's recovery | It takes the console or the API | 12 |
 | The settings of the mail server are not part of a configuration file | Two installations are kept alike by hand | 13 |
@@ -464,3 +463,11 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Removing an app with 10,000 customers took 7.5 and 8.9 s, of which about 0.8 s is 0057's foreign key; main alone was not measured | Measure in stage 6 | PR 214 |
 | A role that an invitation brings and that is removed meanwhile: the invitation still gives the app, without a role, while `access` goes with its role. No route writes such a role yet | Decide with 42d | PR 214 |
 | Offering an app to an organization again answers the same, whether or not that organization has ended meanwhile | Weigh it against R53, with 42f | PR 178 |
+| Where people can sign up to an app: somebody whose own company gave them the app, and does not take their outside login for it, reads "You do not have access to Notes" and no longer that it asks for another way to sign in. The button leads the right way | Say both, with 44's part 2 | PR 210 |
+| `vouch` prints the organizations of whom it takes an address from, and not whether they are an only owner there, which the README tells the operator to look at | Say the role | PR 216 |
+| The page of an app with SAML: "Nobody of Northwind Dental has been sent to Wiki" is not true to the letter for a member who came through another organization | "through Northwind Dental" in place of "of": true, and it tells nothing | PR 213 |
+| Outside logins: no test holds that GitHub's first answer is let go before the addresses are asked for | With 44's part 2 | PR 205 |
+| Outside logins: "Lie 20." in `crates/outside/tests/all/lies.rs` stands over the wrong test; it belongs to `an_answer_has_an_end` | With 44's part 2 | PR 205 |
+| Outside logins: when a login is removed while its server is being looked up, its secret still goes to that server once, the one that it was meant for | Borne | PR 205 |
+| The page for certificates: when the new key does not open while the old one does, it lets each app go back, but ending the new key takes the command | A button, if anybody meets it | 32g-5 |
+| A certificate: an app that stayed with a key is told as changed when the command brings all others back to that key | Words of the command | 32g-5 |

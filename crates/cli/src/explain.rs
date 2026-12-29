@@ -37,7 +37,7 @@ Examples:
     /// Print the link of a test sign-in: open it to see what an app asks for and what it would be told of
     /// you.
     ///
-    /// It works before anyone was given access. No code or token is made, and the app is told nothing.
+    /// It works before anyone was given access. No code, token or answer is made, and the app is told nothing.
     #[command(after_help = "\
 Examples:
   hallkeep try wiki
@@ -46,7 +46,8 @@ Examples:
         /// The app's short name or its id
         app: String,
         /// The address that the app sends a browser to when somebody signs in, to try that very request.
-        /// Without it, the request is made from how the app is set here
+        /// Without it, the request is made from how the app is set here. An app with SAML that sends its request
+        /// as a form (HTTP-POST) has none in the address, so that one cannot be tried
         #[arg(long, value_name = "ADDRESS")]
         sent: Option<String>,
         #[command(flatten)]
@@ -147,20 +148,77 @@ fn not_known(sent: &Url) -> Vec<String> {
     names
 }
 
+fn broken(detail: &str) -> Problem {
+    let fix = "Copy the whole address that the browser is at when the app sends it to Hallkeep, from https:// to the end, and put it in single quotes.";
+    Problem::usage("value_wrong", detail.to_owned(), fix)
+}
+
+/// What the app sent, as an address with something in it.
+fn whole(sent: &str) -> Result<Url, Problem> {
+    let sent = Url::parse(sent.trim()).map_err(|_| broken("This is no whole address."))?;
+    if sent.query().is_none() {
+        return Err(broken("There is nothing after a ? in this address."));
+    }
+    Ok(sent)
+}
+
+/// What is wrong with where the app sends people.
+fn elsewhere(title: &str, sent: &Url, right: &str) -> Option<String> {
+    let mut at = sent.clone();
+    at.set_query(None);
+    at.set_fragment(None);
+    (at.as_str() != right).then(|| {
+        format!(
+            "{title} sends people to {}, and should to {right}. Set that in {title}.",
+            clean(at.as_str())
+        )
+    })
+}
+
+/// The same for an app with SAML. The link has what the app sent, letter for letter, since a signature is over
+/// these.
+fn trial_by_saml(app: &Value, sent: Option<&str>) -> Result<Value, Problem> {
+    let (title, right) = (
+        text(app, "/title"),
+        text(app, "/saml_settings/sign_in_address"),
+    );
+    let no_address = || broken("The server gave no address of its own.");
+    let mut link = Url::parse(&right).map_err(|_| no_address())?;
+    link.path_segments_mut()
+        .map_err(|()| no_address())?
+        .pop()
+        .extend(["try", &text(app, "/id")]);
+    let mut notes = Vec::new();
+    if let Some(sent) = sent {
+        let sent = whole(sent)?;
+        if !sent.query_pairs().any(|(name, _)| name == "SAMLRequest") {
+            return Err(Problem::usage(
+                "value_wrong",
+                "There is no SAMLRequest in this address.",
+                format!(
+                    "Copy the address that the browser is at when {title} sends it to Hallkeep. If it never has a SAMLRequest, {title} sends its request as a form (HTTP-POST), and that cannot be tried: try it without --sent, and then open {title} itself."
+                ),
+            ));
+        }
+        notes.extend(elsewhere(&title, &sent, &right));
+        link.set_query(sent.query());
+    }
+    Ok(json!({ "app": title, "address": link.as_str(), "notes": notes }))
+}
+
 /// The link that tries an app, and what can be seen from here to be wrong with what it sent.
 fn trial(app: &Value, sent: Option<&str>) -> Result<Value, Problem> {
-    let broken = |detail: &str| {
-        let fix = "Copy the whole address that the browser is at when the app sends it to Hallkeep, from https:// to the end, and put it in single quotes.";
-        Problem::usage("value_wrong", detail.to_owned(), fix)
-    };
     let (title, client_id) = (text(app, "/title"), text(app, "/settings/client_id"));
+    if app.get("saml").is_some_and(|saml| !saml.is_null()) {
+        return trial_by_saml(app, sent);
+    }
     if app.get("oidc").is_some_and(Value::is_null) {
         return Err(Problem::usage(
             "app_not_oidc",
             format!(
-                "{title} signs people in with SAML, and only an app with OpenID Connect can be tried."
+                "{title} signs nobody in with OpenID Connect or SAML, so nothing can be tried."
             ),
-            "Open the app itself. What went wrong is in \"hallkeep audit list\".",
+            "\"hallkeep app show\" says how it is set.",
         ));
     }
     let mut link = Url::parse(&text(app, "/settings/issuer"))
@@ -169,20 +227,9 @@ fn trial(app: &Value, sent: Option<&str>) -> Result<Value, Problem> {
     link.query_pairs_mut().append_pair("client_id", &client_id);
     let mut notes = Vec::new();
     if let Some(sent) = sent {
-        let sent = Url::parse(sent.trim()).map_err(|_| broken("This is no whole address."))?;
-        if sent.query().is_none() {
-            return Err(broken("There is nothing after a ? in this address."));
-        }
+        let sent = whole(sent)?;
         let right = text(app, "/settings/authorization_address");
-        let mut at = sent.clone();
-        at.set_query(None);
-        at.set_fragment(None);
-        if at.as_str() != right {
-            notes.push(format!(
-                "{title} sends people to {}, and should to {right}. Set that in {title}.",
-                clean(at.as_str())
-            ));
-        }
+        notes.extend(elsewhere(&title, &sent, &right));
         let its = sent.query_pairs().find(|(name, _)| name == "client_id");
         let its = its.map(|(_, id)| clean(&id)).unwrap_or_default();
         if its != client_id {
@@ -230,7 +277,7 @@ fn tried(said: &Value) -> String {
         .map(|note| format!("{}\n\n", text(note, "")))
         .collect();
     format!(
-        "{notes}Open this in a browser, and sign in as yourself when you are asked to:\n\n  {}\n\nIt shows whether anything is wrong with what {app} asks for, whether {app} opens for you, and what it would be told of you. Nothing comes of it: no code, no token, and {app} hears nothing.",
+        "{notes}Open this in a browser, and sign in as yourself when you are asked to:\n\n  {}\n\nIt shows whether anything is wrong with what {app} asks for, whether {app} opens for you, and what it would be told of you. Nothing comes of it: no code, token or answer is made, and {app} hears nothing.",
         text(said, "/address")
     )
 }
@@ -575,6 +622,36 @@ mod tests {
         for broken in ["", "wiki", "https://login.example.com/oauth/authorize"] {
             assert_eq!(of(Some(broken)), None);
         }
+    }
+
+    #[test]
+    fn the_link_has_what_an_app_with_saml_sent_letter_for_letter() {
+        const LOGIN: &str = "https://login.example.com/saml/0193";
+        let app = json!({ "title": "Wiki", "id": "0194", "oidc": null, "saml": {},
+            "saml_settings": { "sign_in_address": format!("{LOGIN}/sign-in") } });
+        let of = |sent: Option<&str>| {
+            let made = trial(&app, sent).ok()?;
+            assert!(tried(&made).contains(&text(&made, "/address")));
+            Some((text(&made, "/address"), items(&made, "/notes").len()))
+        };
+        let link = format!("{LOGIN}/try/0194");
+        assert_eq!(of(None), Some((link.clone(), 0)));
+        // Read and written again, the signature would be over something else.
+        let query = "SAMLRequest=a%2fb%2B&RelayState=x+y%20z&SigAlg=c&Signature=d%3D";
+        let with = format!("{link}?{query}");
+        let sent = format!("{LOGIN}/sign-in?{query}#more");
+        assert_eq!(of(Some(&sent)), Some((with.clone(), 0)));
+        let sent = format!("https://login.example.com/saml/0195/sign-in?{query}");
+        assert_eq!(of(Some(&sent)), Some((with, 1)));
+        for broken in ["", "wiki", LOGIN] {
+            assert_eq!(of(Some(broken)), None);
+        }
+        // As the browser is at when the request came as a form.
+        let form = format!("{LOGIN}/sign-in?RelayState=a");
+        let problem = trial(&app, Some(&form)).err().unwrap();
+        assert!(format!("{problem:?}").contains("HTTP-POST"));
+        let neither = json!({ "title": "Wiki", "oidc": null, "saml": null });
+        assert!(trial(&neither, None).is_err());
     }
 
     #[test]

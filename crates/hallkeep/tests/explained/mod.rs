@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::{Missing, OrganizationId, Reason, RequestFault};
 
 use super::ended::{OFFLINE, connect_offline};
-use super::support::helper::{Helper, Told};
+use super::support::helper::{Helper, Told, everything};
 use super::*;
 
 /// The number that a person or an app was told, wherever it stands.
@@ -2282,16 +2282,6 @@ async fn what_cannot_be_written_down_is_answered_all_the_same() {
     assert!(reference_in(&world.sees_no(&mut browser).await).is_some());
     world.helper.good("hallkeep app change wiki --enabled true");
     world.tokens().await;
-}
-
-/// How much there is in each table.
-async fn everything(server: &Server) -> String {
-    let count = "SELECT string_agg(table_name || ' ' || (xpath('/row/n/text()', query_to_xml(
-            format('SELECT count(*) AS n FROM hallkeep.%I', table_name), false, true, '')))[1]::text,
-            ', ' ORDER BY table_name)
-        FROM information_schema.tables
-        WHERE table_schema = 'hallkeep' AND table_type = 'BASE TABLE'";
-    server.database.value(count).await
 }
 
 impl World {

@@ -11,8 +11,6 @@
 <p>This yes puts these people on the new login too, as people of {{ organization }}: their name{% if read.copies_passwords %}, their address and, where it can be copied, the password that they have now{% else %} and their address{% endif %}. From then on both logins know them.</p>
 <p>Your apps are switched to the new login later, one by one. That is not part of this yes: agree with whoever runs the move when it happens and who tells your people. From the day on which they are copied until the old login is switched off, whoever leaves has to be shut out at both.</p>
 <p><b>{{ read.adds_up }}</b></p>
-<section class="loud"><h2>No app can be switched yet</h2>
-<p>This version copies people, not the names and numbers by which apps know them. Whoever opens a switched app before that starts from nothing in it, for good.</p></section>
 {% if !read.first.is_empty() %}<section class="loud"><h2>Put this right before any app is switched</h2>
 {% let items = &read.first %}{% include "move_items.html" %}</section>
 {% endif %}<h2>What only you can say</h2>
@@ -22,7 +20,7 @@
 {% endfor %}{% endfor %}{% if !read.helper.is_empty() %}<h2>For whoever runs the move</h2>
 <p>This part is technical, and you need not understand it. Have them read it before you say yes.</p>
 {% let items = &read.helper %}{% include "move_items.html" %}{% endif %}<h2>What cannot be undone</h2>
-<p>Each app knows a person by a name or a number that the login tells it, and what belongs to them in the app hangs on that. The new login will take these over from the old one and tell each app the same as now. This version does not do so yet. Once they are taken over they are never changed again. If one is wrong for somebody, they find another person's things in that app once it is switched, or none of their own.</p>
+<p>Each app knows a person by a name or a number that the login tells it, and what belongs to them in the app hangs on that. The new login takes these over from the old one and tells each app the same as now. Once they are taken over they are never changed again. If one is wrong for somebody, they find another person's things in that app once it is switched, or none of their own.</p>
 <p><b>You cannot check these, and you need not.</b> Whoever runs the move answers for them. They come from the old login itself: it was asked, for each app, what it tells that app of each person. The apps themselves were not asked, so ask whoever runs the move with whom they tried it before an app is switched.</p>
 <h2>What can be undone, and until when</h2>
 <ul>
