@@ -13,6 +13,7 @@ import type { AuditEntry } from "../log/Sentence.tsx";
 import { type Approval, answers } from "./AgentAsk.tsx";
 import { type AccessRequest, Asked, othersOf } from "./Asked.tsx";
 import { words } from "./Home.words.ts";
+import { type Dates, Leaving } from "./Leaving.tsx";
 import "./Home.css";
 
 const PAGE = 50;
@@ -37,19 +38,25 @@ const WhoeverAnswers = () => (
   <Shown
     asked={useList("/access-requests", {})}
     agents={useWaiting()}
+    dates={useRead("/leaving", {})}
     saml={useRead("/saml", {})}
   />
 );
-const WhoeverReads = () => <Shown agents={useWaiting()} saml={useRead("/saml", {})} />;
+/** Whoever reads a date in the API reads it here, also one that is held. */
+const WhoeverReads = () => (
+  <Shown agents={useWaiting()} dates={useRead("/leaving", {})} saml={useRead("/saml", {})} />
+);
 
 /** What waits stands under the title, which then says how much does. */
 const Shown = ({
   asked,
   agents,
+  dates,
   saml,
 }: {
   asked?: ReadList<AccessRequest>;
   agents?: ReadList<Approval>;
+  dates?: Dates;
   saml?: Read<Login>;
 }) => {
   const organization = useOrganization();
@@ -74,7 +81,7 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const settled = [load, asked?.load, agents?.load, saml?.load].every(
+  const settled = [load, asked?.load, agents?.load, dates?.load, saml?.load].every(
     (one) => one?.state !== "loading",
   );
   const { unverified } = organization;
@@ -130,6 +137,7 @@ const Shown = ({
               </p>
             </div>
           )}
+          {dates !== undefined && <Leaving of={dates} />}
           {jobs.length > 0 && (
             <ul className="jobs" aria-label={words.jobs}>
               {jobs.map((job) => (

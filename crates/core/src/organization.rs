@@ -504,6 +504,12 @@ pub enum OrganizationFailure {
     ExternalIdTaken,
     AlreadyHasRole,
     RoleNotHeld,
+    /// There is no date on which this person is to leave.
+    NoLeaveDate,
+    /// The time that a date names has come already.
+    LeaveDatePassed,
+    /// Somebody else decided the date on which they leave, so they do not take it back or move it.
+    LeaveDateDecided,
     /// Shortening the log removes what is older, and only an owner may.
     LogShortenedByOwner,
     RulesNobodyMeets(RulesFault),

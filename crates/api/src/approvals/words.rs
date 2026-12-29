@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
-    Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others,
+    Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others, day_and_time,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -17,6 +17,32 @@ use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
 use crate::saml::STAY_IN;
 use crate::saml_keys::these;
 use crate::settings;
+
+/// Who had set the date that a change is about.
+fn which_was_set(by: &Maker, named: fn(&str) -> String) -> String {
+    match by {
+        Maker::Person(one) => format!("which {} set", named(&one.name)),
+        Maker::Agent(one) => format!("which the agent {} set", named(&one.name)),
+        Maker::Operator => "which was set at the machine".to_owned(),
+    }
+}
+
+/// Whoever has a role here reads people and the log, so also their own date.
+fn seen_by(member: &Named<MembershipId>, roles: &BTreeSet<Role>) -> String {
+    match roles
+        .iter()
+        .copied()
+        .filter(|role| *role != Role::Member)
+        .max()
+    {
+        Some(role) => format!(
+            " {} is {} here and can see this date.",
+            quoted(&member.name),
+            a(role)
+        ),
+        None => String::new(),
+    }
+}
 
 /// How much of a name stands in a title. The sentences below have all of it.
 const LONGEST_IN_TITLE: usize = 40;
@@ -72,6 +98,28 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         }
         Event::MembershipEnded { member: one, .. } => {
             format!("End the membership of {}", member(one))
+        }
+        Event::LeaveDateSet {
+            member: one,
+            at,
+            instead_of,
+            ..
+        } => {
+            let on = day_and_time(*at);
+            let instead = instead_of.as_ref().map_or_else(String::new, |was| {
+                let set = which_was_set(&was.by, short);
+                format!(", instead of {}, {set}", day_and_time(was.at))
+            });
+            format!("End the membership of {} on {on}{instead}", member(one))
+        }
+        Event::LeaveDateTakenBack {
+            member: one,
+            at,
+            set_by,
+            ..
+        } => {
+            let (on, set) = (day_and_time(*at), which_was_set(set_by, short));
+            format!("Let {} stay, who was to leave on {on}, {set}", member(one))
         }
         Event::KeyMade { agent, .. } => format!("Give the agent {} a key", short(&agent.name)),
         Event::InvitationMade { address, .. } if risk == Risk::HandsLink => {
@@ -893,6 +941,31 @@ fn will(event: &Event, known: &[Known]) -> String {
         Event::MembershipEnded { member, .. } => format!(
             "End the membership of {}, who loses everything here.",
             person(member)
+        ),
+        Event::LeaveDateSet {
+            member,
+            roles,
+            at,
+            instead_of,
+        } => {
+            let instead = instead_of.as_ref().map_or_else(String::new, |was| {
+                let set = which_was_set(&was.by, quoted);
+                format!(", instead of {}, {set}", day_and_time(was.at))
+            });
+            let sees = seen_by(member, roles);
+            format!(
+                "End the membership of {} on {}{instead}. Nothing changes until then. Then the end begins, and they lose everything here, also what they get until then. Where many leave at one moment it takes longer.{sees}",
+                person(member),
+                day_and_time(*at)
+            )
+        }
+        Event::LeaveDateTakenBack {
+            member, at, set_by, ..
+        } => format!(
+            "Take back the date on which {} was to leave, {}, {}. They stay.",
+            person(member),
+            day_and_time(*at),
+            which_was_set(set_by, quoted)
         ),
         Event::GroupAdded { group } => format!("Add the group {}.", of(group)),
         Event::GroupRemoved { group } => {

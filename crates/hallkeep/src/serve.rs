@@ -5,14 +5,15 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hallkeep_core::{SignIns, Tokens};
+use hallkeep_core::{LeaveDates, SignIns, Tokens};
 use hallkeep_keys::KeyRing;
 use hallkeep_signin::PublicAddress;
 use hallkeep_store::{LockedOut, Store};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
+use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tracing_subscriber::EnvFilter;
 use zeroize::Zeroizing;
@@ -59,6 +60,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = &mut told => return Ok(STOPPED.to_owned()),
     };
     let Started {
+        mut leaving,
         opened,
         address,
         listener,
@@ -115,12 +117,19 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     tokio::select! {
         () = server::run(listener, router, limits, came_from, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
+        // It does not end, so it can only have broken, and then the whole program has.
+        stopped = &mut leaving => {
+            if let Err(broken) = stopped && broken.is_panic() {
+                std::panic::resume_unwind(broken.into_panic());
+            }
+        }
         () = keep_clean(store) => {}
         () = forget_salts(store) => {}
         () = say_who_is_locked_out(&mailing) => {}
         () = others.keep_doing() => {}
         () = letters.keep_sending() => {}
     }
+    leaving.abort();
     let (sent, done, refused) = tokio::join!(
         timeout(LAST_WORDS, letters.write_down_what_was_sent()),
         timeout(LAST_WORDS, others.write_down_what_was_done()),
@@ -149,6 +158,8 @@ const LAST_WORDS: Duration = Duration::from_secs(3);
 const STOPPED: &str = "Hallkeep has stopped.";
 
 struct Started {
+    /// Ends whoever's date of leaving comes, from before the first who asks is answered.
+    leaving: JoinHandle<()>,
     opened: Opened,
     address: PublicAddress,
     listener: TcpListener,
@@ -170,6 +181,12 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
         .with_letters_a_day(config.letters_a_day);
     let store = opened.store();
     same_address(store, &config.address).await?;
+    // Whoever's date came while Hallkeep was off is ended before anybody is answered, as far as that is soon
+    // done. Many take longer, and one organization that is stuck does not keep the others waiting.
+    let (caught_up, done) = oneshot::channel();
+    let leaving = tokio::spawn(keep_leaving(store.clone(), caught_up));
+    let _ = timeout(START_WAITS, done).await;
+    say_who_is_still_due(store).await;
     // So that the first who asks finds keys. What goes wrong is tried again, and is said then.
     let _ = opened.rotate_signing_keys(OffsetDateTime::now_utc()).await;
     let listener = TcpListener::bind(config.listen).await.map_err(|error| {
@@ -182,6 +199,7 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
     let listening = listener.local_addr().map_err(|error| error.to_string())?;
     let setup_link = new_setup_link(store, &config.address).await?;
     Ok(Started {
+        leaving,
         opened,
         address: config.address,
         listener,
@@ -227,6 +245,61 @@ async fn forget_salts(store: &Store) {
             tracing::error!(code = error.code(), "{error}");
         }
         sleep(SALTS_EVERY).await;
+    }
+}
+
+/// How often it is looked whether somebody's date has come, and after that did not work, how much later.
+const LEAVING_EVERY: Duration = Duration::from_secs(1);
+const LEAVING_AGAIN: Duration = Duration::from_secs(10);
+
+/// The longest that a start waits for those whose date of leaving has come.
+const START_WAITS: Duration = Duration::from_secs(30);
+
+/// Ends whoever's date of leaving comes, a round after the other. `caught_up` is told the first time that there
+/// is nobody left who can be ended now.
+async fn keep_leaving(store: Store, caught_up: oneshot::Sender<()>) {
+    let (mut caught_up, mut ended) = (Some(caught_up), 0);
+    loop {
+        let wait = match store.end_who_is_due().await {
+            Ok(0) => LEAVING_EVERY,
+            Ok(more) => {
+                ended += more;
+                if ended < SAID_AT_ONCE {
+                    continue;
+                }
+                Duration::ZERO
+            }
+            // Only what fails is left.
+            Err(error) => {
+                tracing::error!(code = error.code(), "{error}");
+                LEAVING_AGAIN
+            }
+        };
+        if ended > 0 {
+            tracing::info!(ended, "people whose date of leaving had come were ended");
+            ended = 0;
+        }
+        if !wait.is_zero() {
+            if let Some(caught_up) = caught_up.take() {
+                // Nobody listens any more when the start has waited long enough.
+                let _ = caught_up.send(());
+            }
+            sleep(wait).await;
+        }
+    }
+}
+
+/// Of so many that were ended one line of the log tells, while there are more.
+const SAID_AT_ONCE: usize = 500;
+
+async fn say_who_is_still_due(store: &Store) {
+    match store.due_to_leave().await {
+        Ok(0) => {}
+        Ok(due) => tracing::warn!(
+            due,
+            "people whose date of leaving has come are not ended yet. Hallkeep goes on with them while it answers."
+        ),
+        Err(error) => tracing::error!(code = error.code(), "{error}"),
     }
 }
 
