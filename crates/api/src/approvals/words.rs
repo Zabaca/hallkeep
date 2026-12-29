@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
-    Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
+    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder, InvitedBy,
+    Key, Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
     SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others,
 };
 use time::{OffsetDateTime, UtcOffset};
@@ -94,11 +94,14 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             organization,
             for_app: Some(app),
             their_id,
+            had_by,
         } => {
             // By it the app finds its customer, so the list of what waits says it as well.
             let theirs = their_id.as_ref();
-            let theirs =
-                theirs.map_or_else(String::new, |id| format!(", which it calls {}", short(id)));
+            let theirs = theirs.map_or_else(String::new, |id| match had_by {
+                Some(had) => format!(", by the id {} that {} had", short(id), whose(had, short)),
+                None => format!(", which it calls {}", short(id)),
+            });
             format!(
                 "Open {} to a new customer, {}{theirs}",
                 short(&app.title),
@@ -120,11 +123,35 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::FrontCheckEnded { app } => {
             format!("End the front check of {}", short(&app.title))
         }
-        Event::CustomerChanged { app, customer, .. } => format!(
-            "Change what {} calls the customer {}",
-            short(&app.title),
-            short(&customer.title)
-        ),
+        // By these the app finds its customer, so the list of what waits says them.
+        Event::CustomerChanged {
+            app,
+            customer,
+            their_id,
+            was,
+            had_by,
+        } => {
+            let (app, customer) = (short(&app.title), short(&customer.title));
+            let what = match (was, their_id) {
+                (Some(was), Some(to)) => format!(
+                    "Change what {app} calls the customer {customer} from {} to {}",
+                    short(was),
+                    short(to)
+                ),
+                (Some(was), None) => format!(
+                    "Take off the id {}, by which {app} finds the customer {customer}",
+                    short(was)
+                ),
+                (None, to) => format!(
+                    "Write down that {app} calls the customer {customer} {}",
+                    short(to.as_deref().unwrap_or_default())
+                ),
+            };
+            match had_by {
+                Some(had) => format!("{what}, as it called {} before", whose(had, short)),
+                None => what,
+            }
+        }
         Event::AppChanged { app, .. } if risk == Risk::ChangesWhoIsWho => {
             format!("Change who people are in {}", short(&app.title))
         }
@@ -179,13 +206,22 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::MailSettingsChanged { .. } | Event::MailSettingsRemoved => {
             "Change how letters are sent".to_owned()
         }
-        Event::LookChanged { app: Some(app), .. } => {
-            format!(
-                "Change where {} links to when signing in",
-                short(&app.title)
-            )
+        Event::LookChanged { app, changes } => {
+            let pictures = changes.iter().any(|one| one.field.starts_with("picture"));
+            match (app, pictures) {
+                (Some(app), false) => {
+                    format!(
+                        "Change where {} links to when signing in",
+                        short(&app.title)
+                    )
+                }
+                (Some(app), true) => {
+                    format!("Change what {} shows when signing in", short(&app.title))
+                }
+                (None, false) => "Change where the sign-in page links to".to_owned(),
+                (None, true) => "Change what the sign-in page shows".to_owned(),
+            }
         }
-        Event::LookChanged { app: None, .. } => "Change where the sign-in page links to".to_owned(),
         Event::OrganizationChanged { .. } if risk == Risk::ShortensLog => {
             "Remove old entries of the audit log".to_owned()
         }
@@ -194,6 +230,16 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             "Go back to the certificate for SAML from before".to_owned()
         }
         Event::SamlKeyActivated { .. } => "Change the certificate for SAML".to_owned(),
+        Event::SamlAppKeyChanged {
+            app, back: true, ..
+        } => format!(
+            "Go back to the certificate from before for the app {}",
+            quoted(&app.title)
+        ),
+        Event::SamlAppKeyChanged { app, .. } => format!(
+            "Change the certificate for SAML of the app {}",
+            quoted(&app.title)
+        ),
         // None of these is risky by itself.
         _ => "Change something".to_owned(),
     }
@@ -738,6 +784,18 @@ fn day(at: OffsetDateTime) -> String {
     format!("{day} {month} {year}")
 }
 
+/// Who had an id before, with the title as `name` writes it.
+pub(crate) fn whose(had: &HadBy, name: impl Fn(&str) -> String) -> String {
+    match (&had.title, had.gone_since) {
+        (Some(title), _) => format!("the customer {}", name(title)),
+        (None, Some(at)) => format!(
+            "a customer that is gone since {}",
+            day(at.to_offset(UtcOffset::UTC))
+        ),
+        (None, None) => "another customer".to_owned(),
+    }
+}
+
 fn apps(apps: &[Mention<AppId>]) -> String {
     let apps: Vec<_> = apps.iter().map(of).collect();
     if apps.is_empty() {
@@ -1133,12 +1191,19 @@ fn will(event: &Event, known: &[Known]) -> String {
             organization,
             for_app: Some(app),
             their_id,
+            had_by,
         } => {
             let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
-                format!(
-                    " The app will call it {}, and finds with it whatever it keeps under that id.",
-                    quoted(theirs)
-                )
+                let theirs = quoted(theirs);
+                match had_by {
+                    Some(had) => format!(
+                        " The app will call it {theirs}, which is what it called {} before: whatever it keeps under {theirs} is this new customer's from then on.",
+                        whose(had, quoted)
+                    ),
+                    None => format!(
+                        " The app will call it {theirs}, and finds with it whatever it keeps under that id."
+                    ),
+                }
             });
             format!(
                 "Make the organization {} and open the app {} to it, as a customer. It is not made yet. Its owner can change everything there and nothing here, and can open the app once they join.{theirs}",
@@ -1151,23 +1216,35 @@ fn will(event: &Event, known: &[Known]) -> String {
             customer,
             their_id,
             was,
+            had_by,
         } => {
             let (app, customer) = (of(app), quoted(&customer.title));
+            let before = had_by.as_ref().map(|had| whose(had, quoted));
             match (was, their_id) {
                 (Some(was), Some(theirs)) => {
                     let (was, theirs) = (quoted(was), quoted(theirs));
+                    let before = before.map_or_else(String::new, |before| {
+                        format!(" It called {before} so before.")
+                    });
                     format!(
-                        "Let the app {app} call the customer {customer} {theirs} and no more {was}. The app finds its customer by this id: whatever it keeps under {theirs} is this customer's from then on."
+                        "Let the app {app} call the customer {customer} {theirs} and no more {was}. The app finds its customer by this id: whatever it keeps under {theirs} is this customer's from then on.{before}"
                     )
                 }
                 (Some(was), None) => format!(
                     "Take off the id {}, by which the app {app} finds the customer {customer} and all that it keeps of them.",
                     quoted(was)
                 ),
-                (None, theirs) => format!(
-                    "Write down that the app {app} calls the customer {customer} {}.",
-                    quoted(theirs.as_deref().unwrap_or_default())
-                ),
+                (None, theirs) => {
+                    let theirs = quoted(theirs.as_deref().unwrap_or_default());
+                    match before {
+                        Some(before) => format!(
+                            "Let the app {app} call the customer {customer} {theirs}, which is what it called {before} before: whatever it keeps under {theirs} is {customer}'s from then on."
+                        ),
+                        None => format!(
+                            "Write down that the app {app} calls the customer {customer} {theirs}."
+                        ),
+                    }
+                }
             }
         }
         Event::AppOfferAnswered {
@@ -1209,6 +1286,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             expires_at,
             back,
             since,
+            apps_stay: false,
             given,
             ..
         } => {
@@ -1230,6 +1308,31 @@ fn will(event: &Event, known: &[Known]) -> String {
                 "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is.{apps}"
             )
         }
+        // It waits for nobody by itself, and stands beside what does.
+        Event::SamlKeyActivated {
+            fingerprint,
+            expires_at,
+            ..
+        } => format!(
+            "Sign in to apps that are added from now on with another certificate for SAML. Its fingerprint (SHA-256) is {fingerprint}, and it ends on {}. Each app that is there stays with the one that it has.",
+            day(*expires_at)
+        ),
+        Event::SamlAppKeyChanged {
+            app,
+            fingerprint,
+            expires_at,
+            back,
+            ..
+        } => format!(
+            "Sign in to the app {} with {}. Its fingerprint (SHA-256) is {fingerprint}, and it ends on {}. An app that was not given this very one lets nobody in until it is.",
+            of(app),
+            if *back {
+                "the certificate from before"
+            } else {
+                "the certificate that new apps get"
+            },
+            day(*expires_at)
+        ),
         Event::SamlPersonIdChanged {
             app,
             member,
@@ -1716,6 +1819,7 @@ mod tests {
                 expires_at: datetime!(2032-01-09 12:00 UTC),
                 back,
                 since: datetime!(2027-01-10 01:05 +2),
+                apps_stay: false,
                 given,
             }])
         };
@@ -1752,6 +1856,48 @@ mod tests {
         ] {
             let said = says(&of(false, Some(SamlGiven { apps, more })), &ops());
             assert!(said[0].ends_with(says_it), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn another_key_for_one_app_names_the_app() {
+        let of = |back| {
+            asked(vec![Event::SamlAppKeyChanged {
+                app: hallkeep_core::Mention {
+                    id: hallkeep_core::AppId::new(),
+                    name: "wiki".to_owned(),
+                    title: "Wiki".to_owned(),
+                },
+                key: hallkeep_core::SamlKeyId::new(),
+                fingerprint: "AB:CD".to_owned(),
+                expires_at: datetime!(2032-01-09 12:00 UTC),
+                back,
+            }])
+        };
+        for (back, called, with) in [
+            (
+                false,
+                "Change the certificate for SAML of the app \"Wiki\"",
+                "the certificate that new apps get",
+            ),
+            (
+                true,
+                "Go back to the certificate from before for the app \"Wiki\"",
+                "the certificate from before",
+            ),
+        ] {
+            assert_eq!(title(&of(back)), called);
+            let said = says(&of(back), &ops());
+            assert_eq!(said.len(), 1);
+            assert!(
+                said[0].starts_with("Sign in to the app \"Wiki\""),
+                "{}",
+                said[0]
+            );
+            let ends = format!(
+                " with {with}. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
+            );
+            assert!(said[0].ends_with(&ends), "{}", said[0]);
         }
     }
 
@@ -1945,7 +2091,7 @@ mod tests {
         let usual = agreed(Part::Usual, [(Kind::Make, 40), (Kind::Match, 1)].into());
         assert_eq!(
             will(&usual, &[]),
-            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs. Whose each account is that is there already, only what the app has shown says. Look at it there first."
+            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs, opened again if it is closed. Whose each account is that is there already, only what the app has shown says. Look at it there first."
         );
         let deletions = agreed(Part::Deletions, [(Kind::Delete, 2)].into());
         assert_eq!(
@@ -2055,6 +2201,7 @@ mod tests {
             organization: into.clone(),
             for_app: Some(app("Wiki")),
             their_id: None,
+            had_by: None,
         };
         let on = Event::SignUpTurnedOn {
             app: app("Wiki"),
@@ -2099,6 +2246,7 @@ mod tests {
             },
             for_app: Some(app("Wiki")),
             their_id: None,
+            had_by: None,
         };
         let mut asked = asked(vec![made]);
         asked.risks = [Risk::OpensToOthers].into();

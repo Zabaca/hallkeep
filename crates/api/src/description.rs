@@ -8,7 +8,7 @@ use utoipa::{PartialSchema, ToSchema};
 
 use crate::approvals::WaitsShown;
 use crate::problem::{Code, ProblemShown, name_of};
-use crate::route::{LINES, Route, Takes};
+use crate::route::{LINES, PICTURES, Route, Takes};
 use crate::shown::{List, SortedList};
 use crate::{Storage, names, table};
 
@@ -252,7 +252,16 @@ fn operation<S: Storage>(route: &Route<S>) -> Value {
         "responses": answers,
     });
     if let (Some(takes), Some(fields)) = (&route.takes, operation.as_object_mut()) {
-        let sent = json!({ "required": true, "content": body(takes) });
+        let mut content = body(takes);
+        if route.takes_picture
+            && let Some(kinds) = content.as_object_mut()
+        {
+            for kind in PICTURES {
+                let file = json!({ "schema": { "type": "string", "format": "binary" } });
+                kinds.insert(kind.to_owned(), file);
+            }
+        }
+        let sent = json!({ "required": true, "content": content });
         fields.insert("requestBody".to_owned(), sent);
     }
     operation

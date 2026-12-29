@@ -8,10 +8,10 @@ use uuid::Uuid;
 
 use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
-    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted, PlanId,
-    PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId,
-    SamlSetUp, SignInRefusal, SignedInBy,
+    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
+    KeyId, MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted,
+    PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder,
+    SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -180,6 +180,9 @@ pub enum Event {
         /// What the app calls it, when that was said with it. Only in the log of whoever owns the app.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         their_id: Option<String>,
+        /// Another customer that the app called so before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<HadBy>,
     },
     /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
     OrganizationEnded {
@@ -212,6 +215,9 @@ pub enum Event {
         /// The one that it had before. None when it had none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         was: Option<String>,
+        /// Another customer that the app called by the new one before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<HadBy>,
     },
     /// In the log of the app's organization: its key invited somebody to a customer. Whom is in the customer's log
     /// alone, and the letters of a day are counted by these (ticket 42).
@@ -594,9 +600,25 @@ pub enum Event {
         /// Until then it stood beside the one that signed, since this moment.
         #[serde(with = "time::serde::rfc3339")]
         since: OffsetDateTime,
+        /// The apps that were there stay with the key that they were answered with, so it begins with those
+        /// that are added later.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        apps_stay: bool,
         /// The apps that let nobody in without its certificate. None in an entry from before it was looked up.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         given: Option<SamlGiven>,
+    },
+    /// From then on this one app was answered with this key, and no other app was.
+    SamlAppKeyChanged {
+        app: Mention<AppId>,
+        key: SamlKeyId,
+        /// SHA-256 over the certificate, as most programs show it.
+        fingerprint: String,
+        /// The last second that the certificate counts.
+        #[serde(with = "time::serde::rfc3339")]
+        expires_at: OffsetDateTime,
+        /// It is the key from before.
+        back: bool,
     },
     SamlKeyEnded {
         key: SamlKeyId,
@@ -631,6 +653,11 @@ pub enum Event {
     },
     /// Nobody used the password that came with them in its time, so it opens nothing any more.
     BroughtPasswordEnded {
+        member: Named<MembershipId>,
+    },
+    /// An app that is told what they sign in as is told another name than the one with which they came. No app was
+    /// told that one.
+    BroughtNameChanged {
         member: Named<MembershipId>,
     },
     /// The app knows them by the id that they had there before it came here.
@@ -697,6 +724,17 @@ pub enum Event {
         /// Others here who have one of the addresses that were in it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         beside: Vec<Named<MembershipId>>,
+    },
+    /// An app is told to delete the account of somebody who should have none. It is written down right before, since what
+    /// was asked for may be done though no answer came.
+    AccountDeletionSent {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        /// SHA-256 over the app's own id for it. An agent reads this log too, and gets no text of an app that nobody here
+        /// wrote.
+        account: String,
+        /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
+        agreed: bool,
     },
 
     // 44
@@ -917,6 +955,7 @@ impl Event {
             | Self::AgentEnded { .. }
             // 32b. The one before signs no more.
             | Self::SamlKeyActivated { .. }
+            | Self::SamlAppKeyChanged { .. }
             | Self::SamlKeyEnded { .. }
             // 40
             | Self::OrganizationEnded { .. }
@@ -990,6 +1029,7 @@ impl Event {
             | Self::MoveAgreed { .. }
             | Self::MemberBrought { .. }
             | Self::BroughtPasswordEnded { .. }
+            | Self::BroughtNameChanged { .. }
             | Self::AppPersonIdKept { .. }
             // 32d
             | Self::SamlNameRefused { .. }
@@ -998,6 +1038,7 @@ impl Event {
             // 33. They can open the app as before.
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
+            | Self::AccountDeletionSent { .. }
             // 44. Nobody came in by it yet.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
@@ -1094,6 +1135,7 @@ impl Event {
         // 32b
         "saml_key_added",
         "saml_key_activated",
+        "saml_app_key_changed",
         "saml_key_ended",
         // 32c
         "saml_person_id_changed",
@@ -1101,12 +1143,14 @@ impl Event {
         "move_agreed",
         "member_brought",
         "brought_password_ended",
+        "brought_name_changed",
         "app_person_id_kept",
         "saml_name_refused",
         "saml_answer_too_long",
         "saml_id_shared",
         "accounts_agreed",
         "account_answered",
+        "account_deletion_sent",
         // 40
         "signed_up",
         // 43
@@ -1287,6 +1331,7 @@ mod tests {
                     organization: organization(),
                     for_app: None,
                     their_id: None,
+                    had_by: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind }),
             ),
@@ -1295,6 +1340,7 @@ mod tests {
                     organization: organization(),
                     for_app: Some(app.clone()),
                     their_id: Some("shop-7".to_owned()),
+                    had_by: None,
                 },
                 json!({
                     "kind": "organization_made", "organization": northwind, "for_app": wiki,
@@ -1871,6 +1917,7 @@ mod tests {
                     expires_at: datetime!(2032-01-09 12:00 UTC),
                     back: true,
                     since: datetime!(2027-01-10 12:00 UTC),
+                    apps_stay: false,
                     given: Some(SamlGiven {
                         apps: vec![app.clone()],
                         more: 2,
@@ -1880,6 +1927,36 @@ mod tests {
                     "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
                     "expires_at": "2032-01-09T12:00:00Z", "back": true,
                     "since": "2027-01-10T12:00:00Z", "given": { "apps": [wiki], "more": 2 },
+                }),
+            ),
+            (
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: datetime!(2032-01-09 12:00 UTC),
+                    back: false,
+                    since: datetime!(2027-01-10 12:00 UTC),
+                    apps_stay: true,
+                    given: Some(SamlGiven::default()),
+                },
+                json!({
+                    "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": false,
+                    "since": "2027-01-10T12:00:00Z", "apps_stay": true,
+                    "given": { "apps": [], "more": 0 },
+                }),
+            ),
+            (
+                Event::SamlAppKeyChanged {
+                    app: app.clone(),
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: datetime!(2032-01-09 12:00 UTC),
+                    back: false,
+                },
+                json!({
+                    "kind": "saml_app_key_changed", "app": wiki, "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": false,
                 }),
             ),
             (
@@ -1932,6 +2009,12 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "brought_password_ended", "member": robin }),
+            ),
+            (
+                Event::BroughtNameChanged {
+                    member: member.clone(),
+                },
+                json!({ "kind": "brought_name_changed", "member": robin }),
             ),
             (
                 Event::AppPersonIdKept {
@@ -2029,6 +2112,18 @@ mod tests {
                     "had_by": robin, "beside": [robin],
                 }),
             ),
+            (
+                Event::AccountDeletionSent {
+                    app: app.clone(),
+                    member: member.clone(),
+                    account: "7902699b".to_owned(),
+                    agreed: false,
+                },
+                json!({
+                    "kind": "account_deletion_sent", "app": wiki, "member": robin, "account": "7902699b",
+                    "agreed": false,
+                }),
+            ),
             // 40
             (
                 Event::SignedUp {
@@ -2114,6 +2209,7 @@ mod tests {
                     customer: organization(),
                     their_id: Some("shop-7".to_owned()),
                     was: Some("shop-3".to_owned()),
+                    had_by: None,
                 },
                 json!({
                     "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",
@@ -2266,6 +2362,11 @@ mod tests {
                 "saml_key_activated",
                 json!({ "key": id, "fingerprint": "AB:CD", "expires_at": "2032-01-09T12:00:00Z",
                     "back": false, "since": "2027-01-10T12:00:00Z" }),
+            ),
+            (
+                "saml_app_key_changed",
+                json!({ "app": mention, "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": false }),
             ),
             ("saml_key_ended", json!({ "key": id })),
             (

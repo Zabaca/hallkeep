@@ -94,6 +94,7 @@ codes! {
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
+    PictureRefused "picture_refused" UNPROCESSABLE_ENTITY "The picture is not taken",
     BodyTooLong "body_too_long" PAYLOAD_TOO_LARGE "The body is too long",
     BodyUnreadable "body_unreadable" BAD_REQUEST "The body is not JSON",
     RequestWrong "request_wrong" UNPROCESSABLE_ENTITY "The request cannot be taken as it is",
@@ -149,6 +150,7 @@ codes! {
     AccessThroughGroup "access_through_group" CONFLICT "The access comes through a group",
     TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
     TheirIdIsAnother "their_id_is_another" CONFLICT "The app calls the customer something else by now",
+    TheirIdWasAnothers "their_id_was_anothers" CONFLICT "The app called another customer by this id before",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
     TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
@@ -219,6 +221,7 @@ codes! {
     SamlKeySigns "saml_key_signs" CONFLICT "The key for SAML is in use",
     SamlKeyOver "saml_key_over" CONFLICT "The certificate has ended",
     SamlKeyClosed "saml_key_closed" CONFLICT "The key for SAML does not open",
+    SamlKeyNotBegun "saml_key_not_begun" CONFLICT "The key for SAML has signed nothing yet",
 
     // 32c
     AppNotSaml "app_not_saml" CONFLICT "The app does not use SAML",
@@ -747,6 +750,16 @@ impl From<Failure> for Problem {
                 "\"GET /api/v1/organizations/{organization}/apps/{app}/customers\" shows what it is called now. See whether your change still fits, and send that as \"in_place_of\".",
             )
             .as_problem(),
+            Failure::TheirIdWasAnothers(had) => {
+                let whose = crate::approvals::words::whose(&had, |title| format!("\"{title}\""));
+                Fault::new(
+                    "had_by",
+                    Code::TheirIdWasAnothers,
+                    format!("The app called {whose} by this \"their_id\" before, and would find under it what it keeps of them. Nothing was changed."),
+                    format!("If it is this customer's from now on, send the same again with \"had_by\": \"{}\".", had.customer),
+                )
+                .as_problem()
+            }
             Failure::CustomerAppOff => Self::from(NotForCustomer::AppOff),
             Failure::AlreadyInGroup => Self::new(
                 Code::AlreadyInGroup,

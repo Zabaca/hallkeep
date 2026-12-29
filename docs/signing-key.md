@@ -45,7 +45,7 @@ Then make a new key ring with `hallkeep key-ring new <file>`, give it to every c
 
 **Organizations with apps that use SAML** each need another key for those, and until every app has its certificate nobody signs in to that app:
 
-1. `hallkeep saml show` lists the keys. If there is one beside the one that signs, end it first: `hallkeep saml end-key <id>`.
+1. `hallkeep saml show` lists the keys. If there is one beside the one that signs, end it first: `hallkeep saml end-key <id>`. When that is refused since the key still signs for some apps, say `hallkeep saml sign-with <id of the one that signs>` before it: then none stays with the old one.
 2. `hallkeep saml new-key` makes the next one and prints its certificate. Give that to each app.
 3. `hallkeep saml sign-with <id>` goes over to it, and `hallkeep saml end-key <id>` ends the one that does not open.
 
@@ -59,3 +59,22 @@ This is for organizations with apps that use SAML. Each organization signs for t
 - If the key from before was stolen, whoever has it can sign in as anybody at each app that still has its certificate, as if it had never been ended.
 
 So compare the certificate that signs with the one that the apps have. If they are not the same, make another key ready, add its certificate at each app and go over to it. Then end the key from before **again**, at once if it was stolen, and take its certificate out of every app.
+
+The same is true of each app that went over by itself: after the backup it is answered with the key that it had then. `hallkeep saml show` names those that stay with the key from before.
+
+## Another key for SAML, app by app
+
+Most apps hold one certificate. If all go over at the same moment, nobody gets in to any of them until somebody has been in the settings of each. So each can go over by itself:
+
+1. `hallkeep saml new-key` makes the next key and prints its certificate.
+2. `hallkeep saml sign-with <id> --apps-stay` begins with it. Apps that are added from now on get it. Those that are there are answered with the key from before, so nothing changes for them, except for an app that keeps only the last certificate of our metadata (below).
+3. For each app: put the new certificate into it, and at once say `hallkeep saml sign-with <id> --app <app>`. An app that holds both can have it long before. Sign in to it. If it lets nobody in, `hallkeep saml sign-with <id of the key from before> --app <app>` goes back, for this app alone.
+4. `hallkeep saml show` names the apps that stay with the key from before. When none is left, take the old certificate out of each app that has both, and end the key: `hallkeep saml end-key <id>`. Before that it is refused.
+
+While apps stay with the key from before, the metadata names both certificates, and the one from before is first. An app that reads the metadata by itself and takes every certificate in it needs nothing in step 3 but the command. One that takes only the first keeps working until it goes over, so do that one last, and give it the certificate by hand.
+
+**One that takes only the last lets nobody in as soon as it reads the metadata again,** from step 1 on, since the new certificate is the last. passport-saml-metadata 5.0.0 for Node does that as it comes. Send such an app over first, right after step 1: `hallkeep saml sign-with <id> --app <app>`. Or have it take all: `multipleCerts: true` in that library.
+
+The console does all of this too: Settings, "The certificate that apps trust".
+
+**When somebody else may have the key, do not go app by app.** Say `hallkeep saml sign-with <id>` with neither option, and then `hallkeep saml end-key <id of the key from before>`. Nobody gets in to an app until it has the new certificate. Ending the key here is not enough: whoever has it can sign in as anybody at each app that still trusts its certificate, so take that out of every app first of all.

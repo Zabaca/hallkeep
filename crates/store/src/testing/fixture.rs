@@ -757,6 +757,8 @@ async fn side(
         "INSERT INTO outside_secrets (organization_id, login_id, sealed) SELECT $1, id, 'sealed' FROM outside_logins WHERE organization_id = $1",
         "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at) SELECT gen_random_uuid(), sha256(m.id::text::bytea), 'try', $1, l.id, l.version, m.person_id, 'sealed', now() + interval '10 minutes' FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
+        // With the key that signs, which is as if it did not stay.
+        "INSERT INTO saml_apps_staying (organization_id, app_id, key_id) SELECT $1, $2, id FROM saml_keys WHERE organization_id = $1",
         "INSERT INTO saml_addresses (organization_id, app_id, entity_id, place, address) VALUES ($1, $2, 'https://wiki.example.com', 1, 'https://wiki.example.com/saml')",
         "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called) VALUES ($1, $2, $7, 'called before')",
         "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id) SELECT $1, $2, 'https://wiki.example.com', $8, row_number() OVER (ORDER BY id), person_id FROM memberships WHERE organization_id = $1",
@@ -780,6 +782,7 @@ async fn side(
         "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",
         "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
         "INSERT INTO app_access_taken (organization_id, app_id, membership_id) VALUES ($1, $2, $7)",
+        "INSERT INTO app_their_ids (organization_id, app_id, their_id, customer_id) VALUES ($1, $2, 'acct-1', gen_random_uuid())",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {
         // Postgres wants to know the type of a parameter that a statement leaves out.

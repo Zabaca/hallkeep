@@ -72,6 +72,7 @@ impl There {
                 handed: false,
             },
             their_id: Some("shop-7".to_owned()),
+            had_by: None,
         };
         let by = Acting::operator(a.organization);
         let now = OffsetDateTime::now_utc();

@@ -434,7 +434,11 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         (done.status.success(), text(done.stdout), text(done.stderr))
     };
     // Those of the fixture do not open.
-    place.server.database.run("DELETE FROM saml_keys").await;
+    place
+        .server
+        .database
+        .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+        .await;
     let (ok, _, wrong) = command(&["saml", "new-key"]);
     assert!(ok, "{wrong}");
     let (ok, listed, wrong) = command(&["app", "templates"]);
@@ -1269,7 +1273,7 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
         DELETE FROM sign_ups; DELETE FROM app_organizations WHERE served_organization_id IN
             (SELECT id FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery');
         DELETE FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery';
-        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
+        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links; DELETE FROM app_their_ids;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
         DELETE FROM group_members WHERE membership_id = '{id}';
@@ -1567,6 +1571,8 @@ fn about_a_person(
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
+        | ("put" | "delete", "/look/picture" | "/look/picture-dark")
+        | ("put" | "delete", "/apps/{app}/look/picture" | "/apps/{app}/look/picture-dark")
         | (
             "patch" | "delete",
             "/apps/{app}/roles/{app_role}" | "/groups/{group}" | "/outside-logins/{outside_login}",

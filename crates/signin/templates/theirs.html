@@ -1,0 +1,7 @@
+{#- What of somebody's own is theirs, asked before they join. -#}
+{% if !theirs.asks.is_empty() %}<fieldset class="f choice asked">
+<legend>What of this is yours?</legend>
+<p class="hint">Each of these gets somebody in as you. What you do not tick stops working.{% if theirs.keeps_passkey %} The passkey you just used stays.{% endif %}</p>
+{% for row in &theirs.asks %}<input type="hidden" name="asked-{{ row.key }}" value="yes"><label><input type="checkbox" name="mine-{{ row.key }}" value="yes"{% if row.is_ticked %} checked{% endif %}><span><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></span></label>
+{% endfor %}</fieldset>
+{% endif %}

@@ -23,7 +23,10 @@ const PATCH: &str = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
 
 /// Whether the app may have done it: nothing came back that says yes or no.
 fn is_open_question(fault: Fault) -> bool {
-    matches!(fault, Fault::NoAnswer | Fault::TooMuch | Fault::NotScim)
+    matches!(
+        fault,
+        Fault::NoAnswer | Fault::TooMuch | Fault::NotScim | Fault::NotSure
+    )
 }
 
 /// Whether a yes to the account as it was seen is one to the account as it is. Where our id does not say
@@ -356,17 +359,20 @@ impl App {
             return Ok(None);
         };
         let before = there.account.clone();
-        if !before.is_open {
+        // What is deleted does not come back, so it is the very account that was seen, whoever said yes to it.
+        if self.closing() == Closing::Delete && before != *seen {
+            return Err(Fault::Different);
+        }
+        let is_to_go =
+            self.closing() == Closing::Delete && person.turned_off.as_ref() == Some(&seen.id);
+        if !before.is_open && !is_to_go {
             return Ok(Some(before));
         }
-        // Whose it is has to be the same. What else changed about it is no reason to leave it open, but what
-        // is deleted does not come back, so then no address may have come into it either.
+        // Whose it is has to be the same. What else changed about it is no reason to leave it open.
         let is_theirs = match self.step_now(person, &there.account) {
             Step::Close { by, .. } => {
                 is_as_seen(by, seen, &there.account)
                     && there.account.external_id == seen.external_id
-                    && (self.closing() == Closing::Deactivate
-                        || !matching::has_new_address(person, seen, &there.account))
             }
             _ => false,
         };
@@ -383,7 +389,12 @@ impl App {
         let (after, fault) = self.after(sends, person, seen, written, now).await?;
         match after {
             // An app that says yes and does nothing leaves somebody in who should be out.
-            Some(after) if after.is_open => Err(fault.unwrap_or(Fault::StillOpen)),
+            Some(after) if after.is_open => {
+                let fault = fault.filter(|fault| *fault != Fault::NotSure);
+                Err(fault.unwrap_or(Fault::StillOpen))
+            }
+            // It was closed before, so that it is says nothing of what the app did.
+            Some(_) if is_to_go && let Some(fault) = fault => Err(fault),
             _ => Ok(Some(before)),
         }
     }
@@ -470,8 +481,11 @@ impl App {
         let address = self.account_address(id)?;
         let answer = self.send(sends, Method::Delete, address, None).await?;
         match reading::fault(&answer, Asked::Delete, now) {
-            Some(fault) if !matches!(answer.status, 404 | 410) => Err(fault),
-            _ => Ok(()),
+            Some(_) if reading::is_not_there(&answer) => Ok(()),
+            // Something on the way says so, or an app in words of its own.
+            Some(_) if matches!(answer.status, 404 | 410) => Err(Fault::NotSure),
+            Some(fault) => Err(fault),
+            None => Ok(()),
         }
     }
 

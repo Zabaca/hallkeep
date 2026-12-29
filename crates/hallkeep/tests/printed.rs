@@ -89,6 +89,8 @@ crates/cli/src/problem.rs: hallkeep app customers list {app}
 crates/cli/src/problem.rs: hallkeep app customers list {app}
 crates/cli/src/problem.rs: hallkeep app new-secret {app}
 crates/cli/src/problem.rs: hallkeep app opened-to {app}
+crates/cli/src/problem.rs: hallkeep app sign-up {app}
+crates/cli/src/problem.rs: hallkeep app sign-up {app}
 crates/cli/src/problem.rs: hallkeep app show {app}
 crates/cli/src/problem.rs: hallkeep app-role list {app}
 crates/cli/src/problem.rs: hallkeep approval show {approval}
@@ -108,6 +110,7 @@ crates/cli/src/problem.rs: hallkeep person departure {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
+crates/cli/src/problem.rs: hallkeep saml sign-with {key}
 crates/cli/src/run.rs: --blank {blank_name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
@@ -135,6 +138,7 @@ crates/mcp/src/requests.rs: hallkeep app opened-to {app}
 crates/mcp/src/requests.rs: hallkeep front-check new-key {app}
 crates/mcp/src/requests.rs: hallkeep offer make {app}
 crates/mcp/src/requests.rs: hallkeep person departure {person}
+crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}
 crates/signin/templates/trial.html: hallkeep app show {{ name }}
 crates/signin/templates/trial.html: hallkeep explain --person YOUR-ADDRESS --app {{ name }}

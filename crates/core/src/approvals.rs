@@ -10,7 +10,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
+    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
     Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
@@ -237,13 +237,20 @@ impl Event {
             }
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
             Self::OrganizationEnded { .. } => Some(Risk::EndsOrganization),
+            // The app finds its customer by the id that it has for it, and with it all that it keeps of them. So
+            // one that is changed or taken off, and one that another customer had, say who is who.
+            Self::OrganizationMade {
+                had_by: Some(_), ..
+            }
+            | Self::CustomerChanged { was: Some(_), .. }
+            | Self::CustomerChanged {
+                had_by: Some(_), ..
+            } => Some(Risk::ChangesWhoIsWho),
             Self::AppOffered { .. }
             | Self::OrganizationMade {
                 for_app: Some(_), ..
             }
             | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
-            // The app finds its customer by the id that it has for it, and with it all that it keeps of them.
-            Self::CustomerChanged { was: Some(_), .. } => Some(Risk::ChangesWhoIsWho),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -274,7 +281,8 @@ impl Event {
             }
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
-            Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
+            Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
+            Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
@@ -293,12 +301,14 @@ impl Event {
                 });
                 shortens.then_some(Risk::ShortensLog)
             }
-            // A colour cannot say anything, and what is taken away leads nowhere.
+            // A colour cannot say anything, and what is taken away leads and says nothing. A picture can
+            // say anything.
             Self::LookChanged { changes, .. } => {
-                let leads = |change: &Change| {
-                    change.field.ends_with("_address") && !change.to.is_empty()
+                let says = |change: &Change| {
+                    (change.field.ends_with("_address") || change.field.starts_with("picture"))
+                        && !change.to.is_empty()
                 };
-                changes.iter().any(leads).then_some(Risk::ChangesSignInPage)
+                changes.iter().any(says).then_some(Risk::ChangesSignInPage)
             }
             // Each by its name, so that whoever adds a kind has to say whether it waits.
             Self::AppOfferAnswered {
@@ -315,8 +325,14 @@ impl Event {
             | Self::OrganizationBroughtBack { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
+            // Only Hallkeep itself writes it.
+            | Self::AccountDeletionSent { .. }
             | Self::SignUpTurnedOff { .. }
-            | Self::CustomerChanged { was: None, .. }
+            | Self::CustomerChanged {
+                was: None,
+                had_by: None,
+                ..
+            }
             | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -353,6 +369,7 @@ impl Event {
             | Self::MoveAgreed { .. }
             | Self::MemberBrought { .. }
             | Self::BroughtPasswordEnded { .. }
+            | Self::BroughtNameChanged { .. }
             | Self::AppPersonIdKept { .. }
             // Only whoever runs the machine does these two.
             | Self::AddressTakenBack { .. }
@@ -431,7 +448,8 @@ impl Event {
     pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
-            Self::CustomerChanged { was, .. } => was.is_some(),
+            Self::CustomerChanged { was, had_by, .. } => was.is_some() || had_by.is_some(),
+            Self::OrganizationMade { had_by, .. } => had_by.is_some(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
@@ -524,12 +542,14 @@ impl Event {
             | Self::InvitationAccepted { member, .. }
             | Self::MemberBrought { member, .. }
             | Self::BroughtPasswordEnded { member }
+            | Self::BroughtNameChanged { member }
             | Self::AppPersonIdKept { member, .. }
             | Self::SignedUp { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
+            | Self::AccountDeletionSent { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -638,6 +658,16 @@ impl Event {
         }
     }
 
+    /// The customer that had an app's id before, so that whoever shows it can say what it is called.
+    pub fn had_by_mut(&mut self) -> Option<&mut HadBy> {
+        match self {
+            Self::OrganizationMade { had_by, .. } | Self::CustomerChanged { had_by, .. } => {
+                had_by.as_mut()
+            }
+            _ => None,
+        }
+    }
+
     /// The app that it is about, for a key that is good for named apps alone.
     pub fn app(&self) -> Option<AppId> {
         self.about_app().map(|app| app.id)
@@ -662,12 +692,14 @@ impl Event {
             | Self::AccessAsked { app, .. }
             | Self::AccessDeclined { app, .. }
             | Self::SamlPersonIdChanged { app, .. }
+            | Self::SamlAppKeyChanged { app, .. }
             | Self::AppPersonIdKept { app, .. }
             | Self::SamlNameRefused { app, .. }
             | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
             | Self::AccountsAgreed { app, .. }
             | Self::AccountAnswered { app, .. }
+            | Self::AccountDeletionSent { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
@@ -780,6 +812,9 @@ impl Did {
         let stops = reach.is_none_or(|reach| reach.people > MOST_LOSE_ACCESS || reach.others);
         if risk == Risk::SendsElsewhere && sends {
             Some(Risk::SendsElsewhere)
+        } else if matches!(event, Event::SamlAppKeyChanged { .. }) {
+            // However few have it: the app has the certificate, or lets nobody in.
+            given.then_some(Risk::StopsSignIn)
         } else if event.changes_who_is_who() && given {
             Some(Risk::ChangesWhoIsWho)
         } else if event.asks_less() && given {
@@ -1055,7 +1090,9 @@ impl Asked {
             }
             Some(Event::KeyMade { agent, .. }) => about.agent = Some(agent.clone()),
             Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
-            Some(Event::SamlKeyActivated { key, .. }) => about.saml_key = Some(*key),
+            Some(Event::SamlKeyActivated { key, .. } | Event::SamlAppKeyChanged { key, .. }) => {
+                about.saml_key = Some(*key);
+            }
             _ => {}
         }
         about
@@ -1486,6 +1523,14 @@ pub trait Approves: Clone + Send + Sync + 'static {
         approval: &Approval,
     ) -> impl Future<Output = Option<RulesCompared>> + Send;
 
+    /// For a change of a picture that waits, the picture that it would set, drawn as it would be kept.
+    /// None for all else.
+    fn picture_asked(
+        &self,
+        by: &Acting,
+        approval: &Approval,
+    ) -> impl Future<Output = Option<Vec<u8>>> + Send;
+
     /// The person allows it, and it is made at once. `seen` is [`Asked::seen`] of what they were shown.
     fn allow(
         &self,
@@ -1585,6 +1630,15 @@ mod tests {
             let another = look(vec![change(field, terms, "https://elsewhere.example.com/")]);
             assert_eq!(another.risk(), Some(Risk::ChangesSignInPage), "{field}");
             assert_eq!(look(vec![change(field, terms, "")]).risk(), None, "{field}");
+        }
+        for field in ["picture", "picture_dark"] {
+            let set = look(vec![change(field, "", "0a0b")]);
+            assert_eq!(set.risk(), Some(Risk::ChangesSignInPage), "{field}");
+            assert_eq!(
+                look(vec![change(field, "0a0b", "")]).risk(),
+                None,
+                "{field}"
+            );
         }
         assert_eq!(look(vec![change("colour", "", "#1a7f64")]).risk(), None);
         let both = vec![
@@ -1757,12 +1811,23 @@ mod tests {
             organization: other(),
             for_app,
             their_id: None,
+            had_by: None,
+        };
+        let had = |event: Event| {
+            let mut event = event;
+            if let Event::OrganizationMade { had_by, .. } | Event::CustomerChanged { had_by, .. } =
+                &mut event
+            {
+                *had_by = Some(HadBy::new(OrganizationId::new()));
+            }
+            event
         };
         let renamed = |was: Option<&str>| Event::CustomerChanged {
             app: app(),
             customer: other(),
             their_id: Some("shop-8".to_owned()),
             was: was.map(str::to_owned),
+            had_by: None,
         };
         let at_google = || crate::OutsideLoginNoted {
             kind: "google".to_owned(),
@@ -1817,6 +1882,12 @@ mod tests {
             (customer(None), None, admin),
             (renamed(None), None, admin),
             (renamed(Some("shop-7")), Some(Risk::ChangesWhoIsWho), admin),
+            (had(renamed(None)), Some(Risk::ChangesWhoIsWho), admin),
+            (
+                had(customer(Some(app()))),
+                Some(Risk::ChangesWhoIsWho),
+                admin,
+            ),
             (answered(true), Some(Risk::TakesInApp), admin),
             (answered(false), None, admin),
             (mail, Some(Risk::ChangesMail), admin),
@@ -1829,9 +1900,23 @@ mod tests {
                     expires_at: OffsetDateTime::UNIX_EPOCH,
                     back: false,
                     since: OffsetDateTime::UNIX_EPOCH,
+                    apps_stay: false,
                     given: None,
                 },
                 Some(Risk::StopsSignIn),
+                admin,
+            ),
+            (
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: OffsetDateTime::UNIX_EPOCH,
+                    back: false,
+                    since: OffsetDateTime::UNIX_EPOCH,
+                    apps_stay: true,
+                    given: Some(SamlGiven::default()),
+                },
+                None,
                 admin,
             ),
             (Event::SamlKeyEnded { key: saml }, None, admin),
@@ -2099,6 +2184,7 @@ mod tests {
             expires_at: OffsetDateTime::UNIX_EPOCH,
             back: false,
             since: OffsetDateTime::UNIX_EPOCH,
+            apps_stay: false,
             given,
         };
         let one = SamlGiven {
@@ -2111,6 +2197,19 @@ mod tests {
             (Some(SamlGiven::default()), None),
         ] {
             assert_eq!(Did::default().risk_of(&over(given)), risk);
+        }
+
+        // One app by itself, as soon as anybody was given it, and also where nobody looked who has it.
+        let alone = Event::SamlAppKeyChanged {
+            app: app.clone(),
+            key: crate::SamlKeyId::new(),
+            fingerprint: "AB:CD".to_owned(),
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+            back: false,
+        };
+        assert_eq!(given(0, false).risk_of(&alone), None);
+        for did in [given(1, false), given(0, true), Did::default()] {
+            assert_eq!(did.risk_of(&alone), stops);
         }
     }
 

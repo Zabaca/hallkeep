@@ -17,11 +17,13 @@ use crate::saml::words;
 use crate::{Acting, AppId, Change, MembershipId, Mention, OrganizationId, Ref, Storage};
 
 mod answers;
+mod deletions;
 mod everybody;
 mod previews;
 mod settling;
 
-pub use answers::{ANSWERED_AT_ONCE, AccountShown, Read, Waiting, YesTo};
+pub use answers::{ANSWERED_AT_ONCE, AccountShown, Lost, Read, Waiting, YesTo};
+pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{
     AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,

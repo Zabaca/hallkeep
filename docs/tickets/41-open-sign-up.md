@@ -195,6 +195,31 @@ Somebody new signs up to an app that takes people: "New to Notes? Sign up" on th
 
 **Not checked:** how the pages are with 100,000 people behind them (the questions are held to what they read, `strangers.rs`, and the lock was measured in PR 187); a mail server that is slow; the app's limit used up by many networks against a real mail server.
 
+## Result of part 2
+
+Somebody who is signed in signs up as who they are, with one button and no letter. The page "You do not have access to Notes" leads there, and so does an app's own button with `prompt=create`. Somebody new can make a passkey at the last step. `hallkeep app sign-up notes` shows whether people can sign up, `--owner` lets them and `--off` stops it. About 1,150 lines without tests, and 770 of tests.
+
+**Decided while building**
+
+- **It asks for a sign-in from the last 15 minutes,** as an invitation does, since it can end what else gets in as them. Until then the page says their name and no address.
+- **What of this is yours, and what stops working, are the parts of the invitation's page,** which both now draw from the same place (`Theirs`, `Joins`).
+- **Whoever has several addresses chooses first,** on a page of its own. An address that has not been shown to be theirs is not among them. Whoever has none is led to the page about how they sign in, and comes back.
+- **An app that is theirs and asks for another way to sign in counts as "You have Notes already":** its button leads to what is missing.
+- **An invitation is told only of an address that counts as theirs.** `asked_at_sign_up` says so, in the same look that says whether somebody was ended there.
+- **`prompt=create` leads to the sign-up once.** Whoever comes back from it with the same request goes on as after a sign-in. It is refused beside any other value. For an app that takes nobody it leads to the page that says so.
+- **The plain button comes first and the passkey after it,** so the Enter key makes none, and the page works without a script.
+- **The page without access says at once what is so.** Whoever may sign up gets that button. Whoever belongs to the customers and had their access taken reads that, with asking as the button, and whoever was ended there reads that an admin there can invite them. All of signing up leads such people back to this page. It says the same to every session that has no sign-in of its own: sign in in a way of your own, or ask an admin.
+- **The last line of every page of signing up names the app and whose it is,** as on the other pages on the way to an app.
+- **Whoever belongs to the organization that the app is from, or did, goes by its word alone** (`SignedUp::GoesByOwner`). The app has one id for them there and as a customer, so signing up as who they are gave them back what an admin had taken. It counts whatever became of their access: never had it, taken by name or with a group, a no to "Ask for access", ended. They read whose app it is and that they need the word of an admin, in the same words whether they belong there still or not. "Ask for access" stays, and says whose admins it asks: all that they belong to by now, since a yes of another organization where the app is open counts too. Where the app named an organization no name is said. An app's own button with `prompt=create` leads to the same page.
+- **`--owner` turns it on again as well,** and then changes no owner. A key always waits for a person's yes, so the command most often prints the link for that.
+- **Somebody else at the same browser** opens "I have never signed in here" and gets the page for an address, with nothing on it of who is signed in.
+
+**Tried by breaking them:** 15 deciding lines, each red now in a test that is about it. Four had none at first, and have one since: the session and what is new at the first step of a passkey, a request that an app sends as a form, and an app that asks for another way to sign in.
+
+The rule on whoever belongs where the app is from has five more: both looks before the page, the change itself, an ended membership, and the button on the page without access.
+
+**`organization` beside `prompt=create`** is as written above. Any organization but the one that people come into gets one page before anything is typed, "Nobody gets in there by signing up", in the same words whether there is such a one or not and whoever is signed in. Whoever has the app through another organization can still sign up into the one that the app named.
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.

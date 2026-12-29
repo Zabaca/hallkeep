@@ -43,7 +43,7 @@ If something does not work, Hallkeep's log says what about the question was wron
 | `Hallkeep-Groups`, `Hallkeep-Roles` | The names, with commas between them |
 | `Hallkeep-Organization` | The id of the organization through which they came, which never changes. It need not be the one that the app belongs to. Go by this one |
 | `Hallkeep-Organization-Name` | Its short name, which can change |
-| `Hallkeep-Token` | All of it signed by Hallkeep, as a JWT that is good for a minute. In it the organization is one claim: `"organization": { "id": "...", "name": "..." }` |
+| `Hallkeep-Token` | All of it signed by Hallkeep, as a JWT that is good for a minute. In it the organization is one claim: `"organization": { "id": "...", "name": "...", "title": "..." }`. The title is for people to read: show it as text, as you would any that somebody else typed, and know nobody and nothing by it |
 
 What there is nothing to say of is left out or empty. So are the groups of someone who came through another organization than the app's own, because a group's name means something only where it was made.
 

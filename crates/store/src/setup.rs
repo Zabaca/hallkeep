@@ -889,6 +889,7 @@ mod tests {
         AppSessionId, OrganizationId, PersonId, ProofRow, Proven, SecondStep, Sessions, SignedInBy,
         decide_again,
     };
+    use sqlx::migrate::Migration;
     use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1369,17 +1370,13 @@ mod tests {
 
     /// Brings an empty database to where it was before one of the migrations.
     async fn migrate_before(version: i64, url: &str) {
-        migrate_only(|one| one < version, url).await;
+        migrate_only(|one| one.version < version, url).await;
     }
 
-    async fn migrate_only(which: impl Fn(i64) -> bool, url: &str) {
+    async fn migrate_only(which: impl Fn(&Migration) -> bool, url: &str) {
         let mut connection = connect(&options(url).unwrap(), PATIENCE).await.unwrap();
         let mut some = migrations();
-        some.migrations = some
-            .iter()
-            .filter(|one| which(one.version))
-            .cloned()
-            .collect();
+        some.migrations = some.iter().filter(|one| which(one)).cloned().collect();
         connection
             .execute("CREATE SCHEMA hallkeep; SET search_path = hallkeep, pg_temp")
             .await
@@ -1397,7 +1394,7 @@ mod tests {
 
         let database = TestDatabase::create_for(&login).await;
         let url = database.url_as(&login);
-        let there = |version: i64| version < 55 || [56, 67, 68, 69].contains(&version);
+        let there = |one: &Migration| one.version < 55 || [56, 67, 68, 69].contains(&one.version);
         migrate_only(there, &url).await;
         let ids = [(); 8].map(|()| uuid::Uuid::now_v7());
         let [
@@ -1448,10 +1445,7 @@ mod tests {
         let one_lacks = format!("SELECT ({kept}) @> '[null]'");
         assert_eq!(database.value(one_lacks).await, "false", "{before}");
 
-        let missing = migrations()
-            .iter()
-            .filter(|one| !there(one.version))
-            .count();
+        let missing = migrations().iter().filter(|one| !there(one)).count();
         assert!(missing > 0);
         assert_eq!(migrate(&url).await, Ok(missing));
         // A later step may give a row one more column.
@@ -1507,9 +1501,9 @@ mod tests {
             let database = TestDatabase::create_for(&login).await;
             let url = database.url_as(&login);
             if is_last {
-                // What came after it, whatever its number, is never there first.
-                let there = |one: i64| one < 50 || [52, 53, 56, 68, 69].contains(&one);
-                migrate_only(there, &url).await;
+                // It makes these policies for what was there. Whatever makes its own came to main after it.
+                let is_after = |one: &Migration| one.sql.as_str().contains("removal_reads");
+                migrate_only(|one| !is_after(one), &url).await;
                 let table = "SET search_path = hallkeep;
                     CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);
                     CREATE POLICY removal_reads ON came_first FOR SELECT USING (true);
@@ -1524,6 +1518,32 @@ mod tests {
         }
         assert!(found[0].contains("removal_removes"));
         assert_eq!(found[0], found[1]);
+    }
+
+    /// The customers that were made before 0057 know from it whose they are.
+    #[tokio::test]
+    async fn a_customer_from_before_knows_whose_it_is_from_the_start() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(57, &url).await;
+        let rows = "SET search_path = hallkeep;
+            SET session_replication_role = replica;
+            INSERT INTO organizations (id, name, title)
+                VALUES (md5('maker')::uuid, 'maker', 'Maker'), (md5('one')::uuid, 'one', 'One'),
+                    (md5('other')::uuid, 'other', 'Other');
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                VALUES (md5('app')::uuid, md5('maker')::uuid, md5('issuer')::uuid, 'app', 'App');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id,
+                    owner_title, served_name, served_title, made_for_app)
+                VALUES (md5('maker')::uuid, md5('app')::uuid, md5('one')::uuid, 'Maker', 'one', 'One', true),
+                    (md5('maker')::uuid, md5('app')::uuid, md5('other')::uuid, 'Maker', 'other', 'Other', false)";
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let known = "SELECT string_agg(concat_ws(' ', name,
+                customer_of_organization = md5('maker')::uuid, customer_of_app = md5('app')::uuid),
+                ', ' ORDER BY name) FROM hallkeep.organizations";
+        assert_eq!(database.value(known).await, "maker, one t t, other");
     }
 
     /// Nobody noted whether they had said that an address is theirs. Whoever joined with it had.
@@ -1782,6 +1802,39 @@ mod tests {
         let kept = "SELECT string_agg(address, ' ' ORDER BY address) FROM person_emails";
         let expected = "o'neil@xn--xample-2of.com sam@example.com";
         assert_eq!(database.value(kept).await, expected);
+    }
+
+    /// Refusal: an id from before 0051 can be put right only where it is known that no app was told it. What is known of
+    /// a sign-in goes with the log, after 30 days at the earliest, so one that is older counts as told.
+    #[tokio::test]
+    async fn an_id_from_before_counts_as_told_where_nobody_can_say() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(51, &url).await;
+        let rows = "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) SELECT md5(name)::uuid, name, name
+                FROM (VALUES ('org'), ('other')) AS of (name);
+            CREATE TEMP TABLE ids (name text, days integer, opened_at text);
+            INSERT INTO ids VALUES ('young', 29, NULL), ('old', 31, NULL), ('opened', 1, 'org'),
+                ('through-another', 1, 'other');
+            INSERT INTO people (id, name) SELECT md5(name)::uuid, name FROM ids;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT md5(at || i.name)::uuid, md5(at)::uuid, md5(i.name)::uuid, i.name, i.name || '@example.com'
+                FROM ids i, (VALUES ('org'), ('other')) AS of (at);
+            INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+                SELECT md5(opened_at)::uuid, md5(opened_at || name)::uuid, md5('wiki')::uuid, now(), 'wiki', 'Wiki'
+                FROM ids WHERE opened_at IS NOT NULL;
+            INSERT INTO app_person_ids (organization_id, app_id, person_id, called, created_at)
+                SELECT md5('org')::uuid, md5('wiki')::uuid, md5(name)::uuid, name, now() - make_interval(days => days)
+                FROM ids";
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let told =
+            "SELECT string_agg(called, ' ' ORDER BY called) FROM app_person_ids WHERE told_at IS ";
+        let expected = "old opened through-another";
+        assert_eq!(database.value(format!("{told} NOT NULL")).await, expected);
+        assert_eq!(database.value(format!("{told} NULL")).await, "young");
     }
 
     /// The log from before is read after the start, in parts, and until then it is said since when all is known.

@@ -7,7 +7,7 @@ use hallkeep_core::{
     Acting, Doing, Invitations, Jobs, Management, MemberChange, Ref, Work, decide_inside,
 };
 use hallkeep_scim::{Answer, Method, NotSent, Request, Waits};
-use hallkeep_store::testing::{Fixture, Member, end_membership};
+use hallkeep_store::testing::{Fixture, Member, end_membership, patient};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
@@ -17,6 +17,7 @@ use app::{Breaks, How, LIKE_SLACK, Peer, Quirks, STRICT, StandIn, TOKEN};
 mod answers;
 #[path = "../../../scim/tests/common/mod.rs"]
 mod app;
+mod deletions;
 mod leaving;
 mod yes;
 
@@ -35,7 +36,9 @@ struct World {
 
 impl World {
     async fn new(ways: Ways) -> Self {
-        let fixture = Fixture::create().await;
+        let mut fixture = Fixture::create().await;
+        // What the program could not do since the database stood still it does later, and nobody here waits for that.
+        fixture.store = patient(&fixture.store);
         let sql = "SET session_replication_role = replica;
             DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
             UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
@@ -150,18 +153,21 @@ impl World {
         }
     }
 
-    /// Time goes by, and whatever another copy had is free again.
+    /// Time goes by, and whatever another copy had is free again. The look at night is only had by whoever asks for it:
+    /// else it would come in between by what time of day it is.
     async fn later(&self) {
         self.run(
             "DELETE FROM silent_lines;
-            UPDATE jobs SET next_at = now() WHERE done_at IS NULL AND next_at < now() + interval '50 minutes'",
+            UPDATE jobs SET next_at = now() WHERE done_at IS NULL AND next_at < now() + interval '50 minutes'
+                AND key NOT LIKE '% each night'",
         )
         .await;
     }
 
     async fn looks(&self) {
-        self.run("UPDATE jobs SET next_at = now() WHERE done_at IS NULL")
-            .await;
+        let hourly = "UPDATE jobs SET next_at = now()
+            WHERE done_at IS NULL AND key NOT LIKE '% each night'";
+        self.run(hourly).await;
     }
 
     async fn leaves(&self, who: &Member) {

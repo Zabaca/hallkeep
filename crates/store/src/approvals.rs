@@ -2234,7 +2234,9 @@ impl Approvals for Store {
                 if id == new.id {
                     tx.replace(new, key).await?;
                 }
-                let approval = tx.approval(id, now).await?;
+                let mut approval = [tx.approval(id, now).await?];
+                let tx = Box::pin(tx.names_in_approvals(&mut approval)).await?;
+                let [approval] = approval;
                 return Ok((tx, told_to(by, approval)));
             }
             // It has been answered since it was found.
@@ -2278,7 +2280,9 @@ impl Approvals for Store {
                 about: new.asked.asked_for(),
             };
             tx.record(by.actor(), &event).await?;
-            let approval = tx.approval(new.id, now).await?;
+            let mut approval = [tx.approval(new.id, now).await?];
+            let tx = Box::pin(tx.names_in_approvals(&mut approval)).await?;
+            let [approval] = approval;
             Ok((tx, told_to(by, approval)))
         })
         .await
@@ -2313,6 +2317,7 @@ impl Approvals for Store {
             tx.end_with_disabled(&words, &mut approvals.items).await?;
             tx.tell_who_can(by, &mut approvals.items, now).await?;
             tx.tell_of_a_no(&mut approvals.items, now).await?;
+            let tx = Box::pin(tx.names_in_approvals(&mut approvals.items)).await?;
             let items = approvals.items.into_iter();
             let items = items.map(|one| told_to(by, one)).collect();
             Ok((tx, Listed { items, ..approvals }))
@@ -2324,6 +2329,7 @@ impl Approvals for Store {
         self.read(by, |mut tx| async move {
             let mut approval = [tx.approval(id, now).await?];
             tx.tell_who_can(by, &mut approval, now).await?;
+            let tx = Box::pin(tx.names_in_approvals(&mut approval)).await?;
             let [approval] = approval;
             Ok((tx, told_to(by, approval)))
         })

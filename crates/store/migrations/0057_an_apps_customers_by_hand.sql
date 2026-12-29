@@ -22,7 +22,7 @@ CREATE INDEX invitations_that_give ON invitations (gives_app, organization_id) W
 
 -- Whose customer an organization is: the app's organization and the app that it was made for. A customer can call
 -- itself like any other organization, so an invitation to it says this, and goes on saying it when the app is closed
--- to it. Both are empty once either is removed, and then it says nothing.
+-- to it. Each is emptied when what it names is removed, and with either one empty it says nothing.
 ALTER TABLE organizations ADD COLUMN customer_of_organization uuid REFERENCES organizations ON DELETE SET NULL;
 ALTER TABLE organizations ADD COLUMN customer_of_app uuid REFERENCES apps ON DELETE SET NULL;
 CREATE INDEX organizations_customer_of_organization ON organizations (customer_of_organization)
@@ -55,3 +55,25 @@ CREATE FUNCTION scope_made_for() RETURNS uuid LANGUAGE sql STABLE PARALLEL SAFE
     RETURN nullif(current_setting('hallkeep.made_for', true), '')::uuid;
 CREATE POLICY maker_reads ON organizations FOR SELECT USING (scope_purpose() = 'maker' AND id = scope_maker());
 CREATE POLICY maker_reads ON apps FOR SELECT USING (scope_purpose() = 'maker' AND id = scope_made_for());
+
+-- Every id that the app has had a customer by, and whose it was last. An id is not free for another customer
+-- because the one that had it was given another, closed the app, or ended: the app finds its customer by it, and
+-- with it all that it keeps of them. Nothing of the customer is kept here but which it was: what it is called is
+-- read while it is there, and once it is removed `organization_ends` says since when.
+CREATE TABLE app_their_ids (
+    organization_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    their_id text NOT NULL,
+    customer_id uuid NOT NULL,
+    PRIMARY KEY (organization_id, app_id, their_id),
+    FOREIGN KEY (organization_id, app_id) REFERENCES apps (organization_id, id) ON DELETE CASCADE
+);
+ALTER TABLE app_their_ids ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_their_ids FORCE ROW LEVEL SECURITY;
+CREATE POLICY organization ON app_their_ids USING (organization_id = scope_organization());
+-- It goes with the organization whose app it is. 0050 made these policies for the tables that were there before it.
+CREATE POLICY removal_reads ON app_their_ids FOR SELECT
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE POLICY removal_removes ON app_their_ids FOR DELETE
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE TRIGGER one_way BEFORE UPDATE ON app_their_ids FOR EACH ROW EXECUTE FUNCTION one_way();

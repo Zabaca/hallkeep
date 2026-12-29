@@ -5,9 +5,11 @@ use std::sync::LazyLock;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use hallkeep_core::OutsideLoginId;
 use time::{Duration, OffsetDateTime};
 
-use crate::{Address, App, AppMetadata, Asked, NewKey, Refusal, Requests, Sent};
+use crate::outside::{Begun, Fault, Login, Returned, SetUp};
+use crate::{Address, App, AppMetadata, Asked, Certificate, NewKey, Refusal, Requests, Sent};
 
 const AT: &str = "https://login.example.com/saml";
 const REGISTERED: [&str; 2] = ["https://wiki.example.com/saml", "http://wiki:8080/?a=b"];
@@ -118,6 +120,67 @@ pub fn metadata(sent: &str) {
     }
 }
 
+static LOGIN_ID: LazyLock<OutsideLoginId> = LazyLock::new(OutsideLoginId::new);
+
+/// The login that the answers of `tests/saml/hostile` are for. The private keys were thrown away.
+static LOGIN: LazyLock<Result<Login, Fault>> = LazyLock::new(|| {
+    let pems = [
+        include_str!("../../../tests/saml/hostile/answers/northwind.pem"),
+        include_str!("../../../tests/saml/hostile/answers/northwind-after.pem"),
+    ];
+    Login::new(SetUp {
+        id: *LOGIN_ID,
+        them: "https://sso.northwind.example/metadata",
+        certificates: pems.into_iter().flat_map(Certificate::from_text).collect(),
+        us: "https://login.example.com/outside/7/metadata",
+        back_to: "https://login.example.com/outside/7/answer",
+        address_in: Some("email"),
+        name_in: None,
+    })
+});
+
+/// 2027-01-10T12:01:00Z.
+const THEN: i64 = 1_799_582_460;
+
+/// All whom those keys ever signed. Olive is not among them.
+const SIGNED: [&str; 4] = [
+    "robin@northwind.example",
+    "kim@northwind.example",
+    "zo\u{eb}.\u{5c71}\u{7530}&co@northwind.example",
+    "olive@northwind.example.evil.example",
+];
+
+/// An answer of a customer's server, as the document and as what a form has in it. Nobody comes out whom the
+/// server did not sign. Says whether anybody did.
+pub fn answer(sent: &str) -> bool {
+    let login = LOGIN.as_ref();
+    assert!(login.is_ok());
+    let now = OffsetDateTime::from_unix_timestamp(THEN).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    let waits = Begun {
+        login: *LOGIN_ID,
+        request: "_asked-1".to_owned(),
+    };
+    let read = |posted: &str| {
+        let returned = Returned::read(posted, login.ok()?, now).ok()?;
+        // The other one that a key signed an answer to.
+        assert!(["_asked-1", "_asked-2"].contains(&returned.asked()));
+        returned.of(&waits).ok()
+    };
+    let mut anybody = false;
+    for posted in [sent, &STANDARD.encode(sent)] {
+        let Some(said) = read(posted) else {
+            continue;
+        };
+        anybody = true;
+        assert!(SIGNED.contains(&said.who().name()));
+        assert!(["_assertion-1", "_assertion-2"].contains(&said.assertion()));
+        if let Some(address) = &said.claims().address {
+            assert!(SIGNED.contains(&address.as_they_say().as_str()));
+        }
+    }
+    anybody
+}
+
 /// One that is taken.
 #[cfg(test)]
 pub(crate) fn usual_query() -> String {
@@ -208,6 +271,69 @@ mod tests {
         }
         let read = AppMetadata::read(&METADATA.replace("AAAA", ""));
         assert_eq!(read.err(), Some(Refusal::UnfitCertificate));
+    }
+
+    /// The answers of `tests/saml/hostile`, good ones among them.
+    static ANSWERS: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/saml/hostile/answers"
+        );
+        let files = std::fs::read_dir(folder).unwrap();
+        let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+        files.retain(|file| file.extension().is_some_and(|end| end == "xml"));
+        files.sort();
+        let read = |file: &std::path::PathBuf| std::fs::read_to_string(file).unwrap();
+        files.iter().map(read).collect()
+    });
+
+    fn one_of(which: &Index) -> &'static str {
+        which.get::<String>(ANSWERS.as_slice())
+    }
+
+    /// An element of one of them, from its first letter to its last, or a piece that is none.
+    fn piece(of: &str, from: &Index, to: &Index) -> String {
+        let places: Vec<_> = of.match_indices('<').map(|(at, _)| at).collect();
+        let from = places[from.index(places.len())];
+        let to = places[to.index(places.len())];
+        of.get(from.min(to)..from.max(to)).unwrap().to_owned()
+    }
+
+    #[test]
+    fn the_answers_that_are_altered_here_are_taken_as_they_are() {
+        // Twelve good ones, and six with a comment, CDATA or an instruction in them.
+        let taken = ANSWERS.iter().filter(|one| answer(one)).count();
+        assert_eq!(taken, 18);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+
+        #[test]
+        fn an_altered_answer_speaks_of_nobody_whom_nobody_signed(
+            of in any::<Index>(),
+            changes in changes(),
+        ) {
+            answer(&altered(one_of(&of), &changes));
+        }
+
+        /// Pieces of one put into another is how signatures are wrapped.
+        #[test]
+        fn an_answer_made_of_two_speaks_of_nobody_whom_nobody_signed(
+            (one, two) in any::<(Index, Index)>(),
+            pieces in prop::collection::vec(any::<(Index, Index, Index, bool)>(), 1..4),
+        ) {
+            let mut document = one_of(&one).to_owned();
+            for (from, to, at, instead) in &pieces {
+                let piece = piece(one_of(&two), from, to);
+                let places: Vec<_> = document.match_indices('<').map(|(at, _)| at).collect();
+                let at = places[at.index(places.len())];
+                let gone = if *instead { piece.len().min(document.len() - at) } else { 0 };
+                let end = (at + gone..=document.len()).find(|end| document.is_char_boundary(*end));
+                document.replace_range(at..end.unwrap(), &piece);
+            }
+            answer(&document);
+        }
     }
 
     proptest! {

@@ -77,6 +77,10 @@ pub struct Person {
     /// account counts as one without any. With another one it does not.
     #[serde(default)]
     pub other_id: Option<String>,
+    /// An account of theirs that was turned off, and that a person is still to say yes to before it is deleted. Any other
+    /// one that is closed asks for nothing when they should have none.
+    #[serde(default)]
+    pub turned_off: Option<AccountId>,
     pub should: Should,
 }
 

@@ -7,13 +7,14 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
-    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedTo, Keeps, KeyId,
-    KeyRefused, KeyStorage, Listed, Made, MembershipId, Mention, Method, NameParts, NewLink,
-    NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId,
-    Rules, ShownCode, Through, ToJoin, decide_key,
+    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedThere, InvitedTo,
+    Keeps, KeyId, KeyRefused, KeyStorage, Listed, Made, MembershipId, Mention, Method, NameParts,
+    NewLink, NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role,
+    RoleId, Rules, ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -237,7 +238,47 @@ pub struct NewCustomer {
     pub link: NewLink,
     /// The app's own id for it, one for each customer of the app.
     pub their_id: Option<String>,
+    /// Whoever knows that another customer had that id says which, or nothing is made. An agent need not: it waits
+    /// for a person.
+    pub had_by: Option<OrganizationId>,
 }
+
+/// The customer that the app called by an id before. What it is called is asked each time that it is shown, and
+/// written down nowhere with the event: what somebody had removed is not kept under another name.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HadBy {
+    pub customer: OrganizationId,
+    /// None as it is written down, and once it is removed for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// When it ended, of one that is removed for good.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub gone_since: Option<OffsetDateTime>,
+}
+
+impl HadBy {
+    #[must_use]
+    pub const fn new(customer: OrganizationId) -> Self {
+        Self {
+            customer,
+            title: None,
+            gone_since: None,
+        }
+    }
+}
+
+/// What was read to show it is no part of what happened, or of what was asked for.
+impl PartialEq for HadBy {
+    fn eq(&self, other: &Self) -> bool {
+        self.customer == other.customer
+    }
+}
+
+impl Eq for HadBy {}
 
 /// A customer as whoever manages the app reads it. Nothing of its people is in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,6 +327,14 @@ pub enum WhoSignsUp<'a> {
     },
 }
 
+/// What signing up does to somebody who is signed in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToSignUp {
+    pub joins: ToJoin,
+    /// What an invitation says that is open there for the address, once that counts as theirs.
+    pub invited: Option<InvitedThere>,
+}
+
 /// What came of signing up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignedUp {
@@ -293,6 +342,10 @@ pub enum SignedUp {
     /// The app takes nobody in there: nobody turned that on, it is off or gone, or the organization was not made
     /// for it or has closed it.
     NotOpen,
+    /// They are signed in, and belong to the organization that the app is from, or did. That one alone opens it to
+    /// them. The app knows them by one id there and as a customer, so this would give them back the account that
+    /// they had, whatever an admin there has taken from them.
+    GoesByOwner,
     /// No digits showed the address: they were not right yet, were used, are over, or are another browser's or
     /// another app's.
     NotShown,
@@ -399,7 +452,8 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
     ) -> impl Future<Output = Result<Option<InvitedTo>, Self::Error>> + Send;
 
     /// Writes down the app's own id for a customer of it, or none. `in_place_of` is the one that it has now, and
-    /// none when it has none: otherwise nothing is changed.
+    /// none when it has none: otherwise nothing is changed. Of one that another customer had, a person says which
+    /// it was with `had_by`, and an agent waits for a person.
     fn set_their_id(
         &self,
         by: &Acting,
@@ -407,6 +461,7 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         id: OrganizationId,
         their_id: Option<&str>,
         in_place_of: Option<&str>,
+        had_by: Option<OrganizationId>,
     ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
 
     /// The app that this names, when this key of the organization is one for named apps and names it.
@@ -463,7 +518,8 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         app: AppId,
         to: &SignsUpTo,
         address: &str,
-    ) -> impl Future<Output = Result<Result<ToJoin, SignedUp>, Self::Error>> + Send;
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Result<ToSignUp, SignedUp>, Self::Error>> + Send;
 
     /// Has somebody belong to a customer and gives them access to the app, all in one step.
     fn sign_up(

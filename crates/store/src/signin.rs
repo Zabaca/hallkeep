@@ -98,6 +98,7 @@ impl SignIns for Store {
                 organization,
                 for_app: None,
                 their_id: None,
+                had_by: None,
             };
             tx.record(Actor::Operator, &event).await?;
 
@@ -992,6 +993,7 @@ mod tests {
         let mine = session(new.person, SignedInBy::Passkey);
         let home = store.home(&mine).await.unwrap();
         let place = HomePlace {
+            id: home.places[0].id,
             organization: new.organization.clone(),
             role: Role::Owner,
         };

@@ -78,6 +78,13 @@ impl<'a> Ask<'a> {
         }
     }
 
+    pub fn put(path: &[&'a str], body: Value) -> Self {
+        Self {
+            body: Some(body),
+            ..Self::new(Method::PUT, path)
+        }
+    }
+
     pub fn patch(path: &[&'a str], body: Value) -> Self {
         Self {
             body: Some(body),
