@@ -14,7 +14,7 @@ use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
     ASKS, Acting, Asking, Customers, DrawsPreview, Event, ForCustomer, GroupId, KeyId, Mail,
     Management, MayTry, NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer,
-    PersonId, Postbox, Preview, Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy,
+    Permission, PersonId, Postbox, Preview, Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy,
     Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
@@ -245,9 +245,9 @@ impl Api {
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
         Self {
             fixture,
+            asked,
             base,
             http: reqwest::Client::new(),
-            asked,
         }
     }
 
@@ -874,10 +874,12 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
             );
         }
         let said = api.ask(&route.method, &asked, &auditor).await;
-        // A plan is a question too, though it is sent with a file. And whoever may turn off a login may read what of
-        // people is counted by it.
-        let counts = route.id == "get_outside_login_let_in";
-        if (route.method == Method::GET && !counts) || route.id == "make_plan" {
+        // A plan is a question too, though it is sent with a file. What an app says of people is for whoever manages it, and
+        // whoever may turn off a login may read what of people is counted by it.
+        let is_read = route.method == Method::GET
+            && route.needs() != Some(Permission::ManageApps)
+            && route.id != "get_outside_login_let_in";
+        if is_read || route.id == "make_plan" {
             said.good();
         } else {
             assert_eq!(
@@ -5352,6 +5354,102 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
     let much = api.post(&test, to("robin@example.com"), &agent).await;
     assert_eq!(much.problem(), "too_many_letters");
     assert!(!much.header("retry-after").is_empty());
+}
+
+/// Refusal R26. What an app says of an account is read by people. An agent gets who it is about.
+#[tokio::test]
+async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let (person, agent) = (api.console(a.admin.person).await, api.admin(a).await);
+    let path = format!("{HERE}/apps/wiki/provisioning");
+    let lines = format!("{path}/preview/{}/lines", ids["preview"]);
+    let of: Vec<_> = [&a.member, &a.admin]
+        .map(|who| json!({ "member": who.membership }))
+        .into();
+    let strange = json!({ "kind": "asks", "should": "have", "step": { "matched": {
+        "account": { "id": "robin", "user_name": "robin@example.com", "addresses": ["office@example.com"], "is_open": true },
+        "by": "account", "strange": [{ "address": "office@example.com", "of": of }],
+    } } });
+    let strange = format!("UPDATE provisioning_steps SET step = '{strange}'");
+    api.fixture.database.run(strange).await;
+    let read = api.get(&lines, &person).await;
+    assert!(read.text.contains("office@example.com"), "{}", read.text);
+    let one = &read.good()["items"][0];
+    assert_eq!(one["step"]["strange"][0]["address"], "office@example.com");
+    assert_eq!(one["step"]["why"]["code"], "strange_address");
+    // Whoever it is about is nobody else.
+    let others = one["others"].as_array().unwrap();
+    assert!(others.len() == 1 && others[0]["id"] != one["person"]["id"]);
+    // That it can be somebody else's comes before all other reasons.
+    let unsure = "UPDATE provisioning_steps SET step = step || '{ \"can_be_anothers\": true }'";
+    api.fixture.database.run(unsure).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "can_be_anothers");
+    let told = api.get(&lines, &agent).await;
+    assert!(!told.text.contains("can_be_anothers"), "{}", told.text);
+    for theirs in ["office@example.com", "robin@example.com", "strange"] {
+        assert!(!told.text.contains(theirs), "{}", told.text);
+    }
+    let told = told.good()["items"][0].clone();
+    assert_eq!(
+        (&told["person"], &told["step"]),
+        (&one["person"], &Value::Null)
+    );
+    // The list goes on where it stopped.
+    let more = format!(
+        "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step)
+        SELECT organization_id, id, 999, NULL, '{{ \"kind\": \"of_others\", \"step\": {{ \"account\": {{ \"id\": \"9\",
+            \"user_name\": \"kim@example.com\", \"addresses\": [], \"is_open\": true }}, \"of\": [{{ \"member\": \"{}\" }}] }} }}'
+        FROM provisioning_previews",
+        a.admin.membership,
+    );
+    api.fixture.database.run(more).await;
+    let whole = api.get(&lines, &person).await.good();
+    let (mut each, mut next) = (Vec::new(), String::new());
+    loop {
+        let page = api
+            .get(&format!("{lines}?limit=1{next}"), &person)
+            .await
+            .good();
+        each.extend(page["items"].as_array().unwrap().clone());
+        let Some(after) = page["next"].as_str() else {
+            break;
+        };
+        next = format!("&after={after}");
+    }
+    assert!(each.len() == 2);
+    assert_eq!(
+        (&json!(each), &whole["next"]),
+        (&whole["items"], &Value::Null)
+    );
+    let nobodys = each.last().unwrap();
+    assert_eq!(
+        (&nobodys["kind"], &nobodys["person"]),
+        (&json!("of_others"), &Value::Null)
+    );
+    assert_eq!(nobodys["step"]["account"]["id"], "9");
+    assert_eq!(
+        nobodys["others"][0]["id"],
+        json!(a.admin.membership.to_string())
+    );
+    let of_kind = api.get(&format!("{lines}?kind=of_others"), &person).await;
+    assert_eq!(of_kind.good()["items"], json!([nobodys]));
+    let wrong = api.get(&format!("{lines}?kind=others"), &person).await;
+    assert_eq!(wrong.problem(), "request_wrong");
+    let look = async || api.get(&format!("{path}/preview"), &person).await.good();
+    assert_eq!(look().await["last"]["asked_for"], json!(false));
+    let theirs = format!(
+        "UPDATE provisioning_previews SET asked_by = '{}'",
+        a.admin.membership
+    );
+    api.fixture.database.run(theirs).await;
+    assert_eq!(look().await["last"]["asked_for"], json!(true));
+    for after in ["a", "4294967295"] {
+        let wrong = api.get(&format!("{lines}?after={after}"), &person).await;
+        assert_eq!(wrong.problem(), "request_wrong", "{after}");
+    }
 }
 
 /// A first and a last name are set and taken away apart from the name, never as empty text, and where an

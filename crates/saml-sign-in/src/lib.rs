@@ -138,6 +138,7 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, ring: Arc<KeyRing>) ->
     };
     Router::new()
         .route("/saml/{organization}", get(visit::describe::<S, P>))
+        .route("/outside/saml/{login}", get(visit::describe_us::<S, P>))
         .route(
             "/saml/{organization}/sign-in",
             get(visit::by_redirect::<S, P>)

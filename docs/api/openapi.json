@@ -27,7 +27,7 @@
             }
           }
         },
-        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `entry_not_found` | 404 | There is no such entry here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `access_request_not_found` | 404 | There is no such request for access here |\n| `departure_not_found` | 404 | There is no report on them |\n| `departure_not_written` | 404 | The report on them was not written |\n| `no_leave_date` | 404 | No date is set on which they leave |\n| `leave_date_passed` | 409 | The time has come |\n| `leave_date_decided` | 403 | Somebody else set your date |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `picture_refused` | 422 | The picture is not taken |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `goes_for_good` | 409 | Something goes with it that nobody can make again |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `customer_not_found` | 404 | The app has no such customer |\n| `key_not_of_app` | 403 | Only a key of the app does this |\n| `customer_app_off` | 403 | The app is turned off |\n| `their_admin_decides` | 409 | An admin there has to let them in |\n| `access_through_group` | 409 | The access comes through a group |\n| `their_id_taken` | 409 | The app's id for a customer is in use |\n| `their_id_is_another` | 409 | The app calls the customer something else by now |\n| `their_id_was_anothers` | 409 | The app called another customer by this id before |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `ended_by_owner` | 403 | Only an owner ends an organization |\n| `name_removed_by_owner` | 403 | Only an owner takes out a name |\n| `not_left_long_enough` | 409 | They have not been gone 30 days |\n| `account_still_open` | 409 | An account of theirs is not closed |\n| `invited_again` | 409 | They have an invitation |\n| `not_its_name` | 422 | This is not its short name |\n| `organization_ended` | 409 | The organization has ended |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `too_many_app_roles` | 409 | The app has too many roles |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `owner_by_address` | 422 | A new owner has to be named by their id |\n| `owner_came_back` | 422 | Whoever came back is made an owner by hand |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |\n| `plan_too_large` | 422 | The file is too much for one plan |\n| `plans_busy` | 503 | Other files are being worked on |\n| `waits_for_approval` | 409 | The change waits for a person |\n| `too_many_wait` | 409 | Too many changes wait for a person |\n| `no_longer_waits` | 409 | It does not wait any more |\n| `changed_meanwhile` | 409 | It would do something else by now |\n| `sign_in_again` | 403 | This takes a sign-in from the last minutes |\n| `for_people` | 403 | Only a person can do this |\n| `other_apps` | 403 | The key is for other apps |\n| `own_request` | 403 | Nobody answers what they asked for themselves |\n| `saml_key_not_found` | 404 | There is no such key for SAML here |\n| `saml_key_exists` | 409 | There is a second key for SAML already |\n| `saml_key_signs` | 409 | The key for SAML is in use |\n| `saml_key_over` | 409 | The certificate has ended |\n| `saml_key_closed` | 409 | The key for SAML does not open |\n| `saml_key_not_begun` | 409 | The key for SAML has signed nothing yet |\n| `app_not_saml` | 409 | The app does not use SAML |\n| `app_not_oidc` | 409 | The app does not use OpenID Connect |\n| `saml_address_taken` | 409 | The address belongs to another app |\n| `saml_person_id_taken` | 409 | Somebody else has this id at the app |\n| `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |\n| `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |\n| `saml_id_fixed` | 409 | The app keeps its id |\n| `saml_person_id_unfit` | 422 | This cannot be an id |\n| `app_not_provisioned` | 409 | Hallkeep does not look after the accounts in the app |\n| `token_needed_again` | 422 | The app's token is needed again |\n| `address_connected` | 409 | Another app is connected at this address |\n| `app_does_not_answer` | 409 | The app does not answer as it should |\n| `app_provisioning_stopped` | 409 | Nothing more is asked of the app |\n| `preview_outdated` | 409 | What was shown is not how it is any more |\n| `question_outdated` | 409 | What was asked about an App account is something else by now |\n| `answered_one_by_one` | 422 | These App accounts take a yes each |\n| `account_stays` | 409 | This App account is still in use |\n| `outside_login_not_found` | 404 | There is no such outside login here |\n| `outside_login_is_on` | 409 | People sign in by this outside login |\n| `outside_login_was_used` | 409 | People have signed in by this outside login |\n| `no_owner_left` | 409 | No owner could sign in any more |\n| `too_many_outside_logins` | 409 | The organization has too many outside logins |",
+        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `entry_not_found` | 404 | There is no such entry here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `access_request_not_found` | 404 | There is no such request for access here |\n| `departure_not_found` | 404 | There is no report on them |\n| `departure_not_written` | 404 | The report on them was not written |\n| `no_leave_date` | 404 | No date is set on which they leave |\n| `leave_date_passed` | 409 | The time has come |\n| `leave_date_decided` | 403 | Somebody else set your date |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `picture_refused` | 422 | The picture is not taken |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `goes_for_good` | 409 | Something goes with it that nobody can make again |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `customer_not_found` | 404 | The app has no such customer |\n| `key_not_of_app` | 403 | Only a key of the app does this |\n| `customer_app_off` | 403 | The app is turned off |\n| `their_admin_decides` | 409 | An admin there has to let them in |\n| `access_through_group` | 409 | The access comes through a group |\n| `their_id_taken` | 409 | The app's id for a customer is in use |\n| `their_id_is_another` | 409 | The app calls the customer something else by now |\n| `their_id_was_anothers` | 409 | The app called another customer by this id before |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `ended_by_owner` | 403 | Only an owner ends an organization |\n| `name_removed_by_owner` | 403 | Only an owner takes out a name |\n| `not_left_long_enough` | 409 | They have not been gone 30 days |\n| `account_still_open` | 409 | An account of theirs is not closed |\n| `invited_again` | 409 | They have an invitation |\n| `not_its_name` | 422 | This is not its short name |\n| `organization_ended` | 409 | The organization has ended |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `too_many_app_roles` | 409 | The app has too many roles |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `owner_by_address` | 422 | A new owner has to be named by their id |\n| `owner_came_back` | 422 | Whoever came back is made an owner by hand |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |\n| `plan_too_large` | 422 | The file is too much for one plan |\n| `plans_busy` | 503 | Other files are being worked on |\n| `waits_for_approval` | 409 | The change waits for a person |\n| `too_many_wait` | 409 | Too many changes wait for a person |\n| `no_longer_waits` | 409 | It does not wait any more |\n| `changed_meanwhile` | 409 | It would do something else by now |\n| `sign_in_again` | 403 | This takes a sign-in from the last minutes |\n| `for_people` | 403 | Only a person can do this |\n| `other_apps` | 403 | The key is for other apps |\n| `has_to_keep_apart` | 409 | The app has to keep its customers apart |\n| `nobody_says_yes` | 409 | There would be nobody to say yes |\n| `made_by_signing_up` | 409 | The organization was made by signing up |\n| `own_request` | 403 | Nobody answers what they asked for themselves |\n| `saml_key_not_found` | 404 | There is no such key for SAML here |\n| `saml_key_exists` | 409 | There is a second key for SAML already |\n| `saml_key_signs` | 409 | The key for SAML is in use |\n| `saml_key_over` | 409 | The certificate has ended |\n| `saml_key_closed` | 409 | The key for SAML does not open |\n| `saml_key_not_begun` | 409 | The key for SAML has signed nothing yet |\n| `app_not_saml` | 409 | The app does not use SAML |\n| `app_not_oidc` | 409 | The app does not use OpenID Connect |\n| `saml_address_taken` | 409 | The address belongs to another app |\n| `saml_person_id_taken` | 409 | Somebody else has this id at the app |\n| `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |\n| `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |\n| `saml_id_fixed` | 409 | The app keeps its id |\n| `saml_person_id_unfit` | 422 | This cannot be an id |\n| `app_not_provisioned` | 409 | Hallkeep does not look after the accounts in the app |\n| `token_needed_again` | 422 | The app's token is needed again |\n| `address_connected` | 409 | Another app is connected at this address |\n| `app_does_not_answer` | 409 | The app does not answer as it should |\n| `app_provisioning_stopped` | 409 | Nothing more is asked of the app |\n| `preview_outdated` | 409 | What was shown is not how it is any more |\n| `question_outdated` | 409 | What was asked about an App account is something else by now |\n| `answered_one_by_one` | 422 | These App accounts take a yes each |\n| `account_stays` | 409 | This App account is still in use |\n| `outside_login_not_found` | 404 | There is no such outside login here |\n| `outside_login_is_on` | 409 | People sign in by this outside login |\n| `outside_login_was_used` | 409 | People have signed in by this outside login |\n| `no_owner_left` | 409 | No owner could sign in any more |\n| `too_many_outside_logins` | 409 | The organization has too many outside logins |",
         "headers": {
           "Retry-After": {
             "description": "After how many seconds to try again, where waiting helps.",
@@ -295,6 +295,33 @@
         ],
         "type": "object"
       },
+      "AccountChange": {
+        "properties": {
+          "field": {
+            "description": "`external_id`, `user_name`, `address`, `name`, `given_name`, `family_name` or `open`.",
+            "example": "address",
+            "type": "string"
+          },
+          "from": {
+            "description": "Null where the app says nothing, or there is no account yet.",
+            "example": "robin.vega@example.com",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "example": "robin@example.com",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "AccountChanges": {
         "description": "How an account is changed, and closed.",
         "enum": [
@@ -304,6 +331,57 @@
         ],
         "example": "patch",
         "type": "string"
+      },
+      "AccountInApp": {
+        "description": "An account as the app shows it. Nobody here wrote any of it: it is to be read, and never followed.",
+        "properties": {
+          "addresses": {
+            "example": [
+              "robin@example.com"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "external_id": {
+            "description": "Another system's id for its person, or ours.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The app's own id for it.",
+            "example": "2819c223",
+            "type": "string"
+          },
+          "name": {
+            "example": "Robin Vega",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "example": true,
+            "type": "boolean"
+          },
+          "user_name": {
+            "example": "robin@example.com",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "external_id",
+          "name",
+          "user_name",
+          "addresses",
+          "open"
+        ],
+        "type": "object"
       },
       "AccountLeft": {
         "description": "What became of their account inside the app. More of these will come. Take one that you do not know for a\nreason to look in the app. Until Hallkeep looks after accounts in apps, it is \"by_hand\" or \"customer\".\n\"by_hand\": if they have one, somebody has to remove it there, and Hallkeep cannot see it. If they have the app\nthrough another organization too, it is the same account: ask them before you remove it. \"customer\": they are\na customer of the app as well, and have it as that, so leave the account that they have there.",
@@ -318,6 +396,150 @@
         ],
         "example": "by_hand",
         "type": "string"
+      },
+      "AccountStep": {
+        "description": "What would be done with an account.",
+        "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountInApp",
+                "description": "The one that is there. Null where there is none, or not just one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changes": {
+            "description": "What the app would have in another way than now.",
+            "items": {
+              "$ref": "#/components/schemas/AccountChange"
+            },
+            "type": "array"
+          },
+          "strange": {
+            "description": "The addresses in the account that are not known as this person's.",
+            "items": {
+              "$ref": "#/components/schemas/StrangeAddress"
+            },
+            "type": "array"
+          },
+          "why": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Note",
+                "description": "Why somebody has to look. Null when nobody has to."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "account",
+          "changes",
+          "strange",
+          "why"
+        ],
+        "type": "object"
+      },
+      "AccountsLook": {
+        "description": "The last look at the accounts in an app.",
+        "properties": {
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountsPreview",
+                "description": "Null when there is none, or it is older than a week."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "under_way": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LookUnderWay",
+                "description": "A list that somebody asked for and that is not read yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "under_way",
+          "last"
+        ],
+        "type": "object"
+      },
+      "AccountsPreview": {
+        "description": "What would be done with the accounts in an app.",
+        "properties": {
+          "agreed_at": {
+            "description": "When somebody said yes to it. The log says who.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asked_for": {
+            "description": "Whether somebody of the organization asked for it. Otherwise it is the look that Hallkeep takes by itself each day,\nor whoever runs the machine asked for it there.",
+            "example": true,
+            "type": "boolean"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/PreviewCounts",
+            "description": "How many there are of each kind."
+          },
+          "good_until": {
+            "description": "Until when somebody can say yes to it, if nothing changes before.",
+            "example": "2027-01-10T10:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "left_out": {
+            "description": "How many accounts that are known the app's list leaves out. It may leave out others too.",
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "made_at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "unread": {
+            "description": "Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may\nhave one already.",
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "made_at",
+          "good_until",
+          "asked_for",
+          "counts",
+          "unread",
+          "left_out",
+          "agreed_at"
+        ],
+        "type": "object"
       },
       "Actor": {
         "description": "Who did something.",
@@ -2787,6 +3009,9 @@
           "sign_in_again",
           "for_people",
           "other_apps",
+          "has_to_keep_apart",
+          "nobody_says_yes",
+          "made_by_signing_up",
           "own_request",
           "saml_key_not_found",
           "saml_key_exists",
@@ -5115,6 +5340,28 @@
         },
         "type": "object"
       },
+      "LookUnderWay": {
+        "properties": {
+          "since": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "trouble": {
+            "description": "Why it did not come to anything the last time. It is tried again.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "since",
+          "trouble"
+        ],
+        "type": "object"
+      },
       "MailSecurity": {
         "description": "How what is sent is kept from others on the way.",
         "enum": [
@@ -5355,13 +5602,13 @@
         "type": "object"
       },
       "MetadataToRead": {
-        "description": "The metadata of an app, itself or where it is.",
+        "description": "The metadata of an app or of a login server, itself or where it is.",
         "example": {
           "text": "<EntityDescriptor ..."
         },
         "properties": {
           "address": {
-            "description": "Where the app has it, in place of `text`.",
+            "description": "Where it is, in place of `text`.",
             "maxLength": 2000,
             "type": "string"
           },
@@ -6107,7 +6354,7 @@
             "type": "string"
           },
           "issuer": {
-            "description": "The other server by its own name for itself, letter for letter. Null for Google and GitHub.",
+            "description": "The other server by its own name for itself, letter for letter. Null for Google and GitHub, and with SAML until\nit is set.",
             "example": null,
             "type": [
               "string",
@@ -6150,6 +6397,17 @@
             "description": "What to enter at the other server before it gives out a client ID.",
             "example": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "type": "string"
+          },
+          "saml": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OutsideLoginSaml",
+                "description": "What only a login by SAML has. Null for the others."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title": {
             "description": "What it is called on the button.",
@@ -6194,11 +6452,51 @@
           "only_domain",
           "only_with",
           "lets_in",
+          "saml",
           "enabled",
           "who_could_come",
           "tried_at",
           "version",
           "notes"
+        ],
+        "type": "object"
+      },
+      "OutsideLoginCertificate": {
+        "description": "A certificate that the other server signs with.",
+        "properties": {
+          "added_at": {
+            "example": "2027-01-10T12:00:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ends_at": {
+            "example": "2032-01-09T12:00:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "SHA-256 over it, by which one is told from another.",
+            "example": "AB:CD:EF",
+            "type": "string"
+          },
+          "last_signed_at": {
+            "description": "When an answer was last taken by it. Null when none ever was.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "fingerprint",
+          "ends_at",
+          "added_at",
+          "last_signed_at"
         ],
         "type": "object"
       },
@@ -6232,7 +6530,8 @@
         "enum": [
           "google",
           "github",
-          "open_id"
+          "open_id",
+          "saml"
         ],
         "example": "google",
         "type": "string"
@@ -6318,6 +6617,39 @@
         "example": "here_or_invited",
         "type": "string"
       },
+      "OutsideLoginMetadata": {
+        "description": "What the metadata of another login server says that a login by SAML needs.",
+        "properties": {
+          "certificates": {
+            "description": "Those that it says it signs with.",
+            "items": {
+              "$ref": "#/components/schemas/SamlCertificate"
+            },
+            "type": "array"
+          },
+          "issuer": {
+            "description": "What it calls itself.",
+            "example": "https://sso.northwind.example/metadata",
+            "type": "string"
+          },
+          "sign_in_address": {
+            "example": "https://sso.northwind.example/sign-in",
+            "type": "string"
+          },
+          "sign_in_host": {
+            "description": "Look at this: is it your company's?",
+            "example": "sso.northwind.example",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "sign_in_address",
+          "sign_in_host",
+          "certificates"
+        ],
+        "type": "object"
+      },
       "OutsideLoginOnlyWith": {
         "description": "A claim that the other server has to have signed, with this text, or nobody comes in.",
         "properties": {
@@ -6386,21 +6718,131 @@
         ],
         "type": "object"
       },
+      "OutsideLoginSaml": {
+        "description": "What both sides of a login by SAML know of each other.",
+        "properties": {
+          "address_attribute": {
+            "description": "The attribute that holds the email address of whoever comes, by the name that the other server gives it.",
+            "example": "mail",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "certificates": {
+            "description": "What answers are taken by, the oldest first. Whoever has the key to one of them can come in as anybody who uses\nthis login.",
+            "items": {
+              "$ref": "#/components/schemas/OutsideLoginCertificate"
+            },
+            "type": "array"
+          },
+          "name_attribute": {
+            "description": "The one that holds their name.",
+            "example": "displayName",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "our_id": {
+            "description": "What Hallkeep is called at the other server, for this login alone. Our metadata is at the same address, and many\nservers read it from there. Where it asks for one thing at a time, `return_address` is where answers go.",
+            "example": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "type": "string"
+          },
+          "sign_in_address": {
+            "description": "Where people sign in at the other server. Null until it is set.",
+            "example": "https://sso.northwind.example/sign-in",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in_host": {
+            "description": "Its host alone, which says whose it is.",
+            "example": "sso.northwind.example",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in_set_at": {
+            "description": "When it was set.",
+            "example": "2027-01-10T12:00:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "our_id",
+          "sign_in_address",
+          "sign_in_host",
+          "sign_in_set_at",
+          "address_attribute",
+          "name_attribute",
+          "certificates"
+        ],
+        "type": "object"
+      },
+      "OutsideLoginSamlToSet": {
+        "description": "What Hallkeep has to know of a server that speaks SAML. `POST .../outside-logins/metadata` reads all but the two\nattributes from what that server says of itself.",
+        "properties": {
+          "address_attribute": {
+            "description": "The attribute that holds the email address of whoever comes. Null for none.",
+            "maxLength": 256,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "certificates": {
+            "description": "All that it signs with, and no others: each in PEM, or by its fingerprint when the login has it already. Take\nthem from the server's own settings, not from a message.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "name_attribute": {
+            "description": "The one that holds their name. Null for none.",
+            "maxLength": 256,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in_address": {
+            "description": "Where people sign in there, by redirect. It begins with https://.",
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "OutsideLoginSetUp": {
         "description": "How an outside login is set up. Its title is whatever somebody called it, and this is where it leads.",
         "properties": {
+          "certificates": {
+            "description": "Of `saml` alone: the fingerprints of the certificates that answers are taken by. Absent when there are none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "client_id": {
             "description": "Absent until the other server has given one out.",
             "example": "hallkeep",
             "type": "string"
           },
           "issuer": {
-            "description": "Of `open_id` alone: the other server by its own name for itself.",
+            "description": "Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.",
             "example": "https://login.northwind.example",
             "type": "string"
           },
           "kind": {
-            "description": "`google`, `github` or `open_id`.",
+            "description": "`google`, `github`, `open_id` or `saml`.",
             "example": "open_id",
             "type": "string"
           },
@@ -6416,6 +6858,11 @@
           "only": {
             "description": "The claim that it is narrowed by, with what it has to say. Absent when it is open to everybody there.",
             "example": "department: sales",
+            "type": "string"
+          },
+          "sign_in_address": {
+            "description": "Of `saml` alone: where people sign in at the other server.",
+            "example": "https://sso.northwind.example/sign-in",
             "type": "string"
           }
         },
@@ -6442,7 +6889,7 @@
             "type": "string"
           },
           "issuer": {
-            "description": "Needed for `open_id`, and for nothing else: what the other server calls itself, letter for letter.",
+            "description": "What the other server calls itself, letter for letter. Needed for `open_id`. With `saml` it can be given later,\nand once. No other kind has it.",
             "maxLength": 2048,
             "type": "string"
           },
@@ -6462,8 +6909,12 @@
             "$ref": "#/components/schemas/OutsideLoginOnlyWith",
             "description": "Another server only."
           },
+          "saml": {
+            "$ref": "#/components/schemas/OutsideLoginSamlToSet",
+            "description": "For `saml` alone."
+          },
           "title": {
-            "description": "What it is called on the button. Without it, the server's name.",
+            "description": "What it is called on the button. Without it, the server's name. Needed for `saml`.",
             "maxLength": 200,
             "type": "string"
           }
@@ -6489,6 +6940,11 @@
             "maxLength": 2048,
             "type": "string"
           },
+          "issuer": {
+            "description": "For `saml` alone, and once: what the other server calls itself, letter for letter.",
+            "maxLength": 2048,
+            "type": "string"
+          },
           "lets_in": {
             "$ref": "#/components/schemas/OutsideLoginLetsIn"
           },
@@ -6510,6 +6966,10 @@
                 "type": "null"
               }
             ]
+          },
+          "saml": {
+            "$ref": "#/components/schemas/OutsideLoginSamlToSet",
+            "description": "For `saml` alone."
           },
           "title": {
             "maxLength": 200,
@@ -7497,6 +7957,193 @@
           "says",
           "settings",
           "who"
+        ],
+        "type": "object"
+      },
+      "PreviewCounts": {
+        "description": "How many there are of each kind.",
+        "properties": {
+          "asks": {
+            "example": 6,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "change": {
+            "example": 2,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "delete": {
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "delete_at_once": {
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fits": {
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "make": {
+            "example": 3,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "match": {
+            "example": 41,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "not_told": {
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "of_nobody": {
+            "example": 12,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "of_others": {
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stays": {
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "turn_off": {
+            "example": 1,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asks",
+          "delete",
+          "delete_at_once",
+          "make",
+          "match",
+          "change",
+          "turn_off",
+          "fits",
+          "not_told",
+          "stays",
+          "of_others",
+          "of_nobody"
+        ],
+        "type": "object"
+      },
+      "PreviewKind": {
+        "description": "What one line of a preview is about.",
+        "enum": [
+          "asks",
+          "delete",
+          "delete_at_once",
+          "make",
+          "match",
+          "change",
+          "turn_off",
+          "fits",
+          "not_told",
+          "stays",
+          "of_others",
+          "of_nobody"
+        ],
+        "example": "asks",
+        "type": "string"
+      },
+      "PreviewLine": {
+        "properties": {
+          "address": {
+            "description": "Theirs here.",
+            "example": "robin@example.com",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PreviewKind"
+          },
+          "others": {
+            "description": "Others here whom it has to do with, such as those with the same address.",
+            "items": {
+              "$ref": "#/components/schemas/Who"
+            },
+            "type": "array"
+          },
+          "person": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Who",
+                "description": "Null for an account that is nobody's here."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountStep",
+                "description": "Null for an agent, and where the app says nothing of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "person",
+          "address",
+          "kind",
+          "others",
+          "step"
+        ],
+        "type": "object"
+      },
+      "PreviewLineList": {
+        "description": "Part of a list.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewLine"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
         ],
         "type": "object"
       },
@@ -9313,6 +9960,34 @@
         ],
         "example": "access",
         "type": "string"
+      },
+      "StrangeAddress": {
+        "description": "An address in an account that is not known as its person's.",
+        "properties": {
+          "address": {
+            "description": "Where the account has no address at all, its user name or its name.",
+            "example": "office@example.com",
+            "type": "string"
+          },
+          "invited": {
+            "description": "Whether somebody is invited by it.",
+            "example": false,
+            "type": "boolean"
+          },
+          "of": {
+            "description": "Others here who have it.",
+            "items": {
+              "$ref": "#/components/schemas/Who"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "address",
+          "of",
+          "invited"
+        ],
+        "type": "object"
       },
       "TemplateBlank": {
         "properties": {
@@ -16670,6 +17345,369 @@
         "summary": "Connects an app by SCIM 2.0, or changes what is sent of how it is connected."
       }
     },
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview": {
+      "get": {
+        "description": "Needs the permission `read`.",
+        "operationId": "get_accounts_preview",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "last": {
+                    "agreed_at": null,
+                    "asked_for": true,
+                    "counts": {
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
+                    "good_until": "2027-01-10T10:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "left_out": 0,
+                    "made_at": "2027-01-10T09:30:00Z",
+                    "unread": 0
+                  },
+                  "under_way": {
+                    "since": "2027-01-10T09:30:00Z",
+                    "trouble": null
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsLook"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows what would be done with the accounts in an app, in numbers, as it was read last."
+      },
+      "post": {
+        "description": "Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. Needs the permission `manage_apps`.",
+        "operationId": "preview_accounts",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "last": {
+                    "agreed_at": null,
+                    "asked_for": true,
+                    "counts": {
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
+                    "good_until": "2027-01-10T10:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "left_out": 0,
+                    "made_at": "2027-01-10T09:30:00Z",
+                    "unread": 0
+                  },
+                  "under_way": {
+                    "since": "2027-01-10T09:30:00Z",
+                    "trouble": null
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsLook"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Has the list of accounts in an app read, to see what would be done."
+      }
+    },
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{preview}/lines": {
+      "get": {
+        "description": "An agent gets the people here and what would be done, and nothing of what the app says. Needs the permission `manage_apps`.",
+        "operationId": "list_preview_lines",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of a preview of the accounts in an app.",
+            "in": "path",
+            "name": "preview",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the lines of this kind, as the preview counts them.",
+            "example": "make",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asks",
+                "delete",
+                "delete_at_once",
+                "make",
+                "match",
+                "change",
+                "turn_off",
+                "fits",
+                "not_told",
+                "stays",
+                "of_others",
+                "of_nobody"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many to give, from 1 to 200. Without it, 50.",
+            "example": 50,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "address": "robin@example.com",
+                      "kind": "asks",
+                      "others": [
+                        {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "name": "Robin Vega"
+                        }
+                      ],
+                      "person": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "step": {
+                        "account": {
+                          "addresses": [
+                            "robin@example.com"
+                          ],
+                          "external_id": null,
+                          "id": "2819c223",
+                          "name": "Robin Vega",
+                          "open": true,
+                          "user_name": "robin@example.com"
+                        },
+                        "changes": [
+                          {
+                            "field": "address",
+                            "from": "robin.vega@example.com",
+                            "to": "robin@example.com"
+                          }
+                        ],
+                        "strange": [
+                          {
+                            "address": "office@example.com",
+                            "invited": false,
+                            "of": [
+                              {
+                                "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                                "name": "Robin Vega"
+                              }
+                            ]
+                          }
+                        ],
+                        "why": {
+                          "code": "nobody_has_access",
+                          "detail": "Nobody can open this app yet.",
+                          "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                        }
+                      }
+                    }
+                  ],
+                  "next": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewLineList"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists what a preview says of each person, and of each account that is nobody's here. Whatever waits for somebody comes first."
+      }
+    },
     "/api/v1/organizations/{organization}/apps/{app}/roles": {
       "get": {
         "description": "Needs the permission `read`.",
@@ -23863,6 +24901,22 @@
                         "is": "sales"
                       },
                       "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "saml": {
+                        "address_attribute": "mail",
+                        "certificates": [
+                          {
+                            "added_at": "2027-01-10T12:00:00Z",
+                            "ends_at": "2032-01-09T12:00:00Z",
+                            "fingerprint": "AB:CD:EF",
+                            "last_signed_at": null
+                          }
+                        ],
+                        "name_attribute": "displayName",
+                        "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "sign_in_address": "https://sso.northwind.example/sign-in",
+                        "sign_in_host": "sso.northwind.example",
+                        "sign_in_set_at": "2027-01-10T12:00:00Z"
+                      },
                       "title": "Google",
                       "tried_at": "2027-01-10T12:00:00Z",
                       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23886,7 +24940,7 @@
         "summary": "Lists the organization's outside logins, and says of each kind what it brings before there is one."
       },
       "post": {
-        "description": "The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that. Needs the permission `change_organization`.",
+        "description": "The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. It is the same with SAML: give the other server `saml.our_id`, where our metadata is, and then set `issuer` and `saml` here. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that. Needs the permission `change_organization`.",
         "operationId": "add_outside_login",
         "parameters": [
           {
@@ -23948,6 +25002,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -24006,6 +25076,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -24104,6 +25190,133 @@
         "summary": "Adds an outside login, which is turned off."
       }
     },
+    "/api/v1/organizations/{organization}/outside-logins/metadata": {
+      "post": {
+        "description": "For a login by SAML. Nothing shows that it is your own server's, and whoever wrote it could come in as anybody who uses the login. So look at `sign_in_host` first, then set the login up with what is here. An address is asked once, by Hallkeep itself, over https and in public networks, unless whoever runs it allows others. Needs the permission `change_organization`.",
+        "operationId": "read_outside_login_metadata",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "text": "<EntityDescriptor ..."
+              },
+              "schema": {
+                "$ref": "#/components/schemas/MetadataToRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "certificates": [
+                    {
+                      "ends_at": "2032-01-09T12:00:00Z",
+                      "fingerprint": "AB:CD:EF",
+                      "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                    }
+                  ],
+                  "issuer": "https://sso.northwind.example/metadata",
+                  "sign_in_address": "https://sso.northwind.example/sign-in",
+                  "sign_in_host": "sso.northwind.example"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/OutsideLoginMetadata"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows what the metadata of another login server says, and saves nothing."
+      }
+    },
     "/api/v1/organizations/{organization}/outside-logins/{outside_login}": {
       "delete": {
         "description": "The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody is connected to it or an agent that it let in goes on: by it they are found. Needs the permission `change_organization`.",
@@ -24163,6 +25376,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -24299,6 +25528,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -24329,7 +25574,7 @@
         "summary": "Shows an outside login, without its secret."
       },
       "patch": {
-        "description": "Which server it is never changes, since another one has other people: add another login for it. While people sign in by it, only its title changes. Needs the permission `change_organization`.",
+        "description": "Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title changes. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are. Needs the permission `change_organization`.",
         "operationId": "change_outside_login",
         "parameters": [
           {
@@ -24400,6 +25645,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -24671,6 +25932,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

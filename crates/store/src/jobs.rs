@@ -309,11 +309,11 @@ impl Jobs for Store {
         self.system(System::Jobs, |mut tx| async move {
             let mut again_at = job.again_at(met, now);
             if let (Met::Unsure, Some(_), Whose::Organization(id)) = (met, again_at, job.whose) {
-                let mut there = tx.in_one_that_may_have_ended(id).await?;
-                if !there
+                let there = tx.in_one_that_may_have_ended(id).await?;
+                let (there, has_room) = there
                     .has_room_for_copy(job.id, self.letters_a_day, now)
-                    .await?
-                {
+                    .await?;
+                if !has_room {
                     again_at = None;
                 }
                 tx = there.enter(System::Jobs).await?;

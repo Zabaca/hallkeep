@@ -385,7 +385,7 @@ impl Tx<InOrganization> {
         };
         owner.record(Actor::Agent(by.agent()), &invited).await?;
         owner.word.key = None;
-        let mut tx = owner.in_organization(customer).await?;
+        let tx = owner.in_organization(customer).await?;
 
         let to = To {
             address: &new.address,
@@ -411,12 +411,12 @@ impl Tx<InOrganization> {
             )
             .await;
         // The customer's own invitation, to whatever else, is not the key's to know of.
-        match made {
+        let tx = match made {
             Err(Error::Management(Failure::Invitation(InvitationFailure::InvitedAlready(_)))) => {
                 return Err(Failure::TheirAdminDecides.into());
             }
             made => made?,
-        }
+        };
         Ok((tx, answer))
     }
 

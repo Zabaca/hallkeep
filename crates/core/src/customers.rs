@@ -361,6 +361,8 @@ pub enum SignedUp {
     WrongDomain,
     /// They would wait for a yes, and wait for as many answers as anybody can.
     WaitsForMost,
+    /// They have made as many organizations of their own for this app as one person does.
+    MadeMost,
     /// They belonged there and do not any more. An admin invites them, or they stay out.
     HasLeft,
     /// They stay out for one of the reasons for which nobody accepts an invitation. Nothing was changed.

@@ -285,7 +285,7 @@ mod tests {
     use super::*;
     use crate::error::Error;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Side};
+    use crate::testing::{Fixture, Side, TestDatabase, TestLogin, open};
 
     const NAMES: [&str; 2] = ["Zyx Quill", "Zyx Vexley"];
     const ADDRESSES: [&str; 2] = ["zyx.quill@example.com", "zyx.vexley@example.com"];
@@ -967,6 +967,77 @@ mod tests {
             "SET session_replication_role = replica; UPDATE session_proofs SET proven_at = now()";
         fixture.database.run(ago).await;
         store.remove_name(&owner, who).await.unwrap();
+    }
+
+    /// A print of an address can be guessed, so which addresses apps were told of them through this organization goes
+    /// with the name. What was told through another stays, and so does everybody else's.
+    #[tokio::test]
+    async fn what_apps_were_told_of_them_here_is_forgotten() {
+        forgets_what_was_told(Fixture::create().await).await;
+        // Also where the login owns the tables and no policy is passed over.
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let store = open(&database.url_as(&login)).await;
+        forgets_what_was_told(Fixture::fill(database, store).await).await;
+    }
+
+    async fn forgets_what_was_told(fixture: Fixture) {
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let who = a.shared.membership;
+        let told = async |of: String| {
+            let sql = format!("SELECT count(*) FROM told_addresses WHERE {of}");
+            fixture.database.value(sql).await
+        };
+        let theirs = format!("membership_id = '{who}'");
+        let others = format!("membership_id <> '{who}'");
+        let elsewhere = format!("membership_id = '{}'", b.shared.membership);
+        assert_ne!(told(theirs.clone()).await, "0");
+        assert_ne!(told(elsewhere.clone()).await, "0");
+        let kept = told(others.clone()).await;
+        let before_beside = told(format!("{others} AND NOT {elsewhere}")).await;
+        let was = format!(
+            "CREATE TABLE was AS SELECT app_id, address FROM told_addresses WHERE {theirs}"
+        );
+        fixture.database.run(&was).await;
+
+        let by = operator(a);
+        store.end_membership(&by, who, now()).await.unwrap();
+        let ended = "DELETE FROM app_accounts; DELETE FROM jobs";
+        fixture.database.run(ended).await;
+        // By saying why, the program removes nothing of somebody who has not been gone that long.
+        let all =
+            "SELECT set_config('hallkeep.system', 'forgetting', true); DELETE FROM told_addresses";
+        as_the_program(&fixture, all.to_owned()).await.unwrap();
+        assert_ne!(told(theirs.clone()).await, "0");
+        assert_eq!(told(others.clone()).await, kept);
+
+        gone_for(&fixture, who, 31).await;
+        store.remove_name(&by, who).await.unwrap();
+        assert_eq!(told(theirs).await, "0");
+        // Where they still belong it is kept, or an account that they use there would be closed as somebody else's.
+        let lost = "SELECT count(*) FROM was WHERE (app_id, address) NOT IN
+            (SELECT app_id, address FROM told_addresses WHERE "
+            .to_owned();
+        let lost = lost + &elsewhere + ")";
+        assert_eq!(fixture.database.value(lost).await, "0");
+        // With nobody else, and in no third organization.
+        let beside = format!("{others} AND NOT {elsewhere}");
+        assert_eq!(told(beside.clone()).await, before_beside);
+
+        // Their name taken out there too, nothing is left of it anywhere.
+        let there = operator(b);
+        store
+            .end_membership(&there, b.shared.membership, now())
+            .await
+            .unwrap();
+        fixture.database.run(ended).await;
+        gone_for(&fixture, b.shared.membership, 31).await;
+        store
+            .remove_name(&there, b.shared.membership)
+            .await
+            .unwrap();
+        assert_eq!(told(elsewhere).await, "0");
+        assert_eq!(told(beside).await, before_beside);
     }
 
     /// The log and the reports are changed by nothing else.

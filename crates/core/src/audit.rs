@@ -195,6 +195,10 @@ pub enum Event {
         /// The app that it was made for, as a customer. Written in the log of whoever owns the app as well.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_app: Option<Mention<AppId>>,
+        /// Whoever made it by signing up belonged to another customer of the app before and no longer does. Only in
+        /// the log of whoever owns the app, and it does not say which one that was.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        had_app: bool,
         /// What the app calls it, when that was said with it. Only in the log of whoever owns the app.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         their_id: Option<String>,
@@ -218,7 +222,10 @@ pub enum Event {
     /// Anybody can sign up to the app from then on, and belongs to this organization by it.
     SignUpTurnedOn {
         app: Mention<AppId>,
-        into: Mention<OrganizationId>,
+        /// None where each makes an organization of their own, and whoever turned it on said that the app keeps its
+        /// customers apart.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        into: Option<Mention<OrganizationId>>,
         /// What holds from then on. No domains means all of them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         domains: Vec<String>,
@@ -1337,6 +1344,8 @@ mod tests {
             client_id: None,
             only: None,
             lets_in: "here_or_invited".to_owned(),
+            sign_in_address: None,
+            certificates: Vec::new(),
             on: false,
         };
         let whole = OutsideLoginNoted {
@@ -1345,11 +1354,14 @@ mod tests {
             client_id: Some("hallkeep".to_owned()),
             only: Some("department: sales".to_owned()),
             lets_in: "everybody".to_owned(),
+            sign_in_address: Some("https://sso.example.com/in".to_owned()),
+            certificates: vec!["AB:CD".to_owned()],
             on: true,
         };
         let told_whole = json!({
             "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",
-            "only": "department: sales", "lets_in": "everybody", "on": true,
+            "only": "department: sales", "lets_in": "everybody",
+            "sign_in_address": "https://sso.example.com/in", "certificates": ["AB:CD"], "on": true,
         });
         let robin = json!({ "id": id, "name": "Robin" });
         let called = vec![Change {
@@ -1464,6 +1476,7 @@ mod tests {
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: None,
+                    had_app: false,
                     their_id: None,
                     had_by: None,
                 },
@@ -1473,6 +1486,7 @@ mod tests {
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: Some(app.clone()),
+                    had_app: false,
                     their_id: Some("shop-7".to_owned()),
                     had_by: None,
                 },
@@ -1480,6 +1494,16 @@ mod tests {
                     "kind": "organization_made", "organization": northwind, "for_app": wiki,
                     "their_id": "shop-7",
                 }),
+            ),
+            (
+                Event::OrganizationMade {
+                    organization: organization(),
+                    for_app: Some(app.clone()),
+                    had_app: true,
+                    their_id: None,
+                    had_by: None,
+                },
+                json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki, "had_app": true }),
             ),
             (
                 Event::RecoveryLinkMade {
@@ -2425,7 +2449,7 @@ mod tests {
             (
                 Event::SignUpTurnedOn {
                     app: app.clone(),
-                    into: organization(),
+                    into: Some(organization()),
                     domains: Vec::new(),
                     waits: false,
                 },

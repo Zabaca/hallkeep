@@ -8,8 +8,9 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
     InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideLetIn, Permission, Risk, Role, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder,
-    SamlNameHeld, SamlSetUp, by_others, day_and_time, saml_place,
+    OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SamlAccount, SamlAppBefore,
+    SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time, host_in,
+    saml_place,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -155,6 +156,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             for_app: Some(app),
             their_id,
             had_by,
+            had_app: _,
         } => {
             // By it the app finds its customer, so the list of what waits says it as well.
             let theirs = their_id.as_ref();
@@ -1025,7 +1027,7 @@ fn shall(event: &Event, asked: &Asked) -> String {
         ..
     } = event
         && asked.events.iter().any(
-            |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.id == organization.id),
+            |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.as_ref().is_some_and(|into| into.id == organization.id)),
         )
     {
         return format!(
@@ -1398,6 +1400,22 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Change what everyone here needs to sign in. {}",
             settings::say(changes)
         ),
+        // Whoever says yes says whose word is taken for who somebody is.
+        Event::OutsideLoginAdded { login, set_up } if set_up.kind == "saml" => format!(
+            "Add the outside login {} by SAML, turned off. {}",
+            quoted(&login.name),
+            by_saml(set_up)
+        ),
+        Event::OutsideLoginChanged {
+            login,
+            changes,
+            set_up,
+        } if set_up.kind == "saml" => format!(
+            "Change the outside login {}. {} After that: {}",
+            quoted(&login.name),
+            settings::say(changes),
+            by_saml(set_up)
+        ),
         Event::OutsideLoginTurnedOff {
             login,
             set_up,
@@ -1435,7 +1453,18 @@ fn will(event: &Event, known: &[Known]) -> String {
         ),
         Event::SignUpTurnedOn {
             app,
-            into,
+            into: None,
+            domains,
+            ..
+        } => format!(
+            "Let anybody who has an email address{} sign up to the app {}, whom nobody here has invited. Each makes an organization of their own, a new customer of the app, and is its owner. That includes people whose membership here or at another customer was ended.{}",
+            at_one_of(domains),
+            of(app),
+            settings::APART
+        ),
+        Event::SignUpTurnedOn {
+            app,
+            into: Some(into),
             domains,
             waits,
         } => format!(
@@ -1460,6 +1489,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             for_app: Some(app),
             their_id,
             had_by,
+            had_app: _,
         } => {
             let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
                 let theirs = quoted(theirs);
@@ -1775,6 +1805,27 @@ fn will(event: &Event, known: &[Known]) -> String {
     }
 }
 
+/// Where a login by SAML sends people, and whoever has which keys comes in by it.
+fn by_saml(set_up: &OutsideLoginNoted) -> String {
+    let leads = set_up.sign_in_address.as_ref().map_or_else(
+        || "It sends nobody anywhere yet.".to_owned(),
+        |address| {
+            format!(
+                "It sends people to {} to sign in, to the address {}.",
+                quoted(host_in(address)),
+                quoted(address)
+            )
+        },
+    );
+    if set_up.certificates.is_empty() {
+        return format!("{leads} It takes no answers yet.");
+    }
+    format!(
+        "{leads} Whoever has the key to one of these certificates could come in as anybody who uses it: {}.",
+        set_up.certificates.join(", ")
+    )
+}
+
 pub(crate) fn a(role: Role) -> &'static str {
     match role {
         Role::Owner => "an owner",
@@ -2058,7 +2109,7 @@ mod tests {
         };
         let mut on = asked(vec![Event::SignUpTurnedOn {
             app: app("Wiki"),
-            into,
+            into: Some(into),
             domains: vec!["a.example".to_owned(), "b.example".to_owned()],
             waits: true,
         }]);
@@ -2091,6 +2142,37 @@ mod tests {
                 "Change who can sign up to the app \"Wiki\" (wiki). Whoever has any address can sign up. Before: Only whoever has an address at \"a.example\". Whoever signs up can open it at once. Before: waits for a yes there before they can open it."
             ]
         );
+    }
+
+    /// All of it rests on the word of whoever asks, so whoever says yes reads it, however it is turned on.
+    #[test]
+    fn whoever_says_yes_to_customers_of_their_own_reads_what_was_said_of_the_app() {
+        let on = Event::SignUpTurnedOn {
+            app: app("Wiki"),
+            into: None,
+            domains: vec!["a.example".to_owned()],
+            waits: false,
+        };
+        let changed = Event::SignUpChanged {
+            app: app("Wiki"),
+            changes: vec![Change {
+                field: hallkeep_core::SIGN_UP_OWN.to_owned(),
+                from: "false".to_owned(),
+                to: "true".to_owned(),
+            }],
+        };
+        for event in [on, changed] {
+            let mut asked = asked(vec![event]);
+            asked.risks = [Risk::OpensToOthers].into();
+            let said = says(&asked, &ops()).concat();
+            for part in [
+                "makes an organization of their own",
+                "Whoever asks for this says that the app keeps its customers apart by \"organization\".",
+                "whoever was ended at one customer gets back what they had",
+            ] {
+                assert!(said.contains(part), "{part}: {said}");
+            }
+        }
     }
 
     #[test]
@@ -2638,6 +2720,60 @@ mod tests {
         }
     }
 
+    /// Whoever says yes sees whose word is taken: the issuer and the title are whatever somebody wrote.
+    #[test]
+    fn a_yes_to_a_login_by_saml_names_the_host_and_every_certificate() {
+        let login = || Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Northwind".to_owned(),
+        };
+        let set_up = |more: serde_json::Value| {
+            let mut all = serde_json::json!({
+                "kind": "saml", "issuer": "https://login.northwind.example", "lets_in": "here_or_invited",
+            });
+            all.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            serde_json::from_value::<OutsideLoginNoted>(all).unwrap()
+        };
+        let whole = serde_json::json!({
+            "sign_in_address": "https://sso.evil.example/login.northwind.example",
+            "certificates": ["AB:CD", "EF:01"],
+        });
+        let leads = "It sends people to \"sso.evil.example\" to sign in, to the address \"https://sso.evil.example/login.northwind.example\". Whoever has the key to one of these certificates could come in as anybody who uses it: AB:CD, EF:01.";
+        let added = Event::OutsideLoginAdded {
+            login: login(),
+            set_up: set_up(whole.clone()),
+        };
+        assert_eq!(
+            will(&added, &[]),
+            format!("Add the outside login \"Northwind\" by SAML, turned off. {leads}")
+        );
+        let changed = Event::OutsideLoginChanged {
+            login: login(),
+            changes: vec![Change {
+                field: "certificates".to_owned(),
+                from: "AB:CD".to_owned(),
+                to: "AB:CD, EF:01".to_owned(),
+            }],
+            set_up: set_up(whole),
+        };
+        assert_eq!(
+            will(&changed, &[]),
+            format!(
+                "Change the outside login \"Northwind\". The certificates that its answers are taken by: \"AB:CD, EF:01\". Before: \"AB:CD\". After that: {leads}"
+            )
+        );
+        let empty = Event::OutsideLoginAdded {
+            login: login(),
+            set_up: set_up(serde_json::json!({})),
+        };
+        assert_eq!(
+            will(&empty, &[]),
+            "Add the outside login \"Northwind\" by SAML, turned off. It sends nobody anywhere yet. It takes no answers yet."
+        );
+    }
+
     /// Whoever says yes reads what the login let in, in counts, and beside it what becomes of the rules.
     #[test]
     fn turning_off_an_outside_login_says_whom_it_shuts_out() {
@@ -2699,12 +2835,13 @@ mod tests {
         let made = Event::OrganizationMade {
             organization: into.clone(),
             for_app: Some(app("Wiki")),
+            had_app: false,
             their_id: None,
             had_by: None,
         };
         let on = Event::SignUpTurnedOn {
             app: app("Wiki"),
-            into,
+            into: Some(into),
             domains: Vec::new(),
             waits: false,
         };
@@ -2746,6 +2883,7 @@ mod tests {
                 title: "Lakeside Bakery".to_owned(),
             },
             for_app: Some(app("Wiki")),
+            had_app: false,
             their_id: None,
             had_by: None,
         };

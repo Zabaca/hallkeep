@@ -23,8 +23,9 @@ use std::time::Duration as Pause;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Failure, Growing, MayTry, OWN_TRIES,
-    OrganizationId, PersonId, Rate, Ref, Storage, TRIES_OF_APPS, Tries, Try,
+    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, FEW_LETTERS_OF_OWN_CUSTOMER, Failure,
+    Growing, LETTERS_OF_OWN_CUSTOMERS, MayTry, OWN_TRIES, OrganizationId, PersonId, Rate, Ref,
+    Storage, TRIES_OF_APPS, Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
@@ -34,7 +35,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::keys::UNKNOWN_KEYS;
-use crate::scope::{InOrganization, Limits, System, Tx};
+use crate::scope::{Anywhere, InOrganization, Limits, System, Tx};
 use crate::together::Together;
 use crate::turns::{Caller, Turn};
 
@@ -72,6 +73,12 @@ const NOTED_OF_STRANGERS: Rate = Rate {
     every: Duration::seconds(5),
 };
 
+/// The letters of all organizations of one app that were made by signing up to it. Half of what they have in a day is
+/// there at once, and the other half comes in the course of it, so no day has more, wherever it begins.
+const LETTERS_OF_OWN: Rate = Rate {
+    at_once: LETTERS_OF_OWN_CUSTOMERS / 2,
+    every: Duration::milliseconds(24 * 60 * 60 * 1000 / (LETTERS_OF_OWN_CUSTOMERS / 2) as i64),
+};
 /// Those that are counted together: what they count for, and how many they leave alone.
 type Alike = (Count, i32);
 
@@ -90,6 +97,17 @@ fn hashed(kind: &str, parts: &[&[u8]]) -> [u8; 32] {
     let mut hash = [0; 32];
     hash.copy_from_slice(digest(&SHA256, &all).as_ref());
     hash
+}
+
+/// The address, in whichever case, that somebody has shown who made an organization of their own by signing up to this
+/// app. It hides nothing from whoever reads the database and guesses: the owner's address stands there as it is, and goes
+/// when this does.
+pub(crate) fn hash_of_address(app: AppId, address: &str) -> [u8; 32] {
+    let address = address.to_ascii_lowercase();
+    hashed(
+        "made one of their own",
+        &[app.as_uuid().as_bytes(), address.as_bytes()],
+    )
 }
 
 /// Where someone comes from, which many people can share. IPv6 gives each customer a network of
@@ -430,6 +448,31 @@ impl Memory {
 /// In whole seconds, and never too few.
 fn after(wait: Duration) -> MayTry {
     MayTry::After(Duration::seconds(wait.whole_seconds() + 1))
+}
+
+impl<S> Tx<S> {
+    /// Counts one more letter of an organization that somebody made by signing up to this app and that has sent
+    /// `sent` within a day. When there is none left it says from when on there is. It is counted with the change that
+    /// sends it: whatever undoes that gives it back.
+    pub(crate) async fn counts_with_all_own(
+        self,
+        app: Uuid,
+        sent: i64,
+        now: OffsetDateTime,
+    ) -> Result<(Tx<Anywhere>, Option<OffsetDateTime>)> {
+        let mut tx = self.enter(System::Tries).await?;
+        // A count alone need not wait for the disk. What it is counted with here does.
+        sqlx::query("SET LOCAL synchronous_commit TO DEFAULT")
+            .execute(tx.connection())
+            .await?;
+        let leaves = match sent < FEW_LETTERS_OF_OWN_CUSTOMER {
+            true => -i32::try_from(LETTERS_OF_OWN.at_once).unwrap_or(i32::MAX),
+            false => 0,
+        };
+        let count = ("letters_of_own", hashed("app", &[app.as_bytes()]));
+        let (given, next) = tx.take(count, LETTERS_OF_OWN, leaves, 1, now).await?;
+        Ok((tx.anywhere(), (given == 0).then_some(next)))
+    }
 }
 
 impl Tx<System> {

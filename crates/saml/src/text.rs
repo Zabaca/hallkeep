@@ -53,6 +53,11 @@ pub fn is_entity_id(text: &str) -> bool {
     is_plain(text) && !text.contains(' ') && text.chars().count() <= LONGEST_URI
 }
 
+/// Whether it can be the id of a customer's own server. People are found by it, so it ends by bytes.
+pub fn is_their_id(text: &str) -> bool {
+    is_entity_id(text) && text.len() <= LONGEST_URI
+}
+
 /// No more of it than a line in a log can have.
 pub fn cut(text: &str) -> String {
     match text.char_indices().nth(SHOWN) {

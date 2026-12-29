@@ -11,6 +11,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::manage::Setter;
+use crate::saml_keys::shown_fingerprint;
 use crate::{
     Acting, Agent, AgentId, Change, Made, MembershipId, Named, Once, OrganizationId,
     OutsideLoginId, PersonId, Storage,
@@ -31,6 +32,17 @@ pub fn outside_returns_to(origin: &str, login: OutsideLoginId) -> String {
     format!("{origin}/outside/back/{login}")
 }
 
+/// What we are called at a server that speaks SAML, which is also where our metadata is. **No two logins share it:**
+/// an answer that one server made for one organization would count at another that uses the same server.
+pub fn outside_saml_id(origin: &str, login: OutsideLoginId) -> String {
+    format!("{origin}/outside/saml/{login}")
+}
+
+/// Where such a server has the browser post its answer.
+pub fn outside_saml_answers_at(origin: &str, login: OutsideLoginId) -> String {
+    format!("{}/answer", outside_saml_id(origin, login))
+}
+
 /// The page on which an admin tries a login.
 pub fn outside_tried_at(
     origin: &str,
@@ -49,6 +61,8 @@ pub enum OutsideKind {
     },
     Google,
     GitHub,
+    /// The organization's own, which speaks SAML.
+    Saml(TheirSaml),
 }
 
 impl OutsideKind {
@@ -58,6 +72,24 @@ impl OutsideKind {
             Self::OpenId { .. } => "open_id",
             Self::Google => "google",
             Self::GitHub => "github",
+            Self::Saml(_) => "saml",
+        }
+    }
+
+    /// What the other server calls itself, where that is not known by the kind. One that speaks SAML often says it
+    /// only once it knows us.
+    pub fn issuer(&self) -> Option<&str> {
+        match self {
+            Self::OpenId { issuer } => Some(issuer),
+            Self::Saml(server) => server.issuer.as_deref(),
+            Self::Google | Self::GitHub => None,
+        }
+    }
+
+    pub fn saml(&self) -> Option<&TheirSaml> {
+        match self {
+            Self::Saml(server) => Some(server),
+            _ => None,
         }
     }
 
@@ -66,14 +98,125 @@ impl OutsideKind {
         match self {
             Self::Google => "Google",
             Self::GitHub => "GitHub",
-            Self::OpenId { issuer } => {
-                let host = issuer
-                    .split_once("://")
-                    .map_or(issuer.as_str(), |(_, at)| at);
-                host.split(['/', ':']).next().unwrap_or(host)
-            }
+            Self::Saml(_) => "SAML",
+            Self::OpenId { issuer } => host_in(issuer),
         }
     }
+}
+
+/// The host in an address, which says where it leads. Of one that a browser reads as it is written.
+pub fn host_in(address: &str) -> &str {
+    let at = address.split_once("://").map_or(address, |(_, at)| at);
+    at.split(['/', ':', '?', '#']).next().unwrap_or(at)
+}
+
+/// The most certificates that a login takes answers by. A server changes between two.
+pub const MOST_THEIR_CERTIFICATES: usize = 10;
+
+/// A server that speaks SAML, as far as an admin has said how it is reached and what it signs with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TheirSaml {
+    /// What it calls itself, letter for letter. **It is set once,** since people are known by it.
+    pub issuer: Option<String>,
+    /// Where people sign in there.
+    pub sign_in: Option<String>,
+    pub sign_in_set_at: Option<OffsetDateTime>,
+    /// **Whoever has the key to one of them comes in as anybody who is known by this login.**
+    pub certificates: Vec<TheirCertificate>,
+    /// The attributes that hold the address and the name of a person.
+    pub address_in: Option<String>,
+    pub name_in: Option<String>,
+}
+
+/// One that the other server signs with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TheirCertificate {
+    pub der: Vec<u8>,
+    /// SHA-256 over all of it.
+    pub fingerprint: [u8; 32],
+    /// SHA-256 over its public key. Two certificates can have one key, and whoever has that one signs for both.
+    pub key: [u8; 32],
+    pub ends_at: OffsetDateTime,
+    /// None until it is saved.
+    pub added_at: Option<OffsetDateTime>,
+    /// When an answer was last taken by it.
+    pub last_signed_at: Option<OffsetDateTime>,
+}
+
+/// What to change of such a server. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TheirSamlChange {
+    pub issuer: Option<String>,
+    pub sign_in: Option<String>,
+    /// All that it is to have. One that is there already stays as it was added.
+    pub certificates: Option<Vec<TheirCertificate>>,
+    pub address_in: Option<Option<String>>,
+    pub name_in: Option<Option<String>>,
+}
+
+/// What a change names as it, in the log and wherever else it is told.
+const SIGN_IN: &str = "sign_in_address";
+const CERTIFICATES: &str = "certificates";
+
+impl TheirSaml {
+    fn apply(
+        &mut self,
+        change: &TheirSamlChange,
+        set: &mut Setter<'_>,
+    ) -> Result<(), OutsideLoginFailure> {
+        if self.issuer.is_some() && change.issuer.is_some() && self.issuer != change.issuer {
+            return Err(OutsideLoginFailure::AnotherServer);
+        }
+        set.maybe("issuer", &mut self.issuer, &change.issuer.clone().map(Some));
+        set.maybe(
+            SIGN_IN,
+            &mut self.sign_in,
+            &change.sign_in.clone().map(Some),
+        );
+        let certificates = change.certificates.as_ref().map(|all| self.with(all));
+        set.set(
+            CERTIFICATES,
+            &mut self.certificates,
+            certificates.as_ref(),
+            |all| fingerprints(all).join(", "),
+        );
+        set.maybe(
+            "address_attribute",
+            &mut self.address_in,
+            &change.address_in,
+        );
+        set.maybe("name_attribute", &mut self.name_in, &change.name_in);
+        Ok(())
+    }
+
+    /// These and no others, each once. Those that are there already come first, as they are.
+    fn with(&self, all: &[TheirCertificate]) -> Vec<TheirCertificate> {
+        let is_in = |all: &[TheirCertificate], one: &TheirCertificate| {
+            all.iter().any(|other| other.fingerprint == one.fingerprint)
+        };
+        let stay = self.certificates.iter().filter(|one| is_in(all, one));
+        let mut becomes: Vec<_> = stay.cloned().collect();
+        for one in all {
+            if !is_in(&becomes, one) {
+                becomes.push(one.clone());
+            }
+        }
+        becomes
+    }
+}
+
+fn fingerprints(certificates: &[TheirCertificate]) -> Vec<String> {
+    let each = certificates.iter();
+    each.map(|one| shown_fingerprint(&one.fingerprint))
+        .collect()
+}
+
+/// Whether one of these changes would let somebody come in as whoever is connected, or have them type their password
+/// at another place.
+pub fn could_bring_in_another(changes: &[Change]) -> bool {
+    changes
+        .iter()
+        .any(|one| [SIGN_IN, CERTIFICATES].contains(&one.field.as_str()))
 }
 
 /// Whom a login brings in.
@@ -148,6 +291,12 @@ pub struct OutsideLoginNoted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<String>,
     pub lets_in: String,
+    /// Of a server that speaks SAML, where it has people sign in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_address: Option<String>,
+    /// Of the same, the fingerprint of each certificate that answers are taken by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub certificates: Vec<String>,
     /// Whether people came in by it when this was done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub on: bool,
@@ -155,13 +304,12 @@ pub struct OutsideLoginNoted {
 
 impl From<&OutsideLoginSettings> for OutsideLoginNoted {
     fn from(login: &OutsideLoginSettings) -> Self {
-        let issuer = match &login.kind {
-            OutsideKind::OpenId { issuer } => Some(issuer.clone()),
-            OutsideKind::Google | OutsideKind::GitHub => None,
-        };
+        let saml = login.kind.saml();
         Self {
             kind: login.kind.as_str().to_owned(),
-            issuer,
+            issuer: login.kind.issuer().map(str::to_owned),
+            sign_in_address: saml.and_then(|server| server.sign_in.clone()),
+            certificates: saml.map_or_else(Vec::new, |server| fingerprints(&server.certificates)),
             client_id: login.client_id.clone(),
             only: login.only.as_ref().map(OnlyIf::in_a_line),
             lets_in: login.lets_in.as_str().to_owned(),
@@ -190,6 +338,8 @@ pub struct OutsideLoginChange {
     /// `Some(None)` takes the condition away.
     pub only: Option<Option<OnlyIf>>,
     pub lets_in: Option<LetsIn>,
+    /// Of a server that speaks SAML alone.
+    pub saml: TheirSamlChange,
 }
 
 /// A new login, with the id that its secret is sealed for.
@@ -223,9 +373,17 @@ impl OutsideLoginSettings {
         &mut self,
         change: &OutsideLoginChange,
     ) -> Result<Vec<Change>, OutsideLoginFailure> {
+        let is_saml = self.kind.saml().is_some();
+        let has_client = change.client_id.is_some() || change.secret.is_some();
+        if is_saml && has_client || !is_saml && change.saml != TheirSamlChange::default() {
+            return Err(OutsideLoginFailure::OfAnotherKind);
+        }
         let mut changes = Vec::new();
         let mut set = Setter(&mut changes);
         set.text("title", &mut self.title, &change.title);
+        if let OutsideKind::Saml(server) = &mut self.kind {
+            server.apply(&change.saml, &mut set)?;
+        }
         let client_id = change.client_id.clone().map(Some);
         set.maybe("client_id", &mut self.client_id, &client_id);
         set.set("only", &mut self.only, change.only.as_ref(), |only| {
@@ -252,7 +410,7 @@ impl OutsideLoginSettings {
             self.has_secret = true;
         }
         let fits = match (&self.kind, &self.only) {
-            (OutsideKind::GitHub, Some(_)) => false,
+            (OutsideKind::GitHub | OutsideKind::Saml(_), Some(_)) => false,
             (OutsideKind::Google, Some(only)) => only.claim == GOOGLE_COMPANY,
             _ => true,
         };
@@ -268,7 +426,8 @@ impl OutsideLoginSettings {
     /// Whether only the people of somebody in particular can come by it. Anybody can have an account at Google or
     /// GitHub. Another server is one that the organization chose, and answers for.
     fn is_somebodys(&self) -> bool {
-        matches!(self.kind, OutsideKind::OpenId { .. }) || self.only.is_some()
+        let is_chosen = matches!(self.kind, OutsideKind::OpenId { .. } | OutsideKind::Saml(_));
+        is_chosen || self.only.is_some()
     }
 }
 
@@ -281,12 +440,21 @@ pub enum OutsideLoginFailure {
     TooMany,
     /// "Everybody who comes by it" would be everybody there is.
     OpenToTheWorld,
-    /// GitHub signs nothing that could be asked for, and Google only whose accounts it is.
+    /// GitHub signs nothing that could be asked for, Google only whose accounts it is, and whoever has SAML has a
+    /// server of their own.
     CannotNarrow,
+    /// Only a server that speaks SAML has certificates here, and it alone has no client ID and no secret.
+    OfAnotherKind,
+    /// What a server calls itself was said once. Another one has other people, so it is another login.
+    AnotherServer,
+    /// Another login of the organization leads to this server by SAML already.
+    SameServer,
     /// People come in by it, so it is turned off before anything but its title changes.
     IsOn,
     /// Somebody is connected by it, or an agent that it let in goes on.
     WasUsed,
+    /// Somebody is connected by it, so whoever could sign for its server could come in as them.
+    IsConnected,
     /// Without it no owner could come in any more.
     NoOwnerLeft,
 }
@@ -540,6 +708,134 @@ mod tests {
             ..OutsideLoginChange::default()
         };
         assert_eq!(google.apply(&wider).map(|_| 0), world);
+    }
+
+    fn certificate(of: u8, key: u8) -> TheirCertificate {
+        TheirCertificate {
+            der: vec![of],
+            fingerprint: [of; 32],
+            key: [key; 32],
+            ends_at: OffsetDateTime::UNIX_EPOCH,
+            added_at: None,
+            last_signed_at: None,
+        }
+    }
+
+    fn by_saml(saml: TheirSamlChange) -> OutsideLoginChange {
+        OutsideLoginChange {
+            saml,
+            ..OutsideLoginChange::default()
+        }
+    }
+
+    /// Refusal R68: whoever could say later what the server calls itself would take over whoever is known by it.
+    #[test]
+    fn what_a_server_by_saml_calls_itself_is_said_once() {
+        let called = |name: &str| {
+            by_saml(TheirSamlChange {
+                issuer: Some(name.to_owned()),
+                ..TheirSamlChange::default()
+            })
+        };
+        let mut login = login(OutsideKind::Saml(TheirSaml::default()));
+        assert_eq!(login.kind.issuer(), None);
+        for (name, expected) in [
+            ("https://sso.example.com", Ok(1)),
+            ("https://sso.example.com", Ok(0)),
+            (
+                "https://sso.example.com/",
+                Err(OutsideLoginFailure::AnotherServer),
+            ),
+        ] {
+            let changed = login.apply(&called(name)).map(|changes| changes.len());
+            assert_eq!(changed, expected, "{name}");
+        }
+        assert_eq!(login.kind.issuer(), Some("https://sso.example.com"));
+    }
+
+    #[test]
+    fn no_kind_takes_what_is_anothers() {
+        let saml = OutsideKind::Saml(TheirSaml::default());
+        let another = OutsideLoginFailure::OfAnotherKind;
+        let text = || Some("a".to_owned());
+        let certificates = by_saml(TheirSamlChange {
+            certificates: Some(Vec::new()),
+            ..TheirSamlChange::default()
+        });
+        for (kind, change, why) in [
+            (OutsideKind::Google, certificates.clone(), another),
+            (other(), certificates, another),
+            (
+                saml.clone(),
+                OutsideLoginChange {
+                    client_id: text(),
+                    ..OutsideLoginChange::default()
+                },
+                another,
+            ),
+            (
+                saml.clone(),
+                OutsideLoginChange {
+                    secret: Some(SealedOutsideSecret(b"a".to_vec())),
+                    ..OutsideLoginChange::default()
+                },
+                another,
+            ),
+            (
+                saml.clone(),
+                OutsideLoginChange {
+                    only: only("team"),
+                    ..OutsideLoginChange::default()
+                },
+                OutsideLoginFailure::CannotNarrow,
+            ),
+        ] {
+            assert_eq!(login(kind).apply(&change), Err(why), "{change:?}");
+        }
+        // Whoever comes by it is theirs.
+        let everybody = OutsideLoginChange {
+            lets_in: Some(LetsIn::Everybody),
+            ..OutsideLoginChange::default()
+        };
+        assert!(login(saml).apply(&everybody).is_ok());
+    }
+
+    /// One that is there stays as it was added, whoever sends it again, and the log has each by its fingerprint.
+    #[test]
+    fn certificates_are_told_by_fingerprint_and_stay_as_they_were_added() {
+        let there = TheirCertificate {
+            added_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..certificate(1, 1)
+        };
+        let mut login = login(OutsideKind::Saml(TheirSaml {
+            certificates: vec![there.clone()],
+            ..TheirSaml::default()
+        }));
+        let mut set = |all: Vec<TheirCertificate>| {
+            let changes = login.apply(&by_saml(TheirSamlChange {
+                certificates: Some(all),
+                ..TheirSamlChange::default()
+            }));
+            let is = login.kind.saml().unwrap().certificates.clone();
+            (changes.unwrap(), is)
+        };
+        let (one, two) = (certificate(1, 1), certificate(2, 1));
+        assert_eq!(set(vec![one.clone()]), (Vec::new(), vec![there.clone()]));
+        let (changes, is) = set(vec![two.clone(), one, two.clone()]);
+        assert_eq!(is, [there, two.clone()]);
+        let [first, second] = ["01", "02"].map(|byte| [byte; 32].join(":"));
+        assert_eq!(changes[0].to, format!("{first}, {second}"));
+        assert!(could_bring_in_another(&changes));
+        assert_eq!(set(vec![two.clone()]).1, [two]);
+
+        let noted = OutsideLoginNoted::from(&login);
+        assert_eq!(noted.certificates, [second]);
+        login.on = true;
+        let sent = by_saml(TheirSamlChange {
+            sign_in: Some("https://sso.example.com/in".to_owned()),
+            ..TheirSamlChange::default()
+        });
+        assert_eq!(login.apply(&sent), Err(OutsideLoginFailure::IsOn));
     }
 
     #[test]
