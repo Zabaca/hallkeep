@@ -222,8 +222,8 @@ impl<'a> Asked<'a> {
         &self.to
     }
 
-    #[cfg(any(test, feature = "fuzz"))]
-    pub(crate) fn sent_at(&self) -> Option<OffsetDateTime> {
+    /// When it says that it was made, to try an old one as if it had just come.
+    pub fn sent_at(&self) -> Option<OffsetDateTime> {
         self.unproven.sent_at()
     }
 

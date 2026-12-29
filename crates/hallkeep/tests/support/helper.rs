@@ -126,3 +126,13 @@ impl Told {
         }
     }
 }
+
+/// How much there is in each table.
+pub async fn everything(server: &Server) -> String {
+    let count = "SELECT string_agg(table_name || ' ' || (xpath('/row/n/text()', query_to_xml(
+            format('SELECT count(*) AS n FROM hallkeep.%I', table_name), false, true, '')))[1]::text,
+            ', ' ORDER BY table_name)
+        FROM information_schema.tables
+        WHERE table_schema = 'hallkeep' AND table_type = 'BASE TABLE'";
+    server.database.value(count).await
+}
