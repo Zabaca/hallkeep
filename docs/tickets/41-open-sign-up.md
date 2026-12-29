@@ -321,7 +321,7 @@ Both settings are there, by API, command and MCP, off until somebody sets them. 
 
 **An agent that lets in somebody from outside** waits for a person, whichever way it does so: by a yes to the asking, by access given to them or to a group that they are in, or by putting them into a group that has some. The risk is `lets_in_stranger`. A person who does it themselves is not asked again. Once somebody was let in they are a stranger no more. When it was done at the machine the mark stays, so an agent can be asked once more.
 
-**Many at once** is a command alone, `hallkeep access-request decline --domain bad.example`, some 60 lines. It says no to each by the route that is there, so the log has every one, and only to whoever signed up by themselves: somebody who was invited from that domain stays in the list. The console has no button for it.
+**Many at once** is a command alone, `hallkeep access-request decline --domain bad.example`, some 70 lines. It says no to each by the route that is there, so the log has every one, and only to whoever signed up by themselves: somebody who was invited from that domain stays in the list. The console has no button for it.
 
 **On the heap now:** the steps of a plan and the weighing of a change. Together they came to more than a thread's 2 MiB of stack in a build for tests.
 
