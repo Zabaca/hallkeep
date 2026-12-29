@@ -306,6 +306,29 @@ Built 2026-12-28: an owner or an admin adds a login by the API, enters its retur
 - In a real browser (`tests/browser/journeys/onward.spec.ts`, three of them) somebody goes as far as GitHub's address, where the browser is stopped, and comes back with a no. A yes is walked only without a browser.
 - That fifty questions at once are the right number, and how long a small server takes.
 
+## Result of part 2a, the way in
+
+Built 2026-12-28, on part 1. Part 2 is two pull requests: this one (0062) is all that somebody meets who comes by an outside login, and 2b is the switch. **Nobody can turn a login on yet but with SQL, as whoever runs the database:** a trigger of 0062 refuses it to the program, whatever a route, a file, a key or a yes would say, and 2b takes that trigger away in a migration of its own.
+
+**Where things are:** the pages in `signin` `coming.rs` (from "who came" on, nothing there knows OpenID), what is kept in `store` `outside_people.rs`, the walks in `hallkeep` `outside_coming.rs`.
+
+**Decided here**
+
+- **Coming back, an unknown account is led on to a page of its own,** `/outside/account/{id}`, for this browser and for an hour. So the code leaves the address, and the page can be loaded again after signing in.
+- **"Just now" is what somebody showed by themselves.** A yes to an agent, a risky change, an app with `prompt=login` or `max_age` and one with `ForceAuthn` pass over an outside login, however short ago. Whoever may only come by one, where the rules take nothing else, shows a passkey for these. `auth_time` comes with part 5.
+- **An organization's own rules do not have to take what somebody connects with:** showing who they are here is enough, by means of their own in full.
+- **The button is not shown** where means of one's own are asked for, nor to whoever came by that login within the last fifteen minutes and was asked for more: it would lead round in a circle.
+- **The other server's faults are written down** for the admins, with the number that the page shows, and as often as other refusals of strangers. Somebody's own no is not.
+- **One account is one row in an organization.** With two logins there at one server, connecting it by the second moves it there, and only the person themselves can. By the first they are then asked to connect again. Two such logins are of no use that I can see.
+- `?through=` shows the logins of the organization that it names, also on the way to an app that does not open through it.
+
+**Checked with:** the made-up server of part 1, and one check after the other broken by hand, fourteen of them. Thirteen were seen by a test. The fourteenth, that the browser is the one that left, is looked at twice, here and in the crate, and one of the two is enough. The page of an unknown account took 48 to 49 ms at the median for each of four kinds of address, 150 times each in turn.
+
+**Not checked**
+
+- **No real server through the program, and nobody signed in to Google or GitHub,** as in part 1.
+- In three real browsers somebody leaves by the link and comes back with a no. The pages after a yes were looked at once in one browser, at two widths, light and dark, and held to WCAG AA by axe. No test does that again.
+
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
 - **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.

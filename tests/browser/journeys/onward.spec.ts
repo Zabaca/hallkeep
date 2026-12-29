@@ -298,7 +298,33 @@ test("trying an outside login leads on to the other server, and back", async ({ 
 
   // It is over, whoever opens that address once more.
   await page.reload();
-  await expect(page.getByRole("alert")).toContainText("This sign-in is over");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing came of it");
+  await expect(page.getByText("This sign-in is over")).toBeVisible();
+
+  // Turned on, somebody who is not signed in leaves by a link, and is told what they said there. Only SQL turns one on
+  // yet. What comes after a yes is walked in crates/hallkeep/src/outside_coming.rs.
+  await hallkeep.database`UPDATE outside_logins SET disabled_at = NULL`;
+  // Playwright holds no request that a redirect leads to, and this one would leave the machine. So a page of the
+  // test's own goes on in the place of our 303.
+  await page.route(`${hallkeep.address}/outside/go/**`, async (route) => {
+    const answer = await route.fetch({ maxRedirects: 0 });
+    expect(answer.status()).toBe(303);
+    const { location, ...headers } = answer.headers();
+    const body = `<meta http-equiv="refresh" content="0;url=${location?.replaceAll("&", "&amp;")}">`;
+    await route.fulfill({ status: 200, headers: { ...headers, "content-type": "text/html" }, body });
+  });
+  await page.context().clearCookies();
+  await page.goto(`${hallkeep.address}/sign-in`);
+  await look("sign-in-outside");
+  await follow(page, "Go on with GitHub");
+  await follow(page, "Cancel");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing was sent from GitHub");
+  await look("outside-not-in");
+  await follow(page, "Try again");
+  await follow(page, "Cancel");
+  await follow(page, "Sign in another way");
+  await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+  expect(left).toHaveLength(3);
 });
 
 // The one page whose policy lets a form lead anywhere (ADR 0008). With the app's own address in it, Chromium
