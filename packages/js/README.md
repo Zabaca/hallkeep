@@ -48,7 +48,8 @@ async function app(request: Request): Promise<Response> {
          ${session.hasRole("editor") ? "<p>You may write here.</p>" : ""}
          <form method="post" action="${hallkeep.signOutPath}"><button>Sign out</button></form>`
       : `<a href="${hallkeep.signInPath("/")}">Sign in</a>`;
-    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+    // Kept by no browser: the button Back would show it to whoever sits there after them.
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   } catch (error) {
     if (error instanceof HallkeepError) return hallkeep.problem(error, request); // such as: Hallkeep did not answer
     throw error;
@@ -79,25 +80,48 @@ createServer(async (req, res) => {
 }).listen(3000);
 ```
 
-On **Express**, before anything that reads a body:
+On **Express** 4 and 5 (tried with 4.22 and 5.3), before anything that reads a body:
 
-```js
+```ts
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import { HallkeepError } from "@hallkeep/js";
 import { send, toRequest } from "@hallkeep/js/node";
 
-app.use(async (req, res, next) => {
-  res.locals.request = toRequest(req, "http://localhost:3000"); // the app's own address
-  const answer = await hallkeep.handle(res.locals.request);
-  if (answer) return send(answer, res);
-  next();
-});
+/** Express 4 does not catch what an async function throws, and one such error ends Node, for everyone. */
+const caught =
+  (does: (...of: Parameters<RequestHandler>) => Promise<unknown>): RequestHandler =>
+  (req, res, next) =>
+    void does(req, res, next).catch(next);
 
-// your body parsers and routes, each with `await hallkeep.session(res.locals.request, ...)`
+const app = express();
+app.use(
+  caught(async (req, res, next) => {
+    const request = toRequest(req, "http://localhost:3000"); // the app's own address
+    res.locals.request = request;
+    const answer = await hallkeep.handle(request);
+    if (answer) return send(answer, res);
+    res.set("cache-control", "no-store"); // for every page behind signing in
+    next();
+  }),
+);
 
-app.use((error, req, res, next) => {
+// your body parsers here, then each of your addresses in `caught`
+app.get(
+  "/o/:organization/notes",
+  caught(async (req, res) => {
+    const { organization } = req.params as { organization: string };
+    const session = await hallkeep.session(res.locals.request, { organization });
+    if (!session) return res.redirect(hallkeep.signInPath(req.originalUrl, { organization }));
+    res.type("text").send(`Notes of ${session.organization.title}`);
+  }),
+);
+
+// after all of them
+const refused: ErrorRequestHandler = (error, req, res, next) => {
   if (!(error instanceof HallkeepError)) return next(error);
-  return send(req.path.startsWith("/api/") ? error.response() : hallkeep.problem(error, res.locals.request), res);
-});
+  send(req.path.startsWith("/api/") ? error.response() : hallkeep.problem(error, res.locals.request), res).catch(next);
+};
+app.use(refused);
 ```
 
 A framework that has the web's own `Request` gives it to `handle` and `session` as it is.
@@ -143,11 +167,15 @@ Each customer is an organization, and **a sign-in is somebody at one of them.** 
    A browser has one sign-in. Somebody who goes over to Harbor Books in one tab still has a form of Lakeside Bakery open in another, and without this it would write into the wrong one. With it, that throws a `HallkeepError` with the code `organization` (409), and `hallkeep.problem` answers with a page that has the button to go over. The same goes for what the script of a page fetches: give the organization in those addresses too. One that is given and is undefined, as when a route has another name for it, is an error and not a sign-in at any.
 3. **Look at the role each time:** `session.hasRole("editor")`. The app names its roles once, in `roles`, and any other is an error. Roles are those at this organization.
 
-**Your own forms need a guard against sister hosts.** The cookie does not come with a form of another site, but it does with one of `other.example.com` when the app is at `app.example.com`. The library's routes turn that away, and yours can too:
+**Your own forms need a guard against sister hosts.** The cookie does not come with a form of another site, but it does with one of `other.example.com` when the app is at `app.example.com`. The library's routes turn that away, and yours do it with this, for whatever is not `GET` or `HEAD`:
 
 ```js
-if (request.method === "POST" && request.headers.get("sec-fetch-site") !== "same-origin") return new Response(null, { status: 403 });
+const site = request.headers.get("sec-fetch-site");
+const isOurs = site ? site === "same-origin" : request.headers.get("origin") === "http://localhost:3000"; // the app's own address
+if (!isOurs) return new Response(null, { status: 403 });
 ```
+
+An older browser sends no `Sec-Fetch-Site`, and each sends `Origin` with a form. What has neither comes from no page of yours.
 
 To go over, a form sends a `POST` to `hallkeep.switchPath`, with the field `organization` or without it to be asked, and with `return_to`. A link cannot do it. `signInPath("/", { organization })` leads somebody who is not signed in yet to that one.
 

@@ -6,7 +6,7 @@ Stop and say so when the app is only code in a browser, or stands under a path s
 
 ## 1. Find out
 
-Read the app first: every address that it answers, where it keeps data, what reads a request's body, how its tests start it. Then ask your person, once and together, only for what you could not find:
+Read the app first: every address that it answers, where it keeps data, what reads a request's body, how its tests start it, and whether anything checks its types. Then ask your person, once and together, only for what you could not find:
 
 | Ask | When nobody can say |
 |---|---|
@@ -33,10 +33,13 @@ hallkeep app add tasks-dev --title "Tasks (dev)" \
 The secret is in that file and is never shown again. Do not print it. Put it where the app reads its settings, and make sure that git leaves both files out before you write them:
 
 ```sh
+echo >> .env   # what is there may not end its last line
 jq -r '"HALLKEEP_ISSUER=\(.settings.issuer)\nHALLKEEP_CLIENT_ID=\(.settings.client_id)\nHALLKEEP_CLIENT_SECRET=\(.settings.client_secret)"' hallkeep-app.json >> .env
 echo "HALLKEEP_SECRET=$(openssl rand -base64 32)" >> .env
 rm hallkeep-app.json
 ```
+
+Bun reads `.env` by itself. **Node does not:** start the app with `node --env-file=.env`, in `package.json` too.
 
 Then the roles, and who has access. Nobody has, not even an owner:
 
@@ -47,13 +50,23 @@ hallkeep access grant --app tasks-dev --person robin@example.com --role editor
 
 **Exit code 9 means that a person has to say yes.** Nothing was done, and a link was printed. Give it to your person, and do not send the command again: Hallkeep does it when they have said yes. `hallkeep approval show <id>` says what has become of it. Do not look for another way to the same thing.
 
+**Another customer** is `hallkeep app customers add tasks-dev --title "Lakeside Bakery" --owner june@example.com`, once your person wants a real one. It always waits for a person (9), and that is right. Do not wait with it: nothing in the app needs to know a customer beforehand, so go on with step 3. The tests of step 4 have two organizations without it, and so does `scripts/demo`, below.
+
 ## 3. Change the app
 
 In this order. Each step leaves an app that runs.
 
-1. **Make `hallkeep` once,** in a file of its own, from the settings. A setting that is missing stops the app at the start.
+1. **Make `hallkeep` in a function of the settings,** in a file of its own, and call it once, where the app starts. Tests import that file too, and they have no settings:
+
+   ```ts
+   export const makeHallkeep = (settings: { issuer: string; clientId: string; clientSecret: string; secret: string; url: string }) =>
+     createHallkeep({ ...settings, store: memoryStore(), roles: ["editor"] });
+   export type Hallkeep = ReturnType<typeof makeHallkeep>;
+   ```
+
+   A setting that is missing stops the app at the start, with its name. The library refuses `http` in `issuer` and `url` unless it is `localhost`, and a `secret` of less than 32 bytes in base64.
 2. **`handle` before everything,** also before whatever reads a request's body: Hallkeep tells of a sign-out in one. The README has it for Bun, Node, Express and Workers.
-3. **Give all data an organization.** A column `organization_id` in every table that people see something of, filled for what is there, and never empty. Then **the organization is the first argument of every function that reads or writes,** and stands in every `WHERE`, also where there is an id: `WHERE organization_id = ? AND id = ?`. Do it so that a call without it does not compile.
+3. **Give all data an organization.** A column `organization_id` in every table that people see something of, filled for what is there, and never empty. Then **the organization is the first argument of every function that reads or writes,** and stands in every `WHERE`, also where there is an id: `WHERE organization_id = ? AND id = ?`. Do it so that a call without it does not compile. Node and Bun only take the types out and check none, so let the tests run `tsc --noEmit` too, or have each of these functions throw when the organization is empty.
 4. **Ask for the session at every address,** and refuse without it. Go through the list of step 1 and leave none out: pages, forms, what scripts fetch, files, sockets.
 
    ```ts
@@ -66,10 +79,12 @@ In this order. Each step leaves an app that runs.
    Without a session a page leads to `hallkeep.signInPath(path, { organization })`, and what a script fetches gets 401.
 5. **From there on use `session.organization.id`,** and not the address, the body or a header.
 6. **Look at the role in each address that changes something:** `session.hasRole("editor")`, else 403. Before what cannot be undone, such as deleting, take `refresh` in the place of `session`. Hide the button as well, for whoever reads only.
-7. **Turn away what another host sends:** whatever is not `GET` or `HEAD` and has a `Sec-Fetch-Site` other than `same-origin` gets 403.
+7. **Turn away what another host sends:** whatever is not `GET` or `HEAD` needs `Sec-Fetch-Site: same-origin`. Where that header is missing, `Origin` has to be the app's own address. Anything else gets 403. The README has the three lines, under "Your own forms".
 8. **Who did it** is `session.person.sub`, with `session.person.name` to show. Take away any field where people typed who they are.
 9. **Catch `HallkeepError`** around all of it: `hallkeep.problem(error, request)` for a page, `error.response()` for a script or an API. Do not turn it into "not signed in": somebody who is at another customer in this browser, or whose Hallkeep does not answer, is signed in.
-10. **Signing out** is a form that sends a `POST` to `hallkeep.signOutPath`. With several customers there is one more, to `hallkeep.switchPath`.
+10. **Send `cache-control: no-store`** with every page, file and answer behind signing in. Without it the button Back shows them after signing out, to whoever sits there next.
+11. **Let no error end the app.** Express 4 does not catch what an `async` function throws, and then one address of another organization ends Node for everybody. The README has `caught` for it.
+12. **Signing out** is a form that sends a `POST` to `hallkeep.signOutPath`. With several customers there is one more, to `hallkeep.switchPath`.
 
 Never:
 
@@ -80,32 +95,45 @@ Never:
 
 ## 4. Try it
 
-**Without a person.** Give the app a stand-in in its own tests, so that they need no Hallkeep. `hallkeep` is what you made in step 3, and nothing is asked when it is made:
+**Without a person.** Give the app a stand-in in its own tests, so that they need no Hallkeep. Nothing is asked when `hallkeep` is made, so made-up settings do:
 
 ```ts
-function signedIn(id: string, roles: string[]): typeof hallkeep {
-  const session = async (_request: Request, at?: { organization?: string }) => {
-    if (at?.organization !== id) throw new HallkeepError("organization", "Another organization.", { organization: at?.organization ?? "" });
+const hallkeep = makeHallkeep({
+  issuer: "https://login.example.com",
+  clientId: "tasks",
+  clientSecret: "made up",
+  secret: randomBytes(32).toString("base64"),
+  url: "http://localhost:3000",
+});
+
+/** Ana, signed in at one organization. `now` is what Hallkeep says of her roles when it is asked by `refresh`. */
+function signedIn(id: string, roles: string[], now = roles): Hallkeep {
+  const as = (has: string[]) => async (_request: Request, at?: { organization?: string }) => {
+    if (at && at.organization !== id) throw new HallkeepError("organization", "Another organization.", { organization: at.organization ?? "" });
     return {
-      person: { sub: "person-1", name: "Ana Duarte" },
+      person: { sub: "person-1", name: "Ana <Duarte>" },
       organization: { id, name: "lakeside-bakery", title: "Lakeside <Bakery>" },
-      roles,
-      hasRole: (role: string) => roles.includes(role),
+      roles: has,
+      hasRole: (role: string) => has.includes(role),
       accessToken: "",
       expiresAt: new Date(Date.now() + 300_000),
     };
   };
-  return { ...hallkeep, session, refresh: session } as typeof hallkeep;
+  return { ...hallkeep, session: as(roles), refresh: as(now) } as unknown as Hallkeep;
 }
 ```
 
-Write these tests, and see each go red when you take out the line that it is for:
+`hallkeep` itself is the app with nobody signed in. Write these tests, and see each go red when you take out the line that it is for:
 
 - [ ] Nobody signed in: every address of your list leads to signing in or gives 401, and none gives data.
 - [ ] The same person at two organizations: what is kept at one is not in any list of the other, and its id gives 404 there, for reading, changing and deleting.
-- [ ] Signed in at one organization, with an address of the other: 409, and nothing is changed.
+- [ ] Signed in at one organization, with an address of the other: 409, nothing is changed, and the app answers the next request.
+- [ ] Several customers: every page behind signing in has the form to `hallkeep.switchPath`, and the front page leads to the organization where somebody is now, tried with two stand-ins, one at each.
 - [ ] Somebody without the role: 403 at every address that changes something, also without the button.
-- [ ] A `POST` with `Sec-Fetch-Site: same-site`: 403.
+- [ ] **A role that was taken away a minute ago:** with `signedIn(id, ["editor"], [])`, each address that does what cannot be undone gives 403, and nothing is gone. It goes red when one of them takes `session` in the place of `refresh`.
+- [ ] A `POST` with `Sec-Fetch-Site: same-site`, one with neither that nor `Origin`, and one with only the `Origin` of another host: 403.
+- [ ] Every address of your list that gives data sends `cache-control: no-store`.
+- [ ] A name and a title with `<` in them stand in every page as text.
 - [ ] The data from before belongs to the organization that you were told, after the change ran on a copy of it.
 
 **With the real Hallkeep,** still without a person:
@@ -118,7 +146,54 @@ curl -sL -c jar -b jar http://localhost:3000/auth/sign-in | grep -i '<title>'; r
 
 The last one says `Sign in to Tasks (dev)`. When it says `This app cannot sign you in yet`, an address or a setting is not as Hallkeep has it: `hallkeep app show tasks-dev`.
 
-**With a person.** You cannot sign in for them: it takes their passkey. Ask them to open the app in Chrome or Firefox, sign in, change something and sign out. Then `hallkeep app show tasks-dev --json` has `"ever_worked": true` under `sign_ins`. When it did not work, ask for the reference on the page: `hallkeep explain <reference>` says why, and what mends it.
+**As made-up people, on `scripts/demo`.** That is a Hallkeep to try on, in its repository, where nobody is real. When yours is one, you can be them, also where a person has to say yes. **On any other Hallkeep you never are:** not with a passkey that you made, and not at a link that is for somebody.
+
+```sh
+scripts/demo                      # prints the address, and a key for you
+scripts/demo customer tasks-dev   # once the app and its roles are there
+```
+
+The second opens the app to another organization, Lakeside Bakery, and prints three links: Ana Duarte's at Northwind Dental, where she has every role, Ana's at Lakeside Bakery, where she has none, and June Abara's, who owns Lakeside Bakery and has every role. So there is one person at two organizations, and somebody whose data she must not reach. With `npm install --no-save playwright` and `npx playwright install chromium`:
+
+```js
+// people.mjs: node people.mjs LINK LINK LINK, in the order in which they were printed. Each works once.
+import { chromium } from "playwright";
+
+const app = "http://localhost:3000";
+const browser = await chromium.launch();
+
+/** Somebody with a device of their own, who makes a passkey at their link. */
+async function person(link) {
+  const page = await (await browser.newContext()).newPage();
+  const device = await page.context().newCDPSession(page);
+  await device.send("WebAuthn.enable");
+  const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true };
+  await device.send("WebAuthn.addVirtualAuthenticator", { options });
+  await page.goto(link);
+  const old = page.getByRole("radio", { name: /^Keep/ }); // an owner's link asks what becomes of the old keys
+  if (await old.count()) await old.check();
+  await page.getByRole("button", { name: /passkey/ }).first().click();
+  await page.waitForURL((url) => !/^\/(invitation|recover)/.test(url.pathname));
+  return page;
+}
+
+const [anaHere, anaThere, juneThere] = process.argv.slice(2);
+const ana = await person(anaHere);
+await ana.goto(anaThere);
+await ana.getByRole("button", { name: "Join as Ana Duarte" }).click();
+await ana.waitForURL((url) => !url.pathname.startsWith("/invitation"));
+const june = await person(juneThere);
+
+await june.goto(`${app}/auth/sign-in`); // she is in the app now, at Lakeside Bakery
+await ana.goto(`${app}/auth/sign-in`); // and Ana is asked where
+await ana.getByRole("link", { name: "Open it in Northwind Dental" }).click();
+// From here on it is your app. Let June write. Let Ana write at Northwind Dental, go over with your button,
+// read June's at Lakeside Bakery and change nothing there, by the pages and by addresses that you send with
+// ana.context().request. Then back, and what is hers is there again.
+await browser.close();
+```
+
+**With a person.** Real people sign in by themselves: it takes their passkey. Ask yours to open the app in Chrome or Firefox, sign in, change something and sign out. Then `hallkeep app show tasks-dev --json` has `"ever_worked": true` under `sign_ins`. When it did not work, ask for the reference on the page: `hallkeep explain <reference>` says why, and what mends it.
 
 ## 5. Say what you did
 

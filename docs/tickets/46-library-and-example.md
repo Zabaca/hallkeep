@@ -178,10 +178,25 @@ Two readers: one tried to mix customers up, with an app written by the README al
 
 **Two pages:** [`docs/apps/README.md`](../apps/README.md) for whoever builds an app (what to decide, what the app does, what it cannot count on, another customer, before it is for real, when it does not work, without the library), and [`docs/apps/agents.md`](../apps/agents.md) for an agent (what to find out, the commands, the order of the changes, what never to do, what to test, what to report). The reference stays in the library's README, which has Express now.
 
-**The page for agents was followed once by its writer,** on a small Express app with SQLite, without sign-in and with data in it, against `scripts/demo` with an agent's key: tests as the page asks, the types, the three `curl` lines, and a sign-in, a change and a sign-out in a browser. That is no trial, since the writer knows the library. The trial with a fresh agent is the lead's.
+**The page for agents was followed once by its writer,** on a small Express app with SQLite, without sign-in and with data in it, against `scripts/demo` with an agent's key: tests as the page asks, the types, the three `curl` lines, and a sign-in, a change and a sign-out in a browser. That is no trial, since the writer knows the library.
 
 **Found by it, and mended:** on Express the library took the body away from the app. `toRequest` began to read as soon as it was called, so the app's own parser got an empty form, or waited for ever for a longer one. It reads now when somebody asks.
 
 **From `later.md`:** the page names the parameter `organization` (PR 186) and says that a changed role is up to five minutes late.
 
 **Not in the pages:** Next.js, Fastify and others by name, since none was tried. The README says what holds for each: one that has the web's `Request` gives it as it is.
+
+### The trial (2026-12-29)
+
+**A fresh agent added sign-in in 28 minutes, with the agents' page alone,** to the same small Express app, for several customers. 7 of the minutes it waited for a yes. Two organizations were kept apart by id and by address, whoever had no role changed nothing, and somebody whose access was taken was out after 1.5 seconds. It did not show one person at two organizations, nor going over from one to the other; the next trial does.
+
+**What it met, and what the reading found, is mended:**
+
+- **On Express 4 an address of another organization ended the app for everybody,** since nothing there catches what an async function throws. The README's part has `caught`, is strict TypeScript, and is run by a test on Express 4.22 and 5.3.
+- **`cache-control: no-store` was asked for under React alone.** It is a step and a test now, and stands in the README's first example.
+- **No test noticed a delete that takes `session` in place of `refresh`.** The stand-in says both what the roles were and what they are now, and the list has the test.
+- **The stand-in** answers without an organization too, and `hallkeep` is made by a function, so tests need no settings.
+- **One rule for a form of another host** in the README, the page and the example: `Sec-Fetch-Site`, and `Origin` where it is missing.
+- **Another customer** is `hallkeep app customers add` (42c). An agent waits for a person there and at both ends of an offer, and goes on meanwhile.
+- **`scripts/demo customer APP`** opens an app to a second organization and prints links for its owner and for Ana Duarte, who is at both. The page has a script with a virtual passkey that comes in by them.
+- Smaller: types that nothing checks, `node --env-file`, a `.env` that does not end its last line.

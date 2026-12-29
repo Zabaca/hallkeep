@@ -2,7 +2,7 @@
 
 You build an app in TypeScript, and people are to sign in to it with Hallkeep. This page says what is yours to decide, what the app has to do, and in which order. [`@hallkeep/js`](../../packages/js/README.md) does the protocol, and its README is the reference. [examples/app](../../examples/app/README.md) is a whole app that does all of this, up with one command.
 
-**If an agent does the work,** give it [the page for agents](agents.md), an address of a Hallkeep to try on, and a key. It needs nothing of this page. What you decide below, it will ask you.
+**If an agent does the work,** give it [the page for agents](agents.md), an address of a Hallkeep to try on, and a key. It has all that is needed to do the work. What you decide below, it will ask you.
 
 All that the links here lead to is at https://github.com/Zabaca/hallkeep.
 
@@ -24,6 +24,7 @@ Groups are not for this. An organization makes its own, and one of a customer's 
 3. **It keeps everything by the organization's id** and looks for it by that. Nobody's `sub` is enough: it is the same at every organization that they are at.
 4. **It looks at the role where something is done,** and not only where the button is drawn.
 5. **It takes a form only from its own pages.**
+6. **It lets no browser keep a page behind signing in** (`cache-control: no-store`). Otherwise the button Back shows it after signing out, to whoever sits there next.
 
 What goes wrong without the second and the third is quiet: somebody reads or changes the data of another customer, and nothing says so. So try the app with two organizations before you give it to anybody, also when you have one customer.
 
@@ -36,16 +37,18 @@ What goes wrong without the second and the third is quiet: somebody reads or cha
 
 ## Another customer
 
-For now a customer is made at the machine that Hallkeep runs on, and takes your app by saying yes to an offer:
-
 ```sh
-hallkeep organization create "Lakeside Bakery" --owner june@example.com   # at the machine; prints a link for June
-hallkeep offer make notes --to <the id of Lakeside Bakery>                # you
-hallkeep offer accept <the id of the offer>                               # June
-hallkeep access grant --app <the id of the app> --group staff             # June, as for each group and role
+hallkeep app customers add notes --title "Lakeside Bakery" --owner june@example.com
 ```
 
-The id is what `hallkeep organization show` says to June. She sees your app with `hallkeep app from-others`, and not in her console yet.
+This makes the organization, opens your app to it, and sends June a letter with the link by which she owns it. She has the app once she has joined. You change nothing there, and she nothing at yours. `hallkeep app customers list notes` says which there are.
+
+- **An agent's key waits for a person,** with exit code 9 and a link. That is as it should be: whoever says yes brings in somebody from outside.
+- **It takes a mail server** (`HALLKEEP_MAIL_HOST`). Without one an agent is refused with `no_mail_server`, since it would be handed the link of an owner.
+
+June says who else of hers has the app, and as what: `hallkeep access grant --app <the app's id> --group staff --role editor`. She sees the id with `hallkeep app from-others`, and not in her console yet.
+
+An organization that is there already takes your app by an offer. You run `hallkeep offer make notes --to <its id>`, which `hallkeep organization show` says to somebody there, and they run `hallkeep offer accept <the offer's id>`. At both of these an agent's key waits for a person.
 
 ## Before it is for real
 
