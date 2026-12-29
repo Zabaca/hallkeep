@@ -26,10 +26,10 @@ table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
 access_lost       | si   |      |      |      |
 access_requests   | siud | s    |      |      |
+accounts_once_known | siud |      |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
-accounts_once_known | siud |      |      |      |
 app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s

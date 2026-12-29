@@ -1953,6 +1953,13 @@ mod tests {
                     "agreed": false,
                 }),
             ),
+            (
+                Event::AccountStays {
+                    app: app.clone(),
+                    member: member.clone(),
+                },
+                json!({ "kind": "account_stays", "app": wiki, "member": robin }),
+            ),
             // 40
             (
                 Event::SignedUp {

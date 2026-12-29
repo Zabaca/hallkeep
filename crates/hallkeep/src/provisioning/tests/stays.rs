@@ -302,3 +302,184 @@ async fn an_account_that_is_still_used_is_given_to_nobody() {
         }
     }
 }
+
+/// Refusal R40. The same when they get the app elsewhere while the yes is carried out, before any of the requests and
+/// where nothing has to be sent at all.
+#[tokio::test]
+async fn an_account_is_given_to_nobody_when_it_is_used_again_right_before() {
+    // The last has nothing but our id of Kim in it, and nothing is known here.
+    for (quirks, is_known) in [(KEEPS_NO_ID, true), (STRICT, true), (STRICT, false)] {
+        let mut at = 0;
+        loop {
+            let what = format!("{:?} {is_known} {at}", quirks.external_ids);
+            let (peer, world, id) = looks_like_the_admins(quirks).await;
+            world.kim_leaves(false).await;
+            if !is_known {
+                world
+                    .run(
+                        "UPDATE app_accounts k SET account_id = NULL, known_as = '{}' FROM memberships m
+                        WHERE m.id = k.membership_id AND m.name = 'shared'",
+                    )
+                    .await;
+            }
+            world.wants().await;
+            world.hours(&peer).await;
+            let asked = world.asked().await;
+            let admin = asked.iter().find(|one| one.member.name == "admin");
+            world.yes_to(&[admin.unwrap()]).await.unwrap();
+            world.does_kind(&peer, "find_accounts").await;
+            let before = one(&peer, &id).await;
+            let has_come = AtomicBool::new(false);
+            let way = Way::new(&peer, async |now, method| {
+                if now == at && method == Method::Get {
+                    world.has_it_elsewhere(Through::AnotherOrganization).await;
+                    has_come.store(true, Ordering::Relaxed);
+                }
+                None
+            });
+            world.does_kind(&way, "settle_account").await;
+            if !has_come.load(Ordering::Relaxed) {
+                assert!(at > 0, "{what}");
+                break;
+            }
+            let given =
+                "SELECT count(*) FROM app_accounts k JOIN memberships m ON m.id = k.membership_id
+                WHERE m.name = 'admin' AND k.account_id IS NOT NULL";
+            if one(&peer, &id).await == before {
+                assert_eq!(world.value(given).await, "0", "{what}");
+            } else {
+                // It was sent before that, and only read after it.
+                assert!(way.asked.load(Ordering::Relaxed) > 0 && at > 1, "{what}");
+            }
+            at += 1;
+        }
+    }
+}
+
+/// Refusal R40. Somebody was asked about an account that is to be deleted, and says yes when its person has the app again
+/// elsewhere.
+#[tokio::test]
+async fn a_yes_by_name_deletes_no_account_that_is_used_again() {
+    let (peer, world, id) = all_have_one(STRICT, Closes::Delete).await;
+    world.is_open_elsewhere(Through::AnotherOrganization).await;
+    world
+        .run("UPDATE provisioning SET agreed_at = NULL; DELETE FROM jobs")
+        .await;
+    world.kim_leaves(false).await;
+    let preview = world.reads(&peer).await;
+    world.agrees(preview, Part::Usual).await;
+    world.works(&peer).await;
+    world.hours(&peer).await;
+    let asked = world.asked().await;
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].answer, Some(YesTo::Delete));
+    world.has_it_elsewhere(Through::AnotherOrganization).await;
+    let said = world.yes_to(&[&asked[0]]).await;
+    assert_eq!(said, Err(ProvisioningFailure::StillUsed.into()));
+    let is_there = async || peer.all().await.iter().any(|one| one["id"] == id.as_str());
+    world.wants().await;
+    world.hours(&peer).await;
+    assert!(is_there().await);
+    assert_eq!(world.asked().await, []);
+    // It is asked about once more when they have lost it.
+    world.loses_it_elsewhere().await;
+    world.is_a_day_later().await;
+    world.hours(&peer).await;
+    let asked = world.asked().await;
+    assert_eq!(asked.len(), 1);
+    world.yes_to(&[&asked[0]]).await.unwrap();
+    world.hours(&peer).await;
+    assert!(!is_there().await);
+}
+
+/// Refusal R40. That an account is somebody's can be known by nothing but a yes that nobody got to before they left. It is
+/// still known when it stays, and somebody is asked about it after that.
+#[tokio::test]
+async fn what_only_a_yes_tells_is_not_forgotten_while_it_stays() {
+    let peer = StandIn::new(KEEPS_NO_ID);
+    let world = World::before(&KEEPS_NO_ID).await;
+    world.is_open_elsewhere(Through::AnotherOrganization).await;
+    let id = peer.put_there(super::yes::there(KIM)).await;
+    let preview = world.reads(&peer).await;
+    world.agrees(preview, Part::Usual).await;
+    world.kim_leaves(false).await;
+    world.has_it_elsewhere(Through::AnotherOrganization).await;
+    world.hours(&peer).await;
+    assert!(is_open(&peer, &id).await);
+    let about = async || {
+        let all = world.asked().await.into_iter();
+        all.filter(|one| one.member.name == "shared").count()
+    };
+    assert_eq!(about().await, 0);
+    world.loses_it_elsewhere().await;
+    world.is_a_day_later().await;
+    world.hours(&peer).await;
+    assert!(about().await == 1 || !is_open(&peer, &id).await);
+}
+
+/// Refusal R40. The app is away for a day. What is given up of somebody whose account stays is said of nobody else, and
+/// each is looked at anew as it is for them.
+#[tokio::test]
+async fn that_one_account_stays_is_said_of_no_other() {
+    let (peer, world, id) = all_have_one(STRICT, Closes::Deactivate).await;
+    let robin = &world.fixture.a.member;
+    world.is_open_elsewhere(Through::AnotherOrganization).await;
+    world.has_it_elsewhere(Through::AnotherOrganization).await;
+    world.kim_leaves(false).await;
+    world.leaves(robin).await;
+    let away = Way::new(&peer, async |_, _| says(503));
+    world.does_kind(&away, "find_accounts").await;
+    for _ in 0..3 {
+        world.later().await;
+        world
+            .run("UPDATE jobs SET created_at = now() - interval '25 hours'")
+            .await;
+        world.does_kind(&away, "close_account").await;
+    }
+    let left = "SELECT count(*) FROM jobs WHERE kind = 'close_account' AND done_at IS NULL";
+    assert_eq!(world.value(left).await, "0");
+    let sides = "SELECT string_agg(m.name || ' ' || (k.seen ->> 'should'), ', ' ORDER BY m.name)
+        FROM app_accounts k JOIN memberships m ON m.id = k.membership_id WHERE m.name <> 'admin'";
+    let sides = world.value(sides).await;
+    assert!(sides.starts_with("member have_none, "), "{sides}");
+    world.later().await;
+    world.wants().await;
+    world.hours(&peer).await;
+    let (open, _) = open(&peer).await;
+    assert_eq!(open, ["admin-a@example.com", KIM]);
+    assert!(is_open(&peer, &id).await);
+    assert_eq!(world.log_of_stays().await.matches("\"shared\"").count(), 1);
+}
+
+/// Where nothing is open there is nothing that stays, and nothing is said of it. One that may still come is looked for as
+/// soon as they have lost the app everywhere.
+#[tokio::test]
+async fn only_an_account_that_is_there_or_can_come_stays() {
+    for can_come in [false, true] {
+        let (peer, world, id) = all_have_one(STRICT, Closes::Deactivate).await;
+        world.is_open_elsewhere(Through::AnotherOrganization).await;
+        world.has_it_elsewhere(Through::AnotherOrganization).await;
+        peer.removes(&id);
+        if can_come {
+            world
+                .run(
+                    "UPDATE app_accounts k SET account_id = NULL, unsure_since = now() - interval '11 minutes'
+                    FROM memberships m WHERE m.id = k.membership_id AND m.name = 'shared'",
+                )
+                .await;
+        }
+        world.kim_leaves(false).await;
+        world.hours(&peer).await;
+        assert_eq!(world.log_of_stays().await.is_empty(), !can_come);
+        if can_come {
+            let mut account = super::yes::there(KIM);
+            let own = world.fixture.a.shared.membership.as_uuid();
+            account["externalId"] = json!(own.to_string());
+            let late = peer.put_there(account).await;
+            world.loses_it_elsewhere().await;
+            world.is_a_day_later().await;
+            world.hours(&peer).await;
+            assert!(!is_open(&peer, &late).await);
+        }
+    }
+}
