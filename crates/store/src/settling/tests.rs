@@ -1154,3 +1154,69 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
         assert!(!stays().await);
     }
 }
+
+/// Refusal R40. Apps were told addresses before that was written down: whoever opened one has told it what they show.
+#[tokio::test]
+async fn what_an_app_was_told_before_it_was_written_down_counts_too() {
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let database = &setup.fixture.database;
+    let migration = include_str!("../../migrations/0076_which_address_an_app_was_told.sql");
+    let (_, fills) = migration
+        .split_once("-- What was told before this.")
+        .unwrap();
+    let fills = format!("DELETE FROM told_addresses; --{fills}");
+    let (kim, app) = (&b.shared, a.app);
+    let is_told = async |address: &str| {
+        let found = format!(
+            "SELECT count(*) FROM told_addresses WHERE membership_id = '{}' AND app_id = '{app}'
+                AND address = told_address('{app}', '{address}')",
+            kim.membership
+        );
+        database.value(found).await == "1"
+    };
+    let run = async |sql: &str| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        database.run(sql).await;
+        database.run(fills.clone()).await;
+    };
+    let ids = format!(
+        "DELETE FROM app_person_ids; INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+        VALUES ('{}', '{app}', '{}', 'Old@example.com')",
+        a.organization,
+        kim.person.as_uuid()
+    );
+    run(&format!(
+        "DELETE FROM admissions; DELETE FROM last_opened; {ids}"
+    ))
+    .await;
+    assert!(!is_told("shared@example.com").await, "they never opened it");
+    assert!(!is_told("old@example.com").await);
+    let opened = format!(
+        "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+        VALUES ('{}', '{}', '{app}', now(), 'wiki', 'Wiki')",
+        b.organization, kim.membership
+    );
+    run(&opened).await;
+    assert!(is_told("shared@example.com").await);
+    assert!(is_told("old@example.com").await);
+    let of_kim = format!("WHERE person_id = '{}'", kim.person.as_uuid());
+    run(&format!(
+        "UPDATE memberships SET address_said = false {of_kim}"
+    ))
+    .await;
+    assert!(!is_told("shared@example.com").await, "an admin wrote it");
+    run(&format!(
+        "UPDATE memberships SET address_said = true {of_kim}; UPDATE person_emails SET verified_at = NULL {of_kim}"
+    ))
+    .await;
+    assert!(
+        !is_told("shared@example.com").await,
+        "it is not shown to be theirs"
+    );
+    assert!(is_told("old@example.com").await);
+    // The walls stand again.
+    let open = "SELECT count(*) FROM pg_class WHERE relnamespace = 'hallkeep'::regnamespace AND relrowsecurity
+        AND NOT relforcerowsecurity";
+    assert_eq!(database.value(open).await, "0");
+}

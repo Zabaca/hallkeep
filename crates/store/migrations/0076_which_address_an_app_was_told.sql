@@ -50,24 +50,32 @@ CREATE POLICY removal_removes ON told_addresses FOR DELETE
 DROP POLICY still_has ON last_opened;
 
 -- What was told before this. The log says that an address was told, and not which one. So whoever has opened an app is
--- taken to have told it the address that they show today, as it was judged until now.
-ALTER TABLE apps NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE memberships NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE person_emails NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE admissions NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE last_opened NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE told_addresses NO FORCE ROW LEVEL SECURITY;
-INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
-SELECT m.organization_id, m.id, m.person_id, o.app_id, told_address(o.app_id, m.address_key)
-FROM (SELECT organization_id, membership_id, app_id FROM admissions
-        UNION SELECT organization_id, membership_id, app_id FROM last_opened) o
-    JOIN apps a ON a.id = o.app_id
-    JOIN memberships m ON m.organization_id = o.organization_id AND m.id = o.membership_id
-WHERE m.address_said AND EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
-    AND e.verified_at IS NOT NULL AND e.address_key = m.address_key);
-ALTER TABLE apps FORCE ROW LEVEL SECURITY;
-ALTER TABLE memberships FORCE ROW LEVEL SECURITY;
-ALTER TABLE person_emails FORCE ROW LEVEL SECURITY;
-ALTER TABLE admissions FORCE ROW LEVEL SECURITY;
-ALTER TABLE last_opened FORCE ROW LEVEL SECURITY;
-ALTER TABLE told_addresses FORCE ROW LEVEL SECURITY;
+-- taken to have told it the address that they show today, as it was judged until now, and the id that it knows them by
+-- from before, where that is one. What is no address is never asked for.
+DO $$
+DECLARE
+    one text;
+    walled CONSTANT text[] := ARRAY['memberships', 'person_emails', 'admissions', 'last_opened', 'app_person_ids',
+        'saml_person_ids', 'told_addresses'];
+BEGIN
+    FOREACH one IN ARRAY walled LOOP
+        EXECUTE format('ALTER TABLE %I NO FORCE ROW LEVEL SECURITY', one);
+    END LOOP;
+    INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+    SELECT m.organization_id, m.id, m.person_id, o.app_id, told_address(o.app_id, told.address)
+    FROM (SELECT organization_id, membership_id, app_id FROM admissions
+            UNION SELECT organization_id, membership_id, app_id FROM last_opened) o
+        JOIN memberships m ON m.organization_id = o.organization_id AND m.id = o.membership_id
+        CROSS JOIN LATERAL (
+            SELECT m.address_key AS address FROM person_emails e WHERE m.address_said
+                AND e.person_id = m.person_id AND e.verified_at IS NOT NULL AND e.address_key = m.address_key
+            UNION SELECT lower(i.called) FROM app_person_ids i
+                WHERE i.app_id = o.app_id AND i.person_id = m.person_id AND i.called LIKE '%@%'
+            UNION SELECT lower(i.called COLLATE "C") FROM saml_person_ids i
+                WHERE i.app_id = o.app_id AND i.membership_id = m.id AND i.called LIKE '%@%') told
+    ON CONFLICT DO NOTHING;
+    FOREACH one IN ARRAY walled LOOP
+        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', one);
+    END LOOP;
+END
+$$;
