@@ -7,6 +7,8 @@
 //!
 //! Nothing below [`Came`] knows how the other server speaks.
 
+mod new;
+
 use std::fmt;
 
 use askama::Template;
@@ -76,6 +78,7 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/outside/account/{id}", get(account::<S>))
         .route("/outside/account/{id}/sign-in", post(sign_in::<S>))
         .route("/outside/account/{id}/connect", post(connect::<S>))
+        .merge(new::routes())
 }
 
 /// Where somebody was going when they left, and in which browser. An app's request can have a cookie of its own.
@@ -119,6 +122,9 @@ pub struct Came {
     /// The name there, beside an address.
     #[serde(default)]
     name: Option<String>,
+    /// The same, whether there is an address or not, to fill in for somebody new.
+    #[serde(default)]
+    name_there: Option<String>,
     /// The other server gives an address, and does not say that they have shown it there.
     #[serde(default)]
     is_unverified: bool,
@@ -139,7 +145,8 @@ impl Came {
                 .clone()
                 .or_else(|| name.clone())
                 .unwrap_or_else(|| subject.clone()),
-            name: name.filter(|_| address.is_some()),
+            name: name.clone().filter(|_| address.is_some()),
+            name_there: name,
             issuer: said.who().issuer().to_owned(),
             subject,
             address,
@@ -158,7 +165,8 @@ impl Came {
                 .clone()
                 .or_else(|| name.clone())
                 .unwrap_or_else(|| subject.clone()),
-            name: name.filter(|_| address.is_some()),
+            name: name.clone().filter(|_| address.is_some()),
+            name_there: name,
             issuer: said.who().issuer().to_owned(),
             subject,
             address,
@@ -206,6 +214,8 @@ struct UnknownPage {
     is_unverified: bool,
     /// The way there again, for another account.
     another: String,
+    /// The login lets in people whom nobody here has heard of.
+    takes_new: bool,
 }
 
 /// Both sides, before the account is connected.
@@ -623,20 +633,38 @@ pub async fn came_in<S: Storage>(
             let reference = new_reference().map_err(Problem::failed)?;
             let noted = app.storage.outside_login_refused(login, person, &reference);
             noted.await.map_err(Problem::stored::<S>)?;
-            let place = &way.place;
-            let page = NotInPage {
-                frame: Frame::of(here),
-                title: format!("You do not belong to {place} any more"),
-                detail: "If that is wrong, ask an admin there to invite you.".to_owned(),
-                reference: Some(reference),
-                again: None,
-                another_way: going.another_way(here),
-            };
+            let page = belongs_no_more(app, here, &way.place, going, Some(reference));
             show_as(StatusCode::FORBIDDEN, &page)?
         }
         why => return Err(app.no_session(here, person, why).await?),
     };
     Ok((page, false))
+}
+
+/// For whoever belonged there, and does not any more. The account does not bring them back, also with an invitation, so
+/// it says what does.
+fn belongs_no_more<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    place: &str,
+    going: &Going,
+    reference: Option<String>,
+) -> NotInPage {
+    let sign_in = if app.sends_mail && here.site.takes.email_code {
+        "Sign in there by a code to your email address, or with what else you had here. If you cannot,"
+    } else {
+        "Sign in there with what you had here besides this account. If that was nothing,"
+    };
+    NotInPage {
+        frame: Frame::of(here),
+        title: format!("You do not belong to {place} any more"),
+        detail: format!(
+            "If that is wrong, ask an admin there to invite you, and open the link of that invitation. {sign_in} choose \"I am new here, or cannot sign in that way any more\" and make a passkey."
+        ),
+        reference,
+        again: None,
+        another_way: going.another_way(here),
+    }
 }
 
 /// Keeps an account that nobody here is known by, and leads on to the page about it: this address has a code in it.
@@ -706,9 +734,17 @@ async fn account<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(id): Part<String>,
+    asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let is = waiting(&app, here, &id).await?;
     let fresh = who_is_fresh(&app, &is.here).await?;
+    // Whoever opened a link and went there from its page has said that they are new, until they come back from a
+    // sign-in: that names the request by which they do.
+    let has_signed_in = fresh.is_ok() && Asked::of(asked).request.is_some();
+    let invited = new::invited_way(&app, &is).await?;
+    if let Some(to) = invited.as_ref().filter(|_| !has_signed_in) {
+        return Ok(Redirect::to(to).into_response());
+    }
     let (frame, at) = (Frame::of(&is.here), is.here.link(&is.path()));
     let login = is.way.login.settings.title.clone();
     let place = is.way.place.clone();
@@ -724,11 +760,21 @@ async fn account<S: Storage>(
             name_there: is.came.name,
             is_unverified: is.came.is_unverified,
             another: format!("{again}{and}another=1"),
+            takes_new: new::takes_new(&app, &is.way),
         });
     };
     let means = app.storage.own_means(session.person).await;
     let means = means.map_err(Problem::stored::<S>)?;
     let mut belongs_to = means.belongs_to.iter();
+    let belongs = belongs_to.any(|row| row.organization == is.way.organization);
+    if !belongs && invited.is_some() {
+        // The invitation is theirs to take as who they are.
+        let going = &is.came.going;
+        let there = is.here.as_browser(going.browser);
+        let there = there.as_ref().unwrap_or(&is.here);
+        let onward = app.goes_to(there, &going.asked).await?;
+        return Ok(Redirect::to(&onward.to).into_response());
+    }
     show(&ConnectPage {
         frame,
         at,
@@ -737,7 +783,7 @@ async fn account<S: Storage>(
         called: is.came.called,
         name_there: is.came.name,
         is_unverified: is.came.is_unverified,
-        belongs: belongs_to.any(|row| row.organization == is.way.organization),
+        belongs,
         name: means.name,
         session: session.id.as_uuid().to_string(),
     })

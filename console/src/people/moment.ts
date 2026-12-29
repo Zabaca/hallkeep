@@ -1,4 +1,4 @@
-import { clockTime, dayName } from "../lib/time.ts";
+import { clockTime, dayName, fullDay } from "../lib/time.ts";
 import { words as time } from "../lib/time.words.ts";
 import { words } from "./shared.words.ts";
 
@@ -12,6 +12,12 @@ export const moment = (at: string, now: Date = new Date()): string => {
   return words.on(day, clock);
 };
 
+/** The same on paper, which is read on another day: "on 3 June 2027 at 09:00". */
+export const momentInFull = (at: string): string => {
+  const when = new Date(at);
+  return words.on(fullDay(when), clockTime(when));
+};
+
 /** A day alone, to stand inside a sentence: "today", "on 3 June". */
 export const onDay = (at: string, now: Date = new Date()): string => {
   const day = dayName(new Date(at), now);
@@ -19,7 +25,7 @@ export const onDay = (at: string, now: Date = new Date()): string => {
 };
 
 /** The same, after "until": "3 June at 09:00". */
-export const until = (at: string, now: Date = new Date()): string => {
-  const said = moment(at, now);
+export const until = (at: string, say: (at: string) => string = moment): string => {
+  const said = say(at);
   return said.startsWith("on ") ? said.slice(3) : said;
 };

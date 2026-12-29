@@ -417,6 +417,15 @@ impl OutsideLoginSettings {
         if change.title.is_some() && !self.kind.may_be_called(&self.title) {
             return Err(OutsideLoginFailure::NameOfAnother);
         }
+        // Some servers call the same person otherwise for each client. So whoever was ended would come as somebody that
+        // nobody knows, and everybody who comes is let in only once somebody has said so again.
+        let is_another = change.client_id.is_some()
+            && self.client_id.is_some()
+            && self.client_id != change.client_id
+            && matches!(self.kind, OutsideKind::OpenId { .. });
+        let lets_in = change
+            .lets_in
+            .or(is_another.then_some(LetsIn::HereOrInvited));
         if let OutsideKind::Saml(server) = &mut self.kind {
             server.apply(&change.saml, &mut set)?;
         }
@@ -426,12 +435,9 @@ impl OutsideLoginSettings {
             let only = only.as_ref();
             only.map_or_else(String::new, OnlyIf::in_a_line)
         });
-        set.set(
-            "lets_in",
-            &mut self.lets_in,
-            change.lets_in.as_ref(),
-            |who| who.as_str().to_owned(),
-        );
+        set.set("lets_in", &mut self.lets_in, lets_in.as_ref(), |who| {
+            who.as_str().to_owned()
+        });
         // What else there is says who is believed and who may come, and what they proved would end with it.
         if self.on && (change.secret.is_some() || changes.iter().any(|one| one.field != "title")) {
             return Err(OutsideLoginFailure::IsOn);
@@ -823,6 +829,33 @@ mod tests {
             ..OutsideLoginChange::default()
         };
         assert_eq!(google.apply(&wider).map(|_| 0), world);
+    }
+
+    /// Refusal R60: some servers call the same person otherwise for each client, so whoever was ended would come as
+    /// somebody new.
+    #[test]
+    fn another_client_id_lets_in_nobody_new_until_somebody_says_so() {
+        let with = |client_id: &str, lets_in| OutsideLoginChange {
+            client_id: Some(client_id.to_owned()),
+            lets_in,
+            ..OutsideLoginChange::default()
+        };
+        let everybody = Some(LetsIn::Everybody);
+        let mut login = login(other());
+        for (client_id, says, expected, changes) in [
+            ("first", everybody, LetsIn::Everybody, 2),
+            ("first", None, LetsIn::Everybody, 0),
+            ("second", None, LetsIn::HereOrInvited, 2),
+            ("third", everybody, LetsIn::Everybody, 2),
+            ("fourth", everybody, LetsIn::Everybody, 1),
+        ] {
+            let changed = login.apply(&with(client_id, says)).unwrap();
+            assert_eq!(
+                (login.lets_in, changed.len()),
+                (expected, changes),
+                "{client_id}"
+            );
+        }
     }
 
     fn certificate(of: u8, key: u8) -> TheirCertificate {

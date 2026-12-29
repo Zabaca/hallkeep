@@ -98,8 +98,9 @@ The same refusals for all five:
 
 - **Where:** `apps.makes_customers`, off.
 - **Who turns it on:** a person who manages the app's organization's apps and signed in lately: on the app's page, or `hallkeep app customers on`. An agent that asks waits for a person, also where the organization lets its agents do without that.
-- **On:** a key that names the app, with the role admin, makes a customer at once. Every other agent waits.
-- **Off:** every agent waits, the app's own key too, whatever the organization says of its agents. That makes "no key makes a customer without a yes" true (a row of `docs/later.md`).
+- **The switch speaks only for keys that name the app,** since such a key stands on a server that strangers reach. Every other agent, on or off, goes by what the organization says of its agents.
+- **On:** a key that names the app, with the role admin, makes a customer at once, but never under an id that another customer had.
+- **Off:** a key that names the app waits, whatever the organization says of its agents. That makes "no app's key makes a customer without a yes" true (a row of `docs/later.md`).
 - **Turning it off** changes nothing at customers that are there: the key goes on doing section 1 at them. Requests that wait stay. Anyone who manages the app may turn it off, an agent too.
 - **The page for that yes** says: "From then on the server of Notes makes new organizations and invites whoever it names as their owner, without asking you."
 - **The page for a yes to one customer** says that it is not made yet, and that its owner can change everything there and nothing here. The kept request holds the id of the customer to be made, written by the server, so the yes makes what was shown.
@@ -211,3 +212,14 @@ What differs from the paper, or it did not say:
 - The key's invitation does go past "only these domains", since that is the app's maker's own setting.
 - An invitation that the key sent before the waiting was turned on still lets in, and whoever turns it on is not told how many are out. After a no, or after the app was taken, such an invitation gives nothing: whoever was told so belongs there, and who belongs uses no invitation.
 - What the key is given of addresses is not written to `told_addresses`, because it counts already: the key reaches only customers that were made for its app, and is given only a verified address that the member said there is theirs, which is what `has_it!` in `settling.rs` counts. It counts while they show that address there, and no longer once they change it or lose the app.
+
+## Result: 42e (2026-12-29)
+
+- **The switch** is `apps.makes_customers`, off (migration 0058). `GET`, `POST` and `DELETE /apps/{app}/customer-making`, and `hallkeep app customers on|off`. A person turns it on who signed in just now; an agent waits for such a person. Anyone who manages the app turns it off.
+- **It is judged where every change is weighed** (`Tx::the_apps_switch`): for a key that is good for named apps and names this one, the switch says whether making a customer goes on or waits, whatever the organization says. No id that another customer had goes on. The app's row is held meanwhile, so a switch that is turned off then is seen.
+- **Five letters a day to one address** about one app's customers, whether to the owner of a new one or to whom the app's key invites (`customer_letters`, kept a day). What is counted is the mailbox (`hallkeep_sign_up::mailbox`): what follows a `+` does not count, nor do dots at Google. The address is not kept, only a mark of it and of the app that is made with the key ring (`KeyRing::mark`). Each app is counted by itself, so a key learns nothing of another app's letters, and over several apps of one organization the letters to one address add up, up to the organization's letters of a day. With another ring key, the day's count begins again. The organization that people sign up into is not counted.
+
+**Not done, and weak.**
+
+- The console has no switch on the app's page: that is 42f's. Until then it is `hallkeep app customers on|off`, and the API.
+- With an address at its five, a key can still tell whether it belongs at one of this app's customers already, since nothing is written to whoever does and everybody else is refused. It learns nothing of another app's customers or of anyone elsewhere.

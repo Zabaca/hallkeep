@@ -277,7 +277,9 @@ mod tests {
         Acting, Departures, Invitations, Management, MemberChange, MembershipId,
         OrganizationFailure, Organizations,
     };
-    use hallkeep_core::{CameAs, Connections, Mention, Ref, RequestFault, SamlApps};
+    use hallkeep_core::{
+        CameAs, Connections, Mention, Ref, ReportLine, RequestFault, SamlApps, Ticking,
+    };
     use serde_json::{Value, json};
     use sqlx::AssertSqlSafe;
     use time::OffsetDateTime;
@@ -1152,5 +1154,44 @@ mod tests {
                 "{organization}"
             );
         }
+    }
+
+    /// A line that was ticked stays in the log by its id alone. An address that the report says beside it
+    /// would outlast the taking out of the name.
+    #[tokio::test]
+    async fn a_ticked_line_leaves_no_address_in_the_log() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = operator(a);
+        renamed(&fixture, a.member.membership, 1).await;
+        let who = left_long_ago(&fixture).await;
+        let asked = Uuid::now_v7();
+        let back = json!({ "invitation": asked, "address": ADDRESSES[1] });
+        wrote(&fixture, 2, "made", "invitation_made", &back).await;
+        let invitation = format!(
+            "INSERT INTO invitations (id, organization_id, address, name, role_id, token_hash, expires_at, revoked_at)
+            VALUES ('{asked}', '{}', '{}', 'Zyx Vexley', '{}', decode(repeat('ab', 32), 'hex'),
+                now() + interval '1 day', now())",
+            a.organization,
+            ADDRESSES[1],
+            a.roles.member.as_uuid()
+        );
+        fixture.database.run(invitation).await;
+        // Another who left had written it, so their report lists it.
+        let other = a.shared.membership;
+        store.end_membership(&by, other, now()).await.unwrap();
+        let listed = format!(
+            "SET session_replication_role = replica;
+            UPDATE departures SET report = jsonb_set(report, '{{invitations}}',
+                '[{{\"id\": \"{asked}\", \"address\": \"{}\"}}]')
+            WHERE membership_id = '{other}'",
+            ADDRESSES[1]
+        );
+        fixture.database.run(listed).await;
+        let line = ReportLine::read(&format!("invitation:{asked}")).unwrap();
+        let ticked = store.tick(&by, other, &line, true).await;
+        assert!(matches!(ticked, Ok(Ticking::Is(Some(_)))), "{ticked:?}");
+        store.remove_name(&by, who).await.unwrap();
+        assert_eq!(still_say(&fixture).await, Vec::<String>::new());
     }
 }

@@ -527,9 +527,13 @@ pictures(async ({ look, page, hallkeep, people }) => {
         id: crypto.randomUUID(),
         is_yours: false,
         agent: { id: crypto.randomUUID(), name: "deployer" },
+        line: null,
+        ticked: null,
       },
     ],
-    files: [{ file: "hallkeep.toml", in_effect: true, planned_at: null }],
+    files: [
+      { file: "hallkeep.toml", in_effect: true, planned_at: null, line: null, ticked: null },
+    ],
   }));
   await look("person", `?open=person.${ana}`);
   await look("people", "/people");
@@ -666,7 +670,15 @@ test("the report says all that Hallkeep does, also what it could not read or do"
       leftApp("Status page", { account: "done_by_something_newer" }),
       ...unused,
     ],
-    keys: [{ id: crypto.randomUUID(), agent: { id: crypto.randomUUID(), name: "deployer" } }],
+    keys: [
+      {
+        id: crypto.randomUUID(),
+        is_yours: false,
+        agent: { id: crypto.randomUUID(), name: "deployer" },
+        line: null,
+        ticked: null,
+      },
+    ],
     requests: [
       {
         id: crypto.randomUUID(),
@@ -674,8 +686,12 @@ test("the report says all that Hallkeep does, also what it could not read or do"
         asked_at: now,
       },
     ],
-    invitations: [{ id: crypto.randomUUID(), address: "sam@example.com" }],
-    files: [{ file: "hallkeep.toml", in_effect: true, planned_at: null }],
+    invitations: [
+      { id: crypto.randomUUID(), address: "sam@example.com", line: null, ticked: null },
+    ],
+    files: [
+      { file: "hallkeep.toml", in_effect: true, planned_at: null, line: null, ticked: null },
+    ],
     files_unknown: ["old.toml"],
     unread: ["keys", "files", "something_newer"] as never,
   });
@@ -710,12 +726,38 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText("hallkeep.toml still names them");
   await expect(page_).toContainText("Hallkeep does not know who is named in old.toml. Look in it.");
   await expect(page_).toContainText("The invitation they sent to sam@example.com");
-  await expect(page_).toContainText("Keys that they made, of deployer, no longer work.");
+  await expect(page_).toContainText("A key that they made, of deployer, no longer works.");
+  await expect(page_).toContainText(/may give whoever has ana\.duarte@example\.com next the old account/);
   await expect(page_).toContainText("1 request of deployer that still waited for a yes. Nothing");
   // It is read again while an app is being told, and says how that went.
   await expect(waiting).toContainText("Hallkeep told it today at", { timeout: 15_000 });
   await expect(waiting).not.toContainText("still telling");
   await shown(page, "left-all");
+
+  // What is printed is the report with all of it open, and nothing around it.
+  await page.evaluate(() => {
+    window.print = () => {
+      window.dispatchEvent(new Event("beforeprint"));
+    };
+  });
+  const last = page_.locator("details li").filter({ hasText: "App App 229" });
+  await expect(last).toBeHidden();
+  await page.getByRole("button", { name: "Print this report" }).click();
+  await expect(last).toBeVisible();
+  // Paper is read on another day, and by somebody else.
+  await expect(page_).toContainText(/Ended on \d+ \w+ \d{4} at \d\d:\d\d by /);
+  await expect(page_).toContainText(/Hallkeep told it on \d+ \w+ \d{4} at/);
+  await expect(page_).not.toContainText(/\btoday\b|\bby you\b/);
+  await page.emulateMedia({ media: "print", colorScheme: "dark" });
+  await expect(page.getByRole("button", { name: "Print this report" })).toBeHidden();
+  await expect(page.getByRole("navigation").first()).toBeHidden();
+  await expect(page_).toContainText("so there may be more.");
+  await expect(page.locator(".leaf:has(.report)")).toHaveCSS("position", "static");
+  await page.screenshot({ path: test.info().outputPath("printed.png"), fullPage: true });
+  await page.emulateMedia({ media: null, colorScheme: null });
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(last).toBeHidden();
+  await expect(page_).toContainText("Ended today at");
 });
 
 test("what could not be read is not said to be nothing", async ({
@@ -782,9 +824,19 @@ test("leaving yourself, what is left is left for somebody else", async ({
         id: crypto.randomUUID(),
         is_yours: false,
         agent: { id: crypto.randomUUID(), name: "deployer" },
+        line: null,
+        ticked: null,
       },
     ],
-    files: [{ file: "hallkeep.toml", in_effect: false, planned_at: new Date().toISOString() }],
+    files: [
+      {
+        file: "hallkeep.toml",
+        in_effect: false,
+        planned_at: new Date().toISOString(),
+        line: null,
+        ticked: null,
+      },
+    ],
   }));
   await page.goto(`${home}/people?open=leaving.${owner?.id}`);
   await expect(beside(page)).toContainText("Left for somebody else");
@@ -828,6 +880,34 @@ test("the report names the files as Hallkeep knows them", async ({ hallkeep, dev
   await expect(beside(page)).toContainText(
     /A text of practice\.toml that was planned today at \d\d:\d\d names them and was not applied\./,
   );
+
+  // A line is ticked, stays so, and the tick is taken back.
+  const box = page.getByRole("checkbox", { name: "Done: their name in practice.toml" });
+  const by = /Ticked as done by you, today at \d\d:\d\d\./;
+  await box.focus();
+  await page.keyboard.press("Space");
+  await expect(beside(page)).toContainText(by);
+  await expect(box).toBeChecked();
+  await page.reload();
+  await expect(box).toBeChecked();
+  await expect(beside(page)).toContainText(by);
+  await shown(page, "left-ticked");
+  await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+  await expect(beside(page)).toContainText(
+    /Ticked as done by Robin Vega, on \d+ \w+ \d{4} at \d\d:\d\d\./,
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await box.click();
+  await expect(box).not.toBeChecked();
+  await expect(beside(page)).not.toContainText("Ticked as done");
+  await expect(box).toBeFocused();
+
+  // The command ticks the same line, with a key, and the page names the agent of the key.
+  const jonas = people.get("Jonas Weber") as string;
+  hallkeep.run("person", "tick", jonas, "file:practice.toml");
+  await page.reload();
+  await expect(box).toBeChecked();
+  await expect(beside(page)).toContainText(/Ticked as done by owner, today at/);
 });
 
 /** Has the writing of every report take longer than Hallkeep waits for it. */

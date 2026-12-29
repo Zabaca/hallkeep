@@ -61,6 +61,18 @@ export const kinds: Record<string, Kind> = {
     "membership that ended",
     "memberships that ended",
   ),
+  departure_ticked: sought(
+    "Something left to do was ticked",
+    "ticks",
+    "line ticked as done",
+    "lines ticked as done",
+  ),
+  departure_unticked: sought(
+    "A tick was taken back",
+    "ticks taken back",
+    "tick that was taken back",
+    "ticks that were taken back",
+  ),
   leave_date_set: sought(
     "A date of leaving was set",
     "dates of leaving",
@@ -198,6 +210,8 @@ export const kinds: Record<string, Kind> = {
   sign_up_turned_on: told("People were let sign up to an app"),
   sign_up_changed: told("Who can sign up to an app was changed"),
   sign_up_turned_off: told("Signing up to an app was stopped"),
+  customer_making_turned_on: told("An app was let make its customers without asking"),
+  customer_making_turned_off: told("Making an app's customers asks a person again"),
   customer_changed: told("An app's id for a customer was changed"),
   front_check_added: told("A front check was added"),
   front_check_changed: told("A front check was changed"),
@@ -242,6 +256,10 @@ export const kinds: Record<string, Kind> = {
   outside_login_connected: told(
     "Someone connected an account elsewhere",
     "google github openid sign in",
+  ),
+  joined_by_outside_login: told(
+    "Someone new came by an outside login",
+    "google github openid joined",
   ),
   outside_login_disconnected: told(
     "Someone took an account elsewhere off",

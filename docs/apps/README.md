@@ -43,7 +43,7 @@ hallkeep app customers add notes --title "Lakeside Bakery" --owner june@example.
 
 This makes the organization, opens your app to it, and sends June a letter with the link by which she owns it. She has the app once she has joined. You change nothing there, and she nothing at yours. `hallkeep app customers list notes` says which there are.
 
-- **An agent's key waits for a person,** with exit code 9 and a link. That is as it should be: whoever says yes brings in somebody from outside.
+- **An agent's key waits for a person,** with exit code 9 and a link. That is as it should be: whoever says yes brings in somebody from outside. With `hallkeep app customers on notes`, which takes a person's yes, a key that names the app makes the customer at once, and a letter goes to a real person.
 - **It takes a mail server** (`HALLKEEP_MAIL_HOST`). Without one an agent is refused with `no_mail_server`, since it would be handed the link of an owner.
 
 June says who else of hers has the app, and as what, in her console: Apps, "From other organizations". The command for it is `hallkeep access grant --app <the app's id> --group staff --role editor`, with the id from `hallkeep app from-others`.

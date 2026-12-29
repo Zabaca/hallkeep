@@ -122,6 +122,7 @@ mod oidc;
 mod organization;
 mod outside_login;
 mod outside_logins;
+mod outside_new;
 mod outside_people;
 mod outside_saml;
 mod plans;
@@ -150,7 +151,7 @@ pub use access::{
 };
 pub use audit::{
     Actor, Answered, Change, CodesGone, DateBefore, EmailTold, Entry, EntryActor, EntryFilter,
-    Event, Gravest, Named, NotKept, RequestFault, ToldApp, Word,
+    Event, Gravest, Named, NotKept, RequestFault, TickedLine, ToldApp, Word,
 };
 pub use id::*;
 pub use manage::{
@@ -203,6 +204,7 @@ pub use not_come::*;
 pub use organization::*;
 pub use outside_login::*;
 pub use outside_logins::*;
+pub use outside_new::*;
 pub use outside_people::*;
 pub use outside_saml::*;
 pub use plans::*;

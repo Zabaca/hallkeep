@@ -15,6 +15,7 @@ use tokio::task::JoinSet;
 use crate::outside_coming::{
     connects, location, noted, on, press, session_of, stranger, unknown, way, who,
 };
+use crate::outside_new::{invited, joins};
 use crate::outside_saml_try::{ELSEWHERE, OVER, Saml, Says, form, key};
 use crate::outside_try::{Browser, ISSUER, Page, leads_nowhere};
 
@@ -109,6 +110,42 @@ async fn an_account_by_saml_signs_in_whoever_connected_it_and_no_address_does() 
     ends.await.unwrap();
     let page = comes(&saml, &stranger()).await;
     is_nobody(&page, 403, "You do not belong to Organization a any more");
+}
+
+/// Somebody new who was invited joins by their account by SAML, and from then on comes in by it as who they are.
+#[tokio::test]
+async fn somebody_invited_joins_by_saml_and_comes_back_as_themselves() {
+    let saml = start().await;
+    let all = &saml.all;
+    let browser = stranger();
+    let link = invited(all, "kim@northwind.example", true).await;
+    let page = all.asks(&browser, &link, None).await;
+    let by = format!("{link}/by/{}", saml.login.id);
+    assert!(
+        page.body.contains(&format!("{ISSUER}{by}\"")),
+        "{}",
+        page.body
+    );
+    let out = all.asks(&browser, &by, None).await;
+    let asked = leaves_by(&saml, &browser, location(&out)).await;
+    let to = saml.posted(&saml.says(&asked)).await;
+    let came = all.asks(&browser, &to, None).await;
+    assert_eq!(who(all, &came).await, None);
+    let last = all.asks(&browser, location(&came), None).await;
+    let last = location(&last).to_owned();
+    let page = all.asks(&browser, &last, None).await;
+    assert!(
+        page.body.contains("value=\"Robin &#60;Vega&#62;\""),
+        "{}",
+        page.body
+    );
+    let in_there = joins(all, &browser, &last).await;
+    let kim = who(all, &in_there).await;
+    let kim = kim.expect("they are signed in");
+    let row = "SELECT concat_ws(' ', subject, by_saml) FROM outside_people WHERE person_id =";
+    let row = format!("{row} '{kim}'");
+    assert_eq!(all.fixture.database.value(row).await, "Robin-0042 t");
+    assert_eq!(who(all, &comes(&saml, &stranger()).await).await, Some(kim));
 }
 
 /// Refusal R68: an answer that holds is worth nothing in another browser, and nothing is ended by whoever tries it

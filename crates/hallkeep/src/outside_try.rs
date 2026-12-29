@@ -254,6 +254,11 @@ pub struct All {
 
 impl All {
     pub async fn start() -> Self {
+        Self::start_where(false).await
+    }
+
+    /// The same where the installation has a mail server, or none.
+    pub async fn start_where(sends_mail: bool) -> Self {
         let fixture = Fixture::create().await;
         let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
         let theirs = Arc::new(Theirs::new());
@@ -276,7 +281,10 @@ impl All {
             Arc::new(apps),
         );
         let others = hallkeep_signin::Others {
-            domains: hallkeep_sign_up::Domains::default(),
+            domains: hallkeep_sign_up::Domains {
+                throwaway: hallkeep_sign_up::Throwaway::with("thrown-away.example").unwrap(),
+                ..hallkeep_sign_up::Domains::default()
+            },
             approves: api.approver(),
             lets_in: hallkeep_mcp::letting_in(store.clone(), crate::outgoing::outgoing("")),
             sends: Asks(theirs.clone()),
@@ -287,7 +295,7 @@ impl All {
             Arc::default(),
             keys,
             ring.clone(),
-            false,
+            sends_mail,
             others,
         );
         let by = Acting::operator(fixture.a.organization);

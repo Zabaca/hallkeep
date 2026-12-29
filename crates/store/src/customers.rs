@@ -3,12 +3,12 @@
 
 use hallkeep_core::{
     Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
-    Approval, Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Entry, Event,
-    Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure, InvitationId,
-    InvitedThere, InvitedTo, InvitesToApp, KeyId, Listed, MOST_OWN_CUSTOMERS, Made, MembershipId,
-    Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref,
-    Role, RoleId, Rules, ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through,
-    ToSignUp, WhoSignsUp, waits_for_most,
+    Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen, Customers,
+    Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
+    InvitationId, InvitedThere, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
+    MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once,
+    OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignUpRules,
+    SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, waits_for_most,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -21,6 +21,7 @@ use crate::invitations::{Brings, Holder as AddressOf, Settles, To, Used, WithApp
 use crate::manage::{id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{Anywhere, AsPerson, InOrganization, Maker, System, Tx};
 use crate::sign_ups::rules_in;
+use crate::tokens::Ended;
 use crate::tries::hash_of_address;
 
 /// Of so many customers of an app that somebody has left it is asked whether they had it there, the last first.
@@ -227,6 +228,46 @@ impl Customers for Store {
             Ok((tx, found))
         })
         .await
+    }
+
+    async fn customer_making(&self, by: &Acting, app: &Ref<AppId>) -> Result<CustomerMaking> {
+        self.read(by, |mut tx| async move {
+            let app = tx.own_app(app).await?;
+            let is = tx.customer_making_of(app).await?;
+            Ok((tx, is))
+        })
+        .await
+    }
+
+    async fn set_customer_making(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        on: bool,
+    ) -> Result<CustomerMaking> {
+        if on {
+            self.change(by, Permission::ManageApps, |mut tx, _| async move {
+                let app = tx.own_app(app).await?;
+                if tx.writes_customer_making(app.id, true).await? {
+                    let event = Event::CustomerMakingTurnedOn { app: app.clone() };
+                    tx.record(by.actor(), &event).await?;
+                }
+                let is = tx.customer_making_of(app).await?;
+                Ok((tx, is))
+            })
+            .await
+        } else {
+            self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
+                let app = tx.own_app(app).await?;
+                if tx.writes_customer_making(app.id, false).await? {
+                    let event = Event::CustomerMakingTurnedOff { app: app.clone() };
+                    tx.record(by.actor(), &event).await?;
+                }
+                let is = tx.customer_making_of(app).await?;
+                Ok((tx, is, Ended::no_access()))
+            })
+            .await
+        }
     }
 
     async fn set_their_id(
@@ -835,6 +876,9 @@ impl Tx<InOrganization> {
         if new.link.letter.is_some() {
             tx.may_write_to_more_customers(letters_a_day, now).await?;
             tx = tx.may_write_to_an_owner(now).await?;
+            if let Some(mark) = &new.owner_mark {
+                tx.writes_to_for_a_customer(mark, now).await?;
+            }
         }
         let counts_for = tx.counts_for().await?;
         // What is done over there is not done to this organization: nobody becomes an owner here. That the app
@@ -901,6 +945,31 @@ impl Tx<InOrganization> {
         Ok((tx, invitation))
     }
 
+    async fn customer_making_of(&mut self, app: Mention<AppId>) -> Result<CustomerMaking> {
+        let on = sqlx::query_scalar(
+            "SELECT makes_customers FROM apps WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(app.id.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(CustomerMaking { app, on })
+    }
+
+    /// Whether that changed anything.
+    async fn writes_customer_making(&mut self, app: AppId, on: bool) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE apps SET makes_customers = $3
+            WHERE organization_id = $1 AND id = $2 AND makes_customers <> $3",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(on)
+        .execute(self.connection())
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// Each customer counts its own letters and begins at none. So whoever makes one after the other would write to
     /// as many people as they like, through the mail server of the installation. Those that signed up by themselves
     /// do not count. The invitations that the app's keys send at its customers do.
@@ -926,6 +995,43 @@ impl Tx<InOrganization> {
         .fetch_one(self.connection())
         .await?;
         Ok(made)
+    }
+
+    /// Each customer counts what it writes to one address and begins at none. So the organization of the app counts
+    /// what goes there about any of them: to the owner of a new one, or to whoever a key of the app invites.
+    pub(crate) async fn writes_to_for_a_customer(
+        &mut self,
+        mark: &[u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        // One at a time, or many at once would each find room.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('customer letters of ' || $1::uuid::text, 0))",
+        )
+        .bind(self.organization())
+        .execute(self.connection())
+        .await?;
+        let sent: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM customer_letters WHERE organization_id = $1
+                AND address_mark = $2 AND at > $3",
+        )
+        .bind(self.organization())
+        .bind(&mark[..])
+        .bind(now - Duration::DAY)
+        .fetch_one(self.connection())
+        .await?;
+        if sent >= LETTERS_TO_ONE_IN_A_DAY {
+            return Err(InvitationFailure::TooManyLettersToOneForApps.into());
+        }
+        sqlx::query(
+            "INSERT INTO customer_letters (organization_id, address_mark, at) VALUES ($1, $2, $3)",
+        )
+        .bind(self.organization())
+        .bind(&mark[..])
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// The customers of an app of this organization, in the order of their ids: all, or the one with this id,
@@ -1262,6 +1368,19 @@ impl Tx<InOrganization> {
         Ok((tx, SignedUp::Joined(here)))
     }
 
+    /// Nobody here has heard of them, so until somebody has let them into an app, whatever would open one to them waits
+    /// for a person's yes.
+    pub(crate) async fn came_by_themselves(&mut self, member: MembershipId) -> Result<()> {
+        sqlx::query(
+            "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// Writes down that whoever signed up has made this one for the app, unless they have made as many as anybody
     /// can. They are held since they joined, so of two at once the second sees the first. Whoever comes as somebody new
     /// has the address alone, which no two have at once.
@@ -1322,13 +1441,7 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<Self> {
         let here = OrganizationId::from_uuid(self.organization());
-        sqlx::query(
-            "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
-        )
-        .bind(self.organization())
-        .bind(member.as_uuid())
-        .execute(self.connection())
-        .await?;
+        self.came_by_themselves(member).await?;
         let mut own = self.as_person(person).await?;
         own.note_asking(app.id, &app.title, None, Some(here), now)
             .await?;
@@ -1370,6 +1483,13 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let app = Ref::Id(side.app);
     let done = store.set_their_id(walk.by, &app, new.id, Some("shop-70"), None, None);
     walk.did("set_their_id", done.await).await;
+    for (on, name) in [
+        (true, "set_customer_making on"),
+        (false, "set_customer_making off"),
+    ] {
+        let done = store.set_customer_making(walk.by, &app, on).await;
+        walk.did(name, done.map(drop)).await;
+    }
 
     // Somebody who belongs to neither signs up to an app of the other one, which this one was made for.
     let elsewhere = uuid::Uuid::from_u128(41);
@@ -1470,6 +1590,7 @@ async fn at_customer(walk: &mut crate::changes::Walk<'_>, ended: bool) {
     }
     let invite = hallkeep_core::InvitesToApp {
         address: "walked@example.com".to_owned(),
+        address_mark: [3; 32],
         role: None,
         link: hallkeep_core::NewLink {
             hash: [72; 32],
@@ -1505,7 +1626,7 @@ pub(crate) mod tests {
     use crate::invitations::tests::{joins, person};
     use crate::manage::tests::inside;
     use crate::scope::Settings;
-    use crate::testing::{Fixture, Member, Side, until, until_changes_wait};
+    use crate::testing::{Fixture, Member, Side, patient, until, until_changes_wait};
 
     const BROWSER: [u8; 32] = [7; 32];
 
@@ -1519,6 +1640,7 @@ pub(crate) mod tests {
             app,
             title: "Lakeside Bakery".to_owned(),
             owner: format!("owner{link}@example.com"),
+            owner_mark: Some([link; 32]),
             link: NewLink {
                 hash: [link; 32],
                 letter: None,
@@ -2630,6 +2752,62 @@ pub(crate) mod tests {
         assert_eq!(fixture.database.value(strangers).await, "0");
     }
 
+    /// Ticket 42e: another copy of the program can turn the switch off while the key is making a customer here.
+    /// The making waits for that, sees that it is off, and asks a person.
+    #[tokio::test]
+    async fn a_switch_that_is_turned_off_while_the_key_makes_is_seen() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&patient(&fixture.store), &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        key(store, &by, Role::Admin, Some(&[a.app]), 11).await;
+        let agent = decide_key(store, [11; 32], now()).await.unwrap().unwrap();
+        let switch = |on: bool| {
+            let app = a.app.as_uuid();
+            format!("UPDATE apps SET makes_customers = {on} WHERE id = '{app}'")
+        };
+        fixture.database.run(&switch(true)).await;
+        let new = customer(a.app, 1);
+        let made = store.make_customer(&agent, &new, None, now()).await;
+        assert!(made.is_ok(), "on, the key makes it: {:?}", made.err());
+
+        let mut holds = fixture.database.superuser().await;
+        let off = format!("BEGIN; {}", switch(false));
+        holds.execute(AssertSqlSafe(off)).await.unwrap();
+        let makes = tokio::spawn({
+            let (store, agent) = (store.clone(), agent.clone());
+            let new = customer(a.app, 2);
+            async move { store.make_customer(&agent, &new, None, now()).await }
+        });
+        let waiting = "SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        let held = async || fixture.database.value(waiting).await == "1";
+        until("the making waits for the switch", held).await;
+        holds.execute("COMMIT").await.unwrap();
+        let risks = waits(makes.await.unwrap()).risks;
+        assert!(risks.contains(&Risk::OpensToOthers), "{risks:?}");
+    }
+
+    #[tokio::test]
+    async fn what_was_written_to_an_address_is_kept_for_a_day() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        // The upkeep goes by the database's time, so the row does too.
+        let row = format!(
+            "DELETE FROM customer_letters;
+            INSERT INTO customer_letters (organization_id, address_mark, at)
+            VALUES ('{}', sha256('a'::bytea), now() - interval '23 hours')",
+            a.organization.as_uuid()
+        );
+        fixture.database.run(&row).await;
+        let all = "SELECT count(*) FROM customer_letters";
+        store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(all).await, "1");
+        let aged = "UPDATE customer_letters SET at = now() - interval '25 hours'";
+        fixture.database.run(aged).await;
+        store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(all).await, "0");
+    }
+
     #[tokio::test]
     async fn an_apps_key_reaches_only_customers_that_were_made_for_it() {
         let fixture = Fixture::create().await;
@@ -2835,6 +3013,7 @@ pub(crate) mod tests {
         };
         let other = NewCustomer {
             owner: "other@example.com".to_owned(),
+            owner_mark: None,
             ..new.clone()
         };
         let before = all(&fixture).await;

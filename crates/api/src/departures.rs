@@ -1,12 +1,15 @@
 //! Somebody leaves the organization: the end itself, the report on it, and the same report before it.
 
+use std::collections::BTreeSet;
+
 use axum::http::Method;
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, AppLeft, Departure, FileNames, GroupId, KeyLowered,
-    MembershipId, Part, Permission, Reported, SignInsLeft, TOKEN_LASTS, Thing, Through,
+    Acting, Actor, AgentId, AppId, AppLeft, Departure, GroupId, KeyLowered, MembershipId, Part,
+    Permission, ReportLine, Reported, SignInsLeft, TOKEN_LASTS, Thing, Through, Tick, Ticking,
     day_and_time,
 };
 use serde::Serialize;
+use serde_json::Value;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -14,7 +17,7 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::wrong;
+use crate::fields::{Read, text, wrong};
 use crate::organization::AccessThrough;
 use crate::people::Person;
 use crate::problem::{Code, Problem};
@@ -42,12 +45,38 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DepartureShown>(),
             departure,
         )
-        .more("It was made when they left, and names everything as it was called then. What has become of telling the apps since, and which files still name them, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people.")
+        .more("It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again.")
         .filtered(&[Parameter {
             name: "before",
             what: "Send true for what would end if they left now.",
             example: "true",
             takes: Takes::Flag,
+        }]),
+        Route::inside(
+            Method::PUT,
+            "/people/{person}/departure/ticks",
+            "tick_departure_line",
+            "Ticks a line of the report on a person who left, as done.",
+            Permission::ManagePeople,
+            Shape::of::<DepartureLineShown>(),
+            tick,
+        )
+        .more("The lines that can be ticked are those of the report that have a \"line\". A tick says who ticked it and when, and is written in the audit log. It changes nothing but the report: an account that has to be closed by hand is not closed by it. A line that is ticked already stays as it was ticked first. A question about an account is answered where it stands, not ticked.")
+        .takes::<DepartureLineToTick>(),
+        Route::inside(
+            Method::DELETE,
+            "/people/{person}/departure/ticks",
+            "untick_departure_line",
+            "Takes back the tick of a line of the report on a person who left.",
+            Permission::ManagePeople,
+            Shape::of::<DepartureLineShown>(),
+            untick,
+        )
+        .filtered(&[Parameter {
+            name: "line",
+            what: "The line, as the report has it.",
+            example: "app:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            takes: Takes::Text,
         }]),
         Route::inside(
             Method::GET,
@@ -70,6 +99,67 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("Only an owner who is there may, with a sign-in from the last 15 minutes, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, the invitations that they accepted or were asked back with, the log and the reports then say \"somebody who left\", with \"removed@invalid\" where their address was. What apps call them stays, an address among it, so that nobody new with the same name comes into their account there: \"GET\" lists it, app by app. Their ids stay. Where they changed something for others themselves, as an admin or a helper, the log keeps their name until it lets it go; where an agent of theirs did it, only their id stays. A plan, an approval or a move that names them is itself kept up to about 30 days more; what the audit log says of it stays as long as the log does. Invitations from before they left that they never accepted are not looked for, nor is what somebody typed, such as a reason. Accounts that apps keep by themselves are not reached. It cannot be taken back."),
     ]
+}
+
+/// A line of a report to tick.
+#[derive(ToSchema)]
+#[schema(example = json!({ "line": "app:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e" }))]
+#[allow(dead_code, reason = "it describes what `tick` reads")]
+pub struct DepartureLineToTick {
+    /// As the report has it.
+    line: String,
+}
+
+/// A line of a report, as it stands now.
+#[derive(Serialize, ToSchema)]
+#[schema(as = DepartureLine)]
+pub struct DepartureLineShown {
+    #[schema(example = "app:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    line: String,
+    /// Null when it is not ticked.
+    #[schema(required = true)]
+    ticked: Option<TickShown>,
+}
+
+/// Who ticked a line, and when.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Tick)]
+pub struct TickShown {
+    by: ActorShown,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-11T09:00:00Z")]
+    at: OffsetDateTime,
+}
+
+impl From<Tick> for TickShown {
+    fn from(tick: Tick) -> Self {
+        Self {
+            by: tick.by.into(),
+            at: tick.at,
+        }
+    }
+}
+
+/// What a line of the report can be ticked by, and whether it is. Both are null for what needs nobody.
+#[derive(Serialize, ToSchema)]
+pub struct TickableShown {
+    /// What it is ticked by, when it needs a person. Null otherwise, and before they left.
+    #[schema(required = true, example = "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    line: Option<String>,
+    /// Who ticked it. Null when nobody did.
+    #[schema(required = true)]
+    ticked: Option<TickShown>,
+}
+
+impl TickableShown {
+    fn of(departure: &Departure, lines: &BTreeSet<ReportLine>, line: ReportLine) -> Self {
+        let needed = lines.contains(&line);
+        let ticked = departure.ticks.get(&line).filter(|_| needed);
+        Self {
+            ticked: ticked.cloned().map(TickShown::from),
+            line: needed.then(|| line.to_string()),
+        }
+    }
 }
 
 /// Who goes on knowing somebody by what they were called.
@@ -216,6 +306,12 @@ pub struct AppLeftShown {
     front_check: Option<bool>,
     /// What becomes of their account inside the app.
     account: AccountLeft,
+    /// Whether anybody may sign up to it. Then whoever left can come in again as somebody new, and an app that
+    /// knows people by their address gives them their old account.
+    #[schema(example = false)]
+    anybody_may_sign_up: bool,
+    #[serde(flatten)]
+    tick: TickableShown,
 }
 
 /// What became of the person's sign-ins to an app, and of nobody else's.
@@ -312,16 +408,8 @@ pub struct FileNamesShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     planned_at: Option<OffsetDateTime>,
-}
-
-impl From<FileNames> for FileNamesShown {
-    fn from(names: FileNames) -> Self {
-        Self {
-            file: names.file,
-            in_effect: names.only_planned_at.is_none(),
-            planned_at: names.only_planned_at,
-        }
-    }
+    #[serde(flatten)]
+    tick: TickableShown,
 }
 
 /// A key that works no more.
@@ -333,6 +421,8 @@ pub struct KeyLeft {
     /// Whether you ask with this one. Then it is the last that you do with it.
     #[schema(example = false)]
     is_yours: bool,
+    #[serde(flatten)]
+    tick: TickableShown,
 }
 
 /// What an agent asked for and nobody has answered.
@@ -356,6 +446,8 @@ pub struct InvitationLeftShown {
     id: Uuid,
     #[schema(example = "sam@example.com")]
     address: String,
+    #[serde(flatten)]
+    tick: TickableShown,
 }
 
 /// A part of the report.
@@ -394,8 +486,8 @@ impl From<Part> for PartShown {
     }
 }
 
-impl From<AppLeft> for AppLeftShown {
-    fn from(left: AppLeft) -> Self {
+impl AppLeftShown {
+    fn of(left: AppLeft, tick: TickableShown) -> Self {
         let access = left.access.into_iter();
         Self {
             app: Short::of(left.app, AppId::as_uuid),
@@ -410,6 +502,8 @@ impl From<AppLeft> for AppLeftShown {
             } else {
                 AccountLeft::ByHand
             },
+            anybody_may_sign_up: left.open_sign_up,
+            tick,
         }
     }
 }
@@ -421,16 +515,37 @@ impl DepartureShown {
             Through::Key(key) => Some(key),
             Through::Session { .. } | Through::Machine => None,
         };
+        let lines = departure.lines();
+        let tick = |line| TickableShown::of(&departure, &lines, line);
+        let apps = departure
+            .apps
+            .iter()
+            .map(|app| AppLeftShown::of(app.clone(), tick(ReportLine::App(app.app.id))));
+        let apps: Vec<_> = apps.collect();
+        let keys = departure.keys.iter().map(|key: &KeyLowered| KeyLeft {
+            id: key.id.as_uuid(),
+            agent: Who::of(key.agent.clone(), AgentId::as_uuid),
+            is_yours: with == Some(key.id),
+            tick: tick(ReportLine::Key(key.id)),
+        });
+        let keys: Vec<_> = keys.collect();
+        let invitations = departure.invitations.iter().map(|one| InvitationLeftShown {
+            id: one.id.as_uuid(),
+            address: one.address.clone(),
+            tick: tick(ReportLine::Invitation(one.id)),
+        });
+        let invitations: Vec<_> = invitations.collect();
+        let files = departure.files.iter().map(|names| FileNamesShown {
+            tick: tick(ReportLine::File(names.file.clone())),
+            file: names.file.clone(),
+            in_effect: names.only_planned_at.is_none(),
+            planned_at: names.only_planned_at,
+        });
+        let files: Vec<_> = files.collect();
         let left = departure.left;
         let at = left.as_ref().map(|left| left.at);
-        let key = |key: KeyLowered| KeyLeft {
-            id: key.id.as_uuid(),
-            agent: Who::of(key.agent, AgentId::as_uuid),
-            is_yours: with == Some(key.id),
-        };
         let requests = departure.requests.into_iter();
         let groups = departure.groups.into_iter();
-        let invitations = departure.invitations.into_iter();
         Self {
             person: PersonLeft {
                 is_you: by.actor() == Actor::Person(departure.person.id),
@@ -449,8 +564,8 @@ impl DepartureShown {
             groups: groups
                 .map(|group| Short::of(group, GroupId::as_uuid))
                 .collect(),
-            apps: departure.apps.into_iter().map(AppLeftShown::from).collect(),
-            keys: departure.keys.into_iter().map(key).collect(),
+            apps,
+            keys,
             requests: requests
                 .map(|one| RequestLeftShown {
                     id: one.id.as_uuid(),
@@ -459,13 +574,8 @@ impl DepartureShown {
                 })
                 .collect(),
             stops_your_key: departure.stops_asking_key,
-            invitations: invitations
-                .map(|one| InvitationLeftShown {
-                    id: one.id.as_uuid(),
-                    address: one.address,
-                })
-                .collect(),
-            files: departure.files.into_iter().map(Into::into).collect(),
+            invitations,
+            files,
             files_unknown: departure.files_unknown,
             log_since: departure.log_since,
             unread: departure.unread.into_iter().map(PartShown::from).collect(),
@@ -506,11 +616,19 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             would.map_err(failed)?,
         )));
     }
-    const BEFORE: &str = "For what would end if they left now, use \"GET /api/v1/organizations/{organization}/people/{person}/departure?before=true\".";
     let left = call.storage.departure(&call.by, id, call.now).await;
-    let (code, detail, fix) = match left.map_err(failed)? {
-        Reported::Of(left) => return Ok(Answer::of(&DepartureShown::to(&call.by, *left))),
-        Reported::NeverLeft => (
+    match left.map_err(failed)? {
+        Reported::Of(left) => Ok(Answer::of(&DepartureShown::to(&call.by, *left))),
+        none => Err(no_report(none)),
+    }
+}
+
+/// Why there is no report on somebody.
+fn no_report(none: Reported) -> Problem {
+    const BEFORE: &str = "For what would end if they left now, use \"GET /api/v1/organizations/{organization}/people/{person}/departure?before=true\".";
+    let (code, detail, fix) = match none {
+        // No caller hands a report here: who has one reads it.
+        Reported::Of(_) | Reported::NeverLeft => (
             Code::DepartureNotFound,
             "There is no report on this person, because they have not left.".to_owned(),
             BEFORE,
@@ -529,5 +647,63 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             "\"GET /api/v1/organizations/{organization}/audit-log?actor={person}&kind=app_opened\" has which apps they opened, and \"GET /api/v1/organizations/{organization}/audit-log?about={person}\" what they were given and what was taken from them.",
         ),
     };
-    Err(Problem::new(code, detail, fix))
+    Problem::new(code, detail, fix)
+}
+
+async fn tick<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let mut body = std::mem::take(&mut call.body);
+    let line = body.need(
+        "line",
+        "\"app:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\"",
+        a_line,
+    );
+    let line = body.done(line)?;
+    ticked(&call, id, line, true).await
+}
+
+async fn untick<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let mut query = std::mem::take(&mut call.query);
+    let line = query.need(
+        "line",
+        "\"app:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\"",
+        a_line,
+    );
+    let line = query.done(line)?;
+    ticked(&call, id, line, false).await
+}
+
+fn a_line(value: &Value) -> Read<ReportLine> {
+    let said = text(value)?;
+    ReportLine::read(said).map_or_else(
+        || {
+            wrong(
+                "This is no line of a report.",
+                "Give a line as the report has it, in the field \"line\".",
+            )
+        },
+        Ok,
+    )
+}
+
+async fn ticked<S: Storage>(
+    call: &Call<S>,
+    id: MembershipId,
+    line: ReportLine,
+    done: bool,
+) -> Result<Answer, Problem> {
+    let came = call.storage.tick(&call.by, id, &line, done).await;
+    match came.map_err(failed)? {
+        Ticking::Is(tick) => Ok(Answer::of(&DepartureLineShown {
+            line: line.to_string(),
+            ticked: tick.map(TickShown::from),
+        })),
+        Ticking::NoSuchLine => Err(Problem::new(
+            Code::DepartureLineNotFound,
+            "The report has no such line that needs a person.".to_owned(),
+            "\"GET /api/v1/organizations/{organization}/people/{person}/departure\" gives each line that can be ticked, in \"line\".",
+        )),
+        Ticking::NoReport(none) => Err(no_report(none)),
+    }
 }

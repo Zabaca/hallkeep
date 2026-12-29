@@ -79,6 +79,7 @@ crates/api/src/plans.rs: hallkeep new-secret {}
 crates/authentik/src/file.rs: hallkeep app new-secret {name}
 crates/cli/src/config_files.rs: hallkeep apply {id}
 crates/cli/src/departures.rs: hallkeep person departure {}
+crates/cli/src/departures.rs: hallkeep person tick {id}
 crates/cli/src/import/check.rs: hallkeep person invite {}
 crates/cli/src/organization.rs: hallkeep access grant --app {app} --role {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {name}
@@ -143,7 +144,6 @@ crates/mcp/src/requests.rs: hallkeep app new-secret {app}
 crates/mcp/src/requests.rs: hallkeep app opened-to {app}
 crates/mcp/src/requests.rs: hallkeep front-check new-key {app}
 crates/mcp/src/requests.rs: hallkeep offer make {app}
-crates/mcp/src/requests.rs: hallkeep person departure {person}
 crates/mcp/src/requests.rs: hallkeep saml give-id {app}
 crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}

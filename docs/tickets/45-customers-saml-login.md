@@ -179,7 +179,7 @@ Built 2026-12-29. Whoever goes on with a login by SAML comes back signed in for 
 - **A name of more than 255 bytes is refused** by the crate, before the store would.
 - **A sign-in by SAML takes three of what a network may begin** (leaving, the answer, the way back or the refusal), where one by OpenID Connect takes one. Kept: a network has 1,000 at once and five more each second.
 
-**Mended on the way:** the pages of an unknown account and of connecting named the whole installation where they meant the organization, since part 2a.
+**Somebody new,** 44's part 3, goes the same way by SAML: tried with an invitation. With digits and "everybody" it was not tried by SAML; it is the same code from the account on.
 
 **Measured, in a release build,** with answers of 192 KB that take the longest to refuse:
 

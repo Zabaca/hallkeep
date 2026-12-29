@@ -1,8 +1,8 @@
 {%- if look.picture.is_some() || look.picture_dark.is_some() %}
 <div class="brand">
 <picture>{% if look.picture.is_some() %}{% if let Some(dark) = &look.picture_dark %}<source media="(prefers-color-scheme: dark)" srcset="{{ dark.address() }}" width="{{ dark.width }}" height="{{ dark.height }}">{% endif %}{% endif %}{% if let Some(light) = &look.picture %}<img class="look-picture" src="{{ light.address() }}" width="{{ light.width }}" height="{{ light.height }}" alt="">{% else %}{% if let Some(dark) = &look.picture_dark %}<img class="look-picture dark-only" src="{{ dark.address() }}" width="{{ dark.width }}" height="{{ dark.height }}" alt="">{% endif %}{% endif %}</picture>
-<p class="place">{{ site }}</p>
+<p class="place">{{ at_the_top }}</p>
 </div>
 {%- else %}
-<p class="place">{{ site }}</p>
+<p class="place">{{ at_the_top }}</p>
 {%- endif %}
