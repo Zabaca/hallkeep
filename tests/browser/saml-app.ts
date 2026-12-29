@@ -12,6 +12,8 @@ export class SamlApp {
   answers = 0;
   /** Whether it sends its request as a form of its own page, in place of by redirect. */
   posts = false;
+  /** Where it wants the answer, when it says so. */
+  wants: string | undefined;
   private signIn = "";
 
   private constructor(
@@ -56,7 +58,8 @@ export class SamlApp {
   }
 
   private begin(response: import("node:http").ServerResponse) {
-    const request = `<p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" ID="_${randomBytes(16).toString("hex")}" Version="2.0" IssueInstant="${new Date().toISOString()}" Destination="${this.signIn}"><a:Issuer>${this.address}/metadata</a:Issuer></p:AuthnRequest>`;
+    const wants = this.wants === undefined ? "" : ` AssertionConsumerServiceURL="${this.wants}"`;
+    const request = `<p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" ID="_${randomBytes(16).toString("hex")}" Version="2.0" IssueInstant="${new Date().toISOString()}" Destination="${this.signIn}"${wants}><a:Issuer>${this.address}/metadata</a:Issuer></p:AuthnRequest>`;
     if (this.posts) {
       const sent = Buffer.from(request).toString("base64");
       response.writeHead(200, { "content-type": "text/html" });

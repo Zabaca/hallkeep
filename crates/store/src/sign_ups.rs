@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Acting, AppId, CameTo, Event, InvitedThere, MaySignUp, Mention, NewCustomer, OrganizationId,
-    Permission, Ref, ShownCode, SignUpSet, SignUps, TakesPeople,
+    Acting, AppId, AsWhoTheyAre, CameTo, Event, InvitedThere, MaySignUp, Mention, NewCustomer,
+    OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpSet, SignUps, TakesPeople,
 };
 use sqlx::Row;
 use time::{Duration, OffsetDateTime};
@@ -28,6 +28,33 @@ impl SignUps for Store {
         let app = app.as_uuid();
         self.together(|store| &store.pages.sign_ups, app, Self::who_takes_people)
             .await
+    }
+
+    async fn as_who_they_are(
+        &self,
+        person: PersonId,
+        app: AppId,
+        into: OrganizationId,
+    ) -> Result<AsWhoTheyAre> {
+        self.system(System::FindApp, |mut tx| async move {
+            let owner = "SELECT organization_id FROM apps WHERE id = $1";
+            let owner = sqlx::query_scalar(owner).bind(app.as_uuid());
+            let Some(owner) = owner.fetch_optional(tx.connection()).await? else {
+                return Ok((tx.anywhere(), AsWhoTheyAre::MaySignUp));
+            };
+            let mut tx = tx.in_organization(OrganizationId::from_uuid(owner)).await?;
+            if tx.place_of(person).await?.is_some() {
+                return Ok((tx.anywhere(), AsWhoTheyAre::GoesByOwner));
+            }
+            let mut tx = tx.in_organization(into).await?;
+            let stands = match tx.place_of(person).await? {
+                Some((_, None)) => AsWhoTheyAre::BelongsThere,
+                Some((_, Some(_))) => AsWhoTheyAre::WasThere,
+                None => AsWhoTheyAre::MaySignUp,
+            };
+            Ok((tx.anywhere(), stands))
+        })
+        .await
     }
 
     async fn code_to_sign_up_was_right(
@@ -208,7 +235,9 @@ impl Tx<System> {
             JOIN apps a ON a.id = s.app_id AND a.disabled_at IS NULL
             JOIN app_organizations o ON o.app_id = s.app_id
                 AND o.served_organization_id = s.into_organization_id AND o.made_for_app
-            WHERE s.app_id = ANY($1) AND s.on_since IS NOT NULL",
+            WHERE s.app_id = ANY($1) AND s.on_since IS NOT NULL
+                AND NOT EXISTS (SELECT FROM organization_ends e
+                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
         )
         .bind(apps)
         .fetch_all(self.connection())
@@ -227,13 +256,16 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
+    /// Where the organization that they go into has ended it is as if it was never turned on.
     async fn sign_up_of(&mut self, app: Mention<AppId>) -> Result<SignUpSet> {
         let row: Option<(Option<OffsetDateTime>, Uuid, String, Called)> = sqlx::query_as(
             "SELECT s.on_since, o.served_organization_id, o.served_name::text, o.served_title::text
             FROM sign_ups s JOIN app_organizations o ON o.organization_id = s.organization_id
                 AND o.app_id = s.app_id AND o.served_organization_id = s.into_organization_id
                 AND o.made_for_app
-            WHERE s.organization_id = $1 AND s.app_id = $2",
+            WHERE s.organization_id = $1 AND s.app_id = $2
+                AND NOT EXISTS (SELECT FROM organization_ends e
+                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
         )
         .bind(self.organization())
         .bind(app.id.as_uuid())
@@ -388,6 +420,36 @@ mod tests {
             let right = self.fixture.store.code_to_sign_up_was_right(code, now());
             right.await.unwrap()
         }
+    }
+
+    /// Refusal: where the organization that people go into has ended, the app takes nobody, as if that was never turned
+    /// on, and nobody hears that it ended. Brought back, it goes on.
+    #[tokio::test]
+    async fn nobody_signs_up_into_one_that_has_ended() {
+        let open = Open::create().await;
+        let (store, a) = (&open.fixture.store, &open.fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let app = Ref::Id(a.app);
+        let code = open.asks(ROBIN).await;
+        assert_eq!(open.right(code).await, Some(CameTo::SignUp));
+        assert!(matches!(open.may(code).await, MaySignUp::Yes { .. }));
+
+        open.run(
+            "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{into}', now())",
+        )
+        .await;
+        assert_eq!(store.takes_people(a.app).await.unwrap(), None);
+        assert!(matches!(open.may(code).await, MaySignUp::NotOpen));
+        assert_eq!(open.signs_up(code).await, SignedUp::NotOpen);
+        let set = store.sign_up_set(&by, &app).await.unwrap();
+        assert_eq!((set.on_since, set.into), (None, None));
+        // Turned on again it needs another one to go into.
+        let again = store.let_people_sign_up(&by, &app, None, now()).await;
+        assert!(matches!(again, Ok(None)), "{again:?}");
+
+        open.run("UPDATE organization_ends SET taken_back_at = now()")
+            .await;
+        assert_eq!(open.signs_up(code).await, SignedUp::Joined(open.into));
     }
 
     #[tokio::test]

@@ -93,6 +93,7 @@ impl Place {
             ("{approval}", "approvals"),
             ("{entry}", "audit_log"),
             ("{invitation}", "invitations"),
+            ("{outside_login}", "outside_logins"),
             ("{plan}", "plans"),
             ("{request}", "access_requests"),
         ] {
@@ -1422,6 +1423,9 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "called") => vec!["shared"],
             (.., "address") => vec!["guess@example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
+            // What an app calls itself, compared with the apps here alone: an id that is somebody's address
+            // finds the app that calls itself so, whoever's the address is.
+            (.., "saml_id") => vec!["guess@example.com", "https://wiki.example.com"],
             _ => panic!("{path}: say here how `{name}` is asked about a person"),
         };
         all.extend(ask.iter().map(|value| format!("?{name}={value}")));
@@ -1527,8 +1531,15 @@ fn about_a_person(
         ),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
-        | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
-        | ("post", "/apps" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept")
+        | ("patch", "/look" | "/apps/{app}/look")
+        | (
+            "patch" | "delete",
+            "/apps/{app}/roles/{app_role}" | "/groups/{group}" | "/outside-logins/{outside_login}",
+        )
+        | (
+            "post",
+            "/apps" | "/end" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept",
+        )
         | (
             "post",
             "/apps/{app}/front-check"
@@ -1537,6 +1548,7 @@ fn about_a_person(
             | "/apps/{app}/roles"
             | "/apps/{app}/secret"
             | "/keys/{key}/renew"
+            | "/outside-logins"
             | "/saml/keys"
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",
@@ -1643,6 +1655,18 @@ async fn no_tool_and_no_route_tells_whether_an_address_that_was_written_is_their
         DELETE FROM person_emails WHERE person_id = '{who}'");
     place.server.database.run(password_alone).await;
     let key = place.key("ops", Role::Admin).await;
+    // An app can call itself what is somebody's address, and is looked for by that.
+    let mut admin = place.admin().await;
+    let apps = "/api/v1/organizations/org-a/apps";
+    let saml = json!({ "id": "guess@example.com", "addresses": [{ "address": "https://odd.example.com" }] });
+    let odd = admin
+        .post(apps, &json!({ "name": "odd", "saml": saml }))
+        .await;
+    assert_eq!(odd.status, 201, "{}", odd.body);
+    let found = admin
+        .get(&format!("{apps}?saml_id=guess@example.com"))
+        .await;
+    assert!(found.body.contains("\"odd\""), "{}", found.body);
     for said_here in [false, true] {
         let has = all_that_is_told(&place, &key, true, said_here).await;
         let has_not = all_that_is_told(&place, &key, false, said_here).await;
@@ -1653,5 +1677,132 @@ async fn no_tool_and_no_route_tells_whether_an_address_that_was_written_is_their
         } else {
             assert!(others.is_empty(), "{others:#?}");
         }
+    }
+}
+
+/// Somebody signs in to Wiki through this organization, and is let in.
+async fn opens_wiki(place: &Place, who: &str, through: &str) {
+    let database = &place.server.database;
+    let person = database.value(format!("SELECT md5('{who}')::uuid")).await;
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let person = hallkeep_core::PersonId::from_uuid(person.parse().unwrap());
+    let started = place.store.start_session(
+        person,
+        SignedInBy::Passkey,
+        *token.hash().as_bytes(),
+        OffsetDateTime::now_utc(),
+    );
+    started.await.unwrap().unwrap();
+    let mut browser = place.server.browser();
+    let session = (SESSION.to_owned(), token.expose().to_owned());
+    browser.cookies.extend([session]);
+    let client = format!(
+        "SELECT client_id FROM oidc_connections WHERE app_id = '{}'",
+        place.a.app
+    );
+    let client = database.value(client).await;
+    let page = browser
+        .get(&format!(
+            "/oauth/authorize?client_id={client}&redirect_uri=https%3A%2F%2Fwiki.example.com%2Fcallback\
+             &response_type=code&scope=openid&state=s&nonce=n&code_challenge_method=S256\
+             &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&organization={through}"
+        ))
+        .await;
+    let to = page.header("location");
+    assert!(
+        to.starts_with("https://wiki.example.com/callback?code="),
+        "{to}"
+    );
+}
+
+/// What was said, without what differs from one person to the next.
+fn of_anybody(text: &str, who: &str, id: &str) -> String {
+    let text = text.replace(id, "ID").replace(who, "WHO");
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    // Moments, whose digits differ.
+    while let Some(at) = rest.find("202") {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let end = from.find(|c: char| !(c.is_ascii_digit() || "-:.TZ ".contains(c)));
+        out.push_str("WHEN ");
+        rest = &from[end.unwrap_or(from.len())..];
+    }
+    out + rest
+}
+
+/// Two leave, and one of them has the app through another organization as well, as a member there. Whoever ends
+/// them reads the same of both, to the letter: nothing says who belongs elsewhere, and so everybody reads that
+/// an account may be somebody's there too.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_who_leave_read_the_same_though_one_has_the_app_elsewhere_too() {
+    let place = Place::new().await;
+    let a = place.a.organization.to_string();
+    let app = place.a.app.to_string();
+    let database = &place.server.database;
+    let other = "SELECT id FROM organizations WHERE name = 'org-b'";
+    let b = database.value(other).await;
+    let made = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO people (id, name) SELECT md5(w)::uuid, w FROM unnest(ARRAY['paula','quinn']) w;
+        INSERT INTO person_emails (id, person_id, address, verified_at, given)
+            SELECT gen_random_uuid(), md5(w)::uuid, w || '@example.com', now(), true
+            FROM unnest(ARRAY['paula','quinn']) w;
+        INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT md5(w || o)::uuid, o, md5(w)::uuid, w, w || '@example.com', true
+            FROM (VALUES ('paula', '{a}'::uuid), ('quinn', '{a}'), ('quinn', '{b}')) v(w, o);
+        INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title)
+            VALUES ('{a}', '{app}', '{b}', 'A') ON CONFLICT DO NOTHING;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT CASE WHEN organization_id = '{a}' THEN md5('grant' || name)::uuid
+                ELSE gen_random_uuid() END, organization_id, '{app}', id
+            FROM memberships WHERE name IN ('paula', 'quinn')"
+    );
+    database.run(made).await;
+    for (who, through) in [("paula", &a), ("quinn", &a), ("quinn", &b)] {
+        opens_wiki(&place, who, through).await;
+    }
+    let key = place.key("ops", Role::Owner).await;
+    let command = |arguments: &[&str]| {
+        let done = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+            .args(arguments)
+            .env_clear()
+            .env("HALLKEEP_SERVER", &place.server.base)
+            .env("HALLKEEP_KEY", &key)
+            .output()
+            .unwrap();
+        String::from_utf8([done.stdout, done.stderr].concat()).unwrap()
+    };
+    let mut agent = place.agent(&key);
+    let mut all = Vec::new();
+    for who in ["paula", "quinn"] {
+        let id = database
+            .value(format!("SELECT md5('{who}{a}')::uuid"))
+            .await;
+        let said = [
+            command(&["person", "departure", &id, "--before"]),
+            command(&["person", "end", &id]),
+            command(&["person", "departure", &id, "--before", "--json"]),
+            agent
+                .does("person_leaves", json!({ "person": id }))
+                .to_string(),
+            agent
+                .does("person_leaves", json!({ "person": id, "now": true }))
+                .to_string(),
+            command(&["person", "departure", &id]),
+            command(&["person", "departure", &id, "--json"]),
+        ];
+        let grant = database
+            .value(format!("SELECT md5('grant{who}')::uuid"))
+            .await;
+        let said = said.map(|one| of_anybody(&one.replace(&grant, "GRANT"), who, &id));
+        all.push(said);
+    }
+    for (paula, quinn) in all[0].iter().zip(&all[1]) {
+        assert_eq!(paula, quinn);
+    }
+    let [before, _, _, preview, ..] = &all[0];
+    for said in [before, preview] {
+        assert!(said.contains("Ask them before you remove it."), "{said}");
     }
 }

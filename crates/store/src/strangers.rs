@@ -16,9 +16,9 @@ use std::pin::Pin;
 use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
     CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MaySignUp,
-    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, PendingRequest,
-    PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns,
-    SignUps, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
+    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, OutsideLogins,
+    PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal,
+    SignIns, SignUps, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -124,6 +124,12 @@ const SIGN_OUT: Ask = |store, _| {
     let now = OffsetDateTime::now_utc();
     Box::pin(async move { assert_eq!(store.to_sign_out(made_up(), now).await, Ok(None)) })
 };
+const TAKE_OUTSIDE_TRY: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.take_outside_try(made_up(), now).await, Ok(None));
+    })
+};
 const REQUEST: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
@@ -131,12 +137,13 @@ const REQUEST: Ask = |store, _| {
         assert_eq!(found, Ok(None));
     })
 };
-const OWNER: Ask = |store, known| {
+const APP_SHOWN: Ask = |store, known| {
     Box::pin(async move {
-        assert!(store.owner_of(known.app).await.unwrap().is_some());
-        assert_eq!(store.owner_of(AppId::new()).await, Ok(None));
+        assert!(store.of_app(known.app).await.unwrap().is_some());
+        assert_eq!(store.of_app(AppId::new()).await, Ok(None));
     })
 };
+const ONLY_LOOK: Ask = |store, _| Box::pin(async move { assert!(store.only_look().await.is_ok()) });
 const INVITATION: Ask = |store, _| {
     let now = OffsetDateTime::now_utc();
     Box::pin(async move { assert_eq!(store.invited(made_up(), now).await, Ok(None)) })
@@ -462,6 +469,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone whose digits were right"),
     ),
     ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
+    ("sign_ups::as_who_they_are", Not("someone who is signed in")),
     (
         "sign_ups::code_to_sign_up_was_right",
         After(&[Try::EmailCode], &[SHOWN]),
@@ -479,14 +487,29 @@ const HELD: &[(&str, Held)] = &[
         "invitations::take_back",
         Not("someone who joins by a link that works, and the machine itself"),
     ),
+    ("looks::apps_shown", Together(&[APP_SHOWN])),
+    ("looks::only_looks", Together(&[ONLY_LOOK])),
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
+    ("ending::ended_organizations", Not("the machine itself")),
+    ("ending::bring_back", Not("the machine itself")),
+    ("ending::who_may_be_two_people", Not("the machine itself")),
+    ("ending::remove_ended_within", Not("the program itself")),
+    ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
+    ("moving::opened_elsewhere", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
-    ("waiting::app_owners", Together(&[OWNER])),
+    (
+        "outside_settings::begin_outside_try",
+        Not("an owner or an admin who is signed in"),
+    ),
+    (
+        "outside_settings::take_outside_try",
+        After(&[Try::SignInBegun], &[TAKE_OUTSIDE_TRY]),
+    ),
     ("waiting::requests", Together(&[REQUEST])),
     (
         "waiting::keep_request",
@@ -639,7 +662,13 @@ impl Store {
 /// [`may_try`](hallkeep_core::Tries::may_try). Say here which.
 #[test]
 fn every_question_that_a_stranger_can_ask_is_among_them() {
-    let but = ["scope.rs", "strangers.rs", "walls.rs", "testing.rs"];
+    let but = [
+        "scope.rs",
+        "strangers.rs",
+        "walls.rs",
+        "testing.rs",
+        "ending/tests.rs",
+    ];
     let there = in_all_files(&but, |file, text| {
         let names = asks_in(text).into_iter();
         names.map(|name| format!("{file}::{name}")).collect()

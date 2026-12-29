@@ -10,6 +10,7 @@ use crate::config_files::ConfigFiles;
 use crate::explain::Explain;
 use crate::front_check::FrontCheck;
 use crate::import::{Import, PeopleToBring, Source};
+use crate::look::Look;
 use crate::organization::{ItsVersion, Organization, OrganizationToCreate, SettingsCommand};
 use crate::people::{Membership, People};
 use crate::place::Place;
@@ -85,6 +86,8 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     FrontCheck(FrontCheck),
     #[command(flatten)]
+    Look(Look),
+    #[command(flatten)]
     Saml(Saml),
     #[command(flatten)]
     ConfigFiles(ConfigFiles),
@@ -112,6 +115,7 @@ impl<M: Args> Command<M> {
             Self::People(command) => command.place(),
             Self::Organization(command) => command.place(),
             Self::FrontCheck(command) => command.place(),
+            Self::Look(command) => command.place(),
             Self::Saml(command) => command.place(),
             Self::ConfigFiles(command) => command.place(),
             Self::Approvals(command) => command.place(),
@@ -291,6 +295,21 @@ pub enum AppCommand {
         app: String,
         #[command(flatten)]
         version: Version,
+    },
+    /// Show whether people whom nobody invited can sign up to an app, let them, or stop it.
+    ///
+    /// Whoever signs up belongs to an organization that is made for them the first time, called "Customers
+    /// of" and the app's title, and can open this app. Whoever has signed up stays when it is stopped.
+    SignUp {
+        /// Its short name or its id
+        app: String,
+        /// Let people sign up. The first time, this address gets a letter with an invitation to own their
+        /// organization. Later the owner stays who they are, whatever is given here
+        #[arg(long, value_name = "ADDRESS")]
+        owner: Option<String>,
+        /// Let nobody new sign up
+        #[arg(long, conflicts_with = "owner")]
+        off: bool,
     },
     /// List the organizations that an app is open or offered to. "hallkeep offer make" offers it.
     OpenedTo {

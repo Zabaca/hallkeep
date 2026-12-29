@@ -87,10 +87,11 @@ pub fn new_key(
 /// it does not open: the key is sealed for the organization that the id is made from, and has to be the one
 /// in the certificate.
 pub fn open(ring: &KeyRing, keys: &SamlKeys, app: AppId) -> Result<Signer, KeyError> {
-    open_for(ring, keys, app).map(|(signer, _)| signer)
+    open_with_certificate(ring, keys, app).map(|(signer, _)| signer)
 }
 
-fn open_for(
+/// The same, with the certificate that the app needs for what it signs.
+pub fn open_with_certificate(
     ring: &KeyRing,
     keys: &SamlKeys,
     app: AppId,
@@ -312,7 +313,7 @@ mod tests {
             )
             .with_staying(vec![stays.clone()]);
             let der = |app| {
-                let (_, certificate) = open_for(&ring, &keys, app)?;
+                let (_, certificate) = open_with_certificate(&ring, &keys, app)?;
                 Ok::<_, KeyError>(certificate.der().to_vec())
             };
             assert_eq!(der(AppId::new()).unwrap(), now.certificate);

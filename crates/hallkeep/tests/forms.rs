@@ -16,7 +16,7 @@ const WALKS: &str = concat!(
 enum Leads {
     /// To a page of ours, and from there on only by a link or a button.
     Here,
-    /// On to an app, when they were on the way to one. The name of the walk.
+    /// On to an app, when they were on the way to one, or to another login server. The name of the walk.
     On(&'static str),
     /// The page's script asks it, and goes where it is told by itself.
     Script,
@@ -37,6 +37,10 @@ const FORMS: &[(&str, Leads)] = &[
     ),
     ("/approvals/{organization}/{approval}", Here),
     ("/moves/{organization}/{move}", Here),
+    (
+        "/outside/try/{organization}/{login}",
+        On("trying an outside login leads on to the other server, and back"),
+    ),
     ("/invitation/{link}", Here),
     ("/invitation/{link}/sign-in", Here),
     ("/invitation/{link}/join", Here),
@@ -75,6 +79,15 @@ const FORMS: &[(&str, Leads)] = &[
         On("a code by mail leads on to the app"),
     ),
     ("/sign-up", Here),
+    ("/sign-up/as-i-am", Here),
+    ("/sign-up/as-i-am/start", Script),
+    ("/sign-up/as-i-am/finish", Script),
+    (
+        "/sign-up/as-i-am/join",
+        On("somebody signed in signs up as who they are, and it leads on to the app"),
+    ),
+    ("/sign-up/{code}/name/start", Script),
+    ("/sign-up/{code}/name/finish", Script),
     // Of somebody who is known already.
     (
         "/sign-up/{code}",

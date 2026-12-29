@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Granted, Named, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat,
-    SamlSigned, SamlSource, SignInTells,
+    SamlSigned, SamlSource, SignInTells, Tried,
 };
 use hallkeep_saml::{
     Answer, App, Attribute, Called, Ids, NameFormat, Posted, Refusal, Signed, Signer, WantedFormat,
@@ -40,6 +40,15 @@ impl Decided {
         }
     }
 
+    /// None where it is not known what the app would be told.
+    pub fn tried(tried: Tried, connection: &SamlConnection) -> Option<Self> {
+        Some(Self {
+            tells: tried.tells?,
+            taken: tried.taken,
+            anyway: connection.answers_anyway,
+        })
+    }
+
     /// Somebody with these groups and roles, of whom nothing else is known. There is an answer about them only
     /// to be measured.
     pub fn of_anybody(app: &SamlApp, groups: &BTreeSet<String>, roles: &BTreeSet<String>) -> Self {
@@ -72,6 +81,36 @@ impl Decided {
             asked: way.asked.filter(|_| !is_left_open),
             ..way
         }
+    }
+
+    /// The class that the answer names. None where there would be no answer.
+    pub fn class(&self, request: &KeptRequest) -> Option<String> {
+        let proven = classes(&self.taken);
+        self.way(request, &proven).class().map(str::to_owned)
+    }
+
+    /// What the app is told beside a name, in the order of its settings.
+    pub fn attributes<'a>(
+        &'a self,
+        connection: &'a SamlConnection,
+        profile: &'a Profile,
+    ) -> Vec<Attribute<'a>> {
+        let attributes = connection.attributes.iter().map(|one| Attribute {
+            name: &one.name,
+            values: match one.from {
+                SamlSource::PermanentId => profile.subject.as_deref().into_iter().collect(),
+                SamlSource::Address => profile.address.as_deref().into_iter().collect(),
+                SamlSource::Name => vec![profile.name.as_str()],
+                SamlSource::GivenName => profile.given_name.as_deref().into_iter().collect(),
+                SamlSource::FamilyName => profile.family_name.as_deref().into_iter().collect(),
+                SamlSource::Groups => {
+                    let groups = self.tells.groups.iter().flatten();
+                    groups.map(String::as_str).collect()
+                }
+                SamlSource::Roles => self.tells.roles.iter().map(String::as_str).collect(),
+            },
+        });
+        attributes.collect()
     }
 
     pub fn can_be_too_much(&self, connection: &SamlConnection) -> bool {
@@ -125,21 +164,6 @@ impl Decided {
     ) -> Result<Posted, Refusal> {
         let connection = &saved.connection;
         let app: App = app(connection)?;
-        let attributes = connection.attributes.iter().map(|one| Attribute {
-            name: &one.name,
-            values: match one.from {
-                SamlSource::PermanentId => profile.subject.as_deref().into_iter().collect(),
-                SamlSource::Address => profile.address.as_deref().into_iter().collect(),
-                SamlSource::Name => vec![profile.name.as_str()],
-                SamlSource::GivenName => profile.given_name.as_deref().into_iter().collect(),
-                SamlSource::FamilyName => profile.family_name.as_deref().into_iter().collect(),
-                SamlSource::Groups => {
-                    let groups = self.tells.groups.iter().flatten();
-                    groups.map(String::as_str).collect()
-                }
-                SamlSource::Roles => self.tells.roles.iter().map(String::as_str).collect(),
-            },
-        });
         let proven = classes(&self.taken);
         let answer = Answer {
             to: request.to(&app)?,
@@ -159,7 +183,7 @@ impl Decided {
                 within: connection.naming.within.as_deref(),
                 meant_for: connection.naming.meant_for.as_deref(),
             },
-            attributes: attributes.collect(),
+            attributes: self.attributes(connection, profile),
             signed: match connection.signed {
                 SamlSigned::Both => Signed::Both,
                 SamlSigned::Answer => Signed::Answer,

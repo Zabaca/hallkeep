@@ -48,6 +48,7 @@ impl From<Error> for Failure {
             Error::Busy | Error::TooLong => Self::Busy,
             Error::Interrupted => Self::Interrupted,
             Error::Reference => Self::Gone,
+            Error::Ended => Self::Organization(OrganizationFailure::Ended),
             Error::Invalid { rule } => Self::Invalid(rule),
             Error::Taken(Taken::Name) => Self::NameTaken,
             Error::Taken(Taken::GroupMember) => Self::AlreadyInGroup,
@@ -726,10 +727,11 @@ impl Management for Store {
         &self,
         by: &Acting,
         search: Option<&Words>,
+        saml_id: Option<&str>,
         page: Page<AppId>,
     ) -> Result<Listed<App>> {
         self.read(by, |mut tx| async move {
-            let apps = tx.apps(search, page).await?;
+            let apps = tx.apps(search, saml_id, page).await?;
             Ok((tx, apps))
         })
         .await

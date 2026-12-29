@@ -83,7 +83,11 @@ pub async fn by_post<S: Storage, P: Pages>(
             return Err(PageProblem::Unreadable { reference });
         };
         match app.judge(&headers, &sent).await? {
-            Ok(turn) => app.send_on(&headers, &turn, CONTINUE).await,
+            Ok(turn) => {
+                let signs_up = turn.asked.wanted.signs_up;
+                let to = if signs_up { SIGN_UP } else { CONTINUE };
+                app.send_on(&headers, &turn, to).await
+            }
             Err(wrong) => Ok(wrong),
         }
     };
@@ -107,6 +111,9 @@ pub async fn go_on<S: Storage, P: Pages>(
     };
     app.show(answer.await, &headers)
 }
+
+/// Where somebody signs up to the app that sent them.
+const SIGN_UP: &str = "/sign-up";
 
 /// Tells the app that nothing came of it.
 fn refuse(back: &Back, error: &str, detail: &str) -> Result<Response, PageProblem> {
@@ -316,6 +323,10 @@ impl<S: Storage, P: Pages> App<S, P> {
 
     /// Lets the person in to the app, or sends them to what is missing.
     async fn answer(&self, headers: &HeaderMap, mut turn: Turn) -> Result<Response, PageProblem> {
+        // That page knows who is signed in, and says so to them. They come back from it as from a sign-in.
+        if turn.asked.wanted.signs_up && turn.returned.is_none() {
+            return self.send_on(headers, &turn, SIGN_UP).await;
+        }
         let Some(session) = self
             .visits()
             .session(headers, &turn.issuer, turn.now)
@@ -389,9 +400,9 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let (issuer, request) = (&turn.issuer, returned.request);
                 let title = turn.app.app.title.clone();
                 let go_on = format!("{issuer}{CONTINUE}?request={request}");
-                let owner = self.storage.owner_of(app).await;
-                let owner = owner.map_err(Failed::stored::<S>)?;
-                let choosing = Choosing::of(issuer.to_string(), title, owner, choices, &go_on);
+                let of = self.storage.of_app(app).await;
+                let of = of.map_err(Failed::stored::<S>)?;
+                let choosing = Choosing::of(issuer.to_string(), title, of, choices, &go_on);
                 Ok(self.pages.choose(choosing))
             }
         }

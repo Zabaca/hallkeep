@@ -9,7 +9,7 @@ use hallkeep_core::{
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom,
     SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSetUp, SamlSignIn, SamlSigned,
-    SamlSource, SamlStop, SessionId, Thing, highest,
+    SamlSource, SamlStop, SamlWouldTell, SessionId, Thing,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -297,6 +297,33 @@ impl SamlApps for Store {
         .await
     }
 
+    async fn saml_same_id(&self, by: &Acting, app: AppId) -> Result<Vec<(Mention<AppId>, bool)>> {
+        self.read(by, |mut tx| async move {
+            let rows = sqlx::query(
+                "SELECT a.id, a.name::text, a.title::text, EXISTS (SELECT FROM saml_other_accounts o
+                    WHERE o.organization_id = $1 AND o.entity_id = c.entity_id
+                        AND ((o.app_id = $2 AND o.other_app_id = a.id)
+                            OR (o.app_id = a.id AND o.other_app_id = $2))) AS another_account
+                FROM saml_connections this
+                JOIN saml_connections c ON c.organization_id = $1 AND c.entity_id = this.entity_id
+                    AND c.app_id <> $2
+                JOIN apps a ON a.organization_id = $1 AND a.id = c.app_id
+                WHERE this.organization_id = $1 AND this.app_id = $2 ORDER BY a.id",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_all(tx.connection())
+            .await?;
+            let read = |row: &PgRow| {
+                let app = mention(row, ["id", "name", "title"], AppId::from_uuid)?;
+                Ok((app, row.try_get("another_account")?))
+            };
+            let same = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, same))
+        })
+        .await
+    }
+
     async fn saml_person_ids(
         &self,
         by: &Acting,
@@ -349,7 +376,7 @@ impl SamlApps for Store {
             if whom.ended_at.is_some() && id.is_some() {
                 return Err(missing(Thing::Person));
             }
-            if !own.reaches(highest(&whom.roles)) {
+            if !own.reaches(tx.highest_of(&[member]).await?) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
             let from = tx.replace_saml_person_id(app.id, member, id).await?;
@@ -363,12 +390,10 @@ impl SamlApps for Store {
             // What they have can be somebody else's by now, at another app with the same id. Then to give it
             // to them again is no less than to give it.
             if from.as_deref() != id || !had.is_empty() {
-                for one in &had {
-                    // The member is this person at the app, so it takes whoever may change them.
-                    let one = tx.person_here(one.id).await?;
-                    if !own.reaches(highest(&one.roles)) {
-                        return Err(NotAllowed::AboveOwnRole.into());
-                    }
+                // The member is each of these people at the app, so it takes whoever may change them.
+                let all: Vec<_> = had.iter().map(|one| one.id).collect();
+                if !own.reaches(tx.highest_of(&all).await?) {
+                    return Err(NotAllowed::AboveOwnRole.into());
                 }
                 if had.iter().any(|one| !was.contains(&one.id)) {
                     let was = SamlIdWas {
@@ -433,6 +458,39 @@ impl SamlApps for Store {
             // What the sign-in would have hung on is gone.
             Err(Error::Reference) => Ok(SamlOpened::Changed),
             opened => opened,
+        }
+    }
+
+    async fn saml_would_tell(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        owner: OrganizationId,
+        app: AppId,
+        through: OrganizationId,
+    ) -> Result<Option<SamlWouldTell>> {
+        let browser = Caller::SignedIn(session.as_uuid());
+        let (store, turn) = self.for_person(person, browser).await?;
+        let would = store.as_person(person, |tx| async move {
+            let mut there = tx.in_organization(owner).await?;
+            let app = there.saml_app(&Ref::Id(app)).await?;
+            let member = sqlx::query_scalar(
+                "SELECT id FROM memberships WHERE organization_id = $1 AND person_id = $2",
+            )
+            .bind(owner.as_uuid())
+            .bind(person.as_uuid())
+            .fetch_optional(there.connection())
+            .await?;
+            let member = member.ok_or_else(|| missing(Thing::Person))?;
+            let member = MembershipId::from_uuid(member);
+            let (there, would) = there.would_tell(&app, person, member, through).await?;
+            Ok((there.as_person(person).await?, would))
+        });
+        let would = would.await;
+        turn.done();
+        match would {
+            Err(Error::Management(Failure::NotFound(_) | Failure::Saml(_))) => Ok(None),
+            would => would.map(Some),
         }
     }
 }
@@ -788,24 +846,47 @@ impl Tx<InOrganization> {
         .bind(member.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        let person = PersonId::from_uuid(person);
         let app = self.saml_app(&Ref::Id(app)).await?;
+        let (tx, would) = self
+            .would_tell(&app, PersonId::from_uuid(person), member, here)
+            .await?;
+        Ok((tx, would.stop))
+    }
+
+    /// What one of the organization's own app would be told of a member who comes `through` this organization or
+    /// another, whatever the decision says of them.
+    async fn would_tell(
+        self,
+        app: &SamlApp,
+        person: PersonId,
+        member: MembershipId,
+        through: OrganizationId,
+    ) -> Result<(Self, SamlWouldTell)> {
+        let here = OrganizationId::from_uuid(self.organization());
         let mut tx = self.as_person(person).await?;
-        let profile = tx.profile(here, Some(app.app.id), Some(here)).await?;
+        let profile = tx.profile(here, Some(app.app.id), Some(through)).await?;
         let mut tx = tx.in_organization(here).await?;
         // A permanent id is made as they come, so nobody can have it yet.
         let is_made_then = app.connection.naming.from == SamlNameFrom::PermanentId;
-        let stop = match tx.called_at(&app, person, &profile).await? {
-            Called::So { .. } => None,
-            Called::NoAddress => (!is_made_then).then_some(SamlStop::AddressNeeded),
+        let (name, stop) = match tx.called_at(app, person, &profile).await? {
+            Called::So { name, .. } => (Some(name), None),
+            Called::NoAddress => (None, (!is_made_then).then_some(SamlStop::AddressNeeded)),
             Called::LikeAnother(name) => {
                 let had = tx.who_had_saml_name(app.app.id, &name, person.as_uuid());
                 let (mut was, elsewhere) = had.await?;
                 was.retain(|one| one.id != member);
-                Some(SamlStop::NameOfSomeoneElse { was, elsewhere })
+                (
+                    Some(name),
+                    Some(SamlStop::NameOfSomeoneElse { was, elsewhere }),
+                )
             }
         };
-        Ok((tx, stop))
+        let would = SamlWouldTell {
+            profile,
+            name,
+            stop,
+        };
+        Ok((tx, would))
     }
 }
 
@@ -957,7 +1038,7 @@ impl Tx<AsPerson> {
 pub(crate) use tests::{every_change, key as key_of};
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
@@ -1046,6 +1127,15 @@ mod tests {
         Ok(made.into_inner())
     }
 
+    /// An app that has SAML and nothing else.
+    pub(crate) async fn one_with_saml(store: &Store, by: &Acting) -> AppId {
+        let one = new(
+            "saml-alone",
+            connection("https://alone.example.com", ANSWERS),
+        );
+        add(store, by, &one).await.unwrap().app.id
+    }
+
     /// One in which each organization shows of its people the address that is theirs.
     pub(super) async fn shown() -> Fixture {
         let fixture = Fixture::create().await;
@@ -1055,6 +1145,7 @@ mod tests {
             WHERE e.person_id = m.person_id;
             DELETE FROM saml_person_ids";
         fixture.database.run(show).await;
+        fixture.write_who_left().await;
         fixture
     }
 
@@ -1440,6 +1531,7 @@ mod tests {
         assert_eq!(ids, BTreeSet::from([(member, one), (other, two)]));
 
         // Whoever left is still who they were there, until somebody says otherwise.
+        fixture.write_who_left().await;
         let (ended, left) = (a.ended.membership, "left before");
         assert_eq!(set(ended, Some(left)).await, Err(missing(Thing::Person)));
         let kept = format!(
@@ -1550,6 +1642,7 @@ mod tests {
         let forget = "DELETE FROM saml_person_ids; DELETE FROM saml_names;
             UPDATE organizations SET agents_need_approval = false";
         fixture.database.run(forget).await;
+        fixture.write_who_left().await;
         let robot = agent(store, a, "caller", [5; 32]).await.0;
         let app = Ref::Id(a.app);
         let (new, had) = (a.member.membership, a.ended.membership);

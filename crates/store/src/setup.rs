@@ -889,6 +889,7 @@ mod tests {
         AppSessionId, OrganizationId, PersonId, ProofRow, Proven, SecondStep, Sessions, SignedInBy,
         decide_again,
     };
+    use sqlx::migrate::Migration;
     use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1369,18 +1370,154 @@ mod tests {
 
     /// Brings an empty database to where it was before one of the migrations.
     async fn migrate_before(version: i64, url: &str) {
+        migrate_only(|one| one.version < version, url).await;
+    }
+
+    async fn migrate_only(which: impl Fn(&Migration) -> bool, url: &str) {
         let mut connection = connect(&options(url).unwrap(), PATIENCE).await.unwrap();
-        let mut before = migrations();
-        before.migrations = before
-            .iter()
-            .filter(|one| one.version < version)
-            .cloned()
-            .collect();
+        let mut some = migrations();
+        some.migrations = some.iter().filter(|one| which(one)).cloned().collect();
         connection
             .execute("CREATE SCHEMA hallkeep; SET search_path = hallkeep, pg_temp")
             .await
             .unwrap();
-        before.run(&mut connection).await.unwrap();
+        some.run(&mut connection).await.unwrap();
+    }
+
+    /// Two branches had their numbers before either was done, and the higher one was done first. Whoever ran
+    /// that version gets the lower one with the next, and has then what everybody has.
+    #[tokio::test]
+    async fn a_step_with_a_lower_number_than_the_last_is_caught_up_with() {
+        let login = TestLogin::create("").await;
+        let in_order = TestDatabase::create_for(&login).await;
+        migrate(&in_order.url_as(&login)).await.unwrap();
+
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        let there = |one: &Migration| one.version < 55 || [56, 67, 68, 69].contains(&one.version);
+        migrate_only(there, &url).await;
+        let ids = [(); 8].map(|()| uuid::Uuid::now_v7());
+        let [
+            organization,
+            person,
+            member,
+            app,
+            issuer,
+            session,
+            sign_in,
+            asked,
+        ] = ids;
+        let rows = format!(
+            "SET search_path = hallkeep;
+            INSERT INTO issuers (id, origin, passkey_domain)
+                VALUES ('{issuer}', 'https://id.example.com', 'id.example.com');
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');
+            INSERT INTO people (id, name) VALUES ('{person}', 'Robin Vega');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES ('{member}', '{organization}', '{person}', 'Robin Vega', 'robin@example.com');
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                VALUES ('{app}', '{organization}', '{issuer}', 'wiki', 'Wiki');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{organization}', '{app}', '{organization}');
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                VALUES (gen_random_uuid(), '{organization}', '{app}', '{member}');
+            INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                VALUES ('{session}', '{person}', decode(repeat('07', 32), 'hex'), now() + interval '1 day');
+            INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+                VALUES (gen_random_uuid(), '{session}', '{person}', 'passkey', now());
+            INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    session_id, issuer_id, auth_time, methods, ended_at)
+                VALUES ('{sign_in}', '{organization}', '{app}', '{member}', '{person}', '{session}',
+                    '{issuer}', now(), '{{passkey}}', now());
+            INSERT INTO last_chosen (person_id, app_id, chosen)
+                VALUES ('{person}', '{app}', '{organization}');
+            INSERT INTO asked_access (id, person_id, app_id, app_title, named, created_at, expires_at)
+                VALUES ('{asked}', '{person}', '{app}', 'Wiki', '{organization}', now(),
+                    now() + interval '30 days')"
+        );
+        superuser(&database, rows).await;
+        let kept = "SELECT jsonb_build_array(
+            (SELECT to_jsonb(t) FROM people t), (SELECT to_jsonb(t) FROM memberships t),
+            (SELECT to_jsonb(t) FROM access t), (SELECT to_jsonb(t) FROM sessions t),
+            (SELECT to_jsonb(t) FROM session_proofs t), (SELECT to_jsonb(t) FROM app_sessions t),
+            (SELECT to_jsonb(t) FROM last_chosen t), (SELECT to_jsonb(t) FROM asked_access t))";
+        let before = database.value(kept).await;
+        let one_lacks = format!("SELECT ({kept}) @> '[null]'");
+        assert_eq!(database.value(one_lacks).await, "false", "{before}");
+
+        let missing = migrations().iter().filter(|one| !there(one)).count();
+        assert!(missing > 0);
+        assert_eq!(migrate(&url).await, Ok(missing));
+        // A later step may give a row one more column.
+        let all_kept = format!("SELECT ({kept}) @> '{before}'");
+        assert_eq!(database.value(all_kept).await, "true");
+        assert_eq!(all_there_is(&database).await, all_there_is(&in_order).await);
+        let store = open(&url).await.unwrap();
+        let found = store
+            .session([7; 32], OffsetDateTime::now_utc())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.proofs.len(), 1, "{found:?}");
+        let organization = OrganizationId::from_uuid(organization);
+        database.outside_login(organization).await;
+    }
+
+    /// The columns, rules, walls, triggers, functions and rights of Hallkeep's tables, a line for each. In which
+    /// order a table has its columns is not told: nothing asks for them by that.
+    async fn all_there_is(database: &TestDatabase) -> Vec<String> {
+        let all = "SELECT string_agg(line, chr(1) ORDER BY line COLLATE \"C\") FROM (
+            SELECT concat_ws(' ', 'column', c.relname, a.attname, format_type(a.atttypid, a.atttypmod),
+                a.attnotnull, pg_get_expr(d.adbin, d.adrelid), a.attacl) line
+            FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                LEFT JOIN pg_attrdef d ON (d.adrelid, d.adnum) = (a.attrelid, a.attnum)
+            WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind = 'r' AND a.attnum > 0
+                AND NOT a.attisdropped
+            UNION ALL SELECT concat_ws(' ', 'table', relname, relkind, relrowsecurity, relforcerowsecurity, relacl)
+            FROM pg_class WHERE relnamespace = 'hallkeep'::regnamespace
+            UNION ALL SELECT concat_ws(' ', 'rule', conrelid::regclass, conname, pg_get_constraintdef(oid))
+            FROM pg_constraint WHERE connamespace = 'hallkeep'::regnamespace
+            UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'hallkeep'
+            UNION ALL SELECT concat_ws(' ', 'wall', p) FROM pg_policies p WHERE schemaname = 'hallkeep'
+            UNION ALL SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+            WHERE c.relnamespace = 'hallkeep'::regnamespace AND NOT t.tgisinternal
+            UNION ALL SELECT concat_ws(' ', pg_get_functiondef(oid), proacl) FROM pg_proc
+            WHERE pronamespace = 'hallkeep'::regnamespace AND prokind IN ('f', 'p')) lines";
+        let lines = database.value(all).await;
+        lines.split('\u{1}').map(str::to_owned).collect()
+    }
+
+    /// Migration 0050 came to main after some with a higher number. Where they ran first the walls are the same as in
+    /// a new database, also where one of them made a table for an organization, with the policies for its removal.
+    #[tokio::test]
+    async fn the_walls_are_the_same_whether_the_end_of_an_organization_came_first_or_last() {
+        let walls = "SELECT string_agg(concat_ws(' ', polrelid::regclass, polname, polcmd,
+                pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)), E'\\n'
+                ORDER BY polrelid::regclass::text, polname)
+            FROM pg_policy WHERE polrelid::regclass::text NOT LIKE '%came_first'";
+        let mut found = Vec::new();
+        for is_last in [false, true] {
+            let login = TestLogin::create("").await;
+            let database = TestDatabase::create_for(&login).await;
+            let url = database.url_as(&login);
+            if is_last {
+                // It makes these policies for what was there. Whatever makes its own came to main after it.
+                let is_after = |one: &Migration| one.sql.as_str().contains("removal_reads");
+                migrate_only(|one| !is_after(one), &url).await;
+                let table = "SET search_path = hallkeep;
+                    CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);
+                    CREATE POLICY removal_reads ON came_first FOR SELECT USING (true);
+                    CREATE POLICY removal_removes ON came_first FOR DELETE USING (true);
+                    DO $$ BEGIN EXECUTE format('ALTER TABLE came_first OWNER TO %I',
+                        (SELECT relowner::regrole::text FROM pg_class WHERE oid = 'organizations'::regclass));
+                    END $$";
+                superuser(&database, table.to_owned()).await;
+            }
+            open(&url).await.unwrap();
+            found.push(database.value(walls).await);
+        }
+        assert!(found[0].contains("removal_removes"));
+        assert_eq!(found[0], found[1]);
     }
 
     /// Nobody noted whether they had said that an address is theirs. Whoever joined with it had.

@@ -326,12 +326,74 @@ async fn whoever_adds_an_app_with_the_id_of_others_is_told() {
         }
     }
 
+    // Asked before one is added, it is each that has the very id, and of this organization alone.
+    let called = async |id: &str, by: &As| -> Vec<String> {
+        let found = api.get(&format!("{APPS}?saml_id={id}"), by).await.good();
+        let apps = found["items"].as_array().unwrap().iter();
+        let names = apps.map(|app| app["name"].as_str().unwrap().to_owned());
+        names.collect()
+    };
+    let all = called("https://notes.example.com", &admin).await;
+    assert_eq!(all, ["notes-1", "notes-2", "notes-5", "notes-7", "notes-6"]);
+    for near in [
+        "https://Notes.example.com",
+        "https://notes.example.com/",
+        "%25",
+    ] {
+        assert_eq!(called(near, &admin).await, [""; 0]);
+    }
+    let theirs = api.console(api.fixture.b.admin.person).await;
+    let found = "/api/v1/organizations/org-b/apps?saml_id=https://notes.example.com";
+    assert_eq!(api.get(found, &theirs).await.good()["items"], json!([]));
+    let both = format!("{APPS}?saml_id=https://notes.example.com&search=7&limit=1");
+    assert_eq!(
+        api.get(&both, &admin).await.good()["items"][0]["name"],
+        "notes-7"
+    );
+
+    // Each of them says which others have it, and of which a person said that they are two accounts.
+    let same = async |name: &str| -> Vec<(String, bool)> {
+        let app = api.get(&format!("{APPS}/{name}"), &admin).await.good();
+        let same = app["same_saml_id"].as_array().unwrap().iter();
+        let read = |one: &Value| {
+            (
+                one["name"].as_str().unwrap().to_owned(),
+                one["another_account"] == true,
+            )
+        };
+        same.map(read).collect()
+    };
+    let named = |all: &[(&str, bool)]| -> Vec<_> {
+        all.iter()
+            .map(|(name, apart)| ((*name).to_owned(), *apart))
+            .collect()
+    };
+    let others = [
+        ("notes-1", false),
+        ("notes-2", false),
+        ("notes-5", false),
+        ("notes-7", true),
+    ];
+    assert_eq!(same("notes-6").await.len(), 4);
+    let of_7 = [
+        ("notes-1", true),
+        ("notes-2", true),
+        ("notes-5", true),
+        ("notes-6", false),
+    ];
+    assert_eq!(same("notes-7").await, named(&of_7));
+    assert_eq!(
+        same("notes-1").await,
+        named(&[others[1], others[2], others[3], ("notes-6", false)])
+    );
+
     // So is whoever gives an app such an id later, and nobody for a change of something else.
     let mut other = notes();
     other["name"] = json!("other");
     other["saml"] = json!({ "id": "https://other.example.com",
         "addresses": [{ "address": "https://other.example.com/saml" }] });
     assert_eq!(shared(&api.post(APPS, other, &admin).await.good()), None);
+    assert_eq!(same("other").await, named(&[]));
     let at = format!("{APPS}/other");
     let same = json!({ "saml": { "id": "https://notes.example.com" } });
     let app = api.patch(&at, same, &admin).await.good();

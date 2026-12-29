@@ -11,7 +11,7 @@ A human who signs in. One person is one record however many organizations they b
 _Avoid_: User, account, identity
 
 **Organization**:
-The boundary everything belongs to: its members, apps, rules and look. For company login it is the company; for app login it is a business that uses the app.
+The boundary everything belongs to: its members, apps, rules and look. For company login it is the company; for app login it is a business that uses the app. One that has **ended** is shut like an app that is off. For 30 days whoever runs Hallkeep can bring it back, and then all that it had is removed.
 _Avoid_: Tenant, realm, workspace, company (for the record)
 
 **Short name**:
@@ -144,7 +144,7 @@ A way to prove who you are: a passkey, a password with a second step, an emailed
 _Avoid_: Factor, authenticator, credential
 
 **Outside login**:
-Another login server whose word Hallkeep takes for who a person is, such as a customer's own company login.
+Another login server whose word Hallkeep takes for who a person is, such as a customer's own company login. An owner or an admin tries one by going there and back with an account of their own, and nothing comes of that but that it was tried.
 _Avoid_: Identity provider or IdP, upstream, source, social login
 
 **Proof**:
@@ -188,6 +188,10 @@ _Avoid_: Token
 **Invitation**:
 An admin's offer of a membership, which becomes one when the person accepts. It is made to an address, and its link works once, for whoever has it, for as long as whoever made it may still give what it gives. When they may not, it is **suspended**: its link does nothing and its letter is not sent, until somebody sends it again.
 _Avoid_: Invite (as a noun), sign-up link
+
+**Look**:
+What an organization, and each of its apps, shows of itself on the pages of the way in: one colour, links to help, terms and privacy, and a **picture**. An app's stands over its organization's, part by part. On the side of a page where somebody types or presses, only the colour is seen, and a page that decides about Hallkeep itself or says that something is wrong has none of it. A look says nothing of who is asking: the last line of the page does, and only Hallkeep writes that.
+_Avoid_: Theme, branding, white label
 
 **Picture** (of a look):
 What an organization or an app shows of itself on its sign-in page. What was sent is read and its dots are drawn anew as PNG, so nothing but what can be seen is kept: no text, no place a photo was taken, no code. SVG is not taken.

@@ -5,13 +5,13 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, Listed, MOST_APP_ROLES, Made, Member,
-    MembershipId, MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING,
-    Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
-    OrganizationRow, Organizations, Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role,
-    RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing,
-    Through, Touches, judge_opening, would_let_in,
+    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, EndedOrganization, Event,
+    Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, KnownAt, Listed,
+    MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow, Mention, Method, NewAppRole,
+    OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter,
+    OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page, Permission,
+    PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served,
+    Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -111,6 +111,10 @@ impl Organizations for Store {
             Ok((tx, rules, Ended::no_access()))
         })
         .await
+    }
+
+    async fn end_organization(&self, by: &Acting, name: &str) -> Result<EndedOrganization> {
+        self.end_by(by, name).await
     }
 
     async fn weigh_rules(
@@ -265,7 +269,7 @@ impl Organizations for Store {
         filter: &OpeningFilter,
         page: Page<MembershipId>,
         now: OffsetDateTime,
-    ) -> Result<Listed<Opening<Named<MembershipId>>>> {
+    ) -> Result<Listed<Opening<KnownAt>>> {
         self.read_one_moment(by, |mut tx| async move {
             let app = tx.app_here(app).await?;
             let shown = tx.as_shown().await?;
@@ -361,7 +365,11 @@ impl Organizations for Store {
                     return Err(OrganizationFailure::OfferRefusedLately(from).into());
                 }
                 let waiting;
-                (tx, waiting) = tx.offers_waiting(to).await?;
+                (tx, waiting) = match tx.offers_waiting(to).await {
+                    // As for an id that nobody has.
+                    Err(Error::Ended) => return Err(OrganizationFailure::NobodyToOffer.into()),
+                    waiting => waiting?,
+                };
                 if waiting.of_this_one >= OFFERS_TO_ONE {
                     return Err(OrganizationFailure::TooManyOffersToOne.into());
                 }
@@ -1207,10 +1215,13 @@ impl Tx<InOrganization> {
         app: AppId,
         filter: &OpeningFilter,
         after: Option<MembershipId>,
-    ) -> Result<Vec<(Named<MembershipId>, Option<OffsetDateTime>, Vec<Given>)>> {
+    ) -> Result<Vec<(KnownAt, Option<OffsetDateTime>, Vec<Given>)>> {
         let looked = Looked::for_words(filter.search.as_ref());
         let rows = sqlx::query(concat!(
-            "SELECT m.id, m.name::text, m.ended_at FROM memberships m
+            "SELECT m.id, m.name::text, m.ended_at,
+                EXISTS (SELECT FROM app_person_ids i WHERE i.organization_id = $1
+                    AND i.app_id = $8 AND i.person_id = m.person_id) AS known_before
+            FROM memberships m
             WHERE m.organization_id = ANY (ARRAY[$1]) AND m.id > $2
                 AND ($3 OR m.ended_at IS NULL) AND ($7::uuid IS NULL OR m.id = $7) AND ",
             is_called!("$4", "$5"),
@@ -1224,6 +1235,7 @@ impl Tx<InOrganization> {
         .bind(&looked.plain)
         .bind(LOOKED_AT)
         .bind(filter.person.map(MembershipId::as_uuid))
+        .bind(app.as_uuid())
         .fetch_all(self.connection())
         .await?;
         let ids: Vec<Uuid> = rows
@@ -1233,9 +1245,10 @@ impl Tx<InOrganization> {
         let mut grants = self.grants_of(&ids, &[app.as_uuid()]).await?;
         let read = |row: &PgRow| {
             let id = row.try_get("id")?;
-            let who = Named {
+            let who = KnownAt {
                 id: MembershipId::from_uuid(id),
                 name: name_in(row, "name")?,
+                known_before: row.try_get("known_before")?,
             };
             let grants = grants.remove(&(id, app.as_uuid())).unwrap_or_default();
             Ok((who, row.try_get("ended_at")?, grants))
@@ -1710,7 +1723,11 @@ impl Tx<InOrganization> {
             return Ok(self);
         }
         let word = std::mem::take(&mut self.word);
-        let mut there = self.in_organization(offered.owner).await?;
+        let mut there = match self.in_organization(offered.owner).await {
+            // As for an offer that nobody made: that it has ended is not for others to know.
+            Err(Error::Ended) => return Err(missing(Thing::Offer)),
+            there => there?,
+        };
         // The offer can be one that was taken back with its app.
         let app = match there.own_app(&Ref::Id(offered.app)).await {
             Ok(app) => app,

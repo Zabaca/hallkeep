@@ -7,8 +7,8 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, CodeFor, Has, Home, Method, Next, OwnAddress, OwnKey, OwnMeans, OwnSession,
-    OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
+    AskedState, CodeFor, Has, Home, Look, Method, Next, OfApp, OwnAddress, OwnKey, OwnMeans,
+    OwnSession, OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -32,16 +32,16 @@ pub struct Line {
 }
 
 impl Line {
-    /// The line of a page on the way to `app`, which belongs to `owner`.
-    pub fn to(issuer: &str, app: &str, owner: Option<String>) -> Self {
-        let by = owner.map(|owner| AskedBy {
-            app: app.to_owned(),
-            owner,
-        });
-        Self {
-            by,
-            ..Self::at(issuer)
-        }
+    /// The line and the look of a page on the way to `app`, of which `of` says whose it is.
+    pub fn and_look(issuer: &str, app: &str, of: Option<OfApp>) -> (Self, Look) {
+        let Way { by, look } = Way::to(app, of);
+        (
+            Self {
+                by,
+                ..Self::at(issuer)
+            },
+            look,
+        )
     }
 
     pub fn at(issuer: &str) -> Self {
@@ -60,6 +60,28 @@ pub struct AskedBy {
     pub owner: String,
 }
 
+/// Where a page of the way in leads, and how it looks.
+#[derive(Clone, Debug, Default)]
+pub struct Way {
+    /// The app that asked for the sign-in, when one did.
+    pub by: Option<AskedBy>,
+    pub look: Look,
+}
+
+impl Way {
+    /// The way to `app`, of which `of` says whose it is and how it looks.
+    pub fn to(app: &str, of: Option<OfApp>) -> Self {
+        let Some(OfApp { owner, look }) = of else {
+            return Self::default();
+        };
+        let app = app.to_owned();
+        Self {
+            by: Some(AskedBy { app, owner }),
+            look,
+        }
+    }
+}
+
 /// What every page has.
 pub struct Frame {
     /// The version in the addresses of the styles and the script.
@@ -73,6 +95,9 @@ pub struct Frame {
     pub script_lost: bool,
     /// Drawn on the pages that are a question and its answer.
     pub line: Line,
+    /// None of it on a page that decides about Hallkeep itself, and none on a page that says what went
+    /// wrong.
+    pub look: Look,
 }
 
 impl Frame {
@@ -84,13 +109,25 @@ impl Frame {
             form: here.form_token(),
             script_lost: false,
             line: Line::at(&here.site.issuer),
+            look: Look::default(),
         }
     }
 
-    /// The same page on the way to the app that `by` says, when it says one.
-    pub fn by(mut self, by: Option<AskedBy>) -> Self {
-        self.line.by = by;
+    /// The same page on `way`.
+    pub fn on(mut self, way: Way) -> Self {
+        self.set_way(way);
         self
+    }
+
+    /// The same page with a look and no app: an invitation shows that of whoever invites.
+    pub fn looking(mut self, look: &Look) -> Self {
+        self.look = look.clone();
+        self
+    }
+
+    pub fn set_way(&mut self, way: Way) {
+        self.line.by = way.by;
+        self.look = way.look;
     }
 
     /// For the page that answers a [`Posted`](crate::steps::Posted) form whose button needed it.
@@ -573,8 +610,10 @@ pub struct NoAccessPage {
     pub name: String,
     pub app: String,
     pub why: NoAccess,
-    /// The app takes people whom nobody invited, and does not know them.
-    pub takes_new: bool,
+    /// What an app that takes people whom nobody invited is to them.
+    pub takes_people: Option<ToThem>,
+    /// The titles of all that they belong to, whose admins asking goes to. None where the app named one.
+    pub asks_in: Vec<String>,
     /// Whether they asked for it and were given access, so that it is something else that is missing.
     pub said_yes: bool,
     /// What the app will not be told, once it opens.
@@ -639,7 +678,48 @@ pub struct YesPage {
     pub opens_at: String,
 }
 
+impl ToThem {
+    pub fn leads_on(&self) -> bool {
+        matches!(self, Self::InTheirOwnWay { .. } | Self::SignUp { .. })
+    }
+}
+
+/// How somebody whom nobody invited gets into an app that takes people, by who they are.
+pub enum ToThem {
+    /// Said to every session that has no sign-in of its own, whoever they are.
+    InTheirOwnWay {
+        at: String,
+    },
+    SignUp {
+        at: String,
+    },
+    /// Only by the word of an admin of the organization that the app is from.
+    ByOwner {
+        title: String,
+    },
+    /// They belong where people come into.
+    BelongsThere {
+        title: String,
+    },
+    /// They did.
+    WasThere {
+        title: String,
+    },
+}
+
 impl NoAccessPage {
+    /// Whose admins they ask, said where they cannot sign up. Not whether the app is open there.
+    fn whom_they_ask(&self) -> Option<String> {
+        let is_said = self.takes_people.is_some() && !self.leads_on() && self.can_ask();
+        (is_said && !self.asks_in.is_empty()).then(|| listed(&self.asks_in))
+    }
+
+    /// Whether another button than the one to ask leads on.
+    fn leads_on(&self) -> bool {
+        let to_them = self.takes_people.as_ref();
+        to_them.is_some_and(ToThem::leads_on)
+    }
+
     /// Whether the button to ask is here, which then is the one that leads on.
     fn can_ask(&self) -> bool {
         self.asks.iter().any(|ask| ask.may)
@@ -653,6 +733,7 @@ impl NoAccessPage {
 pub struct ChoosePage {
     pub assets: &'static str,
     pub line: Line,
+    pub look: Look,
     /// The app's title.
     pub app: String,
     /// The title of each organization, and where choosing it leads.
@@ -660,18 +741,19 @@ pub struct ChoosePage {
 }
 
 impl ChoosePage {
-    /// `owner` is the organization that the app belongs to, and `issuer` this server's address.
+    /// `of` says whose the app is and how it looks, and `issuer` is this server's address.
     pub fn answer(
         issuer: &str,
         app: String,
-        owner: Option<String>,
+        of: Option<OfApp>,
         choices: Vec<(String, String)>,
     ) -> Response {
         let assets = assets::version();
-        let line = Line::to(issuer, &app, owner);
+        let (line, look) = Line::and_look(issuer, &app, of);
         let page = show(&Self {
             assets,
             line,
+            look,
             app,
             choices,
         });
@@ -765,11 +847,13 @@ mod tests {
             form: String::new(),
             script_lost: false,
             line: Line::at(""),
+            look: Look::default(),
         }
     }
 
     fn page(apps: usize, places: &[(&str, Role)]) -> AppsPage {
         let place = |(organization, role): &(&str, Role)| HomePlace {
+            id: hallkeep_core::OrganizationId::new(),
             organization: (*organization).to_owned(),
             role: *role,
         };
@@ -785,6 +869,7 @@ mod tests {
             can_ask: true,
             sends_mail: false,
             home: Home {
+                look: hallkeep_core::Look::default(),
                 recovered_at: None,
                 to_show: vec![],
                 name: "Robin".to_owned(),
@@ -837,7 +922,7 @@ mod tests {
                 assert!(inside.contains(trouble), "{path:?}");
             }
         }
-        assert_eq!(found, 7);
+        assert_eq!(found, 9);
     }
 
     /// A template with all that it includes.

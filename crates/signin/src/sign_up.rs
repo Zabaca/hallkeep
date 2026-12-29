@@ -4,6 +4,9 @@
 //! right nothing says whether the address is known here. Each page is the same for every address, and what
 //! differs stands in the letter alone. Whoever signs in here already is signed in by the same digits.
 
+mod known;
+mod with_passkey;
+
 use std::borrow::Cow;
 
 use askama::Template;
@@ -11,11 +14,12 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Extension, Router};
 use hallkeep_core::{
-    CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion, PersonId, Role, ShownCode,
-    SignInRefusal, SignedInBy, SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp,
+    CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion, NameParts, NewMeans,
+    NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy, SignedUp, SignsUp, SignsUpTo,
+    TakesPeople, Try, WhoSignsUp,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -24,7 +28,7 @@ use uuid::Uuid;
 use crate::invitations::Typed;
 use crate::means::NO_MAIL;
 use crate::means::code::{Address, After, Digits, and_after, wrong_digits};
-use crate::pages::{CodePage, Frame, Wrong, show, show_as};
+use crate::pages::{AskedBy, CodePage, Frame, Way, Wrong, show, show_as};
 use crate::problem::{Held, Problem, Told};
 use crate::setup::{typed_address, typed_title};
 use crate::sign_in::Asked;
@@ -37,6 +41,14 @@ const NOT_OPEN: Told = Told {
     code: "sign_up_not_open",
     title: "You cannot sign up here by yourself",
     detail: "This app takes nobody new whom no one invited. Ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
+};
+
+/// The same whether there is such an organization or not, and whoever they are.
+const NOT_THERE: Told = Told {
+    status: StatusCode::NOT_FOUND,
+    code: "sign_up_not_there",
+    title: "Nobody gets in there by signing up",
+    detail: "The app asked for one organization, and people get into that one by an invitation alone. Ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
 };
 
 const OVER: Told = Told {
@@ -64,8 +76,17 @@ const IS_KNOWN: Told = Told {
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
         .route("/sign-up", get(ask::<S>).post(asked::<S>))
+        .route("/sign-up/as-i-am", post(known::page_again::<S>))
+        .route("/sign-up/as-i-am/join", post(known::join::<S>))
+        .route("/sign-up/as-i-am/start", post(known::start::<S>))
+        .route("/sign-up/as-i-am/finish", post(known::finish::<S>))
         .route("/sign-up/{code}", get(digits_page::<S>).post(typed::<S>))
         .route("/sign-up/{code}/name", get(name_page::<S>).post(join::<S>))
+        .route("/sign-up/{code}/name/start", post(with_passkey::start::<S>))
+        .route(
+            "/sign-up/{code}/name/finish",
+            post(with_passkey::finish::<S>),
+        )
 }
 
 #[derive(Template)]
@@ -92,22 +113,30 @@ struct NamePage {
 }
 
 impl NamePage {
-    /// What they are there, where that is more than belonging to it.
     fn as_what(&self) -> Option<&'static str> {
-        match self.invited.as_ref()?.role {
-            Role::Member => None,
-            Role::Auditor => Some("an auditor"),
-            Role::Helper => Some("a helper"),
-            Role::Admin => Some("an admin"),
-            Role::Owner => Some("its owner"),
-        }
+        invited_as(self.invited.as_ref()?.role)
     }
 }
 
-/// What they are on the way to, and nothing else that can stand in an address.
+/// What somebody is there with this role, where that is more than belonging to it.
+fn invited_as(role: Role) -> Option<&'static str> {
+    match role {
+        Role::Member => None,
+        Role::Auditor => Some("an auditor"),
+        Role::Helper => Some("a helper"),
+        Role::Admin => Some("an admin"),
+        Role::Owner => Some("its owner"),
+    }
+}
+
+/// What they are on the way to, with the organization that the app named, and nothing else that can stand in an
+/// address.
 fn only_the_way(asked: &Asked) -> Asked {
+    let named = asked.named().is_some();
     Asked {
         request: asked.request.clone(),
+        through: asked.through.clone().filter(|_| named),
+        only: asked.only.clone().filter(|_| named),
         ..Asked::default()
     }
 }
@@ -131,7 +160,12 @@ impl<S: Storage> App<S> {
         let app = request.app.ok_or(Problem::from(&NOT_OPEN))?;
         let takes = self.storage.takes_people(app.id).await;
         let takes = takes.map_err(Problem::stored::<S>)?;
-        takes.ok_or(Problem::from(&NOT_OPEN))
+        let takes = takes.ok_or(Problem::from(&NOT_OPEN))?;
+        // Before anybody signs up: the app's own request would turn them away after it.
+        match asked.lets_in_through(takes.into) {
+            true => Ok(takes),
+            false => Err(Problem::from(&NOT_THERE)),
+        }
     }
 
     /// Counted before the address is looked at, and for every address alike. As all three or none: whoever is told
@@ -160,6 +194,13 @@ impl<S: Storage> App<S> {
         })
     }
 
+    /// Before the line in which all wait who sign up there, and nothing gives it back: whoever has one code that is
+    /// good could otherwise fill that line with it, and everybody else would be told to try again.
+    async fn may_take_a_place(&self, here: &Here) -> Result<(), Problem> {
+        self.may_try(here.attempt_of_nobody(Try::SignUp, None))
+            .await
+    }
+
     /// What the digits that they have typed are good for by now.
     async fn may_go_on(&self, here: &Here, id: Uuid) -> Result<NamePage, Problem> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
@@ -174,7 +215,7 @@ impl<S: Storage> App<S> {
         self.storage.it_worked(attempt).await;
         let name = invited.as_ref().and_then(|one| one.name.clone());
         Ok(NamePage {
-            frame: Frame::of(here),
+            frame: frame_for(here, &takes),
             asked: Asked::default(),
             send_to: format!("/sign-up/{id}/name"),
             takes,
@@ -183,6 +224,45 @@ impl<S: Storage> App<S> {
             wrong_name: None,
             typed: Typed::default(),
         })
+    }
+}
+
+/// What somebody new says of themselves.
+struct SaysNew {
+    person: PersonId,
+    name: String,
+    parts: NameParts,
+    passkey: Option<NewPasskey>,
+}
+
+impl<S: Storage> App<S> {
+    async fn signs_up_as_new(
+        &self,
+        here: &Here,
+        id: Uuid,
+        takes: &TakesPeople,
+        new: SaysNew,
+    ) -> Result<(), Problem> {
+        self.may_take_a_place(here).await?;
+        let signs_up = SignsUp {
+            app: takes.app.id,
+            to: SignsUpTo::Customer(takes.into),
+            name: new.name,
+            parts: new.parts,
+            who: WhoSignsUp::New {
+                person: new.person,
+                means: new.passkey.map(NewMeans::Passkey),
+                shown: shown(here, id),
+            },
+        };
+        let done = self.storage.sign_up(&signs_up, now()).await;
+        Err(Problem::from(match done.map_err(Problem::stored::<S>)? {
+            SignedUp::Joined(_) => return Ok(()),
+            SignedUp::NotShown => &OVER,
+            SignedUp::HasLeft | SignedUp::NotTheirAddress | SignedUp::GoesByOwner => &NOT_WITH_THIS,
+            SignedUp::Not(_) => &IS_KNOWN,
+            SignedUp::NotOpen => &NOT_OPEN,
+        }))
     }
 }
 
@@ -202,11 +282,16 @@ async fn ask<S: Storage>(
     Extension(here): Extension<Here>,
     asked: Result<Query<Asked>, QueryRejection>,
     after: Result<Query<After>, QueryRejection>,
+    who: Result<Query<known::As>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&Asked::of(asked));
+    let who = known::As::of(who);
+    if !who.is_new() && here.session(&app).await?.is_some() {
+        return known::page(&app, &here, asked, who).await;
+    }
     let takes = app.signs_up_to(&here, &asked).await?;
     show(&SignUpPage {
-        frame: Frame::of(&here),
+        frame: frame_for(&here, &takes),
         asked,
         app: takes.app.title,
         address: After::address(after, &here),
@@ -224,7 +309,7 @@ async fn asked<S: Storage>(
         Ok(address) => address,
         Err(message) => {
             let page = SignUpPage {
-                frame: Frame::of(&here),
+                frame: frame_for(&here, &takes),
                 asked,
                 app: takes.app.title,
                 address: typed.address.trim().to_owned(),
@@ -245,9 +330,24 @@ async fn asked<S: Storage>(
     Ok(response)
 }
 
-fn digits_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
+/// Its last line says what they sign up to, and whose it is.
+fn frame_for(here: &Here, takes: &TakesPeople) -> Frame {
+    Frame::of(here).on(way_to(takes))
+}
+
+fn way_to(takes: &TakesPeople) -> Way {
+    Way {
+        by: Some(AskedBy {
+            app: takes.app.title.clone(),
+            owner: takes.owner_title.clone(),
+        }),
+        ..Way::default()
+    }
+}
+
+fn digits_page_of(here: &Here, way: Way, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
     CodePage {
-        frame: Frame::of(here),
+        frame: Frame::of(here).on(way),
         purpose: CodeFor::SignUp,
         to: here.typed_by(id.as_bytes()),
         send_to: format!("/sign-up/{id}"),
@@ -259,13 +359,14 @@ fn digits_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> 
 
 /// The same for whoever opens it: that digits were asked for says nothing of anyone.
 async fn digits_page<S: Storage>(
-    State(_): State<App<S>>,
+    State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&Asked::of(asked));
-    show(&digits_page_of(&here, asked, id, None))
+    let way = app.on_the_way(&here, &asked).await?;
+    show(&digits_page_of(&here, way, asked, id, None))
 }
 
 async fn typed<S: Storage>(
@@ -299,7 +400,8 @@ async fn typed<S: Storage>(
         let whose = whose.map(|(person, _)| person);
         let reference = app.refused(whose, SignInRefusal::EmailCodeWrong).await?;
         let wrong = Some(wrong_digits(Some(reference)));
-        let page = digits_page_of(&here, asked, id, wrong);
+        let way = app.on_the_way(&here, &asked).await?;
+        let page = digits_page_of(&here, way, asked, id, wrong);
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
@@ -339,6 +441,9 @@ async fn name_page<S: Storage>(
 
 #[derive(Deserialize)]
 struct Named {
+    /// Sent by the button for a passkey when the page had lost its script.
+    #[serde(default)]
+    passkey: Option<String>,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -366,35 +471,26 @@ async fn join<S: Storage>(
         };
         return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
     };
-    // Before the line in which all wait who sign up there, and nothing gives it back: whoever has one code that is
-    // good could otherwise fill that line with it, and everybody else would be told to try again.
-    app.may_try(here.attempt_of_nobody(Try::SignUp, None))
-        .await?;
+    if typed.passkey.is_some() {
+        return show(&NamePage {
+            frame: Frame::without_script(&here).on(way_to(&page.takes)),
+            asked,
+            name: name.clone(),
+            typed: parts_typed,
+            ..page
+        });
+    }
     let person = PersonId::new();
-    let signs_up = SignsUp {
-        app: page.takes.app.id,
-        to: SignsUpTo::Customer(page.takes.into),
+    let new = SaysNew {
+        person,
         name: name.clone(),
         parts,
-        who: WhoSignsUp::New {
-            person,
-            means: None,
-            shown: shown(&here, id),
-        },
+        passkey: None,
     };
-    let done = app.storage.sign_up(&signs_up, now()).await;
-    let refused = match done.map_err(Problem::stored::<S>)? {
-        SignedUp::Joined(_) => {
-            // Nobody new has lost anything.
-            let by = JustShown::new(SignedInBy::EmailCode, MeansVersion::default());
-            return app.first_shown(&here, person, by, &asked).await;
-        }
-        SignedUp::NotShown => &OVER,
-        SignedUp::HasLeft | SignedUp::NotTheirAddress => &NOT_WITH_THIS,
-        SignedUp::Not(_) => &IS_KNOWN,
-        SignedUp::NotOpen => &NOT_OPEN,
-    };
-    Err(Problem::from(refused))
+    app.signs_up_as_new(&here, id, &page.takes, new).await?;
+    // Nobody new has lost anything.
+    let by = JustShown::new(SignedInBy::EmailCode, MeansVersion::default());
+    app.first_shown(&here, person, by, &asked).await
 }
 
 #[cfg(test)]
@@ -427,6 +523,16 @@ mod tests {
         let only = only_the_way(&asked);
         assert_eq!(
             only.at("/sign-up"),
+            "/sign-up?request=0190a5c0-0000-7000-8000-000000000000\
+            &through=0190a5c0-0000-7000-8000-000000000001&only=1"
+        );
+        // One that they chose is not one that the app named.
+        let chosen = only_the_way(&Asked {
+            only: None,
+            ..asked
+        });
+        assert_eq!(
+            chosen.at("/sign-up"),
             "/sign-up?request=0190a5c0-0000-7000-8000-000000000000"
         );
         assert!(only.signed_out.is_none());

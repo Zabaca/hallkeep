@@ -12,7 +12,7 @@ pub enum Fault {
     )]
     UnfitIssuer,
     #[error(
-        "The client id or the secret is empty, too long, or has letters that nobody sees. Copy it again."
+        "The client id or the secret is empty, too long, or has a space or a letter that nobody sees. Copy it again."
     )]
     UnfitClient,
     #[error(

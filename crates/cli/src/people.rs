@@ -81,8 +81,8 @@ pub enum Membership {
         #[command(flatten)]
         version: ItsVersion,
     },
-    /// End a person's place in the organization. They are signed out of its apps, and keep nothing. An
-    /// app with SAML is told nothing: if they are in it, they stay in until it ends that itself. Without --yes it
+    /// End a person's place in the organization. As a member of it they are signed out of its apps, and keep no
+    /// access to them. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. Without --yes it
     /// shows what would end, and changes nothing.
     End {
         /// Their email address or id

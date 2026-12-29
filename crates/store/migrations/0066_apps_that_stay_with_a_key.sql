@@ -21,3 +21,8 @@ ALTER TABLE saml_apps_staying ENABLE ROW LEVEL SECURITY;
 ALTER TABLE saml_apps_staying FORCE ROW LEVEL SECURITY;
 CREATE TRIGGER one_way BEFORE UPDATE ON saml_apps_staying FOR EACH ROW EXECUTE FUNCTION one_way();
 CREATE POLICY organization ON saml_apps_staying USING (organization_id = scope_organization());
+-- When its organization is removed (0050).
+CREATE POLICY removal_reads ON saml_apps_staying FOR SELECT
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE POLICY removal_removes ON saml_apps_staying FOR DELETE
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));

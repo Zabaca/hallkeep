@@ -147,6 +147,8 @@ export const kinds: Record<string, Kind> = {
   session_ended: told("A session ended"),
   passkey_added: told("A passkey was added"),
   organization_made: told("An organization was made", "customer"),
+  organization_ended: told("The organization was ended"),
+  organization_brought_back: told("The organization was brought back"),
   signed_up: told("Someone signed up to an app", "joined"),
   recovery_link_made: told("A recovery link was made"),
   app_request_refused: told("An app asked wrongly"),
@@ -202,5 +204,14 @@ export const kinds: Record<string, Kind> = {
   saml_answer_too_long: told("An app would be told too much of someone", "could not open too long"),
   saml_name_refused: told("An app knows someone else by the same name", "could not open same name"),
   saml_id_shared: told("An app can be taken for another", "same id address account"),
+  look_changed: told("The look of sign-in pages was changed", "colour link help terms privacy"),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
+  account_answered: told(
+    "Someone's account in an app got a yes",
+    "provisioning scim whose taken over closed deleted",
+  ),
+  outside_login_added: told("An outside login was added", "google github openid"),
+  outside_login_changed: told("An outside login was changed", "google github openid"),
+  outside_login_tried: told("An outside login was tried", "google github openid"),
+  outside_login_removed: told("An outside login was removed", "google github openid"),
 };

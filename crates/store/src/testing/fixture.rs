@@ -312,6 +312,17 @@ impl Fixture {
         }
     }
 
+    /// Writes down of whoever was made to leave by a statement alone that they had the role member, as the store does
+    /// of everybody who leaves. Without it nobody can tell what they were.
+    pub async fn write_who_left(&self) {
+        let sql = "INSERT INTO audit_log (id, organization_id, kind, actor, details)
+            SELECT gen_random_uuid(), m.organization_id, 'membership_ended', 'system', jsonb_build_object(
+                'member', jsonb_build_object('id', m.id, 'name', m.name), 'roles', '[\"member\"]'::jsonb)
+            FROM memberships m WHERE m.ended_at IS NOT NULL AND NOT EXISTS (SELECT FROM audit_log l
+                WHERE l.kind = 'membership_ended' AND l.details -> 'member' ->> 'id' = m.id::text)";
+        self.database.run(sql).await;
+    }
+
     /// For a test of what agents do once they may.
     pub async fn agents_need_no_approval(&self) {
         let off = "UPDATE organizations SET agents_need_approval = false";
@@ -658,7 +669,7 @@ async fn side(
     let login = OutsideLoginId::new();
     insert(
         db,
-        sqlx::query("INSERT INTO outside_logins (id, organization_id) VALUES ($1, $2)")
+        sqlx::query("INSERT INTO outside_logins (id, organization_id, kind, title) VALUES ($1, $2, 'google', 'Google')")
             .bind(login.as_uuid())
             .bind(id),
     )
@@ -725,6 +736,9 @@ async fn side(
     // hash.
     for sql in [
         "INSERT INTO invitation_groups (organization_id, invitation_id, group_id) VALUES ($1, $6, $5)",
+        "INSERT INTO pictures (organization_id, hash, png, width, height) VALUES ($1, sha256($1::text::bytea), $8, 1, 1)",
+        "INSERT INTO looks (organization_id, colour, picture) VALUES ($1, '#1a7f64', sha256($1::text::bytea))",
+        "INSERT INTO looks (organization_id, app_id, help_address) VALUES ($1, $2, 'https://wiki.example.com/help')",
         "INSERT INTO mail_settings (organization_id, host, port, sender) VALUES ($1, 'mail.example.com', 587, 'login@example.com')",
         // To itself, as in `app_organizations`: what one organization offers another, a test of its
         // own shows.
@@ -740,6 +754,8 @@ async fn side(
         "INSERT INTO agent_sign_ins (organization_id, key_id, client_id, redirect_address, code_challenge, code, code_ends_at) VALUES ($1, $4, 'https://agent.example.com/', 'http://127.0.0.1/', repeat('c', 43), $8, now() + interval '1 minute')",
         "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
         "INSERT INTO saml_keys (organization_id, id, signs, has_signed, since, certificate, ends_at, private_key) VALUES ($1, gen_random_uuid(), true, true, now(), 'certificate', now() + interval '5 years', 'sealed')",
+        "INSERT INTO outside_secrets (organization_id, login_id, sealed) SELECT $1, id, 'sealed' FROM outside_logins WHERE organization_id = $1",
+        "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at) SELECT gen_random_uuid(), sha256(m.id::text::bytea), 'try', $1, l.id, l.version, m.person_id, 'sealed', now() + interval '10 minutes' FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
         // With the key that signs, which is as if it did not stay.
         "INSERT INTO saml_apps_staying (organization_id, app_id, key_id) SELECT $1, $2, id FROM saml_keys WHERE organization_id = $1",
@@ -755,6 +771,8 @@ async fn side(
         "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step) VALUES ($1, $6, 0, $7, '{}')",
         "INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made) SELECT $1, id, person_id, 'authentik', id::text, name || ' there', false FROM memberships WHERE organization_id = $1",
         "INSERT INTO app_person_ids (organization_id, app_id, person_id, called) SELECT $1, $2, person_id, 'before ' || id FROM memberships WHERE organization_id = $1",
+        // Taken back, so that it shuts nothing.
+        "INSERT INTO organization_ends (organization_id, ended_at, taken_back_at) VALUES ($1, '2026-01-01', '2026-01-02')",
         "INSERT INTO moves (organization_id, id, print, shown, made_at, expires_at) VALUES ($1, $6, $8, '{}', now(), now() + interval '1 day')",
         "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
         "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",

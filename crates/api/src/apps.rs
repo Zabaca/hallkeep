@@ -23,11 +23,20 @@ use crate::log::{GoneForGood, known_kinds};
 use crate::plans::words::named;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, page, search};
-use crate::saml::{Basics, STAY_IN, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent};
+use crate::saml::{
+    Basics, STAY_IN, SameSamlId, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent,
+};
 use crate::saml_keys;
 use crate::shown::{List, Note};
 use crate::templates::{InTheApp, OfTemplate, from_template, own};
 use crate::{Storage, rules, saml};
+
+const SAML_ID: Parameter = Parameter {
+    name: "saml_id",
+    what: "Only those that call themselves exactly this with SAML (entity id). One that is added beside them counts as the same app, unless \"another_account\" says that it has people of its own.",
+    example: "https://notes.example.com",
+    takes: Takes::Text,
+};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -40,7 +49,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::list_of::<AppListed>(),
             list,
         )
-        .lists(&[SEARCH]),
+        .lists(&[SEARCH, SAML_ID]),
         Route::inside(
             Method::POST,
             "/apps",
@@ -395,6 +404,10 @@ pub struct AppToShow {
     /// somebody does nor that nobody does.
     #[schema(example = false)]
     lacking_names_not_looked_up: bool,
+    /// The other apps here with the same `saml.id`. Null for an app that uses OpenID Connect, and when they could
+    /// not be read.
+    #[schema(required = true, example = json!(null))]
+    same_saml_id: Option<Vec<SameSamlId>>,
     /// The configuration file that sets this. Null when none does.
     #[schema(required = true, example = "hallkeep.toml")]
     set_by_file: Option<String>,
@@ -712,12 +725,14 @@ async fn answer<S: Storage>(
         (None, false)
     };
     let sign_ins = sign_ins(call, &[id]).await.remove(&id);
+    let same_saml_id = saml::same_id(call, &app).await;
     let mut app = AppInFull::of(app, call, None).await;
     app.notes.extend(notes);
     let shown = AppToShow {
         lacking_names,
         lacking_names_not_looked_up,
         sign_ins,
+        same_saml_id,
         app,
         set_by_file,
         for_good,
@@ -728,8 +743,12 @@ async fn answer<S: Storage>(
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let page = page(&mut call.query, AppId::from_uuid);
     let search = search(&mut call.query);
+    let saml_id = call.query.may("saml_id", saml::id_to_find);
     std::mem::take(&mut call.query).done(Some(()))?;
-    let apps = call.storage.apps(&call.by, search.as_ref(), page).await;
+    let apps = call
+        .storage
+        .apps(&call.by, search.as_ref(), saml_id.as_deref(), page)
+        .await;
     let apps = apps.map_err(failed)?;
     let ids: Vec<_> = apps.items.iter().map(|app| app.id).collect();
     let sign_ins = sign_ins(&call, &ids).await;

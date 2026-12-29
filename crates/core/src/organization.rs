@@ -10,12 +10,15 @@ use time::{Duration, OffsetDateTime};
 use crate::manage::Setter;
 use crate::{
     AccessId, Acting, AppId, Change, Group, GroupId, KeyLowered, Listed, Made, Member,
-    MembershipId, Mention, Method, Missing, NEED_APPROVAL, Named, OfferId, Once, OrganizationId,
-    Page, Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Touches, Words,
+    MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once, OrganizationId, Page,
+    Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Touches, Words,
 };
 
 /// How long the audit log is kept, in days: what an organization may choose.
 pub const AUDIT_KEPT_DAYS: std::ops::RangeInclusive<u16> = 30..=3660;
+
+/// How long an organization that has ended can be brought back. What it had is removed after that.
+pub const ENDED_FOR: Duration = Duration::days(30);
 
 /// How many offers of one organization can wait for the answer of another.
 pub const OFFERS_TO_ONE: i64 = 10;
@@ -222,6 +225,15 @@ pub struct Opening<W> {
     pub grants: Vec<Given>,
 }
 
+/// Somebody, as one app knows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownAt {
+    pub id: MembershipId,
+    pub name: String,
+    /// The app knew them before it came here, by an id that is kept.
+    pub known_before: bool,
+}
+
 /// Which of them to tell of. What is None leaves nothing out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpeningFilter {
@@ -268,6 +280,20 @@ pub struct OpenedApp {
     pub since: OffsetDateTime,
 }
 
+/// An organization that has ended (refusal R53).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedOrganization {
+    pub organization: Mention<OrganizationId>,
+    pub ended_at: OffsetDateTime,
+}
+
+impl EndedOrganization {
+    /// Until when whoever runs Hallkeep can bring it back.
+    pub fn kept_until(&self) -> OffsetDateTime {
+        self.ended_at + ENDED_FOR
+    }
+}
+
 /// What the API needs of the database for them. `version` is the one that a change was made for:
 /// without it, any will do.
 pub trait Organizations: Storage {
@@ -304,6 +330,14 @@ pub trait Organizations: Storage {
         change: &RulesChange,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Touches, Self::Error>> + Send;
+
+    /// Ends the organization, which `name` has to name by its short name. From then on nobody gets into it, by any
+    /// door, and its apps are turned off. An owner who is there does it, or whoever runs Hallkeep, and no key.
+    fn end_organization(
+        &self,
+        by: &Acting,
+        name: &str,
+    ) -> impl Future<Output = Result<EndedOrganization, Self::Error>> + Send;
 
     fn change_group(
         &self,
@@ -388,7 +422,7 @@ pub trait Organizations: Storage {
         filter: &OpeningFilter,
         page: Page<MembershipId>,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Listed<Opening<Named<MembershipId>>>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Listed<Opening<KnownAt>>, Self::Error>> + Send;
 
     /// Whether a person can open each app that there is for the organization.
     fn what_opens(
@@ -501,6 +535,12 @@ pub enum OrganizationFailure {
     NotOpenThere,
     /// Several organizations have opened an app with this short name to this one.
     SeveralApps,
+    /// Only an owner who is there ends the organization, or whoever runs Hallkeep.
+    EndedByOwner,
+    /// The name that was given to end the organization is not its own.
+    EndsAnother,
+    /// It has ended, a moment ago for whoever is told so.
+    Ended,
 }
 
 #[cfg(test)]

@@ -124,11 +124,13 @@ impl Store {
     /// looked up in one transaction, and each is read inside its own organization.
     async fn keys_of(self, organizations: Vec<Uuid>) -> Result<HashMap<Uuid, Option<SamlKeys>>> {
         let organizations: BTreeSet<_> = organizations.into_iter().collect();
-        let organizations = &organizations;
+        let organizations = &organizations.into_iter().collect::<Vec<_>>();
         self.system(System::FindApp, |tx| async move {
             let mut found = HashMap::new();
             let mut tx = tx;
-            for organization in organizations {
+            // One that has ended is as one that never was, and nobody else's sign-in ends with it.
+            let ended = tx.ended_among(organizations).await?;
+            for organization in organizations.iter().filter(|one| !ended.contains(one)) {
                 let mut there = tx
                     .in_organization(OrganizationId::from_uuid(*organization))
                     .await?;

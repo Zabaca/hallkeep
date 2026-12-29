@@ -4,7 +4,7 @@
 //! others. A list with somebody missing would still say something, and nobody would see that it is wrong. So this
 //! is a type of its own, which only the store can fill.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 
@@ -51,6 +51,8 @@ pub struct Somebody {
     pub account: Option<String>,
     pub known_as: Vec<String>,
     pub other_id: Option<String>,
+    /// Whose account is to become theirs, by a yes that counts and that nobody has carried out yet.
+    pub gets_from: Option<MembershipId>,
 }
 
 impl fmt::Debug for Somebody {
@@ -65,6 +67,7 @@ pub struct Everybody {
     by_address: HashMap<String, Vec<usize>>,
     by_account: HashMap<String, Vec<usize>>,
     by_id: HashMap<Uuid, Vec<usize>>,
+    give_away: HashSet<MembershipId>,
 }
 
 impl fmt::Debug for Everybody {
@@ -80,19 +83,44 @@ impl Everybody {
         owner: OrganizationId,
         app: AppId,
     ) -> Result<Self, S::Error> {
-        let all = storage.everybody_rows(owner, app).await?;
+        Ok(Self::of(storage.everybody_rows(owner, app).await?))
+    }
+
+    fn of(all: Vec<Somebody>) -> Self {
         let by_address = places(&all, |one| compared(one.address.as_ref()?));
         let by_account = places(&all, |one| one.account.clone());
         let by_id = places(&all, |one| match one.who {
             Who::Member(id) => Some(id.as_uuid()),
             Who::Invited(_) => None,
         });
-        Ok(Self {
+        let give_away = all.iter().filter_map(|one| one.gets_from).collect();
+        Self {
+            give_away,
             all,
             by_address,
             by_account,
             by_id,
-        })
+        }
+    }
+
+    /// The same without this one of them, for an account that somebody has said is theirs no more.
+    pub fn without(&self, who: Who) -> Self {
+        let all = self.all.iter().filter(|one| one.who != who).cloned();
+        Self::of(all.collect())
+    }
+
+    /// Whether somebody has said that the account of this person is another one's now. It is left as it is until then.
+    pub fn gives_away(&self, id: MembershipId) -> bool {
+        self.give_away.contains(&id)
+    }
+
+    /// Whether the organization shows both with one address. Then no account can tell them apart.
+    pub fn have_one_address(&self, one: Who, other: Who) -> bool {
+        let address = |who| {
+            let it = self.all.iter().find(|one| one.who == who);
+            it.and_then(|one| compared(one.address.as_ref()?))
+        };
+        address(one).is_some() && address(one) == address(other)
     }
 
     /// Whoever has this address, which is in the form of [`compared`].

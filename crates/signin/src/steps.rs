@@ -72,6 +72,19 @@ pub enum Step {
         #[serde(default)]
         parts: NameParts,
     },
+    SignUp {
+        state: PasskeyRegistration,
+        /// Where they were going.
+        request: Option<String>,
+        /// The digits of somebody new. None for someone who signs in here already.
+        code: Option<Uuid>,
+        person: Uuid,
+        name: String,
+        parts: NameParts,
+        /// Of someone who signs in here already, as are those that stay with them.
+        address: String,
+        keeps: Keeps,
+    },
 }
 
 /// What the script sends, once it is known to come from a page made for this browser, and what that
