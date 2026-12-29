@@ -252,6 +252,7 @@ impl Provisioning for Store {
             let id = is.id.as_deref();
             tx.hold_accounts(app, is.member, id).await?;
             let had = tx.take_account(app, is.member, id).await?;
+            tx.forget_who_had(app, id).await?;
             sqlx::query(
                 "INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, account_id,
                     known_as, other_id, wanted, seen, seen_at)
@@ -281,12 +282,15 @@ impl EverybodyStorage for Store {
     async fn everybody_rows(&self, owner: OrganizationId, app: AppId) -> Result<Vec<Somebody>> {
         self.in_organization(owner, |mut tx| async move {
             // One statement, so that nobody who joins by an invitation meanwhile is in neither half of it. Whoever
-            // has left counts for as long as an account is known as theirs, and a yes takes that from them. An
-            // invitation to the address of a member is nobody beside them.
+            // has left counts for as long as an account is known as theirs, and a yes takes that from them. In an app
+            // that is said to keep no ids they always do, since nothing else tells that one of ours is in an account.
+            // Whose an account was when the app was connected before counts too.
+            // An invitation to the address of a member is nobody beside them.
             let rows = sqlx::query(
                 "SELECT m.id, false AS is_invited,
                     CASE WHEN m.ended_at IS NULL THEN m.address::text END AS address,
                     k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
+                    coalesce(h.ids, '{}') AS had,
                     -- As `handed_over` of the program reads it.
                     CASE WHEN (k.waits #>> '{agreed,until}')::bigint > extract(epoch FROM now()) THEN coalesce(
                         k.waits #>> '{agreed,step,unclear,somebody_elses,who,member}',
@@ -294,9 +298,15 @@ impl EverybodyStorage for Store {
                 FROM memberships m
                 LEFT JOIN app_accounts k ON k.organization_id = m.organization_id
                     AND k.app_id = $2 AND k.membership_id = m.id
-                WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL)
+                LEFT JOIN (SELECT membership_id, array_agg(account_id) AS ids FROM accounts_once_known
+                    WHERE organization_id = $1 AND app_id = $2 GROUP BY membership_id) h
+                    ON h.membership_id = m.id
+                WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL
+                    OR h.ids IS NOT NULL
+                    OR EXISTS (SELECT FROM provisioning c WHERE c.organization_id = $1 AND c.app_id = $2
+                        AND c.ways ->> 'external_ids' = 'not_kept'))
                 UNION ALL
-                SELECT i.id, true, i.address::text, NULL, '{}', NULL, NULL FROM invitations i
+                SELECT i.id, true, i.address::text, NULL, '{}', NULL, '{}', NULL FROM invitations i
                 WHERE i.organization_id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL
                     AND i.expires_at > now()
                     AND NOT EXISTS (SELECT FROM memberships m
@@ -319,6 +329,7 @@ impl EverybodyStorage for Store {
                     account: row.try_get("account_id")?,
                     known_as: row.try_get("known_as")?,
                     other_id: row.try_get("other_id")?,
+                    had: row.try_get("had")?,
                     gets_from: row
                         .try_get::<Option<Uuid>, _>("gets_from")?
                         .map(MembershipId::from_uuid),
@@ -422,12 +433,25 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Takes the connection away, with all that was known and shown of the accounts there, and gives it as it was.
+    /// Takes the connection away, with all that was known and shown of the accounts there, and gives it as it was. Only whose
+    /// each of them was is kept.
     async fn forget_connection(&mut self, app: AppId) -> Result<ProvisionedApp> {
         // Whatever is being kept of an account is counted, or finds nothing to be kept with.
         self.hold_connection(app).await?;
         let was = self.provisioned(app).await?;
         let was = was.ok_or(ProvisioningFailure::NotConnected)?;
+        sqlx::query(
+            "INSERT INTO accounts_once_known AS o (organization_id, app_id, account_id, membership_id)
+            SELECT organization_id, app_id, account_id, membership_id FROM app_accounts
+            WHERE organization_id = $1 AND app_id = $2 AND account_id IS NOT NULL
+            ORDER BY account_id
+            ON CONFLICT (organization_id, app_id, account_id)
+                DO UPDATE SET membership_id = excluded.membership_id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
         sqlx::query("DELETE FROM provisioning WHERE organization_id = $1 AND app_id = $2")
             .bind(self.organization())
             .bind(app.as_uuid())
@@ -495,8 +519,10 @@ pub(crate) use tests::every_change;
 mod tests {
     use std::sync::Arc;
 
-    use hallkeep_core::provisioning::{Everybody, ExternalIds, Ways};
-    use hallkeep_core::{ApprovalFailure, KnownKind, NotAllowed, Risk, Role, Thing};
+    use hallkeep_core::provisioning::{Everybody, ExternalIds, Found, Ways};
+    use hallkeep_core::{
+        ApprovalFailure, KnownKind, Management as _, NotAllowed, Risk, Role, Thing,
+    };
     use tokio::sync::Barrier;
     use tokio::task::JoinSet;
 
@@ -813,6 +839,75 @@ mod tests {
             ),
             "{waits:?}"
         );
+    }
+
+    /// Refusal R40. Whose an account was outlives each connection, and goes with the app. It is ids and nothing else, and
+    /// what is known later comes in its place.
+    #[tokio::test]
+    async fn whose_accounts_were_is_kept_until_the_app_goes() {
+        let fixture = unconnected().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        fixture
+            .database
+            .run("DELETE FROM accounts_once_known")
+            .await;
+        let by = admin(&fixture, a).await;
+        let app = Ref::Id(a.app);
+        let [robin, kim] = [&a.member, &a.ended].map(|one| one.membership);
+        let had = async || {
+            let all = store.everybody_rows(a.organization, a.app).await.unwrap();
+            let all = all.into_iter().filter(|one| !one.had.is_empty());
+            let mut all: Vec<_> = all.map(|one| (one.who, one.had)).collect();
+            all.sort();
+            all
+        };
+        let knows = async |who, id: &str| {
+            let at = found(store, a).await;
+            let is = account(who, Some(id), &["office@example.com"]);
+            let kept = store.keep_account(a.organization, a.app, &at, &is).await;
+            kept.unwrap();
+        };
+        let connects = async |change: ConnectionChange| {
+            let done = store.change_provisioning(&by, &app, None, &change).await;
+            done.unwrap();
+        };
+        connects(first()).await;
+        knows(robin, "7").await;
+        knows(kim, "8").await;
+        assert_eq!(had().await, []);
+        let one = |who: MembershipId, id: &str| (Who::Member(who), vec![id.to_owned()]);
+        let both = |mut all: Vec<_>| {
+            all.sort();
+            all
+        };
+        connects(moved(ELSEWHERE)).await;
+        assert_eq!(had().await, both(vec![one(robin, "7"), one(kim, "8")]));
+        // A connection of which nothing is known takes nothing away.
+        store.remove_provisioning(&by, &app, None).await.unwrap();
+        connects(first()).await;
+        assert_eq!(had().await, both(vec![one(robin, "7"), one(kim, "8")]));
+        // Somebody has said since that it is Robin's.
+        knows(robin, "8").await;
+        assert_eq!(had().await, [one(robin, "7")]);
+        // Found again it is as it was, and when it is gone nobody had it.
+        for (found, still) in [
+            (Found::There("7"), vec![one(robin, "7")]),
+            (Found::Gone, Vec::new()),
+        ] {
+            let was = store.to_settle(a.organization, a.app, robin).await;
+            let was = was.unwrap().unwrap();
+            let kept = store.keep_found(a.organization, a.app, &was, found).await;
+            assert!(kept.unwrap());
+            assert_eq!(had().await, still);
+        }
+        knows(robin, "8").await;
+        store.remove_provisioning(&by, &app, None).await.unwrap();
+        let there = "SELECT string_agg(to_jsonb(o)::text, ' ') FROM accounts_once_known o";
+        let there = fixture.database.value(there).await;
+        assert!(!there.contains("office"), "{there}");
+        store.remove_app(&by, &app, None).await.unwrap();
+        let left = "SELECT count(*) FROM accounts_once_known";
+        assert_eq!(fixture.database.value(left).await, "0");
     }
 
     #[tokio::test]

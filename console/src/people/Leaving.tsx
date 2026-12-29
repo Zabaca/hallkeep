@@ -5,8 +5,10 @@ import { type Read, readAgain, useRead } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
 import { Lines } from "../app/Lines.tsx";
 import { Section, Thing } from "../app/Page.tsx";
+import { Choice } from "../apps/Choice.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { ActionButton, Button } from "../kit/Button.tsx";
+import { Field, Form } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import "../kit/Waiting.css";
 import { byName } from "../lib/by-name.ts";
@@ -22,6 +24,18 @@ import { words as shared } from "./shared.words.ts";
 import "./people.css";
 
 type Person = Answer<"get", "/people/{person}">;
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A moment as the fields take it, in the viewer's zone. */
+const dayTyped = (at: string) => {
+  const when = new Date(at);
+  return `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}`;
+};
+const clockTyped = (at: string) => {
+  const when = new Date(at);
+  return `${two(when.getHours())}:${two(when.getMinutes())}`;
+};
 
 /** What will end, listed before the button. */
 export default function Leaving({ id }: { id: string }) {
@@ -95,6 +109,18 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
   const self = organization.caller.id === it.id;
   const voice = self ? words.you : words.them;
   const text = voice.once;
+  // Whoever has a date is here to move it, unless it is about themselves and somebody else set it: then
+  // they can only leave now.
+  const decided = self && it.leaving !== null && !it.leaving.own && !it.leaving.held;
+  const [when, setWhen] = useState<"now" | "on">(it.leaving === null || decided ? "now" : "on");
+  const [day, setDay] = useState(() => (it.leaving === null ? "" : dayTyped(it.leaving.at)));
+  const [clock, setClock] = useState(() =>
+    it.leaving === null ? "18:00" : clockTyped(it.leaving.at),
+  );
+  const later = when === "on";
+  const gravest = (["owner", "admin", "helper", "auditor"] as const).find((role) =>
+    it.roles.includes(role),
+  );
 
   const apps = byName(
     report.apps.filter((app) => app.access.length > 0),
@@ -156,27 +182,58 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
     readAgain();
   };
 
+  const setDate = async () => {
+    // A field that is not filled in whole is empty.
+    const missing = (field: string, title: string) =>
+      new ProblemError({ code: "value_missing", title, detail: "", field });
+    if (day === "") throw missing("at", words.noDay);
+    if (clock === "") throw missing("time", words.noClock);
+    const at = new Date(`${day}T${clock}`).toISOString();
+    await api.put("/people/{person}/leaving", { person: it.id }, { at });
+    await read.fresh().catch(() => undefined);
+    show(thingId("person", it.id));
+    readAgain();
+  };
+
   return (
     <>
-      {self && <p>{words.self}</p>}
+      {!decided && (
+        <Choice
+          name="when"
+          legend={words.when}
+          options={[
+            { id: "now", label: words.now },
+            { id: "on", label: words.on },
+          ]}
+          value={when}
+          onChange={setWhen}
+          note={later ? voice.until : undefined}
+        />
+      )}
+      {self && !later && <p>{words.self}</p>}
       <div className="stack-tight">
         <details className="more">
           <summary>
-            {words.summary(voice.first, {
-              apps: apps.length,
-              groups: groups.length,
-              roles: roles.length,
-              keys: report.keys.length,
-              invitations: sent,
-            })}
+            {words.summary(
+              voice.first,
+              {
+                apps: apps.length,
+                groups: groups.length,
+                roles: roles.length,
+                keys: report.keys.length,
+                invitations: sent,
+              },
+              later,
+            )}
           </summary>
-          <Lines label={text.title}>
+          <Lines label={later ? voice.endsThen : text.title}>
             {lines.map((line) => (
               <li key={line} className="outcome">
                 <p>{line}</p>
               </li>
             ))}
           </Lines>
+          {later && <p className="soft">{voice.today}</p>}
           <p className="soft">{text.stays}</p>
         </details>
         {unread !== undefined && (
@@ -195,10 +252,31 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
         )}
       </Section>
       <div className="waiting ask">
-        <h2>{voice.ask(it.name)}</h2>
-        <ActionButton tone="main" label={voice.yes(it.name)} busyLabel={words.busy} action={end}>
-          <Button onClick={close}>{words.no}</Button>
-        </ActionButton>
+        <h2>{later ? voice.askOn(it.name) : voice.ask(it.name)}</h2>
+        {later ? (
+          <>
+            {gravest !== undefined && !self && <p>{voice.sees(it.name, words.roles[gravest])}</p>}
+            <Form
+              label={voice.askOn(it.name)}
+              submit={{ label: words.set, busyLabel: words.setting, action: setDate }}
+              aside={<Button onClick={close}>{words.no}</Button>}
+            >
+              <Field name="at" label={words.day} type="date" value={day} onChange={setDay} />
+              <Field
+                name="time"
+                label={words.clock}
+                type="time"
+                value={clock}
+                onChange={setClock}
+                help={words.zone(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+              />
+            </Form>
+          </>
+        ) : (
+          <ActionButton tone="main" label={voice.yes(it.name)} busyLabel={words.busy} action={end}>
+            <Button onClick={close}>{words.no}</Button>
+          </ActionButton>
+        )}
       </div>
     </>
   );

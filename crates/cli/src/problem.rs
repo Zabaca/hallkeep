@@ -621,6 +621,10 @@ fn command_for(request: &str) -> Option<String> {
         }
         ("POST", ["people", person, "roles"]) => format!("hallkeep person give-role {person}"),
         ("DELETE", ["people", "{person}"]) => "hallkeep person end PERSON".to_owned(),
+        ("DELETE", ["people", person]) => format!("hallkeep person end {person}"),
+        ("PUT", ["people", _, "leaving"]) => "hallkeep person end PERSON --on TIME".to_owned(),
+        ("DELETE", ["people", _, "leaving"]) => "hallkeep person stay PERSON".to_owned(),
+        ("GET", ["leaving"]) => "hallkeep person list".to_owned(),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
         ("GET", ["rules"]) => "hallkeep rules show".to_owned(),
         ("PATCH", ["rules"]) => "hallkeep rules change".to_owned(),

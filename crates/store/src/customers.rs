@@ -1580,6 +1580,17 @@ pub(crate) mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(later().await, (2, vec![a.app]));
+        // A membership that they have left counts for nothing. The walls of a person hide what hangs on it too.
+        let left = |at: &str| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE memberships SET ended_at = {at} WHERE organization_id = '{id}'"
+            )
+        };
+        fixture.database.run(left("now()")).await;
+        assert_eq!(later().await, (2, vec![]));
+        fixture.database.run(left("NULL")).await;
+        assert_eq!(later().await, (2, vec![a.app]));
         // It is looked up each time.
         let taken = format!("DELETE FROM access WHERE organization_id = '{id}'");
         fixture.database.run(taken).await;

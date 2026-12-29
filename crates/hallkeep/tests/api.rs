@@ -21,6 +21,7 @@ use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
 use parts::PARTS;
@@ -584,7 +585,7 @@ async fn no_route_reaches_another_organization() {
         }
     }
     let others: usize = PARTS.iter().map(|part| part.held).sum();
-    assert_eq!(held, 2 * (14 + others));
+    assert_eq!(held, 2 * (16 + others));
     let admin_b = api.admin(b).await;
     let about = format!(
         "/api/v1/organizations/org-b/audit-log?about={}",
@@ -1505,6 +1506,11 @@ async fn the_description_is_true() {
             );
             api.fixture.database.run(again).await;
         }
+        // The example's day comes, and a date has to be still to come.
+        if let ("set_leave_date", Some(body)) = (route.id, &mut right.body) {
+            let at = OffsetDateTime::now_utc() + Duration::days(30);
+            body["at"] = at.format(&Rfc3339).unwrap().into();
+        }
         // The key that is asked for signs already, and the one that was made before this is the next.
         if route.id == "sign_with_saml_key" {
             let next = "SELECT id::text FROM saml_keys WHERE NOT signs";
@@ -1518,7 +1524,9 @@ async fn the_description_is_true() {
         }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
-            "let_people_sign_up" => &api.console(a.admin.person).await,
+            "let_people_sign_up" | "set_leave_date" | "take_back_leave_date" => {
+                &api.console(a.admin.person).await
+            }
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
@@ -1623,12 +1631,14 @@ async fn the_description_is_true() {
         .iter()
         .filter(|kind| !kinds.contains(*kind))
         .collect();
-    // Those about a person's own sign-in and the installation's keys.
+    // Those about a person's own sign-in and the installation's keys, and what the program writes when it finds
+    // that a date of leaving cannot be done.
     let of_nobody_else = [
         "session_started",
         "session_stepped_up",
         "sign_in_refused",
         "passkey_added",
+        "leave_date_held",
         "ring_key_added",
         "signing_key_added",
         "signing_key_activated",

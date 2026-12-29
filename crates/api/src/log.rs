@@ -10,10 +10,10 @@ use futures_util::stream;
 use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
-    Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
+    Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
     PlanId, Proven, RequestFault, SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp,
-    decide_inside,
+    day_and_time, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -189,6 +189,17 @@ fn kinds() -> Schema {
     kinds.into()
 }
 
+/// A date of leaving as it was.
+#[derive(ToSchema)]
+#[schema(as = DateBefore)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct DateBefore {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-31T17:00:00Z")]
+    at: OffsetDateTime,
+    by: ActorShown,
+}
+
 /// What the entry is about, with the names of that time. Which of these are there depends on the kind.
 #[derive(ToSchema)]
 #[schema(as = AuditDetails)]
@@ -239,6 +250,12 @@ pub struct Details {
     /// Those that the member had until then.
     #[schema(nullable = false)]
     roles: Option<Vec<RoleShown>>,
+    /// The date of leaving that a new one took the place of.
+    #[schema(nullable = false)]
+    instead_of: Option<DateBefore>,
+    /// Whoever had set the date of leaving that was taken back.
+    #[schema(nullable = false)]
+    set_by: Option<ActorShown>,
     #[schema(nullable = false)]
     changes: Option<Vec<Changed>>,
     /// Why the app was refused. Of a no to an agent, why, in the words of whoever said it.
@@ -416,6 +433,13 @@ pub struct Details {
     /// The apps that let nobody in from then on without the certificate of the key that signs.
     #[schema(nullable = false)]
     given: Option<AppsGiven>,
+    // 34c
+    /// The date on which the member is to leave, was to, or did.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    at: Option<OffsetDateTime>,
+    /// The date on which they were to leave, when Hallkeep ended their membership by it.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    on_date: Option<OffsetDateTime>,
     // 44
     /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
     #[schema(nullable = false)]
@@ -731,6 +755,15 @@ fn sentence(who: &str, kind: &str, event: Option<&Event>) -> String {
     }
 }
 
+/// Who had set a date of leaving.
+fn who_set(by: &Maker) -> String {
+    match by {
+        Maker::Person(one) => one.name.clone(),
+        Maker::Agent(one) => format!("the agent {}", one.name),
+        Maker::Operator => "somebody at the machine".to_owned(),
+    }
+}
+
 fn holder(holder: &Holder<Named<MembershipId>, Mention<GroupId>>) -> String {
     match holder {
         Holder::Person(person) => person.name.clone(),
@@ -841,6 +874,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         }
         ("changes_way_in", Some(member), None, _) => Some(format!("start a recovery for {member}")),
         ("changes_mail", ..) => Some("change how letters are sent".to_owned()),
+        ("changes_leaving", Some(member), ..) => Some(format!(
+            "set or take back the date on which {member} leaves"
+        )),
         ("changes_sign_in_page", _, _, Some(app)) => {
             Some(format!("change what the sign-in page of {app} shows"))
         }
@@ -914,7 +950,7 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
             Kind::Fits => ("stays as it is", "stay as they are"),
-            Kind::Asks | Kind::NotTold | Kind::OfOthers | Kind::OfNobody => {
+            Kind::Asks | Kind::NotTold | Kind::Stays | Kind::OfOthers | Kind::OfNobody => {
                 ("is left alone", "are left alone")
             }
         };
@@ -1062,9 +1098,41 @@ pub fn did(event: &Event) -> String {
         Event::RoleTaken { from, role } => {
             format!("took the role {} from {}", role.as_str(), from.name)
         }
-        Event::MembershipEnded { member, .. } => {
-            format!("ended the membership of {}", member.name)
+        Event::MembershipEnded {
+            member, on_date, ..
+        } => {
+            let on = on_date.map_or("", |_| ", on the date that was set");
+            format!("ended the membership of {}{on}", member.name)
         }
+        Event::LeaveDateSet {
+            member,
+            at,
+            instead_of,
+            ..
+        } => {
+            let instead = instead_of.as_ref().map_or_else(String::new, |was| {
+                let by = who_set(&was.by);
+                format!(", instead of {}, which {by} set", day_and_time(was.at))
+            });
+            format!(
+                "set {} to leave on {}{instead}",
+                member.name,
+                day_and_time(*at)
+            )
+        }
+        Event::LeaveDateTakenBack {
+            member, at, set_by, ..
+        } => format!(
+            "took back the date on which {} was to leave, {}, which {} set",
+            member.name,
+            day_and_time(*at),
+            who_set(set_by)
+        ),
+        Event::LeaveDateHeld { member, at } => format!(
+            "did not end the membership of {} on the date set, {}, since they are the only owner",
+            member.name,
+            day_and_time(*at)
+        ),
         Event::GroupAdded { group } => format!("added the group {}", group.title),
         Event::GroupRemoved { group } => {
             format!("removed the group {} and the access it had", group.title)
@@ -1300,6 +1368,11 @@ pub fn did(event: &Event) -> String {
                 member.name
             )
         }
+        Event::AccountStays { app: one, member } => format!(
+            "leaves the account of {} in {} as it is, because they still have this app",
+            member.name,
+            app(one)
+        ),
         Event::AccountAnswered {
             app: one,
             member,
@@ -1594,7 +1667,7 @@ pub(crate) fn reference(value: &Value) -> Read<String> {
     )
 }
 
-fn moment(value: &Value) -> Read<OffsetDateTime> {
+pub(crate) fn moment(value: &Value) -> Read<OffsetDateTime> {
     // A plus that is not written %2B arrives as a space.
     let sent = text(value)?.replace(' ', "+");
     let time = OffsetDateTime::parse(&sent, &Rfc3339).ok();

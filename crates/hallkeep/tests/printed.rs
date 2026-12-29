@@ -106,7 +106,9 @@ crates/cli/src/problem.rs: hallkeep group show {group}
 crates/cli/src/problem.rs: hallkeep invitation send-again {id}
 crates/cli/src/problem.rs: hallkeep invitation show {id}
 crates/cli/src/problem.rs: hallkeep offer make {app}
+crates/cli/src/people.rs: hallkeep person stay {id}
 crates/cli/src/problem.rs: hallkeep person departure {person}
+crates/cli/src/problem.rs: hallkeep person end {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}

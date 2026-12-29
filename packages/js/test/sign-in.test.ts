@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHallkeep, HallkeepError } from "../src/index.ts";
-import { memoryStore } from "../src/store.ts";
+import { memoryStore, type Store } from "../src/store.ts";
 import { APP, Browser, CLIENT, ISSUER, PERSON, SECRET, setUp } from "./fake.ts";
 
 const person = { sub: PERSON.sub, name: PERSON.name, email: PERSON.email, emailVerified: true };
@@ -20,7 +20,7 @@ describe("signing in", () => {
     expect(asked.get("code_challenge_method")).toBe("S256");
     for (const name of ["code_challenge", "state", "nonce"]) expect(asked.get(name)!.length).toBeGreaterThanOrEqual(43);
     expect(asked.get("redirect_uri")).toBe(`${APP}/auth/callback`);
-    expect(asked.get("scope")).toBe("openid profile email offline_access");
+    expect(asked.get("scope")).toBe("openid profile email roles offline_access");
   });
 
   test("the cookies are read by no script, go over https only and hold nothing that can be read", async () => {
@@ -128,20 +128,26 @@ describe("signing in", () => {
 
   test("the issuer is held letter for letter against what Hallkeep says", async () => {
     for (const says of [`${ISSUER}/`, "https://LOGIN.example.com"]) {
-      const { app, fake, browser } = setUp();
+      const { app, fake, browser, logged } = setUp();
       fake.issuerSays = says;
       const response = (await app.handle(browser.request("/auth/sign-in")))!;
       expect(response.status).toBe(500);
-      expect(await response.text()).toContain("Give exactly that as the issuer");
+      // For whoever runs the app, and not for whoever visits it.
+      const body = await response.text();
+      expect(body).toContain("Whoever runs it finds out why in its log");
+      expect(body).not.toContain("issuer");
+      expect(logged.join()).toContain("Give exactly that as the issuer");
     }
   });
 
   test("an app that Hallkeep gives no refresh token is told what to turn on", async () => {
-    const { fake, signIn, session } = setUp();
+    const { fake, signIn, session, logged } = setUp();
     fake.givesRefresh = false;
     const response = await signIn();
     expect(response.status).toBe(500);
-    expect(await response.text()).toContain("--offline-access true");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("--offline-access true");
+    expect(await response.text()).not.toContain("offline");
     expect(await session()).toBeNull();
   });
 
@@ -183,7 +189,7 @@ describe("signing in", () => {
     const one = setUp();
     await one.signIn();
     const [name, value] = [...one.browser.jar].find(([name]) => name === "__Host-hallkeep-appone")!;
-    const other = createHallkeep({ ...one.options, secret: btoa("x".repeat(32)) });
+    const other = createHallkeep({ ...one.options, secret: SECRET.split("").reverse().join("") });
     expect(await other.session(one.browser.request("/"))).toBeNull();
     one.browser.jar.set(name, `${value.slice(0, -4)}${value.endsWith("AAAA") ? "BBBB" : "AAAA"}`);
     expect(await one.session()).toBeNull();
@@ -215,6 +221,14 @@ describe("signing in", () => {
       { secret: "too short" },
       { secret: btoa("x".repeat(31)) },
       { clientSecret: "" },
+      // Long enough, and anybody's to guess.
+      { secret: btoa("x".repeat(32)) },
+      { secret: "a".repeat(43) },
+      { path: "login" },
+      { path: "//login.example.com" },
+      { afterSignOut: "https://www.example.com/" },
+      { afterSignOut: "/\\\\www.example.com" },
+      { store: { ...memoryStore(), delete: undefined } as unknown as Store },
     ];
     for (const one of wrong) expect(() => createHallkeep({ ...options, ...one })).toThrow(HallkeepError);
     createHallkeep({ ...options, issuer: "http://localhost:8080", url: "http://127.0.0.1:3000" });

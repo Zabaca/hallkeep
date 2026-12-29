@@ -79,6 +79,17 @@ impl From<ProvisioningFailure> for Problem {
                 "Up to 100 App accounts take one yes, when the same is asked about each and none has to do with somebody else here. Nothing was agreed to.",
                 "Say yes to each by itself, or to those that are alike.",
             ),
+            ProvisioningFailure::StillUsed(members) => {
+                let ids: Vec<_> = members.iter().map(ToString::to_string).collect();
+                Self::new(
+                    Code::AccountStays,
+                    format!(
+                        "Somebody who uses it still has this app, so the App account that was asked about stays as it is for: {}. Nothing was agreed to.",
+                        ids.join(", ")
+                    ),
+                    "Leave it, and say yes to the others without it. If it has to go all the same, that can only be done in the app itself.",
+                )
+            }
         }
     }
 }

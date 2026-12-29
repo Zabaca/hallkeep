@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use support::authentik::an_authentik;
 use support::{ISSUER, Server, command};
 use tempfile::TempDir;
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
@@ -1692,7 +1694,7 @@ async fn a_key_follows_its_maker_and_the_command_says_so() {
 #[tokio::test]
 async fn somebody_is_invited_and_let_go_with_the_command() {
     let server = Server::start().await;
-    server.set_up().await;
+    let (mut boss, _) = server.set_up().await;
     let owner = Someone::with(&server.base, &owner_key(&server).await);
     owner.types("group add staff").good();
     let nobody = "person invite not-handed@example.com";
@@ -1781,6 +1783,62 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
         said.contains(" --before\"") && !said.contains("GET"),
         "{said}"
     );
+    // On a date: first what would end then, and who can read the date, and nothing is set.
+    let at = OffsetDateTime::now_utc() + Duration::days(9);
+    let at = at.format(&Rfc3339).unwrap();
+    let day = &at[..10];
+    let later = format!("person end samira@example.com --on {at}");
+    let said = owner.types(&later).bad(2, "not_sure");
+    assert!(!said.contains("can see this date"), "{said}");
+    // Whoever has a role reads the log, and so their own date.
+    owner
+        .types("person give-role samira@example.com auditor")
+        .good();
+    let said = owner.types(&later).bad(2, "not_sure");
+    assert!(
+        said.contains("auditor here and can see this date"),
+        "{said}"
+    );
+    owner
+        .types("person take-role samira@example.com auditor")
+        .good();
+    let said = owner
+        .types(&format!("person end robin@example.com --on {at}"))
+        .bad(6, "last_owner");
+    assert!(said.contains("last"), "{said}");
+    // Also where nothing else that an agent does waits, its date does: a person sets this one.
+    let waits = owner.types(&format!("{later} --yes"));
+    assert_eq!(waits.exit, 9, "{}", waits.out);
+    let who = owner.types("person show samira@example.com --json").json();
+    assert_eq!(who["leaving"], Value::Null);
+    let path = format!(
+        "/api/v1/organizations/northwind-dental/people/{}/leaving",
+        who["id"].as_str().unwrap()
+    );
+    assert_eq!(boss.put(&path, &json!({ "at": at })).await.status, 200);
+    let shown = owner.types("person show samira@example.com").good();
+    let line = shown.lines().find(|line| line.contains("Leaves"));
+    assert!(
+        line.is_some_and(|line| line.contains(day) && line.contains("set person Robin Vega")),
+        "{shown}"
+    );
+    let list = owner.types("person list").good();
+    assert!(list.contains(&format!("; leaves {day}")), "{list}");
+    // Before it moves, and after, it says which date goes and who set it.
+    let said = owner.types(&later).bad(2, "not_sure");
+    assert!(
+        said.contains("set person Robin Vega, and this takes its place"),
+        "{said}"
+    );
+    assert_eq!(owner.types("person stay samira@example.com").exit, 9);
+    assert_eq!(boss.delete(&path).await.status, 200);
+    owner
+        .types("person stay samira@example.com")
+        .bad(5, "no_leave_date");
+    let said = owner
+        .types("person end samira@example.com --on 2020-01-01T00:00:00Z --yes")
+        .bad(6, "leave_date_passed");
+    assert!(!said.contains("GET"), "{said}");
     // First it says what would end, and does nothing.
     let said = owner
         .types("person end samira@example.com")
