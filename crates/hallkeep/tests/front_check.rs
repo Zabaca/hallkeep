@@ -1637,6 +1637,46 @@ async fn no_answer_waits_until_it_is_noted_that_someone_is_there() {
     tokio::join!(held, asked);
 }
 
+/// Refusal R40. The app behind the proxy is told the address with each request. It is written down once, and where it cannot
+/// be, nobody is kept out for it.
+#[tokio::test]
+async fn an_address_is_kept_as_told_with_the_first_request_that_tells_it() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let wiki = Api::of(&server).guard("wiki").await;
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    let kept = async || {
+        let kept = "SELECT concat_ws(' ', count(*), max(since)) FROM told_addresses t
+            WHERE address = told_address(app_id, 'robin@example.com')";
+        server.database.value(kept).await
+    };
+    // One that is not shown to be theirs is not told.
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = NULL")
+        .await;
+    assert_eq!(wiki.status(&server, &cookie).await, 200);
+    assert_eq!(kept().await, "0");
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now()")
+        .await;
+    server.only_reads(true).await;
+    let sent = [("cookie", cookie.as_str())];
+    let page = wiki.asked(&server, Way::Caddy, "/", &sent).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(page.headers["hallkeep-email"], "robin@example.com");
+    let logged = server.logged().await;
+    assert!(logged.contains("address_told_not_noted"), "{logged}");
+    server.only_reads(false).await;
+    assert_eq!(kept().await, "0");
+    assert_eq!(wiki.status(&server, &cookie).await, 200);
+    let once = kept().await;
+    assert!(once.starts_with("1 "), "{once}");
+    assert_eq!(wiki.status(&server, &cookie).await, 200);
+    assert_eq!(kept().await, once);
+}
+
 /// They seem to have been away for longer than they were, and get on with their work.
 #[tokio::test]
 async fn a_note_that_fails_closes_the_app_to_nobody() {

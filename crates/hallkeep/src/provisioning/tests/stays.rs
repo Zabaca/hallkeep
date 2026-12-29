@@ -71,15 +71,21 @@ impl World {
         .await;
     }
 
-    /// Kim opens the app through the other organization, which tells it the address that is shown there.
+    /// Kim opens the app through the other organization, by which it is told the address that is shown there, if any.
     async fn opens_it_elsewhere(&self) {
         self.has_it_elsewhere(Through::AnotherOrganization).await;
+        self.is_told_elsewhere().await;
+    }
+
+    async fn is_told_elsewhere(&self) {
         let Fixture { a, b, .. } = &self.fixture;
         self.run(&format!(
-            "INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, details)
-            VALUES (gen_random_uuid(), '{}', 'app_opened', 'person', '{}', jsonb_build_object('app',
-                jsonb_build_object('id', '{}', 'name', 'wiki', 'title', 'Wiki')))",
-            b.organization, b.shared.membership, a.app
+            "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+            SELECT organization_id, id, person_id, '{0}', told_address('{0}', address_key) FROM memberships m
+            WHERE id = '{1}' AND address_said AND EXISTS (SELECT FROM person_emails e
+                WHERE e.person_id = m.person_id AND e.address_key = m.address_key AND e.verified_at IS NOT NULL)
+            ON CONFLICT DO NOTHING",
+            a.app, b.shared.membership
         ))
         .await;
     }
@@ -988,5 +994,71 @@ async fn what_is_closed_by_hand_says_that_somebody_still_uses_it() {
                 .iter()
                 .any(|one| one["id"] == robins.as_str())
         );
+    }
+}
+
+/// Refusal R40. The app goes by the address that it was told, whatever is shown since and however long ago it was. One that
+/// it was not told counts from when it is.
+#[tokio::test]
+async fn what_an_app_was_told_outlasts_what_is_shown_and_the_log() {
+    const LATER: &str = "later@example.com";
+    let shows_later = "INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), person_id, 'later@example.com', now() FROM memberships WHERE id = '{kim}';
+        UPDATE memberships SET address = 'later@example.com', address_said = true WHERE id = '{kim}'";
+    let is_gone = "DELETE FROM last_opened; DELETE FROM admissions; DELETE FROM audit_log";
+    for (what, address, since, opens_again, is_used) in [
+        ("shows another one since", KIM, shows_later, false, true),
+        ("a later one", LATER, shows_later, false, false),
+        ("a later one, told by now", LATER, shows_later, true, true),
+        (
+            "the log is gone, and it was off and on",
+            KIM,
+            is_gone,
+            false,
+            true,
+        ),
+        (
+            "has lost it",
+            KIM,
+            "DELETE FROM access WHERE membership_id = '{kim}'",
+            false,
+            false,
+        ),
+    ] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.closing(Closes::Delete).await;
+        world.hours(&peer).await;
+        let robins = id_of(&peer, "member-a@example.com").await;
+        world.is_open_elsewhere(Through::AnotherOrganization).await;
+        world.kim_leaves(false).await;
+        world.opens_it_elsewhere().await;
+        let kim = world.fixture.b.shared.membership.to_string();
+        let since = since.replace("{kim}", &kim);
+        world
+            .run(&format!("SET session_replication_role = replica; {since}"))
+            .await;
+        if opens_again {
+            world.is_told_elsewhere().await;
+        }
+        let to =
+            json!({ "userName": address, "displayName": "x", "emails": [{ "value": address }] });
+        peer.alter(&robins, to).await;
+        world.leaves(world.robin()).await;
+        world.hours(&peer).await;
+        let asked = world.asked().await;
+        let asked = asked
+            .iter()
+            .find(|one| one.member.name == "member")
+            .unwrap();
+        assert_eq!(asked.is_still_used, is_used, "{what}");
+        assert_eq!(world.yes_to(&[asked]).await.is_err(), is_used, "{what}");
+        world.hours(&peer).await;
+        let is_there = peer
+            .all()
+            .await
+            .iter()
+            .any(|one| one["id"] == robins.as_str());
+        assert_eq!(is_there, is_used, "{what}");
     }
 }

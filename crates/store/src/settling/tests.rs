@@ -37,7 +37,7 @@ impl Setup {
     async fn new() -> Self {
         let fixture = Fixture::create().await;
         let sql = "SET session_replication_role = replica;
-            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
+            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs; DELETE FROM told_addresses;
             UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
                 WHERE e.person_id = m.person_id AND m.ended_at IS NULL";
         fixture.database.run(sql).await;
@@ -978,70 +978,64 @@ async fn an_account_is_used_by_who_the_app_was_told_an_address_of() {
     run(&made_for(true)).await;
     assert!(is_used(robin, &[], &[KIM]).await);
     run(&made_for(false)).await;
-    // What let them in tells it, and once that has ended the last time that they opened it does.
-    let (at, kim_there, person) = (
-        b.organization,
-        b.shared.membership,
-        b.shared.person.as_uuid(),
+    // The app was told it, whichever organization they came through, and whatever they show since.
+    let (at, kim_there) = (b.organization, b.shared.membership);
+    let person = b.shared.person.as_uuid();
+    let told = |through: OrganizationId, member: MembershipId, app: AppId, address: &str| {
+        format!(
+            "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+            VALUES ('{through}', '{member}', '{person}', '{app}', told_address('{app}', '{address}'))"
+        )
+    };
+    run(&told(at, kim_there, b.app, "shared@example.com")).await;
+    assert!(
+        !is_used(robin, &[], &[KIM]).await,
+        "another app was told it"
     );
-    run(&format!(
-        "INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
-        VALUES (gen_random_uuid(), '{at}', '{}', '{kim_there}', '{person}', gen_random_uuid())",
-        a.app
-    ))
-    .await;
-    assert!(is_used(robin, &[], &[KIM]).await);
-    run("DELETE FROM admissions").await;
-    assert!(!is_used(robin, &[], &[KIM]).await);
-    run(&format!(
-        "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
-        VALUES ('{at}', '{kim_there}', '{}', now(), 'wiki', 'Wiki')",
-        a.app
-    ))
-    .await;
-    assert!(is_used(robin, &[], &["kim", KIM]).await);
+    for (through, member) in [(at, kim_there), (a.organization, kim)] {
+        run(&told(through, member, a.app, "shared@example.com")).await;
+        assert!(is_used(robin, &[], &["kim", KIM]).await);
+        run(&format!(
+            "DELETE FROM told_addresses WHERE organization_id = '{through}' AND app_id = '{}'",
+            a.app
+        ))
+        .await;
+        assert!(!is_used(robin, &[], &[KIM]).await);
+    }
+    run(&told(at, kim_there, a.app, "shared@example.com")).await;
     assert!(is_used(robin, &[kim], &[]).await);
     assert!(!is_used(robin, &[], &["kim", "somebody@example.com", ""]).await);
     // It is theirs by right. Whether they are to have it is another question.
     assert!(!is_used(kim, &[], &[KIM]).await);
-    // The other organization shows another one, or put this one there itself, or they have not shown it.
-    for (from, to) in [
-        (
-            "memberships SET address = 'k@example.com'",
-            "memberships SET address = 'Shared@Example.com'",
-        ),
-        (
-            "memberships SET address_said = false",
-            "memberships SET address_said = true",
-        ),
-        (
-            "person_emails SET verified_at = NULL",
-            "person_emails SET verified_at = now()",
-        ),
-    ] {
-        let whose = if from.starts_with("memberships") {
-            format!("id = '{kim_there}'")
-        } else {
-            format!("person_id = '{person}'")
-        };
-        run(&format!("UPDATE {from} WHERE {whose}")).await;
-        assert!(!is_used(robin, &[], &[KIM]).await, "{from}");
-        run(&format!("UPDATE {to} WHERE {whose}")).await;
-        assert!(is_used(robin, &[], &[KIM]).await, "{to}");
-    }
-    // They have another address, which is shown there. The app knows that one, and of the first it was told nothing.
     run(&format!(
-        "INSERT INTO person_emails (id, person_id, address, verified_at)
-        VALUES (gen_random_uuid(), '{person}', 'other@example.com', now());
-        UPDATE memberships SET address = 'other@example.com' WHERE id = '{kim_there}'"
+        "UPDATE memberships SET address = 'later@example.com', address_said = false WHERE id = '{kim_there}';
+        DELETE FROM person_emails WHERE person_id = '{person}';
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{person}', 'later@example.com', now());
+        DELETE FROM admissions; DELETE FROM last_opened"
     ))
     .await;
-    assert!(!is_used(robin, &[], &[KIM]).await);
-    assert!(is_used(robin, &[], &["other@example.com"]).await);
-    // Shown there and never proven, beside one that is.
-    run("UPDATE person_emails SET verified_at = NULL WHERE address_key = 'other@example.com'")
-        .await;
-    assert!(!is_used(robin, &[], &[KIM, "other@example.com"]).await);
+    assert!(is_used(robin, &[], &[KIM]).await);
+    assert!(!is_used(robin, &[], &["later@example.com"]).await);
+    // Of a customer that was made for the app its owner knows what is shown there: said, and shown to be theirs.
+    run("DELETE FROM told_addresses").await;
+    run(&made_for(true)).await;
+    assert!(!is_used(robin, &[], &["later@example.com"]).await);
+    run(&format!(
+        "UPDATE memberships SET address_said = true WHERE id = '{kim_there}'"
+    ))
+    .await;
+    assert!(is_used(robin, &[], &["later@example.com"]).await);
+    run("UPDATE person_emails SET verified_at = NULL").await;
+    assert!(!is_used(robin, &[], &["later@example.com"]).await);
+    // Beside another one of theirs that is shown to be theirs, and that this organization does not have.
+    run(&format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES (gen_random_uuid(), '{person}', 'other@example.com', now())"
+    ))
+    .await;
+    assert!(!is_used(robin, &[], &["other@example.com"]).await);
+    assert!(!is_used(robin, &[], &["later@example.com", "other@example.com"]).await);
 }
 
 /// Refusal R40. Two apps that are connected to one place lead to one account there. Whoever loses the first and has the
@@ -1100,10 +1094,11 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
         ))
         .await;
         assert!(stays().await);
-        assert!(!by_address().await, "they have never opened it");
+        assert!(!by_address().await, "it was told nothing yet");
+        let kims = a.shared.person.as_uuid();
         run(format!(
-            "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
-                VALUES ('{owner}', '{member}', '{app}', now(), 'second', 'Second')"
+            "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+                VALUES ('{owner}', '{member}', '{kims}', '{app}', told_address('{app}', 'shared@example.com'))"
         ))
         .await;
         assert_eq!(by_address().await, owner == a.organization);

@@ -985,6 +985,9 @@ impl Tx<AsPerson> {
         let (session, sign_in) = session.ok_or(Error::Reference)?;
         // The app has all that it gets, so it stands with those that have used their code.
         tx.make_room_beside(session).await?;
+        let mut told = vec![name.clone()];
+        told.extend(profile.address.clone().filter(|_| is_asked));
+        tx.addresses_told(session, &told).await?;
         let email = if is_asked || profile.address.as_ref() == Some(&name) {
             tx.email_told(granted.place().organization).await?
         } else {

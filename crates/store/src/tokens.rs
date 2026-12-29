@@ -94,10 +94,14 @@ impl Tokens for Store {
                     tx.forget_salt_before(app_session, &hash).await?;
                     tx.add_refresh_token(&sign_in, &next(&salt), used_at)
                         .await?;
+                    tx.id_token_told(&sign_in).await?;
                     Refreshed::Given(Box::new(sign_in), salt)
                 } else {
                     match tx.why_spent(&hash, next, now).await? {
-                        Spent::JustNow(old) => Refreshed::Given(Box::new(sign_in), old),
+                        Spent::JustNow(old) => {
+                            tx.id_token_told(&sign_in).await?;
+                            Refreshed::Given(Box::new(sign_in), old)
+                        }
                         Spent::Expired => Refreshed::Expired(of),
                         Spent::Used if tx.end_app_session(app_session, now).await? => {
                             Refreshed::Replayed(of)

@@ -111,24 +111,22 @@ impl<S> Tx<S> {
 }
 
 /// That a membership `m` has an app `o`, by itself or by a group. Of whoever is known by nothing but these addresses, $4,
-/// it counts only where the owner of the app knows one of them to be theirs already: the organization shows it, they
-/// said there that it is theirs, and they have opened the app through it or it was made for the app. Of any other
-/// address nothing is said, because whoever may write into an account of the app would learn from it who else has the
-/// app (ADR 0002).
+/// it counts only where the owner of the app knows one of them to be theirs already: the app was told it, through
+/// whichever organization, since it knows them by one id. Or the organization was made for the app, shows it, and they
+/// said there that it is theirs. Of any other address nothing is said, because whoever may write into an account of
+/// the app would learn from it who else has the app (ADR 0002).
 macro_rules! has_it {
     () => {
         "EXISTS (SELECT FROM access g
             WHERE g.organization_id = m.organization_id AND g.app_id = o.app_id
                 AND (g.membership_id = m.id OR g.group_id IN (SELECT i.group_id FROM group_members i
                     WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
-        AND ($4::text[] IS NULL OR m.address_said AND m.address_key = ANY ($4)
-            AND EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
-                AND e.verified_at IS NOT NULL AND e.address_key = m.address_key)
-            AND (o.made_for_app
-                OR EXISTS (SELECT FROM admissions a WHERE a.organization_id = m.organization_id
-                    AND a.membership_id = m.id AND a.app_id = o.app_id)
-                OR EXISTS (SELECT FROM last_opened l WHERE l.organization_id = m.organization_id
-                    AND l.membership_id = m.id AND l.app_id = o.app_id)))"
+        AND ($4::text[] IS NULL
+            OR EXISTS (SELECT FROM told_addresses t WHERE t.person_id = m.person_id AND t.app_id = o.app_id
+                AND t.address IN (SELECT told_address(o.app_id, one) FROM unnest($4) one))
+            OR o.made_for_app AND m.address_said AND m.address_key = ANY ($4)
+                AND EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
+                    AND e.verified_at IS NOT NULL AND e.address_key = m.address_key))"
     };
 }
 
@@ -278,6 +276,25 @@ impl Tx<InOrganization> {
         Ok((now.in_organization(owner).await?, have))
     }
 
+    /// The app itself, with every other one of the organization that is connected at the same place.
+    async fn own_apps_there(&mut self, at: Place<'_>) -> Result<Vec<Uuid>> {
+        let mut apps = vec![at.app.as_uuid()];
+        let Some(address) = at.address else {
+            return Ok(apps);
+        };
+        let others: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT app_id, address FROM provisioning WHERE organization_id = $1 AND app_id <> $2",
+        )
+        .bind(self.organization())
+        .bind(at.app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let others = others.into_iter();
+        let there = others.filter(|(_, other)| is_one_place(address, other));
+        apps.extend(there.map(|(app, _)| app));
+        Ok(apps)
+    }
+
     /// Whether somebody has the app without this organization who has to do with an account in it: one of these members, or
     /// whoever one of these addresses belongs to, as far as the app was told so. `own` is whose account it is to be, whose own
     /// addresses are in it by right. They need not belong here, and what is told is no more than the yes or no.
@@ -311,13 +328,20 @@ impl Tx<InOrganization> {
             id: None,
             told: Some(&addresses),
         };
+        let apps = tx.own_apps_there(at).await?;
         let mut finding = tx.enter(System::FindPerson).await?;
+        // Whom an app was told of may have taken the address out since.
         let people: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT DISTINCT person_id FROM person_emails
-            WHERE verified_at IS NOT NULL AND address_key = ANY ($1) AND person_id <> $2 ORDER BY person_id",
+            "SELECT person_id FROM person_emails
+                WHERE verified_at IS NOT NULL AND address_key = ANY ($1) AND person_id <> $2
+            UNION SELECT t.person_id FROM unnest($3::uuid[]) app CROSS JOIN unnest($1) one
+                JOIN told_addresses t ON t.app_id = app AND t.address = told_address(app, one)
+                WHERE t.person_id <> $2
+            ORDER BY person_id",
         )
         .bind(&addresses)
         .bind(own)
+        .bind(apps)
         .fetch_all(finding.connection())
         .await?;
         let mut is_used = false;
