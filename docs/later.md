@@ -497,3 +497,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The 30 pictures an hour are the organization's, and refused files count: an agent can use them up, and then a person's own picture is refused for the hour, and so is their yes to one that waited | Count agents apart, and do not count a yes | PR 220 |
 | The busy answer for a picture has the code `plans_busy` | A code of its own, or one for both | PR 220 |
 | The address of a look's picture carries the organization's id, so whoever sees the page can read when it was made | Nothing secret; an id of its own if a customer asks | PR 220 |
+| A customer's signed answer with two confirmations, the first expired and for another request, the second good and ours, is refused as too old, since `asked()` takes the first. Safe, and the reason is wrong | Look at all of them | PR 219 |

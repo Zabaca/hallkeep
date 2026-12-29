@@ -48,6 +48,6 @@ Rewritten by the lead at each step. Git wins where they disagree. After a new se
 
 **Held:** nothing.
 
-**45b** (`45b-reading`, `../hallkeep-wt/45b`, hk-b10b): the receiving side of `crates/saml` alone, as 44a was, no route and no table (R64, R65), is PR 219 (draft) at ccb4f65, read by hk-r12-1 and, after 218, hk-r10b-2 (neither had to do with 45a).
+**45b** (`45b-reading`, `../hallkeep-wt/45b`, hk-b10b): the receiving side of `crates/saml` alone, as 44a was, no route and no table (R64, R65), is PR 219 (draft) at ccb4f65, cleared by hk-r12-1 (nothing comes out that was not signed: 312 answers of his own and 4,000,000 altered ones), read by hk-r10b-2.
 
 **The order in which what clashes goes in** (`setup.rs`, `TABLES`, `SHARES`, the made files): 201 and 205 are in; then 199, 210 and `look-pictures`, 214, then 34c and `36d-name`; each joins the head of the one before it, also before that is on main, so that nobody joins twice.
