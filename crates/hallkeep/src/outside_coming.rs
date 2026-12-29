@@ -728,7 +728,7 @@ async fn a_login_that_changes_on_the_way_lets_nobody_in() {
 }
 
 /// Refusals R26 and R60: an agent that turns one on waits for an owner, who reads where it leads, who set it up and
-/// who tried it. An owner who came by an outside login alone is told what counts, and where to get it.
+/// who tried it, and that strangers join by it. The page of a try says whether it is on. An owner who came by an outside login alone is told what counts, and where to get it.
 #[tokio::test]
 async fn an_agent_turns_one_on_by_an_owners_yes_alone() {
     let all = All::start().await;
@@ -738,10 +738,11 @@ async fn an_agent_turns_one_on_by_an_owners_yes_alone() {
         UPDATE memberships SET created_at = now() - interval '30 days';
         UPDATE organizations SET rules = '{{"methods": ["passkey", "outside_login"], "second_step": false}}',
             agents_need_approval = false;
+        UPDATE outside_logins SET lets_in = 'everybody' WHERE id = '{}';
         INSERT INTO membership_roles (organization_id, membership_id, role_id)
         SELECT organization_id, '{}', id FROM roles
         WHERE organization_id = '{}' AND key = 'owner'"#,
-        a.member.membership, a.organization
+        all.login.id, a.member.membership, a.organization
     );
     all.fixture.database.run(ready).await;
     let (key, id) = (all.key().await, all.login.id);
@@ -758,8 +759,19 @@ async fn an_agent_turns_one_on_by_an_owners_yes_alone() {
         "{said}"
     );
     let admin = all.admin().await;
-    let query = all.goes(&admin).await;
-    assert_eq!(all.returns(&admin, &query).await.status, 200);
+    let tries = async || {
+        let query = all.goes(&admin).await;
+        let page = all.returns(&admin, &query).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        page.body
+    };
+    let tried = tries().await;
+    for told in [
+        "It is off, so nobody signs in by it yet. An owner can turn it on now",
+        "somebody new would join as a plain member, with no role, group or app",
+    ] {
+        assert!(tried.contains(told), "{told}: {tried}");
+    }
     let (status, said) = turns_on().await;
     assert_eq!(
         (status, &said["code"]),
@@ -777,6 +789,7 @@ async fn an_agent_turns_one_on_by_an_owners_yes_alone() {
         "is asked for no second step",
         "It was set up as it is by",
         "and tried by",
+        "anybody with an account there joins by it without an invitation, as a plain member: with no role, no group and no app",
     ] {
         assert!(asked.body.contains(told), "{told}: {}", asked.body);
     }
@@ -845,6 +858,20 @@ async fn an_agent_turns_one_on_by_an_owners_yes_alone() {
     assert!(done.status < 400, "{}: {}", done.status, done.body);
     let (_, now) = all.asks_api(&key, &format!("/{id}"), Value::Null).await;
     assert_eq!(now["enabled"], true, "{now}");
+    let mut notes = now["notes"].as_array().unwrap().iter();
+    let joins = notes.find(|note| note["code"] == "who_joins").unwrap();
+    assert!(
+        joins["detail"]
+            .as_str()
+            .unwrap()
+            .contains("as a plain member"),
+        "{joins}"
+    );
+    let tried = tries().await;
+    assert!(
+        tried.contains("It is on, and people sign in by it."),
+        "{tried}"
+    );
     assert_eq!(noted(&all, "outside_login_turned_on").await, "1");
     // And it lets in whoever is connected.
     location(&connects(&all, &owner, "theirs").await);

@@ -13,6 +13,7 @@ use hallkeep_core::{
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
     Fault as Unfit, Kind, Login, Secret, WHOEVER_RUNS_IT, found_at, they_learn, who_could_come,
+    who_joins,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -25,6 +26,7 @@ use crate::approvals::AgentShown;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
+use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, no_version};
 use crate::saml::{CertificateShown, LONGEST_METADATA_BODY, MetadataToRead, sent_metadata};
@@ -48,7 +50,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginsShown>(),
             list,
         )
-        .more("An outside login is another login server whose word for who somebody is the organization takes, such as Google. In this version one can be set up and tried, and nobody can sign in with it yet. The secret is never shown."),
+        .more("An outside login is another login server whose word for who somebody is the organization takes, such as Google. It is set up and tried, and then an owner turns it on. With SAML it can only be tried in this version. The secret is never shown."),
         Route::inside(
             Method::POST,
             "/outside-logins",
@@ -117,7 +119,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             turn_on,
         )
-        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. `If-Match` has to be there: whoever turns it on answers for it as they read it.")
+        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it.")
         .at_a_version_only()
         .tells_version(),
         Route::inside(
@@ -157,7 +159,7 @@ enum KindShown {
     GitHub,
     /// Any other that speaks OpenID Connect, by its issuer.
     OpenId,
-    /// Any that speaks SAML, by its issuer. This version keeps how one is set up, and nobody can try it yet.
+    /// Any that speaks SAML, by its issuer. This version can only try one, and nobody signs in by it.
     Saml,
 }
 
@@ -493,7 +495,7 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
     } else if login.kind.saml().is_some() {
         Note::new(
             "only_to_try",
-            "Nobody can sign in with it, or try it: this version of Hallkeep only keeps how a login by SAML is set up.",
+            "Nobody signs in by it: this version of Hallkeep can only try a login by SAML.",
             "Nothing is to be done about that.",
         )
     } else {
@@ -504,6 +506,21 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         )
     });
     let at = format!("\"PATCH {path}\"");
+    let is_open = login.lets_in == LetsIn::Everybody;
+    if login.on || is_open {
+        let only = login.only.as_ref().map(|only| quoted(&only.in_a_line()));
+        let fix = match (is_open, login.on) {
+            (false, _) => "Nothing is to be done about that.".to_owned(),
+            (true, true) => format!(
+                "To let in only people who are here or invited, turn it off with \"POST {path}/turn-off\" and set \"lets_in\" with {at}."
+            ),
+            (true, false) => format!(
+                "To let in only people who are here or invited, set \"lets_in\" with {at} before it is turned on."
+            ),
+        };
+        let who = who_joins(login.lets_in.as_str(), only.as_deref());
+        notes.push(Note::new("who_joins", who, fix));
+    }
     if let OutsideKind::Saml(server) = &login.kind {
         notes.extend(to_do(server, found_at(&login.kind), &at));
     } else if login.client_id.is_none() || !login.has_secret {
@@ -1147,8 +1164,8 @@ impl From<OutsideLoginFailure> for Problem {
             ),
             OutsideLoginFailure::NotTried => Self::new(
                 Code::OutsideLoginNotTried,
-                "Nobody has gone there and come back with it as it is now, so nobody knows that it works. It stays off.",
-                "An owner or an admin opens its \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot. Then turn it on. This version of Hallkeep neither tries nor turns on a login by SAML.",
+                "Nobody has gone there and come back with it as it is now, so nobody knows that it works, or it speaks SAML, which this version of Hallkeep can only try. It stays off.",
+                "An owner or an admin opens its \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot. Then turn it on. One that speaks SAML stays off.",
             ),
             OutsideLoginFailure::SecondStep => Self::new(
                 Code::OutsideLoginSecondStep,

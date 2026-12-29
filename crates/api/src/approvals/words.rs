@@ -12,6 +12,7 @@ use hallkeep_core::{
     SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
     host_in, saml_place,
 };
+use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
@@ -1503,6 +1504,8 @@ fn will(event: &Event, known: &[Known]) -> String {
             if let Some(only) = &set_up.only {
                 says.push(format!("Only accounts with {} are believed.", quoted(only)));
             }
+            let only = set_up.only.as_deref().map(quoted);
+            says.push(who_joins(&set_up.lets_in, only.as_deref()));
             says.extend(before.iter().map(|before| what_was_before(before)));
             says.join(" ")
         }
@@ -2961,6 +2964,9 @@ mod tests {
             id: AgentId::new(),
             name: "watcher".to_owned(),
         });
+        // Nobody else is asked about strangers once it is on.
+        let joins = "While it is on, anybody with an account there of which that server says \"hd: northwind.example\" joins by it without an invitation, as a plain member: with no role, no group and no app.";
+        assert!(says.contains(joins), "{says}");
         let some = OutsideLetIn {
             people: 5,
             joined_lately: 2,

@@ -1,5 +1,12 @@
--- An outside login can be turned on (ticket 44, part 2b, refusal R60). That it takes an owner is held by the program.
--- That it was tried as it is now is held here too, for every way that the program has or gets to a login.
+-- An outside login can be turned on (ticket 44, part 2b, refusal R60).
+--
+-- What is held here, and all of it: a statement of the program can neither add one that is on, nor turn one on that is
+-- not marked as tried. It is looked at in the moment of turning on, and never again. So by SQL one that is on can be
+-- given another client and stays on, and one that was tried goes on also when its secret is gone. Whoever is not held
+-- by row security, as whoever restores a backup, is not held by this either.
+--
+-- By the program alone is held: that an owner turns it on, that it has a client and a secret, and that of one that is
+-- on nothing changes but its title and its secret.
 DROP TRIGGER stays_off ON outside_logins;
 DROP FUNCTION outside_login_stays_off();
 
