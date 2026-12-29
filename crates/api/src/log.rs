@@ -737,6 +737,7 @@ fn fields(changes: &[Change]) -> String {
         "family_name" => "last name".to_owned(),
         "needs_full_name" => "whether it needs a first and a last name".to_owned(),
         "colour" => "the colour".to_owned(),
+        "line" => "the line of text".to_owned(),
         "picture" => "the picture".to_owned(),
         "picture_dark" => "the picture for dark screens".to_owned(),
         "help_address" => "the address for help".to_owned(),
@@ -1185,6 +1186,10 @@ pub fn did(event: &Event) -> String {
         }
         Event::BroughtPasswordEnded { member } => format!(
             "ended the password that came with {} from another login server, since nobody used it in time",
+            member.name
+        ),
+        Event::BroughtNameChanged { member } => format!(
+            "changed the sign-in name that came with {} from another login server to the one that they have there by now",
             member.name
         ),
         Event::AppPersonIdKept { app, member } => format!(

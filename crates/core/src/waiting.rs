@@ -100,9 +100,9 @@ pub trait Waiting: Storage {
     fn of_app(&self, app: AppId)
     -> impl Future<Output = Result<Option<OfApp>, Self::Error>> + Send;
 
-    /// The look of the only organization there is, which a sign-in for no app shows. With several,
-    /// none is set.
-    fn only_look(&self) -> impl Future<Output = Result<Look, Self::Error>> + Send;
+    /// The title and the look of the only organization there is, which a sign-in for no app shows. With
+    /// several, both are empty.
+    fn only_look(&self) -> impl Future<Output = Result<(String, Look), Self::Error>> + Send;
 
     /// The bytes of a picture that a look of the organization names, for anybody who knows both. None
     /// when there is no such picture, which is also said where there is no such organization.

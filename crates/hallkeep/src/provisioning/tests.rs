@@ -7,7 +7,7 @@ use hallkeep_core::{
     Acting, Doing, Invitations, Jobs, Management, MemberChange, Ref, Work, decide_inside,
 };
 use hallkeep_scim::{Answer, Method, NotSent, Request, Waits};
-use hallkeep_store::testing::{Fixture, Member, end_membership};
+use hallkeep_store::testing::{Fixture, Member, end_membership, patient};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
@@ -37,7 +37,9 @@ struct World {
 
 impl World {
     async fn new(ways: Ways) -> Self {
-        let fixture = Fixture::create().await;
+        let mut fixture = Fixture::create().await;
+        // What the program could not do since the database stood still it does later, and nobody here waits for that.
+        fixture.store = patient(&fixture.store);
         let sql = "SET session_replication_role = replica;
             DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
             UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e

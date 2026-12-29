@@ -2944,7 +2944,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "signed_up" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "sign_up_turned_on" | "sign_up_turned_off";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "signed_up" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "sign_up_turned_on" | "sign_up_turned_off";
             on_word_of: components["schemas"]["Who"] | null;
             /**
              * Format: uuid
@@ -3828,6 +3828,11 @@ export interface components {
              * @example https://example.com/help
              */
             help_address: string | null;
+            /**
+             * @description One line of their own words, shown under the name of whoever says it.
+             * @example Welcome back. Lost? Ask the front desk.
+             */
+            line: string | null;
             picture: components["schemas"]["PictureShown"] | null;
             picture_dark: components["schemas"]["PictureShown"] | null;
             /**
@@ -3853,6 +3858,11 @@ export interface components {
             colour?: string | null;
             /** @description Each address begins with https:// and has no name or password in it. */
             help_address?: string | null;
+            /**
+             * @description One line of plain words, with nothing in it that could be read as a link, an email address or a
+             *     number to call. It waits for a person when an agent sends it.
+             */
+            line?: string | null;
             privacy_address?: string | null;
             terms_address?: string | null;
         };
@@ -9610,6 +9620,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9626,6 +9637,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9699,6 +9711,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9715,6 +9728,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9859,6 +9873,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9875,6 +9890,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10007,6 +10023,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10023,6 +10040,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10167,6 +10185,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10183,6 +10202,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10315,6 +10335,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10331,6 +10352,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -12250,7 +12272,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "signed_up" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "sign_up_turned_on" | "sign_up_turned_off";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "signed_up" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "sign_up_turned_on" | "sign_up_turned_off";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -12351,7 +12373,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "signed_up" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "sign_up_turned_on" | "sign_up_turned_off";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "signed_up" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "sign_up_turned_on" | "sign_up_turned_off";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -14740,6 +14762,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14756,6 +14779,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14827,6 +14851,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14843,6 +14868,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14985,6 +15011,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15001,6 +15028,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15131,6 +15159,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15147,6 +15176,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15289,6 +15319,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15305,6 +15336,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15435,6 +15467,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15451,6 +15484,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,

@@ -114,9 +114,9 @@ pub async fn turn_in(store: &Store, line: Uuid) -> impl Sized + use<> {
 }
 
 /// For a test that holds a lock until it has seen who waits. The program gives up a lock after a few
-/// seconds, and on a slow server that is over before the test has looked.
-#[cfg(test)]
-pub(crate) fn patient(store: &Store) -> Store {
+/// seconds, and on a slow server that is over before the test has looked. It is as well for a test of
+/// something else, which would find undone what the program does later when the server stood still.
+pub fn patient(store: &Store) -> Store {
     Store {
         limits: crate::scope::Limits::PATIENT,
         ..store.with_patience(Duration::from_secs(60))

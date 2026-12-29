@@ -609,7 +609,8 @@ async fn all_that_it_had_is_removed_after_30_days_and_nothing_of_another() {
         .await;
     let changed_by = "SET session_replication_role = replica;
         UPDATE memberships m SET changed_at = now(), changed_by_agent = NULL, changed_by_membership = (SELECT id FROM memberships o
-            WHERE o.organization_id = m.organization_id AND o.id <> m.id LIMIT 1)";
+            WHERE o.organization_id = m.organization_id AND o.id <> m.id LIMIT 1);
+        UPDATE app_person_ids SET told_at = now()";
     database.run(changed_by).await;
     let people = database.value("SELECT count(*) FROM people").await;
 
@@ -1113,7 +1114,8 @@ async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
     let before = fixture.store.of_app(a.app).await.unwrap().unwrap();
     assert!(before.look.colour.is_some(), "{before:?}");
     // With two organizations, a sign-in for no app looks as neither.
-    assert_eq!(fixture.store.only_look().await.unwrap(), Look::default());
+    let neither = fixture.store.only_look().await.unwrap();
+    assert_eq!(neither, (String::new(), Look::default()));
     end(&fixture, a).await;
     assert_eq!(fixture.store.of_app(a.app).await.unwrap(), None);
     // Its picture is not given out, to whoever knows its name too.
@@ -1123,7 +1125,8 @@ async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
     let asked = asked.unwrap();
     assert_eq!(asked.keys().collect::<Vec<_>>(), [&b.app], "{asked:?}");
     // With one left, the look of no app is that one's.
-    let only = fixture.store.only_look().await.unwrap();
+    let (owner, only) = fixture.store.only_look().await.unwrap();
+    assert_eq!(owner, asked[&b.app].owner);
     assert_eq!(only.colour, asked[&b.app].look.colour, "{only:?}");
     assert!(only.colour.is_some(), "{only:?}");
 }

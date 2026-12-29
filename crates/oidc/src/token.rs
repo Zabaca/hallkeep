@@ -22,7 +22,7 @@ use tokio::time::{Instant, sleep_until};
 use url::form_urlencoded;
 use uuid::Uuid;
 
-use crate::claims::{OFFLINE, tell_in_id_token};
+use crate::claims::{OFFLINE, tell_in_id_token, through};
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Wrong};
 use crate::wanted::elsewhere;
@@ -291,6 +291,7 @@ pub fn tokens(
         "client_id": app.client_id,
         "scope": scope,
         "sid": sign_in.of.sid,
+        "organization": through(granted.tells()),
         "jti": Uuid::now_v7(),
         // For userinfo, which is asked with nothing but this.
         "userinfo_claims": sign_in.claims.userinfo,
