@@ -317,6 +317,8 @@ pub fn steps(
     let mut owners: HashMap<usize, Vec<Who>> = HashMap::new();
     // Whom somebody has given an account that another id stays in for good. It says nothing more of whoever's it is.
     let mut given: HashMap<usize, Who> = HashMap::new();
+    // Those who had it and whom nothing in it leads to any more. It is not theirs, and still known as theirs.
+    let mut had: HashMap<usize, Vec<Who>> = HashMap::new();
     // Those whom nothing but an address leads to it.
     let mut others_there: HashMap<usize, Vec<Who>> = HashMap::new();
     let mut look = |who: Who, person: &Person| {
@@ -331,7 +333,7 @@ pub fn steps(
             }
             let all = match one.whose {
                 _ if one.is_owner => &mut owners,
-                Whose::NoLongerFits => continue,
+                Whose::NoLongerFits => &mut had,
                 _ => &mut others_there,
             };
             all.entry(one.at).or_default().push(who);
@@ -393,7 +395,11 @@ pub fn steps(
                 same.extend(owners);
             } else if let Some(owner) = owners.first() {
                 somebody_elses = somebody_elses.or(Some((*owner, one.account)));
-            } else if one.whose != Whose::NoLongerFits {
+            } else if one.whose == Whose::NoLongerFits {
+                // They had it themselves.
+            } else if let Some(who) = others(had.get(&one.at), person).first() {
+                somebody_elses = somebody_elses.or(Some((*who, one.account)));
+            } else {
                 // One address of it is this person's, and another one somebody else's.
                 same.extend(others(others_there.get(&one.at), person));
             }

@@ -11,7 +11,7 @@ A human who signs in. One person is one record however many organizations they b
 _Avoid_: User, account, identity
 
 **Organization**:
-The boundary everything belongs to: its members, apps, rules and look. For company login it is the company; for app login it is a business that uses the app.
+The boundary everything belongs to: its members, apps, rules and look. For company login it is the company; for app login it is a business that uses the app. One that has **ended** is shut like an app that is off. For 30 days whoever runs Hallkeep can bring it back, and then all that it had is removed.
 _Avoid_: Tenant, realm, workspace, company (for the record)
 
 **Short name**:

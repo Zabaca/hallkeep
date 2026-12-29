@@ -247,6 +247,79 @@ async fn an_owners_account_goes_to_nobody_without_an_owner() {
     }
 }
 
+/// Refusal R26. Whoever left holds no role any more, and their account in an app is as much as it was. So it goes to
+/// somebody by the word of whom their last role takes. Where nobody can tell it any more, that is an owner.
+#[tokio::test]
+async fn the_account_of_an_owner_who_left_goes_to_nobody_without_an_owner() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let app = Ref::Id(a.app);
+    let (member, shared) = (a.member.membership, a.shared.membership);
+    let admin = inside(store, a, &a.admin).await;
+    let operator = Acting::operator(a.organization);
+    let high = agent(store, &operator, "high", 2, Role::Owner).await;
+    let theirs =
+        json!({ "unclear": { "another_id": { "id": "7", "external_id": shared.as_uuid() } } });
+    let no_owner = format!(
+        "DELETE FROM membership_roles WHERE role_id = '{}'",
+        a.roles.owner
+    );
+    let left = async || {
+        // An organization always has one.
+        gives(&fixture, a, a.admin.membership, a.roles.owner).await;
+        let left = crate::testing::end_membership(store, &operator, shared).await;
+        left.unwrap();
+        fixture.database.run(&no_owner).await;
+        let asked = asks(&fixture, a, theirs.clone()).await;
+        assert_eq!(asked.had_by.as_ref().map(|one| one.id), Some(shared));
+        asked
+    };
+    let back = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET ended_at = NULL WHERE id = '{shared}';
+        DELETE FROM membership_roles WHERE membership_id = '{shared}'"
+    );
+    let above = || Err(NotAllowed::AboveOwnRole.into());
+
+    let asked = left().await;
+    // What an admin may say yes to an agent may ask for, and it waits for an admin.
+    let low = agent(store, &admin, "low", 1, Role::Admin).await;
+    let whom = [(member, asked.read)];
+    let asks_for = store.agree_to_accounts(&low, &app, &whom, now()).await;
+    assert_eq!(waits_for(asks_for).needs, Role::Admin);
+    fixture.database.run(&back).await;
+    gives(&fixture, a, shared, a.roles.owner).await;
+    let asked = left().await;
+    let held = format!("SELECT count(*) FROM membership_roles WHERE membership_id = '{shared}'");
+    assert_eq!(fixture.database.value(&held).await, "0");
+    let whom = [(member, asked.read)];
+    let is_for_an_owner = async || {
+        let said = store.agree_to_accounts(&admin, &app, &whom, now()).await;
+        assert_eq!(said, above());
+        let asks_for = store.agree_to_accounts(&high, &app, &whom, now()).await;
+        assert_eq!(waits_for(asks_for).needs, Role::Owner);
+    };
+    is_for_an_owner().await;
+    // The log is kept for as long as the organization says.
+    let forgotten = "SET session_replication_role = replica;
+        DELETE FROM audit_log WHERE kind = 'membership_ended'";
+    fixture.database.run(forgotten).await;
+    assert_eq!(asks(&fixture, a, theirs.clone()).await.read, asked.read);
+    is_for_an_owner().await;
+    let said = store.agree_to_accounts(&operator, &app, &whom, now()).await;
+    assert_eq!(said, Ok(()));
+
+    // Whoever is here again is what they are now.
+    fixture.database.run(&back).await;
+    gives(&fixture, a, shared, a.roles.owner).await;
+    left().await;
+    fixture.database.run(&back).await;
+    let asked = asks(&fixture, a, of(shared, "7")).await;
+    let whom = [(member, asked.read)];
+    let said = store.agree_to_accounts(&admin, &app, &whom, now()).await;
+    assert_eq!(said, Ok(()));
+}
+
 /// Refusal R40. The id of somebody who has left is no id from elsewhere, also where nothing is kept of them for this app:
 /// they are named, and the yes is to this one alone. What is said of an id that is nobody's here is no more than that.
 #[tokio::test]
