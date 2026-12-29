@@ -20,14 +20,14 @@ export const sent = (changes: Partial<ReturnType<typeof fieldsOf>>) =>
   );
 
 /** What is set, in a line of a list. */
-export const summary = ({ set }: { set: Parts }): string => {
+export const summary = ({ set }: { set: Parts }, nothing: string = words.nothing): string => {
   const parts = [
     (set.picture !== null || set.picture_dark !== null) && words.parts.picture,
     set.colour !== null && words.parts.colour,
     set.line !== null && words.parts.line,
     (set.help_address ?? set.terms_address ?? set.privacy_address) !== null && words.parts.links,
   ].filter((part) => part !== false);
-  return parts.length === 0 ? words.nothing : words.with(parts);
+  return parts.length === 0 ? nothing : words.with(parts);
 };
 
 /** How many of the parts under "Advanced" are set. */

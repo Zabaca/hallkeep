@@ -3,6 +3,9 @@ export const words = {
   title: "Look of the sign-in pages",
   kind: "Settings",
   ofApp: "How its sign-in looks",
+  changeLook: "Change how its sign-in looks",
+  backTo: (app: string) => `Back to ${app}`,
+  organizations: "As the organization's",
   form: "The look",
   nothing: "As Hallkeep draws it",
   with: (parts: readonly string[]) =>

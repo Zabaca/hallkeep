@@ -7,7 +7,7 @@ import { ActionButton } from "../../kit/Button.tsx";
 import { Values } from "../../kit/Values.tsx";
 import { moveFocus } from "../../lib/focus.ts";
 import { ready } from "../../lib/load.ts";
-import { AppLook } from "../../look/AppLook.tsx";
+import { AppLookLine } from "../../look/AppLook.tsx";
 import { words as appWords } from "../App.words.ts";
 import { Ends } from "../Ends.tsx";
 import { heldTo } from "../held-to.ts";
@@ -82,7 +82,7 @@ export const BySaml = ({
         calm={false}
       />
       <CalledBefore app={app} />
-      {may && <AppLook app={app.id} />}
+      {may && <AppLookLine app={app.id} />}
       {organization.may("read_audit_log") && (
         <Section title={appWords.lately}>
           <Lately app={app.id} />

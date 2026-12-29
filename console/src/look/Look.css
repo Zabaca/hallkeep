@@ -1,16 +1,19 @@
 .look-shown {
-  /* The ground of a sign-in page, so that the picture is seen as it will be. */
-  color-scheme: light;
   display: inline-block;
   justify-self: start;
   max-width: 100%;
   padding: var(--space-4);
   border: 1px solid var(--rule);
   border-radius: var(--radius-m);
-  background: var(--ground);
+  /*
+   * The ground of a sign-in page, light and dark as tokens.css has it, so that the picture is seen as it
+   * will be, whichever this screen is. A token cannot be asked for the other of the two: the build settles it
+   * at the root.
+   */
+  background: oklch(0.925 0.018 165);
 }
 .look-shown.dark {
-  color-scheme: dark;
+  background: oklch(0.185 0.022 168);
 }
 .look-shown img {
   display: block;

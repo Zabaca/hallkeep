@@ -1,0 +1,97 @@
+import { ask, beside, northwind, pictures } from "./console.ts";
+import { expect, test } from "./hallkeep.ts";
+
+// 90 by 240.
+const TALL = "iVBORw0KGgoAAAANSUhEUgAAAFoAAADwCAMAAAC38YO4AAAAA1BMVEUaf2RUs9sEAAAALElEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4MVVAAATLyqiYAAAAASUVORK5CYII=";
+
+const file = (bytes: Buffer) => ({ name: "logo.png", mimeType: "image/png", buffer: bytes });
+
+interface Look {
+  set: Record<string, string | null> & { picture: object | null };
+}
+
+test("an admin sets the look of the organization and of one app", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { home, apps } = await northwind(hallkeep, page);
+  const read = () => ask<Look>(page, hallkeep, "GET" as "POST", "/look");
+  await page.goto(`${home}/settings`);
+  const row = page.getByRole("button", { name: /Look of the sign-in pages/ });
+  await expect(row).toContainText("As Hallkeep draws it");
+  await row.click();
+  const panel = beside(page);
+
+  // A file that the server would not even read is told of here.
+  const choose = panel.locator('input[data-picture="picture"]');
+  await choose.setInputFiles(file(Buffer.alloc(512 * 1024 + 1)));
+  await expect(panel).toContainText("This picture is larger than 512 KB. Nothing was changed.");
+  // Another kind is told of by the server.
+  await choose.setInputFiles(file(Buffer.from("<svg/>")));
+  await expect(panel).toContainText("picture_refused");
+  await expect(panel.getByRole("img", { name: "As it is now" })).toHaveCount(0);
+  await choose.setInputFiles(file(Buffer.from(TALL, "base64")));
+  await expect(panel.getByRole("img", { name: "As it is now" })).toBeVisible();
+  await expect(panel).not.toContainText("picture_refused");
+  await expect(row).toContainText("With a picture");
+
+  await panel.getByLabel("Colour", { exact: true }).fill("not a colour");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel.getByLabel("Colour", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await panel.getByLabel("Colour", { exact: true }).fill("#1a7f64");
+  await expect(panel.getByLabel("Or pick a colour")).toHaveValue("#1a7f64");
+  await panel.getByText("Advanced").click();
+  await panel.getByLabel("Line of text").fill("Lost? Ask the front desk.");
+  await panel.getByLabel("Address for help").fill("https://example.com/help");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel).toContainText("Saved");
+  await expect(row).toContainText("With a picture, a colour, a line of text and links");
+  await expect.poll(async () => (await read()).set.line).toBe("Lost? Ask the front desk.");
+
+  // What is left empty is set no more.
+  await panel.getByLabel("Line of text").fill("");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(row).toContainText("With a picture, a colour and links");
+  await panel.getByRole("button", { name: "Take the picture away" }).click();
+  await expect(panel).toContainText("No picture.");
+  await expect(row).toContainText("With a colour and links");
+
+  // An app takes the organization's where it has nothing, and says so.
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  await expect(panel).toContainText("As the organization's");
+  await panel.getByRole("button", { name: "Change how its sign-in looks" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Wiki");
+  await expect(panel).toContainText("Left empty, the organization's is used: #1a7f64");
+  await panel.getByLabel("Colour", { exact: true }).fill("#7a1f5c");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect
+    .poll(async () => {
+      const path = `/apps/${apps.get("wiki")}/look`;
+      return (await ask<Look>(page, hallkeep, "GET" as "POST", path)).set.colour;
+    })
+    .toBe("#7a1f5c");
+  expect((await read()).set.colour).toBe("#1a7f64");
+  await panel.getByRole("button", { name: "Back to Wiki" }).click();
+  await expect(panel).toContainText("With a colour");
+});
+
+pictures(async ({ look, apps, page, hallkeep }) => {
+  const send = await page.request.put(
+    `${hallkeep.address}/api/v1/organizations/northwind-dental/look/picture`,
+    {
+      headers: { "content-type": "image/png", origin: hallkeep.address },
+      data: Buffer.from(TALL, "base64"),
+    },
+  );
+  expect(send.ok(), await send.text()).toBe(true);
+  const open = async () => {
+    await page.getByText("Advanced").last().click();
+  };
+  await look("look", "/settings?open=setting.look", open);
+  await look("look-of-app", `/apps?open=app-look.${apps.get("wiki")}`);
+  await look("look-on-app", `/apps?open=app.${apps.get("wiki")}`, () =>
+    page.getByRole("button", { name: "Change how its sign-in looks" }).scrollIntoViewIfNeeded(),
+  );
+});
