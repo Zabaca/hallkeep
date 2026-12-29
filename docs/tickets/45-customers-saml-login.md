@@ -98,15 +98,15 @@ Built 2026-12-29: `outside` in `crates/saml`, with nothing that calls it yet. It
 
 **Left:** everything under "What is accepted" that needs a database or a browser, the weekly job, the eight-hour run, and the night run of the fuzzers, which the repository does not have yet for any target.
 
-## On paper (2026-12-29), a proposal
+## On paper (2026-12-29), agreed
 
-By reading alone: nothing here is built, tried or measured. "Northwind" is the organization whose login it is, "theirs" is its own server. A SAML login is one more kind of outside login, and 44's words, pages and rules hold for it wherever this says nothing else.
+Agreed in its parts, with the answers of section 10 and three conditions, which stand in sections 4, 7 and 8. By reading alone: nothing here is built, tried or measured. "Northwind" is the organization whose login it is, "theirs" is its own server. A SAML login is one more kind of outside login, and 44's words, pages and rules hold for it wherever this says nothing else.
 
 **Five things carry it**
 
 1. **From "who came" on, everything is 44's.** A SAML answer ends as an issuer, a name and claims, and the pages of 2a take those as values.
 2. **The answer comes without our cookie, so the address that takes it signs nobody in,** sets no cookie, ends nothing that waits, and reads nothing while nobody waits at that login.
-3. **Whoever chooses the certificate can be anybody who is connected.** So once somebody is, only an owner changes it.
+3. **Whoever chooses the certificate can be anybody who is connected, now or later.** So as soon as the login is on or somebody is connected, only an owner changes it, and whoever turns it on sees who set each one.
 4. **A certificate changes while people work.** With OpenID Connect the server's keys come by themselves; here somebody carries them over. It must cost nobody a sign-in, or it will be put off until it breaks.
 5. **It cannot be turned on until it was attacked.** A trigger of its own holds that for this kind alone, as 0062 does now for all.
 
@@ -144,7 +144,7 @@ The button is step 1. Nothing of the answer is used. So "starting from their sid
 | **Somebody new, somebody ended** (part 3) | invitation, digits, `lets_in`; whoever was ended is known by issuer and name, also after the login was made again | "Everybody who comes by it" is allowed: it is their own server |
 | **What it proves** | for this organization alone, as of the login's edition, never as "just now" | `signed_in_at` is there for part 5, where it stands for `auth_time` |
 | **Its second step** | the organization says whether it trusts it | `AuthnContextClassRef` is not used: most servers say "password" whatever was done |
-| **Trying** | only by an admin, tried since the last change, signs nobody in | It shows also which certificate signed and what kind of name came |
+| **Trying** | only by an admin, tried since the last change, signs nobody in | It shows also which certificate signed, which others never did, and what kind of name came |
 | **Turning off, what it let in** (2b-1) | all of it | nothing |
 | **Turning on** (2b-3) | an owner, by means of their own, tried before | "New, not audited" beside the switch, and names that are addresses (section 4) |
 | **The turns to ask a server** (2b-2) | not needed: we never ask theirs | A limit on reading in its place (section 3) |
@@ -172,7 +172,7 @@ A login's readers are kept in memory by its version, a hundred at most, since ma
 
 Certificates stand in a table of their own, so that adding one is no change of the login. Up to ten, each with who added it, when, its last day and when it last signed an answer (written once an hour at most).
 
-| | Nobody is connected yet | Somebody is connected, on or off |
+| | It is off, and nobody is connected | **It is on, or somebody is connected,** whichever is first |
 |---|---|---|
 | **Add a certificate; change the address of their sign-in page** | an owner or an admin | **an owner alone,** by means of their own from just now. An agent's request waits for one, also where agents need no yes |
 | **Take one away** | an owner or an admin | an owner or an admin: it lets nobody in |
@@ -180,6 +180,8 @@ Certificates stand in a table of their own, so that adding one is no change of t
 | **Which attributes hold address and name** | an owner or an admin | the same: nobody is known by them |
 
 Why an owner: whoever has the key to a certificate comes in as anybody who is connected, owners too, and only an owner reaches those. An owner has means of their own there, so nobody can shut themselves out by it. The address is in the row because whoever changes it sends people to type their password somewhere else.
+
+**One that was there before anybody was connected** would get past that: an admin adds a certificate of their own while nobody is, an owner turns the login on and connects, and the admin comes in as the owner. So "an owner alone" does not wait for the first who connects, it begins with the switch. And **whoever turns it on is shown every certificate and the address of the sign-in page, each with who set it and when,** and which of them changed since it was last on. The console shows it before the button, and the API gives it with what it answers. The owner's word is for that list and no other: the request to turn it on names what was shown, and is refused with the new list when anything of it changed in between. When it is turned off again and nobody is connected, an admin may change them as before, since the next switch shows all of it anew.
 
 **Adding one** ends nobody's sign-in and leaves the login on. That it was tried is gone all the same, since the next one to turn it on has to try it. **Nobody can try the new one before their server uses it,** and the page says that.
 
@@ -212,9 +214,9 @@ Lines are guesses, tests included. Each can go to `main` alone.
 
 **R68, as I would write it:** Somebody who comes in by a SAML answer that this browser did not ask for: with no cookie or another browser's, by the address with the random value alone or a second time, by an assertion that counted before, or by one that nobody asked for; an answer that waits when the login, its certificates or its edition are not what they were; rubbish that ends a sign-in, sets a cookie, is written down or keeps others from signing in; somebody taken for another because two servers, or two ways of one server, have the same id; a SAML login that is turned on before it may be.
 
-**R69:** A certificate, or the address of the sign-in page, of a login that somebody is connected by, changed by anybody but an owner by means of their own from just now, or by an agent without a yes; one that is taken away and still counts, in a session too when somebody else may have its key; a login that is on and has none; nobody told before one ends.
+**R69:** A certificate, or the address of the sign-in page, of a login that is on or that somebody is connected by, changed by anybody but an owner by means of their own from just now, or by an agent without a yes; a login turned on by somebody who was not shown every certificate and the address, with who set each and when, or that is no longer as it was shown; one that is taken away and still counts, in a session too when somebody else may have its key; a login that is on and has none; nobody told before one ends.
 
-**0078 has:** the kind and its columns, with checks that no kind has another's; `outside_certificates` and `saml_seen` with their walls, both policies for removal and their lines in `TABLES`; two kinds of row in `outside_begun`; the fourth part of the key of `outside_people`; the trigger.
+**0078 has:** the kind and its columns, with checks that no kind has another's; `outside_certificates` (with who added each, and when) and `saml_seen` with their walls, who set the address of the sign-in page and when, when the login was last turned on, both policies for removal and their lines in `TABLES`; two kinds of row in `outside_begun`; the fourth part of the key of `outside_people`; the trigger.
 
 **Tests that decide**
 
@@ -223,7 +225,7 @@ Lines are guesses, tests included. Each can go to `main` alone.
 - Two tabs at once, both signed in. Fifty posts of one answer at once: one session.
 - The answer to an admin's try used for a sign-in, and the other way round.
 - One server for two organizations, and one Keycloak by OpenID Connect and by SAML in one: nobody is taken for anybody.
-- An admin with a certificate of their own, before and after an owner is connected.
+- An admin with a certificate of their own, in both orders: added before the login is on and anybody is connected, where the owner who turns it on is shown it with the admin's name and the time; and after either, where it is refused. Changed between the showing and the switch: refused.
 - A hundred of the worst answers from ten networks, while sixty people of an office sign in.
 
 ### 6. Real servers
@@ -244,7 +246,7 @@ Each with a real browser, three of them for the step after the 303, and each ans
 
 PR 233 shares 180 minutes between all targets. There are 12, so **`saml_answer` gets 15 minutes a night,** and the eight hours of "Done when" would take 32 nights. So 45f adds:
 
-- **An eight-hour run of these targets alone,** started by hand: `fuzz.yml` gets the names of targets as an input. A machine ends after 150 minutes, so for each target it is four runs of two hours that go on from each other's inputs. It counts for the lock file and the state of `crates/saml` that it ran on. When either changes before the switch, it runs again.
+- **An eight-hour run of these targets alone,** started by hand: `fuzz.yml` gets the names of targets as an input. A machine ends after 150 minutes, so for each target it is four runs of two hours that go on from each other's inputs. **At most four machines at once, at night, and never beside the mutants.** What it finds is sealed as the nights' finds are (PR 233): no input, no log and no word of it in public before it is mended. It counts for the lock file and the state of `crates/saml` that it ran on. When either changes before the switch, it runs again.
 - **How many answers were taken, beside how many were tried.** A run in which none was taken looked at refusals alone and shows nothing. A night with none is red.
 - **`saml_signed`, a new target.** A fuzzer cannot sign, so altered answers seldom come past the signature. This one makes up what an assertion says and what stands around it, signs it with a key that is thrown away, and holds what comes out against what was signed. A reader's trial of that kind (45b, four million) found nothing and is not in the repository.
 - **`saml_their_metadata`** (45c), since an admin pastes what somebody else sent.
@@ -296,7 +298,7 @@ It has shown enough when all four targets went through without a find, each took
 
 | What came | What it says |
 |---|---|
-| All is well | "It works. You came as **8f14e45f**, Robin Vega, robin@northwind.example. Nobody was signed in." And who that would be here, as 44 has it |
+| All is well | "It works. You came as **8f14e45f**, Robin Vega, robin@northwind.example. Nobody was signed in." And who that would be here, as 44 has it. Then of the certificate that signed: "Signed with **3F:A2:...**, added by Kim on 3 February." And of each other: "**81:0C:...**, added by Robin on 4 February, has never signed anything. If your server is not about to use it, take it out." |
 | The name is an email address | "**Your server tells people apart by their email address.** If Robin leaves and somebody else gets robin@northwind.example, they come in here as Robin. Set the name ID to something that never changes, then try again." |
 | A new name each time, encrypted, not signed as needed, another id, another address, the clocks | The crate's sentences (`Fault`), and below each: "Its settings call this ..." where the server is known |
 | Nothing came back | Stands before the try: "If your server shows a page of its own that says no, it does not know Hallkeep yet. Compare our ID there, letter for letter." |
@@ -338,18 +340,18 @@ The second stands only where a name in the last try was an address. By the API i
 - **Reading their metadata again by itself.** Later it could tell an admin that it names another certificate, and change nothing.
 - **Roles and groups** from the attributes. As in 44.
 
-### 10. Not decided, with my answer beside each
+### 10. The questions, and their answers
+
+All eight are taken as they stand here (2026-12-29), the first with its sentence and its tick, and with a line in the hand-over.
 
 1. **A name that is an email address: refused, or taken with a warning?** Taken, with the sentence and the tick of section 8. Google sends it as it comes, and to refuse it keeps honest companies out. What it costs: the tick can be untrue, and then somebody's successor comes in as them, unless they were ended here before.
-2. **Who changes a certificate once somebody is connected?** An owner alone, also while the login is off. The price: a company whose owner is away waits, and it happens every few years.
+2. **Who changes a certificate once the login is on or somebody is connected?** An owner alone, and once somebody is connected also while the login is off. The price: a company whose owner is away waits, and it happens every few years.
 3. **Does a certificate that is taken away sign people out?** Only when somebody else may have its key. Otherwise everybody is signed out each time a server changes its key, and people learn to put that off.
 4. **`SessionNotOnOrAfter`, the time at which their server wants the sign-in to end.** Passed over in the first version, and the guide says so. Our own rules say how long a sign-in lasts. A row in `later.md`.
 5. **Is one SAML login for each issuer in an organization enough?** Yes. A second one to the same server has no use that I can see, and with two an admin could hold a name in the one that belongs to somebody in the other.
 6. **Shibboleth beside the three?** One try in 45f. If none of the images runs with a setup of a page or so, it becomes a row in `later.md`.
 7. **May 45d and 45e be on `main` long before the switch?** Yes, as 2a was: the trigger refuses whatever a route, a file or a yes would say, and only whoever runs the database can turn one on.
 8. **Numbers:** 0078 to 45d and 45e together, 0079 to 45g, 0080 to 45h, R68 and R69.
-
-If any of these is the owner's, it is the first, and whether "new, not audited" is enough for a customer.
 
 **Looked up today** (2026-12-29, search results on the makers' own and others' guides, no page read whole and nothing tried): the three servers in "The guide", that a kind of name which is asked for has to be the one that is set (Okta, and by others' guides Google), and the images of Shibboleth.
 
