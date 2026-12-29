@@ -19,8 +19,8 @@ use hallkeep_core::{
     MayJoin, MaySignUp, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson,
     OrganizationId, OutsideLogin, OutsideLoginId, OutsideNew, OutsidePeople, OutsideSaml,
     PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal,
-    SignIns, SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, WhoseLogins,
-    Work,
+    SignIns, SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, WantsInto, Whose,
+    WhoseLogins, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -437,7 +437,10 @@ const SHOWN: Ask = |store, _| {
         let browser = made_up();
         let code = ShownCode { id, browser };
         assert_eq!(store.code_to_sign_up_was_right(code, now).await, Ok(None));
-        assert_eq!(store.may_sign_up(code, now).await, Ok(MaySignUp::Over));
+        assert_eq!(
+            store.may_sign_up(code, WantsInto::Unsaid, now).await,
+            Ok(MaySignUp::Over)
+        );
     })
 };
 const ASK_RECOVERY: Ask = |store, _| {
@@ -608,6 +611,14 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who has shown that an address is theirs"),
     ),
     (
+        "customers::app_to_sign_up_to",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
+        "customers::invited_to_customers",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
         "customers::takes_shown",
         Not("someone whose digits were right"),
     ),
@@ -616,6 +627,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "sign_ups::code_to_sign_up_was_right",
         After(&[Try::EmailCode], &[SHOWN]),
+    ),
+    (
+        "sign_ups::may_make_own",
+        Not("someone who has shown that an address is theirs"),
     ),
     ("sign_ups::may_sign_up", After(&[Try::EmailCode], &[SHOWN])),
     (

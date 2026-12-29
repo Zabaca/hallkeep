@@ -610,6 +610,9 @@ noscript .trouble {
 .accent .note {
   background: var(--in-accent);
 }
+.note + form {
+  margin-top: var(--space-5);
+}
 .note b {
   display: block;
 }
