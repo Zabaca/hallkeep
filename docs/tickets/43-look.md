@@ -260,5 +260,5 @@ Each can go to `main` alone. A second language is not in it.
 
 **Six looks,** one ugly on purpose (neon, a picture of a form 1024 px square, 120 capitals, three links), are walked by `looks.spec` over the invitation and joining, signing in by passkey, password, code and second step, choosing, no access, signing out and My apps, at 360 and 1280 px, light and dark: axe finds nothing, nothing but the colour is on the answer side, and nothing scrolls sideways. With each the passkey button is whole on the first screen at 360 x 740 (the ugly one ends at 674). `PICTURES=folder` leaves a picture of each; they are 25 MB, so they are not in the repository.
 
-**Left.** Signing up to an app shows no look, where signing in to the same app does. Not walked with the six: the step after a sign-in that asks for more than the second step, going on, the SAML answer and the test sign-in. The console's view shows the first step of a sign-in only.
+**Left.** Signing up to an app shows no look, where signing in to the same app does. Not walked with the six: the other steps that can follow a sign-in, going on, the SAML answer and the test sign-in. The console's view shows the first step of a sign-in only.
 
