@@ -195,10 +195,16 @@ impl Login {
     ) -> Result<Self, Fault> {
         let only = match &kind {
             Kind::OpenId { issuer, only } => {
+                // Its host is shown to people as it is written, and a browser reads some ways to write one as another.
+                let written = issuer.strip_prefix("https://");
+                let written = written.and_then(|at| at.split(['/', ':']).next());
                 let read = address(issuer).filter(|read| read.query().is_none());
                 let read = read.ok_or(Fault::UnfitIssuer)?;
                 if is_shared(&read) {
                     return Err(Fault::SharedAddress);
+                }
+                if read.host_str() != written {
+                    return Err(Fault::UnfitIssuer);
                 }
                 // Theirs are other steps, and who somebody is there would be known in two ways.
                 if [GOOGLE, GITHUB].contains(&issuer.trim_end_matches('/')) {

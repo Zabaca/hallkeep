@@ -126,6 +126,12 @@ enum Is {
 }
 
 impl<O: Sends> Others<O> {
+    /// Somebody of the organization came in from there. That the other server knew them is not enough: at many of them
+    /// anybody can have an account.
+    pub fn let_in(&self, of: Known<'_>) {
+        self.turns.answered(of.asker(), true);
+    }
+
     /// What is known of the login's server, asked for where it is not known or too old. Nobody has to be asked for a
     /// login that was looked up within the hour, so it takes no turn. One look at a time is enough for everybody, and
     /// **a server that did not answer is not asked again for a moment**: whoever comes to it hears so at once, and
@@ -674,20 +680,16 @@ pub async fn said<O: Sends>(
         Err(Fault::NoAnswer) => others.doubt(of.settings, used, server),
         _ => others.keep(of.settings, Is::There(server), None),
     }
-    if let Some(signed_in) = signed_in(said.as_ref().err()) {
-        others.turns.answered(of.asker(), signed_in);
+    if said.as_ref().is_err_and(is_a_no) {
+        others.turns.answered(of.asker(), false);
     }
     Ok(said.map_err(NotSaid::from))
 }
 
 /// What the other server said to a code, by the fault that came of asking. It is a no only where it does not take that
 /// code. How a login is set up, and what is wrong with that server, says nothing of whoever came.
-fn signed_in(fault: Option<&Fault>) -> Option<bool> {
-    match fault {
-        None => Some(true),
-        Some(Fault::Over | Fault::TheyRefused) => Some(false),
-        Some(_) => None,
-    }
+fn is_a_no(fault: &Fault) -> bool {
+    matches!(fault, Fault::Over | Fault::TheyRefused)
 }
 
 #[cfg(test)]
@@ -891,9 +893,8 @@ mod tests {
 
     #[test]
     fn only_a_code_that_is_not_taken_is_a_no() {
-        assert_eq!(signed_in(None), Some(true));
         for fault in [Fault::Over, Fault::TheyRefused] {
-            assert_eq!(signed_in(Some(&fault)), Some(false));
+            assert!(is_a_no(&fault), "{fault}");
         }
         for fault in [
             Fault::NotAgreed,
@@ -903,7 +904,7 @@ mod tests {
             Fault::NotForThisAccount,
             Fault::NotSigned,
         ] {
-            assert_eq!(signed_in(Some(&fault)), None, "{fault}");
+            assert!(!is_a_no(&fault), "{fault}");
         }
     }
 
@@ -925,5 +926,52 @@ mod tests {
             busy.into_iter().next().unwrap().unwrap_err(),
             Problem::from(&BUSY)
         );
+    }
+
+    /// Whoever reads a host on a button is led there, however the issuer is written. One that a browser reads as
+    /// another host is not set up at all.
+    #[test]
+    fn a_host_that_is_shown_is_the_one_that_is_asked() {
+        let mut set_up = 0;
+        for (issuer, fits) in [
+            ("https://login.northwind.example", true),
+            ("https://login.northwind.example:8443/of/people", true),
+            (
+                "https://login.northwind.example/https://accounts.google.com",
+                true,
+            ),
+            ("https:evil.example/x://login.northwind.example", false),
+            ("https:/evil.example/x://accounts.google.com", false),
+            (r"https:\\evil.example\x://accounts.google.com", false),
+            (r"https://evil.example\accounts", false),
+            ("https:///evil.example/people", false),
+            ("https:evil.example/people", false),
+            ("HTTPS://evil.example/people", false),
+            ("https://EVIL.example/people", false),
+            ("https://evil%2eexample/people", false),
+            ("https://ev\u{ec}l.example/people", false),
+            ("https://login.northwind.example@evil.example/people", false),
+            (
+                "https://login.northwind.example:443@evil.example/people",
+                false,
+            ),
+        ] {
+            let kind = Kind::OpenId {
+                issuer: issuer.to_owned(),
+                only: None,
+            };
+            let returns_to = Url::parse("https://login.example.com/outside/back/a").unwrap();
+            let login = Login::new(kind, "hallkeep", Secret::new("secret"), returns_to);
+            assert_eq!(login.is_ok(), fits, "{issuer}");
+            if fits {
+                let shown = OutsideKind::OpenId {
+                    issuer: issuer.to_owned(),
+                };
+                let asked = Url::parse(issuer).unwrap();
+                assert_eq!(shown.host(), asked.host_str(), "{issuer}");
+                set_up += 1;
+            }
+        }
+        assert_eq!(set_up, 3);
     }
 }

@@ -34,7 +34,7 @@ pub struct OutsideButton {
     pub title: String,
     /// The title of the organization that it belongs to. Another one can have the same.
     pub place: String,
-    /// The host of the server that it leads to, which nobody else can have. None for Google and GitHub: no other login
+    /// The host of the server that it leads to. Many organizations can share one. None for Google and GitHub: no other login
     /// is called that.
     pub host: Option<String>,
 }

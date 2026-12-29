@@ -1503,7 +1503,10 @@ mod tests {
             let url = database.url_as(&login);
             if is_last {
                 // It makes these policies for what was there. Whatever makes its own came to main after it.
-                let is_after = |one: &Migration| one.sql.as_str().contains("removal_reads");
+                // Neither can what changes a table that one of those made.
+                let is_after = |one: &Migration| {
+                    [84].contains(&one.version) || one.sql.as_str().contains("removal_reads")
+                };
                 migrate_only(|one| !is_after(one), &url).await;
                 let table = "SET search_path = hallkeep;
                     CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);

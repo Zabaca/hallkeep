@@ -7,9 +7,9 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    AppId, AsWhoTheyAre, Decision, Home, HomePlace, JustShown, Mention, Missing, Next,
-    OrganizationId, OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, Session,
-    SetUp, Show, SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each,
+    AppId, AsWhoTheyAre, Decision, Home, HomePlace, JustShown, Mention, Method, Missing, Next,
+    OrganizationId, OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, RulesRow,
+    Session, SetUp, Show, SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each,
     recovered_lately,
 };
 use hallkeep_keys::reference_of;
@@ -202,6 +202,32 @@ impl<S: Storage> App<S> {
         }))
     }
 
+    /// The organization that lets them into what they open by its outside login alone, whatever of their own they have
+    /// shown since then.
+    pub async fn wants_outside(
+        &self,
+        session: &Session,
+        asked: &Asked,
+        request: &PendingRequest,
+        since: OffsetDateTime,
+    ) -> Result<Option<OrganizationId>, Problem> {
+        let means = self.storage.own_means(session.person).await;
+        let means = means.map_err(Problem::stored::<S>)?;
+        let proofs = session.proofs.iter();
+        let own = proofs.filter(|proof| proof.at >= since && proof.proven.is_own());
+        let own: Vec<Proven> = own.map(|proof| proof.proven).collect();
+        let asking = self.asking(session, asked, request).await?;
+        let wants = |row: &&RulesRow| {
+            asking.iter().any(|(of, _)| *of == row.organization)
+                && matches!(
+                    row.rules.take(row.organization, &own),
+                    Err(Missing::Method(some)) if some.contains(&Method::OutsideLogin)
+                )
+        };
+        let wants = means.belongs_to.iter().find(wants);
+        Ok(wants.map(|row| row.organization))
+    }
+
     /// Which of their organizations this request can be for, and what each asks for.
     ///
     /// Of one that is for no app it is not known. So it can be for any of theirs: those that turn them away
@@ -361,9 +387,15 @@ pub async fn no_access<S: Storage>(
     };
     let outside = match why {
         NoAccess::AnotherProof => {
-            let (request, session) = (Some(&request), Some(&session));
-            app.outside_ways(&here, &asked, request, session, false)
-                .await?
+            let ever = OffsetDateTime::UNIX_EPOCH;
+            let wanted_by = app.wants_outside(&session, &asked, &request, ever).await?;
+            if wanted_by.is_some() {
+                let (request, session) = (Some(&request), Some(&session));
+                app.outside_ways(&here, &asked, request, session, wanted_by)
+                    .await?
+            } else {
+                Vec::new()
+            }
         }
         _ => Vec::new(),
     };

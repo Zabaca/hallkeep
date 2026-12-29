@@ -15,9 +15,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    BegunSignIn, Connected, NobodyCame, OutsideAccount, OutsideButton, OutsideLogin,
-    OutsideLoginId, OutsideWay, PendingRequest, Proven, Session, SignInRefusal, SignedInBy, Try,
-    UnknownAccount, WhoseLogins,
+    BegunSignIn, Connected, NobodyCame, OrganizationId, OutsideAccount, OutsideButton,
+    OutsideLogin, OutsideLoginId, OutsideWay, PendingRequest, Proven, Session, SignInRefusal,
+    SignedInBy, Try, UnknownAccount, WhoseLogins,
 };
 use hallkeep_keys::{Sealed, new_reference, outside_begun_place};
 use hallkeep_outside::{Asked as AskedThere, Fault, Returned, Said, Sends, Whose};
@@ -211,14 +211,15 @@ pub struct WayOut {
 
 impl<S: Storage> App<S> {
     /// The outside logins that a page shows. `session` is who is signed in already, and for whom that was not enough.
-    /// `has_shown` says that they have shown all that they can by themselves for this request.
+    /// `wanted_by` is the organization that asks for its own login beside all that they have shown by themselves: then
+    /// they are that one's, however lately somebody came by them.
     pub async fn outside_ways(
         &self,
         here: &Here,
         asked: &Asked,
         request: Option<&PendingRequest>,
         session: Option<&Session>,
-        has_shown: bool,
+        wanted_by: Option<OrganizationId>,
     ) -> Result<Vec<WayOut>, Problem> {
         // These ask for means of one's own, and no outside login is one.
         let wants_own = |request: &PendingRequest| {
@@ -229,7 +230,7 @@ impl<S: Storage> App<S> {
             return Ok(Vec::new());
         }
         let app = request.and_then(|request| request.app.as_ref());
-        let of = match (asked.through(), app) {
+        let of = match (wanted_by.or_else(|| asked.through()), app) {
             (Some(organization), _) => WhoseLogins::Organization(organization),
             (None, Some(app)) => WhoseLogins::App(app.id),
             (None, None) => WhoseLogins::TheOnlyOne,
@@ -240,7 +241,7 @@ impl<S: Storage> App<S> {
         let now = OffsetDateTime::now_utc();
         let proofs = session.map_or(&[][..], |session| &session.proofs);
         shown.retain(|button| {
-            has_shown || !proofs.iter().any(|proof| {
+            wanted_by.is_some() || !proofs.iter().any(|proof| {
                 let is_it = matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(by)) if by.id == button.login);
                 is_it && now - proof.at < FRESH_FOR
             })
@@ -486,6 +487,7 @@ pub async fn comes<S: Storage, O: Sends>(
     let shown = there.shown(app, person, by, None, version, now).await?;
     let why = match shown {
         Ok(cookie) => {
+            others.let_in(of_way(here, &way));
             let onward = app.goes_to(&there, &going.asked).await?;
             return Ok(with_cookie(&onward.to, cookie));
         }

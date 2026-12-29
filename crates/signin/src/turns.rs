@@ -22,6 +22,11 @@ const FOR_ONE: usize = 10;
 const FOR_REFUSED: usize = 5;
 /// How many there are for one network, whatever organizations it comes to.
 const FROM_ONE: usize = 20;
+/// How many are for all organizations together whose servers took longer than this within the last minute. The server
+/// can be somebody's own, and then it is as slow as they like.
+const FOR_SLOW: usize = AT_ONCE / 2;
+const SLOW: Duration = Duration::from_secs(3);
+const SLOW_FOR: Duration = Duration::from_secs(60);
 /// So many codes were refused, each within this time after the one before.
 const SEVERAL: u8 = 3;
 const REFUSED_WITHIN: Duration = Duration::from_secs(60);
@@ -54,10 +59,18 @@ pub struct Turns(Mutex<Line>);
 #[derive(Default)]
 struct Line {
     last: u64,
-    asks: Vec<(u64, Asker)>,
+    asks: Vec<Asks>,
     /// In the order in which they came.
     waits: Vec<Waits>,
     seen: HashMap<Asker, Seen>,
+    /// The organizations whose servers took long, and when that was last.
+    slow: HashMap<OrganizationId, Instant>,
+}
+
+struct Asks {
+    number: u64,
+    by: Asker,
+    since: Instant,
 }
 
 /// What came of the codes from a network.
@@ -106,7 +119,13 @@ pub struct Turn<'a> {
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
         let mut line = self.of.line();
-        line.asks.retain(|(number, _)| *number != self.number);
+        let at = line.asks.iter().position(|one| one.number == self.number);
+        if let Some(asked) = at.map(|at| line.asks.swap_remove(at))
+            && asked.since.elapsed() > SLOW
+        {
+            line.slow.retain(|_, last| last.elapsed() < SLOW_FOR);
+            line.slow.insert(asked.by.organization, Instant::now());
+        }
         line.waits.retain(|one| one.number != self.number);
         line.go_on();
     }
@@ -133,8 +152,8 @@ impl Turns {
         Some(turn)
     }
 
-    /// The other server said yes or no to a code that somebody came back with. Nobody who signs in has it say no often:
-    /// a code comes from there a moment before, and each is asked about once.
+    /// Somebody signed in here, or the other server said no to a code that they came back with. Nobody who signs in has
+    /// it say no often: a code comes from there a moment before, and each is asked about once.
     pub fn answered(&self, by: Asker, signed_in: bool) {
         let mut line = self.line();
         let now = Instant::now();
@@ -168,11 +187,15 @@ impl Line {
     }
 
     fn may_ask(&self, by: &Asker) -> bool {
-        let many =
-            |of: &dyn Fn(&Asker) -> bool| self.asks.iter().filter(|(_, one)| of(one)).count();
+        let many = |of: &dyn Fn(&Asker) -> bool| self.asks.iter().filter(|one| of(&one.by)).count();
         let is_refused = |one: &Asker| self.seen(one).refusals() == SEVERAL;
         let is_there = |one: &Asker| one.organization == by.organization;
+        let is_slow = |one: &Asker| {
+            let last = self.slow.get(&one.organization);
+            last.is_some_and(|last| last.elapsed() < SLOW_FOR)
+        };
         self.asks.len() < AT_ONCE
+            && (!is_slow(by) || many(&is_slow) < FOR_SLOW)
             && many(&is_there) < FOR_ONE
             && many(&|one| one.network == by.network) < FROM_ONE
             && (!is_refused(by) || many(&|one| is_there(one) && is_refused(one)) < FOR_REFUSED)
@@ -185,7 +208,11 @@ impl Line {
         for rank in 0..=1 + SEVERAL {
             for one in std::mem::take(&mut self.waits) {
                 if self.seen(&one.by).rank() == rank && self.may_ask(&one.by) {
-                    self.asks.push((one.number, one.by));
+                    self.asks.push(Asks {
+                        number: one.number,
+                        by: one.by,
+                        since: Instant::now(),
+                    });
                     // Whoever left meanwhile gives it back.
                     let _ = one.goes.send(());
                 } else {
@@ -215,7 +242,13 @@ mod tests {
         /// Whether one more is asked about beside so many from there.
         fn may_ask_more_than(&mut self, by: &Asker, many: usize) -> bool {
             assert!(self.asks.is_empty());
-            self.asks = vec![(0, *by); many];
+            let since = Instant::now();
+            let one = |_| Asks {
+                number: 0,
+                by: *by,
+                since,
+            };
+            self.asks = (0..many).map(one).collect();
             let may = self.may_ask(by);
             self.asks.clear();
             may
@@ -361,6 +394,44 @@ mod tests {
         asks.clear();
         let line = turns.line();
         assert!(line.asks.is_empty() && line.waits.is_empty());
+    }
+
+    /// A few organizations whose servers take nine seconds, and then say yes, have half of the turns, so that somebody of
+    /// another one is not turned away. A minute after the last slow answer they are like any other.
+    #[tokio::test(start_paused = true)]
+    async fn slow_servers_share_half_of_the_turns() {
+        let turns = Arc::<Turns>::default();
+        let slow: Vec<_> = (0..5)
+            .map(|n| from(OrganizationId::new(), [198, 51, 100, n]))
+            .collect();
+        for by in &slow {
+            turns.answered(*by, true);
+        }
+        let mut theirs = JoinSet::new();
+        for by in slow.iter().flat_map(|by| [*by; FOR_ONE]) {
+            let turns = turns.clone();
+            theirs.spawn(async move {
+                loop {
+                    if let Some(_turn) = turns.wait(by).await {
+                        sleep(9 * SECOND).await;
+                    }
+                }
+            });
+        }
+        sleep(10 * SECOND).await;
+        assert_eq!(turns.line().asks.len(), FOR_SLOW);
+        let office = from(OrganizationId::new(), [203, 0, 113, 5]);
+        turns.answered(office, true);
+        assert_eq!(all_at_once(&turns, vec![office; 60]).await.0, 60);
+        theirs.shutdown().await;
+        assert!(!turns.line().slow.contains_key(&office.organization));
+        assert!(turns.line().slow.contains_key(&slow[0].organization));
+        sleep(SLOW_FOR).await;
+        let again = slow.iter().flat_map(|by| [*by; FOR_ONE]);
+        assert_eq!(
+            all_at_once(&turns, again.collect()).await,
+            (AT_ONCE, SECOND)
+        );
     }
 
     /// An IPv6 network is one, and at most so many are remembered. Strangers have nobody forgotten who signed in.

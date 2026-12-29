@@ -5,7 +5,7 @@
 {% block more %}<p class="lede"><b class="address"><bdi>{{ called }}</bdi></b>{% if let Some(name) = name_there %}<br><bdi>{{ name }}</bdi>{% endif %}{% if is_unverified %}<br><small>{{ login }} does not say that this address was verified there.</small>{% endif %}</p>{% endblock %}
 {% block note %}{% if belongs %}Nothing is connected yet. Not your {{ login }} account? Close this page.{% else %}Nothing was connected.{% endif %}{% endblock %}
 {% block answer %}
-{% if belongs %}<p class="big">You are {{ name }} at {{ place }}. From then on this account signs you in there. It opens nothing at other organizations. The admins of {{ place }} can read that you connected it, and this address.</p>
+{% if belongs %}<p class="big">You are {{ name }} at {{ place }}. From then on this account signs you in there. It opens nothing at other organizations. Whoever may read the log of {{ place }}, such as its admins, can read that you connected it, and this address.</p>
 <form class="stack" method="post" action="{{ at }}/connect"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b yes">Connect</button></form>
 {% else %}<p class="big">You are signed in as {{ name }}, who is not at {{ place }}. If that is wrong, ask an admin there to invite you.</p>
 {% endif %}<details class="other">

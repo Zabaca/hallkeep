@@ -2,6 +2,7 @@
 //! has, with the made-up server of `outside_try`. No page and no address turns a login on yet, so these do it with SQL.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use hallkeep_core::{
     Acting, CameFrom, Failure, Invitations, Mention, NewInvitation, NewLink, NobodyCame,
@@ -426,6 +427,47 @@ async fn is_an_owner_with_a_password(all: &All) {
         a.member.membership, a.organization
     );
     all.fixture.database.run(own).await;
+}
+
+/// Whoever has an account at the other server and is nobody here is no reason to ask more for their network. Somebody
+/// who is let in is.
+#[tokio::test]
+async fn an_account_there_alone_makes_no_network_known() {
+    let all = Arc::new(start().await);
+    let member = all.signed_in(all.fixture.a.member.session).await;
+    location(&connects(&all, &member, "theirs").await);
+    let from = [198, 51, 100, 7];
+    let back = async |subject: &str| {
+        all.theirs.is(subject, ADDRESS);
+        let browser = stranger();
+        let to = way(all.login.id);
+        let page = all.asks_from(from, &browser, &to, None).await;
+        let query = all.there(location(&page));
+        (browser, format!("/outside/back/{}?{query}", all.login.id))
+    };
+    for (subject, at_once) in [("nobodys", 3), ("theirs", 5)] {
+        let (browser, at) = back(subject).await;
+        let came = all.asks_from(from, &browser, &at, None).await;
+        assert_eq!(session_of(&came).is_some(), subject == "theirs");
+        let mut ready = Vec::new();
+        for _ in 0..5 {
+            ready.push(back("nobodys").await);
+        }
+        all.theirs.most.store(0, Ordering::Relaxed);
+        all.theirs.takes.store(500, Ordering::Relaxed);
+        let mut five = JoinSet::new();
+        for (browser, at) in ready {
+            let all = all.clone();
+            five.spawn(async move { all.asks_from(from, &browser, &at, None).await.status });
+        }
+        assert_eq!(five.join_all().await, [303; 5]);
+        all.theirs.takes.store(0, Ordering::Relaxed);
+        assert_eq!(
+            all.theirs.most.load(Ordering::Relaxed),
+            at_once,
+            "{subject}"
+        );
+    }
 }
 
 /// Refusal R60: somebody had a person's sign-in for a moment, and connected an account of their own. The person finds
@@ -881,7 +923,7 @@ async fn connecting_an_account_leads_on_to_the_app() {
     let page = all.asks(&member, &page, None).await.body;
     let (_, link) = page
         .split_once(&format!("href=\"{ISSUER}/outside/go/{}", all.login.id))
-        .expect("a link");
+        .unwrap_or_else(|| panic!("no link: {page}"));
     let link = format!("{}{}", way(all.login.id), link.split('"').next().unwrap());
     assert!(link.ends_with(&format!("?request={kept}")), "{link}");
     // Those of the organization that the app belongs to, and of no other.

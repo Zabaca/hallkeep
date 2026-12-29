@@ -482,15 +482,24 @@ async fn shown<S: Storage>(
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
     };
-    // The app sent them back although they have shown something of their own since it asked.
-    let is_shown = request.as_ref().is_some_and(|(id, request)| {
-        let own = session
-            .as_ref()
-            .and_then(|session| session.last_shown(true));
-        request.app.is_some() && own.is_some_and(|own| own >= id.made_at())
-    });
+    // The app sent them back although they have shown something of their own since it asked. That can be because the
+    // one login that counts there is outside, and only then it stands in place of what they have.
+    let wanted_by = match (&request, &session) {
+        (Some((id, request)), Some(session))
+            if request.app.is_some()
+                && offered.instead.is_none()
+                && session
+                    .last_shown(true)
+                    .is_some_and(|own| own >= id.made_at()) =>
+        {
+            app.wants_outside(session, &asked, request, id.made_at())
+                .await?
+        }
+        _ => None,
+    };
+    let is_shown = wanted_by.is_some();
     let outside = app
-        .outside_ways(here, &asked, request_now, session.as_ref(), is_shown)
+        .outside_ways(here, &asked, request_now, session.as_ref(), wanted_by)
         .await?;
     let on_the_way_to = request.and_then(|(_, request)| request.app);
     // Whoever is signed in is offered it on the page that turns them away.

@@ -426,7 +426,7 @@ impl Proven {
     }
 
     /// Whether it is the person's own, and not an organization's word for them.
-    pub(crate) fn is_own(self) -> bool {
+    pub fn is_own(self) -> bool {
         !matches!(self, Self::SignIn(SignedInBy::OutsideLogin(_)))
     }
 

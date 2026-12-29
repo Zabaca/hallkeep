@@ -3,7 +3,7 @@
 //! test wants it to, and signs with `aws-lc-rs` itself, so that nothing of what checks a token has made it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -66,6 +66,9 @@ pub struct Theirs {
     pub asked: Mutex<Vec<String>>,
     /// How long each answer takes, in milliseconds.
     pub takes: AtomicU64,
+    /// How many are asked for at this moment, and how many were at most.
+    now: AtomicUsize,
+    pub most: AtomicUsize,
 }
 
 fn in_base64(bytes: impl AsRef<[u8]>) -> String {
@@ -83,6 +86,8 @@ impl Theirs {
             began: Mutex::default(),
             asked: Mutex::default(),
             takes: AtomicU64::default(),
+            now: AtomicUsize::default(),
+            most: AtomicUsize::default(),
         }
     }
 
@@ -201,7 +206,10 @@ impl Sends for Asks {
         }
         let takes = self.0.takes.load(Ordering::Relaxed);
         if takes > 0 {
+            let now = self.0.now.fetch_add(1, Ordering::Relaxed) + 1;
+            self.0.most.fetch_max(now, Ordering::Relaxed);
             sleep(Duration::from_millis(takes)).await;
+            self.0.now.fetch_sub(1, Ordering::Relaxed);
         }
         let (status, said) = self.0.answer(&question)?;
         Ok(Answer {

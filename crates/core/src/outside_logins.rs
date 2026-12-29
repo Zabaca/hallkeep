@@ -90,8 +90,9 @@ impl OutsideKind {
     }
 }
 
+/// As it is written. No login is set up whose host a browser would read as another one.
 fn host(issuer: &str) -> &str {
-    let at = issuer.split_once("://").map_or(issuer, |(_, at)| at);
+    let at = issuer.strip_prefix("https://").unwrap_or(issuer);
     at.split(['/', ':']).next().unwrap_or(at)
 }
 
