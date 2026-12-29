@@ -943,23 +943,12 @@ impl Tx<InOrganization> {
         let row = sqlx::query(
             "SELECT encode(sha256(convert_to($2, 'UTF8')), 'hex') AS seen, ARRAY(
                 SELECT jsonb_build_object('id', id, 'name', name) FROM memberships
-                WHERE organization_id = $1 AND id = ANY($3) ORDER BY name, id LIMIT $4) AS losers,
-                EXISTS (SELECT FROM unnest($5::uuid[]) AS about (member) CROSS JOIN LATERAL (
-                    SELECT FROM membership_roles h
-                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                    WHERE h.organization_id = $1 AND h.membership_id = about.member
-                        AND r.key = 'owner' AND num_nulls(r.app_id) = 1 OFFSET 0) o) AS above",
+                WHERE organization_id = $1 AND id = ANY($3) ORDER BY name, id LIMIT $4) AS losers",
         )
         .bind(self.organization())
         .bind(text)
         .bind(ids(&did.lose))
         .bind(first)
-        // Nobody but an owner changes an owner, whatever it is, and the log does not say who is one.
-        .bind(ids(&did
-            .events
-            .iter()
-            .flat_map(Event::changes_people)
-            .collect()))
         .fetch_one(self.connection())
         .await?;
         let losers: Vec<Json<Named<MembershipId>>> = row.try_get("losers")?;
@@ -967,8 +956,10 @@ impl Tx<InOrganization> {
             name: title_shown(&loser.name),
             ..loser
         });
-        let above: bool = row.try_get("above")?;
-        let needs = if above { Role::Owner } else { did.needs() };
+        // Nobody but an owner changes an owner, whatever it is, and the change does not say who is one.
+        let changed: Vec<_> = did.events.iter().flat_map(Event::changes_people).collect();
+        let is_owners = !changed.is_empty() && self.highest_of(&changed).await? == Role::Owner;
+        let needs = if is_owners { Role::Owner } else { did.needs() };
         let file = did.events.iter().find_map(|event| match event {
             Event::PlanApplied { file, .. } if !file.is_empty() => Some(file.clone()),
             _ => None,
