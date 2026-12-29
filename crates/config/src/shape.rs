@@ -805,6 +805,18 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Nobody is put out of the organization because a line is missing in a file.",
     ),
     (
+        "end_memberships.people",
+        "Nobody is put out of the organization because a line is missing in a file.",
+    ),
+    (
+        "set_leave_dates.people",
+        "A file says how things are to be. A date is one act, and is over when it has come.",
+    ),
+    (
+        "set_leave_dates.at",
+        "A file says how things are to be. A date is one act, and is over when it has come.",
+    ),
+    (
         "set_leave_date.at",
         "A file says how things are to be. A date is one act on one person, and is over when it has come.",
     ),

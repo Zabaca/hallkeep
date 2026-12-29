@@ -335,19 +335,22 @@ impl LeaveDates for Store {
         by: &Acting,
         ids: &[MembershipId],
         at: OffsetDateTime,
-    ) -> Result<Vec<(MembershipId, LeaveDate)>> {
+    ) -> Result<Vec<(Named<MembershipId>, LeaveDate)>> {
         let ids = &once_each(ids);
         self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
             let (mut dates, mut refused) = (Vec::new(), Vec::new());
             for &id in ids {
-                match tx.set_date(&taking, by, id, at).await {
-                    Ok(date) => dates.push((id, date)),
-                    Err(error @ (Error::NotAllowed(_) | Error::Management(_))) => {
+                let set = tx.set_date(&taking, by, id, at).await;
+                let whom = tx.member(id).await?.map(|whom| whom.name);
+                match (set, whom) {
+                    (Ok(date), Some(whom)) => dates.push((whom, date)),
+                    (Ok(_), None) => return Err(Error::Reference),
+                    (Err(error @ (Error::NotAllowed(_) | Error::Management(_))), whom) => {
                         let why = error.into();
-                        let name = tx.member(id).await?.map(|whom| whom.name.name);
+                        let name = whom.map(|whom| whom.name);
                         refused.push(RefusedOne { id, name, why });
                     }
-                    Err(error) => return Err(error),
+                    (Err(error), _) => return Err(error),
                 }
             }
             if !refused.is_empty() {
@@ -736,7 +739,11 @@ mod tests {
         assert_eq!(entries(&fixture, "leave_date_set").await, "0");
 
         let set = store.set_leave_dates(&admin, &[me, shared, me], at).await;
-        let of: Vec<_> = set.unwrap().iter().map(|one| (one.0, one.1.at)).collect();
+        let of: Vec<_> = set
+            .unwrap()
+            .iter()
+            .map(|one| (one.0.id, one.1.at))
+            .collect();
         assert_eq!(of, [(me, at), (shared, at)]);
         assert_eq!(entries(&fixture, "leave_date_set").await, "2");
         assert!(is_here(&fixture, me).await);

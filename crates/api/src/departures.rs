@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use axum::http::Method;
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, AppLeft, Departure, GroupId, KeyLowered, MembershipId, Part,
-    Permission, ReportLine, Reported, SignInsLeft, TOKEN_LASTS, Thing, Through, Tick, Ticking,
-    day_and_time,
+    Acting, Actor, AgentId, AppId, AppLeft, Departure, Failure, GroupId, KeyLowered,
+    MOST_ENDED_AT_ONCE, MembershipId, Part, Permission, RefusedOne, ReportLine, Reported,
+    SignInsLeft, TOKEN_LASTS, Thing, Through, Tick, Ticking, day_and_time,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -17,11 +17,11 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Read, text, wrong};
+use crate::fields::{Read, each, text, wrong};
 use crate::organization::AccessThrough;
 use crate::people::Person;
-use crate::problem::{Code, Problem};
-use crate::route::{Answer, Call, Parameter, Route, Takes};
+use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
+use crate::route::{Answer, Call, Parameter, Route, Takes, an_id};
 use crate::shown::{ActorShown, RoleShown, Short, Who};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -36,6 +36,17 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             end_membership,
         )
         .more("As a member of it they lose their roles, groups and access, every sign-in of theirs to its apps ends, and the keys that they made stop working. An app that does not listen for sign-outs, or uses SAML, is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
+        Route::inside(
+            Method::POST,
+            "/departures",
+            "end_memberships",
+            "Ends the places of several people in the organization at once, and answers with the report on each.",
+            Permission::ManagePeople,
+            Shape::of::<DeparturesShown>(),
+            end_memberships,
+        )
+        .more("Each ends as with \"DELETE .../people/{person}\", and all of it is one change: all or none. Where one of them cannot be ended, because there is nobody with that id here, their role is above yours or they are the last owner, nothing is done and \"faults\" names each such. You are not in a list of others: leave on your own. An agent's request that needs a person waits for one yes for the whole list. What would end for each is told by \"GET .../departure?before=true\".")
+        .takes::<PeopleToEnd>(),
         Route::inside(
             Method::GET,
             "/people/{person}/departure",
@@ -590,6 +601,99 @@ async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         &call.by,
         ended.map_err(failed)?,
     )))
+}
+
+/// Whom to end.
+#[derive(ToSchema)]
+#[schema(example = json!({ "people": ["0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"] }))]
+#[allow(dead_code, reason = "it describes what `end_memberships` reads")]
+pub struct PeopleToEnd {
+    /// Their ids. Whoever is named twice is ended once.
+    #[schema(min_items = 1, max_items = 50)]
+    people: Vec<Uuid>,
+}
+
+/// The reports on those who were ended at once, in the order in which they were named.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Departures)]
+pub struct DeparturesShown {
+    departures: Vec<DepartureShown>,
+}
+
+/// The ids in "people", as many as are taken at once.
+pub(crate) fn named_people(value: &Value) -> Read<Vec<MembershipId>> {
+    let fewer = "Send fewer at once, and the rest after that.";
+    let people = each(value, MOST_ENDED_AT_ONCE, fewer, |one| {
+        an_id(one, MembershipId::from_uuid, "the list of people")
+    })?;
+    if people.is_empty() {
+        return wrong("This names nobody.", "Name at least one person.");
+    }
+    Ok(people)
+}
+
+/// What is said where some of a list are refused: a fault for each, at its place in the list.
+pub(crate) fn refused_of(asked: &[MembershipId], failure: Failure) -> Problem {
+    match failure {
+        Failure::NotAll(refused) => some_refused(asked, refused),
+        other => other.into(),
+    }
+}
+
+pub(crate) fn some_refused(asked: &[MembershipId], refused: Vec<RefusedOne>) -> Problem {
+    let count = refused.len();
+    // Who is not here is not found, as where one is named. Anything else is about what stands.
+    let missing = Failure::NotFound(Thing::Person);
+    let all_missing = refused.iter().all(|one| one.why == missing);
+    let faults = refused.into_iter().take(MOST_FAULTS).map(|one| {
+        let why = Problem::from(one.why);
+        let at = asked.iter().position(|id| *id == one.id);
+        let field = at.map_or_else(|| "people".to_owned(), |at| format!("people[{at}]"));
+        let detail = match one.name {
+            Some(name) => format!("{name}: {}", why.detail),
+            None => why.detail,
+        };
+        Fault::new(field, why.code, detail, why.fix)
+    });
+    let faults: Vec<_> = faults.collect();
+    let detail = if count == 1 {
+        "One of them is refused, so nothing was done with any.".to_owned()
+    } else {
+        format!("{count} of them are refused, so nothing was done with any.")
+    };
+    let code = if all_missing && count > 0 {
+        Code::PersonNotFound
+    } else {
+        Code::SomeRefused
+    };
+    Problem {
+        faults,
+        ..Problem::new(
+            code,
+            detail,
+            "See \"faults\". Leave those out or see to each, then send the list again.",
+        )
+    }
+}
+
+async fn end_memberships<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let people = body.need(
+        "people",
+        "[\"0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\"]",
+        named_people,
+    );
+    let people = body.done(people)?;
+    let ended = call.storage.end_memberships(&call.by, &people, call.now);
+    let ended = ended
+        .await
+        .map_err(|error| refused_of(&people, error.into()))?;
+    let departures = ended.into_iter();
+    Ok(Answer::of(&DeparturesShown {
+        departures: departures
+            .map(|one| DepartureShown::to(&call.by, one))
+            .collect(),
+    }))
 }
 
 async fn remove_name<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

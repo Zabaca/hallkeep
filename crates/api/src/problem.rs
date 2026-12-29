@@ -95,6 +95,8 @@ codes! {
     NoLeaveDate "no_leave_date" NOT_FOUND "No date is set on which they leave",
     LeaveDatePassed "leave_date_passed" CONFLICT "The time has come",
     LeaveDateDecided "leave_date_decided" FORBIDDEN "Somebody else set your date",
+    OwnAmongOthers "own_among_others" CONFLICT "You are among them",
+    SomeRefused "some_refused" CONFLICT "Some of them are refused",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -707,6 +709,7 @@ impl Problem {
 impl From<Failure> for Problem {
     fn from(failure: Failure) -> Self {
         match failure {
+            Failure::NotAll(refused) => crate::departures::some_refused(&[], refused),
             Failure::NotFound(thing) => Self::not_found(thing),
             Failure::NotAllowed(why) => why.into(),
             Failure::NameTaken => Fault::new(

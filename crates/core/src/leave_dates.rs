@@ -52,7 +52,7 @@ pub trait LeaveDates: Storage {
         by: &Acting,
         ids: &[MembershipId],
         at: OffsetDateTime,
-    ) -> impl Future<Output = Result<Vec<(MembershipId, LeaveDate)>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Vec<(Named<MembershipId>, LeaveDate)>, Self::Error>> + Send;
 
     /// Takes it back, and answers with what it was.
     fn take_back_leave_date(
