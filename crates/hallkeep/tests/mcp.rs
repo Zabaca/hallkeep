@@ -1482,6 +1482,8 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "app") => vec![app],
             (.., "group") => vec!["staff"],
             (.., "search") => vec!["guess", "shared"],
+            // A colour that is tried on the preview of a sign-in page: `#1a7f64`.
+            (.., "colour") => vec!["%231a7f64"],
             (.., "called") => vec!["shared"],
             (.., "address" | "their_id") => vec!["guess@example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
@@ -1599,6 +1601,11 @@ fn about_a_person(
             None,
             json!({ "saml": { "addresses": [{ "address": "https://wiki.example.com/3" }] } }),
         )],
+        // What it knows of somebody is held against what is sent.
+        ("post", "/apps/{app}/people/known-again") => ["guess-7", "guess@example.com"]
+            .map(|id| json!({ "person": person, "person_there": "guess-7", "id": id, "sign_in_name": "guess@example.com" }))
+            .map(|one| (None, json!({ "people": [one, { "person": person }] })))
+            .into(),
         // An id that is the address of somebody else here is refused, and what they have shown elsewhere is
         // not looked at.
         ("post", "/apps/{app}/saml/people") => vec![

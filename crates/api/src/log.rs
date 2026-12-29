@@ -12,8 +12,8 @@ use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
-    PlanId, Proven, RequestFault, SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp,
-    day_and_time, decide_inside,
+    PlanId, Proven, RequestFault, SamlAccount, SamlIdHolder, SecondStep, SignInRefusal, Thing,
+    Through, ToldApp, day_and_time, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -1281,19 +1281,49 @@ pub fn did(event: &Event) -> String {
         }
         // 32c
         Event::SamlPersonIdChanged {
-            app, member, was, ..
+            app,
+            member,
+            was,
+            there,
+            kept,
+            ..
         } => {
             let others = was.iter().filter(|was| was.id != member.id);
-            let others: Vec<_> = others.map(|was| was.name.as_str()).collect();
+            // Whoever has it at another account still is told after this.
+            let stays = |one: &SamlIdHolder| {
+                *kept && one.at.is_some() && there.iter().any(|held| held.person.id == one.id)
+            };
+            let others: Vec<_> = others.filter(|was| !stays(was)).collect();
+            let elsewhere = others.iter().any(|was| was.at.is_some());
+            let others: Vec<_> = others
+                .into_iter()
+                .map(|was| match &was.at {
+                    Some(at) => format!("{} was in the app {at}", was.name),
+                    None if elsewhere => format!("{} was there", was.name),
+                    None => was.name.clone(),
+                })
+                .collect();
             let was = if was.is_empty() {
                 String::new()
             } else if others.is_empty() {
-                ", back to who they were there".to_owned()
+                // They had it themselves, or nobody but whoever keeps it had it.
+                if was.iter().any(|one| one.id == member.id) {
+                    ", back to who they were there".to_owned()
+                } else {
+                    String::new()
+                }
+            } else if elsewhere {
+                format!(", to who {}", others.join(" and then "))
             } else {
                 format!(", to who {} was there", others.join(" and then "))
             };
+            let there = there.iter().filter(|_| *kept).map(|held| {
+                let (who, at) = (&held.person.name, &held.app.title);
+                format!(", and {who} is called the same in the app {at}")
+            });
+            let there: String = there.collect();
             format!(
-                "changed who {} is in the app {}{was}",
+                "changed who {} is in the app {}{was}{there}",
                 member.name, app.title
             )
         }
@@ -1972,7 +2002,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{AgentId, SamlIdHolder};
+    use hallkeep_core::{AgentId, SamlNameHeld};
 
     use super::*;
 
@@ -2057,6 +2087,7 @@ mod tests {
             id: MembershipId::new(),
             name: "Kim Park".to_owned(),
             left_at: None,
+            at: None,
         };
         for (was, elsewhere, whose) in [
             (vec![], false, "somebody else"),
@@ -2082,6 +2113,68 @@ mod tests {
                 "could not open the app Wiki, which knows {whose} by what they would be called there"
             );
             assert_eq!(did(&refused), words);
+        }
+    }
+
+    /// Whoever had the name elsewhere was nobody at this app, and whoever keeps it is told once.
+    #[test]
+    fn a_name_that_was_somebodys_elsewhere_is_told_with_where() {
+        let app = |title: &str| Mention {
+            id: AppId::new(),
+            name: title.to_lowercase(),
+            title: title.to_owned(),
+        };
+        let had = |name: &str, at: Option<&str>| SamlIdHolder {
+            id: MembershipId::new(),
+            name: name.to_owned(),
+            left_at: None,
+            at: at.map(str::to_owned),
+        };
+        let (kim, sam) = (had("Kim Park", Some("Notes")), had("Sam Lind", None));
+        let held = SamlNameHeld {
+            app: app("Notes"),
+            person: Named {
+                id: kim.id,
+                name: kim.name.clone(),
+            },
+        };
+        let both = vec![kim.clone(), sam.clone()];
+        for (was, kept, ends) in [
+            (vec![sam.clone()], false, ", to who Sam Lind was there"),
+            (
+                vec![kim.clone()],
+                false,
+                ", to who Kim Park was in the app Notes",
+            ),
+            (
+                both.clone(),
+                false,
+                ", to who Kim Park was in the app Notes and then Sam Lind was there",
+            ),
+            (
+                vec![kim],
+                true,
+                ", and Kim Park is called the same in the app Notes",
+            ),
+            (
+                both,
+                true,
+                ", to who Sam Lind was there, and Kim Park is called the same in the app Notes",
+            ),
+        ] {
+            let changed = Event::SamlPersonIdChanged {
+                app: app("Wiki"),
+                member: Named {
+                    id: MembershipId::new(),
+                    name: "Robin".to_owned(),
+                },
+                was,
+                there: vec![held.clone()],
+                kept,
+                changes: Vec::new(),
+            };
+            let words = format!("changed who Robin is in the app Wiki{ends}");
+            assert_eq!(did(&changed), words);
         }
     }
 

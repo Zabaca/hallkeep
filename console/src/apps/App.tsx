@@ -4,6 +4,7 @@ import { useOrganization } from "../api/organization.ts";
 import { type Read, useRead } from "../api/read.ts";
 import { Section, Thing } from "../app/Page.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
+import { AppLookLine } from "../look/AppLook.tsx";
 import { words } from "./App.words.ts";
 import { placeOf } from "./address.ts";
 import { Connect } from "./Connect.tsx";
@@ -259,6 +260,7 @@ const All = ({ read, app, front }: Parts) => {
         />
       )}
       {shown.map((part) => parts[part])}
+      {may && <AppLookLine app={app.id} />}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>
           <Lately app={app.id} />

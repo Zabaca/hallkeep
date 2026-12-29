@@ -63,11 +63,11 @@ impl SignUps for Store {
         now: OffsetDateTime,
     ) -> Result<Option<CameTo>> {
         self.system(System::SignIn, |mut tx| async move {
-            let address: Option<String> = sqlx::query_scalar(
+            let shown: Option<(String, bool)> = sqlx::query_as(
                 "UPDATE email_codes SET shown_until = coalesce(shown_until, $4)
                 WHERE id = $1 AND browser_hash = $2 AND purpose = 'sign_up' AND used_at IS NULL
                     AND expires_at > $3
-                RETURNING address::text",
+                RETURNING address::text, shown_until = $4",
             )
             .bind(code.id)
             .bind(code.browser.as_slice())
@@ -75,13 +75,13 @@ impl SignUps for Store {
             .bind(now + SHOWN_LASTS)
             .fetch_optional(tx.connection())
             .await?;
-            let Some(address) = address else {
+            let Some((address, is_first)) = shown else {
                 return Ok((tx, None));
             };
             let finding = tx.enter(System::FindPerson).await?;
             let (finding, holder) = finding.holder(&address).await?;
             if holder != Holder::Stays {
-                return Ok((finding, Some(CameTo::SignUp)));
+                return Ok((finding, Some(CameTo::SignUp { is_first })));
             }
             // As a code to sign in with: whatever takes the address back waits for this, or was before it.
             let (own, whose) = finding.whose_address(&address).await?;
@@ -120,10 +120,12 @@ impl SignUps for Store {
             let (there, brought) = there.brought_by(&address, now).await?;
             let may = match brought {
                 ByAddress::Nobody => MaySignUp::Yes {
+                    address,
                     takes,
                     invited: None,
                 },
                 ByAddress::Invited(used) => MaySignUp::Yes {
+                    address,
                     takes,
                     invited: Some(InvitedThere {
                         role: used.role,
@@ -395,7 +397,10 @@ mod tests {
                 whose: Whose::Nobody,
                 app: None,
                 key: job.to_string(),
-                work: Work::SendCode { code: code.id },
+                work: Work::SendCode {
+                    code: code.id,
+                    signs_up: true,
+                },
                 sealed: None,
             };
             let store = &self.fixture.store;
@@ -431,7 +436,10 @@ mod tests {
         let by = inside(store, a, &a.admin).await;
         let app = Ref::Id(a.app);
         let code = open.asks(ROBIN).await;
-        assert_eq!(open.right(code).await, Some(CameTo::SignUp));
+        assert_eq!(
+            open.right(code).await,
+            Some(CameTo::SignUp { is_first: true })
+        );
         assert!(matches!(open.may(code).await, MaySignUp::Yes { .. }));
 
         open.run(
@@ -469,9 +477,15 @@ mod tests {
         assert_eq!(open.signs_up(code).await, SignedUp::NotShown);
         assert_eq!(open.right(elsewhere).await, None);
         assert_eq!(open.right(nobodys).await, None);
-        assert_eq!(open.right(code).await, Some(CameTo::SignUp));
+        assert_eq!(
+            open.right(code).await,
+            Some(CameTo::SignUp { is_first: true })
+        );
         // They can go back and type them again.
-        assert_eq!(open.right(code).await, Some(CameTo::SignUp));
+        assert_eq!(
+            open.right(code).await,
+            Some(CameTo::SignUp { is_first: false })
+        );
         for other in [elsewhere, nobodys] {
             assert_eq!(open.may(other).await, MaySignUp::Over);
             assert_eq!(open.signs_up(other).await, SignedUp::NotShown);
@@ -505,7 +519,7 @@ mod tests {
 
         let yes = open.may(code).await;
         assert!(
-            matches!(&yes, MaySignUp::Yes { takes, invited: None } if takes.into == open.into),
+            matches!(&yes, MaySignUp::Yes { takes, invited: None, .. } if takes.into == open.into),
             "{yes:?}"
         );
         assert_eq!(open.signs_up(code).await, SignedUp::Joined(open.into));

@@ -7,7 +7,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_config::values;
 use hallkeep_core::{
-    Acting, AppId, Look, LookChange, LookNow, NewPicture, Permission, PictureOf, Ref, Thing,
+    Acting, AppId, Look, LookChange, LookNow, NewPicture, Permission, PictureOf, Preview, Ref,
+    Thing,
 };
 use hallkeep_look::picture::{self, Picture, Refused};
 use serde::Serialize;
@@ -19,7 +20,7 @@ use crate::description::Shape;
 use crate::fields::{Read, text, wrong};
 use crate::plans::{Desks, apart};
 use crate::problem::{Code, Problem};
-use crate::route::{Answer, Call, Route};
+use crate::route::{Answer, Call, Parameter, Route, Takes};
 use crate::shown::Short;
 use crate::{Storage, rules};
 
@@ -151,6 +152,34 @@ fn pictures<S: Storage>() -> [Route<S>; 8] {
 
 const COLOUR: &str = "The colour fills the side of the page where people answer. What stands on it, buttons too, is drawn so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page.";
 
+const COLOUR_TRIED: Parameter = Parameter {
+    name: "colour",
+    what: "A colour that is not saved, to see the page with it. Empty, to see the page without the colour that is set here.",
+    example: "#1a7f64",
+    takes: Takes::Text,
+};
+
+const PREVIEW: &str = "The page is a whole HTML document, drawn by the template of the sign-in page itself, with nobody's form and no script. Show it in a frame that runs no script and sends no form. Its styles and pictures are addresses on this server.";
+
+/// A route that shows the first page of a sign-in as it looks.
+fn preview_route<S: Storage>(
+    path: &'static str,
+    id: &'static str,
+    summary: &'static str,
+) -> Route<S> {
+    Route::inside(
+        Method::GET,
+        path,
+        id,
+        summary,
+        Permission::Read,
+        Shape::of::<PreviewShown>(),
+        preview,
+    )
+    .more(PREVIEW)
+    .filtered(&[COLOUR_TRIED])
+}
+
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     let mut all = vec![
         Route::inside(
@@ -202,6 +231,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .tells_version(),
     ];
     all.extend(pictures());
+    all.push(preview_route(
+        "/look/preview",
+        "preview_look",
+        "Draws the sign-in page as it looks with the organization's look, which apps take that have none of their own.",
+    ));
+    all.push(preview_route(
+        "/apps/{app}/look/preview",
+        "preview_app_look",
+        "Draws the sign-in page of an app as it looks.",
+    ));
     all
 }
 
@@ -346,6 +385,54 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = wanted(&call)?;
     let found = call.storage.look(&call.by, app.as_ref()).await;
     Ok(LookShown::answer(found.map_err(failed)?))
+}
+
+/// The sign-in page as it looks.
+#[derive(Serialize, ToSchema)]
+#[schema(as = LookPreview)]
+pub struct PreviewShown {
+    /// A whole HTML document.
+    #[schema(example = "<!doctype html>…")]
+    page: String,
+}
+
+/// A colour that is tried, or none for a look without the one that is set here.
+fn tried(value: &Value) -> Read<Option<String>> {
+    if value.as_str() == Some("") {
+        return Ok(None);
+    }
+    colour(value).map(Some)
+}
+
+async fn preview<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let app = wanted(&call)?;
+    let mut query = std::mem::take(&mut call.query);
+    let tried = query.may("colour", tried);
+    query.done(Some(()))?;
+    let storage = &call.storage;
+    let mut now = storage.look(&call.by, app.as_ref()).await.map_err(failed)?;
+    match tried {
+        Some(Some(colour)) => now.shown.colour = Some(colour),
+        // An app without one of its own takes the organization's.
+        Some(None) if app.is_some() => {
+            let theirs = storage.look(&call.by, None).await.map_err(failed)?;
+            now.shown.colour = theirs.shown.colour;
+        }
+        Some(None) => now.shown.colour = None,
+        None => {}
+    }
+    let installation = storage.installation().await.map_err(failed)?;
+    let installation = installation.ok_or_else(|| Problem::failed("there is no installation"))?;
+    let settings = storage.settings(&call.by).await.map_err(failed)?;
+    let drawn = Preview {
+        place: installation.place().to_owned(),
+        issuer: installation.issuer,
+        app: now.app.map(|app| app.title),
+        owner: settings.organization.title,
+        look: now.shown,
+    };
+    let page = call.draws.sign_in(&drawn).map_err(Problem::failed)?;
+    Ok(Answer::of(&PreviewShown { page }))
 }
 
 /// What a picture is set from.

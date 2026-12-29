@@ -5,6 +5,7 @@ export const words = {
   add: "Add an app",
   addWords: "new connect create single sign-on sso",
   why: "A sign-in",
+  look: "Look of an app",
   told: {
     app_opened: "opened {app}",
     app_refused: "was not let in to {app}{reason}",

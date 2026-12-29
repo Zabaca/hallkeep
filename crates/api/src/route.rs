@@ -20,8 +20,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
-    Acting, ActingForApp, Actor, AppId, ByName, ForCustomer, NotForCustomer, Once, OrganizationId,
-    Page, Permission, Postbox, Ref, SamlSetup, Thing, Through, Words, json_takes,
+    Acting, ActingForApp, Actor, AppId, ByName, DrawsPreview, ForCustomer, NotForCustomer, Once,
+    OrganizationId, Page, Permission, Postbox, Ref, SamlSetup, Thing, Through, Words, json_takes,
     let_in_at_customer, without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
@@ -480,6 +480,7 @@ impl<S: Storage> Route<S> {
             ring: app.ring.clone(),
             post: app.post.clone(),
             saml: app.saml.clone(),
+            draws: app.draws.clone(),
             provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
@@ -549,6 +550,7 @@ impl<S: Storage> Route<S> {
             ring: app.ring.clone(),
             post: app.post.clone(),
             saml: app.saml.clone(),
+            draws: app.draws.clone(),
             provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
@@ -790,6 +792,7 @@ pub struct Call<S> {
     pub ring: Arc<KeyRing>,
     pub post: Arc<dyn Postbox>,
     pub saml: Arc<dyn SamlSetup>,
+    pub draws: Arc<dyn DrawsPreview>,
     pub provisioning: Arc<dyn AppSetup>,
     pub tests: Arc<Tests>,
     pub by: Acting,

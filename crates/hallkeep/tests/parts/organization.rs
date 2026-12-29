@@ -27,6 +27,7 @@ POST   /api/v1/organizations/{organization}/offers/{offer}/accept         manage
 DELETE /api/v1/organizations/{organization}/offers/{offer}                manage_apps
 GET    /api/v1/organizations/{organization}/apps-from-others              read
 DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage_apps
+POST   /api/v1/organizations/{organization}/apps/{app}/people/known-again manage_apps
 GET    /api/v1/organizations/{organization}/apps/{app}/sign-up            read
 POST   /api/v1/organizations/{organization}/apps/{app}/sign-up            manage_apps
 DELETE /api/v1/organizations/{organization}/apps/{app}/sign-up            manage_apps
@@ -65,7 +66,7 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/sign-up            manage
         ("to", "SELECT md5('third {organization}')::uuid"),
         ("served", "SELECT md5('third {organization}')::uuid"),
     ],
-    held: 19,
+    held: 20,
     headers: &[
         "add_app_role Idempotency-Key",
         "change_app_role If-Match",

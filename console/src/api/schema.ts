@@ -581,6 +581,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/look/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Draws the sign-in page of an app as it looks.
+         * @description The page is a whole HTML document, drawn by the template of the sign-in page itself, with nobody's form and no script. Show it in a frame that runs no script and sends no form. Its styles and pictures are addresses on this server. Needs the permission `read`.
+         */
+        get: operations["preview_app_look"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/offers": {
         parameters: {
             query?: never;
@@ -655,6 +675,26 @@ export interface paths {
         get: operations["who_can_open"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/people/known-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says whether an app would know people again who come from here, by what another login server tells it of them. Nothing is changed.
+         * @description Ask it before you switch an app from that login server to Hallkeep. "hallkeep import authentik check" does, for each who can open the app. What is kept is not told, only whether it is the same. Whoever opened the app through another organization alone gets the same answer as if they had not, because who belongs to that one is not told here. So where the app is open to others too, ask them, or look in the app. Needs the permission `manage_apps`.
+         */
+        post: operations["are_known_again"];
         delete?: never;
         options?: never;
         head?: never;
@@ -776,7 +816,7 @@ export interface paths {
         put?: never;
         /**
          * Gives somebody the id by which an app with SAML knows them already.
-         * @description Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in "was". Needs the permission `manage_apps`.
+         * @description Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in "was". Where somebody has it at another account of the service, "at_other_accounts" says whether they keep it. Needs the permission `manage_apps`.
          */
         post: operations["set_saml_person_id"];
         delete?: never;
@@ -1288,6 +1328,26 @@ export interface paths {
          * @description Needs the permission `change_organization`.
          */
         delete: operations["remove_look_picture_dark"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/look/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Draws the sign-in page as it looks with the organization's look, which apps take that have none of their own.
+         * @description The page is a whole HTML document, drawn by the template of the sign-in page itself, with nobody's form and no script. Show it in a frame that runs no script and sends no form. Its styles and pictures are addresses on this server. Needs the permission `read`.
+         */
+        get: operations["preview_look"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2871,6 +2931,10 @@ export interface components {
              */
             more: number;
         };
+        AreKnownAgain: {
+            /** @description In the order in which they were sent. */
+            people: components["schemas"]["IsKnownAgain"][];
+        };
         /** @description Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address. */
         Asker: {
             /**
@@ -4110,6 +4174,21 @@ export interface components {
          * @enum {string}
          */
         InvitationState: "open" | "suspended" | "accepted" | "ended" | "expired";
+        IsKnownAgain: {
+            /**
+             * @description `same`: the app is told the same from here. `another`: another one is kept for them. `none_kept`: none
+             *     is kept yet. `told_already`: the app was told another through this organization already, and that stays.
+             *     `somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else. Of whoever was sent
+             *     alone: `from_there`, they came from there, or `only_here`, they did not.
+             * @example same
+             */
+            known: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            person: string;
+        };
         /** @description A key, without the secret itself. */
         Key: {
             agent: components["schemas"]["Who"];
@@ -4398,6 +4477,14 @@ export interface components {
              * @example https://example.com/terms
              */
             terms_address: string | null;
+        };
+        /** @description The sign-in page as it looks. */
+        LookPreview: {
+            /**
+             * @description A whole HTML document.
+             * @example <!doctype html>…
+             */
+            page: string;
         };
         /**
          * @description What to change of a look. What is sent as null is set no more, and what is left out stays.
@@ -5265,6 +5352,12 @@ export interface components {
          *     }
          */
         PersonIdToSet: {
+            /**
+             * @description What becomes of the id where somebody else has it at another account of the service, which is an app here with
+             *     the same id: `kept`, and both have it, each at their own, or `given_up`, and they have it there no more. An
+             *     answer that refuses it for this names them. If the two are one account, two who keep it are one person there.
+             */
+            at_other_accounts?: string;
             /** @description The one by which the app knows them already. */
             id_there: string;
             /**
@@ -6096,8 +6189,8 @@ export interface components {
             notes: components["schemas"]["Note"][];
             /**
              * Format: int32
-             * @description So many people have a name that somebody else has at one of those, and could sign in to neither until
-             *     somebody says whose it is. It goes by what people are called in this organization. What they are called in
+             * @description So many people have a name that somebody else has at an app with the same id or address, and could sign in to
+             *     neither until somebody says whose it is, also with "another_account" where the address is the same. It goes by what people are called in this organization. What they are called in
              *     another is not known here, and a note says so where one of these apps is or was open to one.
              * @example 0
              */
@@ -6304,7 +6397,9 @@ export interface components {
             /**
              * @description Another app has or had this id, and this one is another account at the service, with people of its own,
              *     such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
-             *     person at the other. It cannot be taken back. It is over when one of the two gets another address.
+             *     person at the other. It cannot be taken back. It is over when one of the two gets another address or
+             *     id. A name that somebody has at the other one takes a role that reaches them here too, and at one address it is
+             *     one person's.
              */
             another_account?: boolean;
             /**
@@ -6687,6 +6782,47 @@ export interface components {
              * @example invalid_request
              */
             error: string;
+        };
+        /**
+         * @description What the other login server tells the app of people today.
+         * @example {
+         *       "people": [
+         *         {
+         *           "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+         *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+         *           "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
+         *           "sign_in_name": "robin"
+         *         }
+         *       ]
+         *     }
+         */
+        ToldThere: {
+            /** @description Up to 100 people. Ask again for more. */
+            people: components["schemas"]["ToldThereOf"][];
+        };
+        ToldThereOf: {
+            /**
+             * @description The id by which the app knows them there (`sub`). It goes with `person_there`.
+             * @example 5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69
+             */
+            id?: string;
+            /**
+             * Format: uuid
+             * @description Their id, from "people".
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            person: string;
+            /**
+             * @description The id that the other login server itself has for whoever has their address there. Of an authentik it is the
+             *     `uuid`. Without this and `id` it is only said whether they came from there.
+             * @example c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32
+             */
+            person_there?: string;
+            /**
+             * @description The sign-in name that the app is told there (`preferred_username`), if it is told one.
+             * @example robin
+             */
+            sign_in_name?: string;
         };
         WasCalled: {
             /** Format: uuid */
@@ -11794,6 +11930,43 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    preview_app_look: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A colour that is not saved, to see the page with it. Empty, to see the page without the colour that is set here.
+                 * @example #1a7f64
+                 */
+                colour?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "page": "<!doctype html>…"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LookPreview"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     offer_app: {
         parameters: {
             query?: never;
@@ -12185,6 +12358,127 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["PersonOpeningList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    are_known_again: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "people": [
+                 *         {
+                 *           "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+                 *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                 *           "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
+                 *           "sign_in_name": "robin"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["ToldThere"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "people": [
+                     *         {
+                     *           "known": "same",
+                     *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AreKnownAgain"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -17357,6 +17651,41 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    preview_look: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A colour that is not saved, to see the page with it. Empty, to see the page without the colour that is set here.
+                 * @example #1a7f64
+                 */
+                colour?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "page": "<!doctype html>…"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LookPreview"];
                 };
             };
             default: components["responses"]["Problem"];

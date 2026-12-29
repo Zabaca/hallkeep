@@ -12,9 +12,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
-    ASKS, Acting, Asking, Customers, Event, ForCustomer, GroupId, KeyId, Mail, Management, MayTry,
-    NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer, PersonId, Postbox,
-    Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy, Undelivered, decide_for_customer,
+    ASKS, Acting, Asking, Customers, DrawsPreview, Event, ForCustomer, GroupId, KeyId, Mail,
+    Management, MayTry, NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer,
+    PersonId, Postbox, Preview, Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy,
+    Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
@@ -186,6 +187,15 @@ impl Said {
     }
 }
 
+/// The sign-in page draws the preview, as in the program.
+struct Draws;
+
+impl DrawsPreview for Draws {
+    fn sign_in(&self, of: &Preview) -> Result<String, String> {
+        hallkeep_signin::preview(of).map_err(|failed| failed.to_string())
+    }
+}
+
 /// What a request is made of.
 #[derive(Clone, Default)]
 struct Asked {
@@ -221,7 +231,14 @@ impl Api {
         let apps = hallkeep_scim::Setup {
             sends: Apps(Arc::clone(&asked)),
         };
-        let api = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml), Arc::new(apps));
+        let api = Mounted::new(
+            store,
+            ring,
+            Arc::new(Post),
+            Arc::new(saml),
+            Arc::new(Draws),
+            Arc::new(apps),
+        );
         let router = api.routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -400,6 +417,12 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
         for (name, value) in fields.iter_mut() {
             if let Some(id) = ids.get(name.as_str()) {
                 *value = json!(id);
+            }
+        }
+        let people = fields.get_mut("people").and_then(Value::as_array_mut);
+        for one in people.into_iter().flatten() {
+            if let Some(person) = one.get_mut("person") {
+                *person = json!(ids["person"]);
             }
         }
         // Taken by the fixture itself.

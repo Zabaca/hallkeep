@@ -600,3 +600,21 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Turning sign-up off at an app whose organization for it is gone writes `sign_up_turned_off` to the log, though it was off already | Look at `into_organization_id` too before it is written | ticket 41, part 6 |
 | `hallkeep app customers add` has no `--had-by`: that somebody else had the name before can be said by the API and in the console alone | The flag | PR 214 |
 | A customer's SAML server can say when it wants a sign-in to end (`SessionNotOnOrAfter`); it is passed over, and our own rules say how long one lasts | End it then, if a customer asks | 45 |
+| `check`: ids kept first, and "Include claims in id_token" turned off there afterwards: the usual sign-in name is assumed, and the yes says "the same id and sign-in name" (by reading) | Say that the name could not be compared | PR 235 |
+| `check`: that an app which is named and is not here ends with 11 is held by no test that a reader found red | One line in `command.rs` | PR 235 |
+| Turning an outside login off by a yes counts who loses it again, with an end after five seconds: in a very large organization or on a slow database the yes would fail and the login stay on (by reading; an admin who turns it off themselves is not counted for) | Turn it off without the counts when counting takes too long | PR 240 |
+| Signing up: "try again in" can say a longer time than it takes, since places come back as soon as digits are typed | A shorter time on the page | PR 224 |
+| Signing up: an app is spared, while all apps together are short of letters, only as long as it has little open itself; an app that has much open by itself, as at a launch, is not, and waits | Look at it with real numbers | PR 224 |
+| Signing up: how long to wait (`Retry-After`) lets a stranger tell which of the two limits holds; it names nobody | One time for both | PR 224 |
+| `SignUpFrom` counts by address, where the others count by site | Count by site | PR 224 |
+| `x1@sam.fastmail.com` to `x8@...` count as eight mailboxes under no domain | Know such services | PR 224 |
+| `known::whoever_belongs_there_or_was_ended_there_reads_so`: the test's own statement met a deadlock on `asked_access` once in ten runs at a load of about 45 | Have it take its locks in the program's order | PR 224 |
+| `fakes::an_office_of_100_people_signs_up_on_the_same_morning` is red about 1 time in 10 on a Mac at a load of 32 to 64, by a 503, "doing as much as it can"; 28 of 28 one after the other, and green in CI | Let the test try again after a 503, as a person would, and count how many there were | PR 224 |
+| Nobody can come to an organization with an outside login's "everybody" on after its client ID changed, also at servers whose names for people do not hang on it | Keep which servers those are | ticket 44, part 3 |
+| SAML metadata, theirs: no test has a `ResponseLocation` at the redirect address, so taking it in place of `Location` would go unnoticed (the code is right) | One test | PR 248 |
+| SAML metadata of an app: a certificate and its authority's in one `X509Data` are both taken as signing; the standard means the first alone | Say at the second that it is an authority's, as 45d does for a customer's server | PR 248 |
+| SAML metadata, theirs: of two `IDPSSODescriptor`s with SAML 2.0 in one entity the first is read, and nothing says that there was a second | Say so, or refuse the file as with several servers | PR 248 |
+| SAML metadata, theirs: a text whose first line declares `iso-8859-1` or `utf-16` is "not SAML metadata, or a part of it is missing", though it is whole | Name the first line in the sentence, or read it | PR 248 |
+| SAML metadata, theirs: one Ed25519 certificate beside a good RSA one refuses the whole file, and the sentence does not name the way out | Say that the three values can be typed | PR 248 |
+| `--test mcp`, `two_who_leave_read_the_same_though_one_has_the_app_elsewhere_too` was red once at a load of 40, cause not seen; green alone and in a second whole run | Keep the output when it comes again | PR 247 |
+| An admin of a customer ends an invitation that an app's key made, and the key makes the same one again at once | Think about whether a no to an invitation should hold for some days | PR 247 |

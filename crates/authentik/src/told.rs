@@ -60,6 +60,8 @@ pub struct Told {
     /// Whether it is told what they are called there (`preferred_username`), by which it may know them.
     /// None when the ID token does not say.
     pub login: Option<bool>,
+    /// The name that it is told so of each. A mapping of somebody's own can make it of anything.
+    pub names: BTreeMap<TheirPerson, String>,
     /// The id of each whom authentik was asked about.
     pub ids: BTreeMap<TheirPerson, String>,
 }
@@ -71,7 +73,7 @@ pub type ToldTo = BTreeMap<TheirApp, Option<Told>>;
 pub(crate) struct ToldOf {
     pub person: TheirPerson,
     pub id: String,
-    pub login: bool,
+    pub login: Option<String>,
 }
 
 impl ToldOf {
@@ -84,7 +86,10 @@ impl ToldOf {
         Some(Self {
             person,
             id,
-            login: claims.contains_key("preferred_username"),
+            login: claims.get("preferred_username").map(|name| match name {
+                Value::String(name) => name.clone(),
+                other => other.to_string(),
+            }),
         })
     }
 }
@@ -119,7 +124,11 @@ impl Moving {
             otherwise,
             alike: by_id.into_values().filter(|who| who.len() > 1).collect(),
             login: (oidc.told_in_id_token && !all.is_empty())
-                .then(|| all.iter().any(|one| one.login)),
+                .then(|| all.iter().any(|one| one.login.is_some())),
+            names: all
+                .iter()
+                .filter_map(|one| Some((one.person, one.login.clone()?)))
+                .collect(),
             ids: all.iter().map(|one| (one.person, one.id.clone())).collect(),
         }
     }
