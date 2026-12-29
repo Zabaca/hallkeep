@@ -2,6 +2,7 @@
 export const words = {
   settings: "Settings",
   setting: "Setting",
+  customerSignIn: "Sign-in",
   signIn: "Change how people sign in",
   signInWords: "sign in passkey password second step rules security",
   lasting: "Change how long a sign-in lasts",

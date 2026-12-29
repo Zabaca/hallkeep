@@ -26,9 +26,11 @@ export const Page = ({
 }) => {
   const organization = useOrganization();
   const { open, close } = useOpen();
+  const app = organization.customerOf?.title;
+  const where = app === undefined ? organization.title : words.where(organization.title, app);
   useEffect(() => {
-    document.title = words.tab(title, organization.title);
-  }, [title, organization.title]);
+    document.title = words.tab(title, where);
+  }, [title, where]);
   const thing = open === undefined ? undefined : thingOf(open);
   return (
     <Beside

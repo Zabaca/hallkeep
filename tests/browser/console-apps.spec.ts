@@ -1115,7 +1115,7 @@ test("every setting that was made through the API is on the page and stays", asy
   await page.goto(`${home}/apps?open=app.${made.id}`);
   await expect(page.getByText("Nobody can use Metrics yet")).toBeVisible();
   await expect(page.locator("details.advanced")).not.toHaveAttribute("open");
-  await expect(page.getByText("12 settings, 7 not the usual")).toBeVisible();
+  await expect(page.getByText("13 settings, 7 not the usual")).toBeVisible();
   await page.locator("details.advanced > summary").click();
   const form = page.getByRole("form", { name: "Its settings" });
   for (const value of [...oidc.redirect_addresses, ...oidc.logout_addresses]) {
@@ -1145,7 +1145,7 @@ test("the settings of a front check are on the page too", async ({
   };
   await ask(page, hallkeep, "POST", there, check);
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
-  await expect(page.getByText("15 settings, 2 not the usual")).toBeVisible();
+  await expect(page.getByText("16 settings, 2 not the usual")).toBeVisible();
   await expect(page.getByText("does not look whether a visitor sent headers")).toBeVisible();
   await page.locator("details.advanced > summary").click();
   const form = page.getByRole("form", { name: "Its front check" });

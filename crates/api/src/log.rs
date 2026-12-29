@@ -1653,11 +1653,18 @@ pub fn did(event: &Event) -> String {
         Event::InvitationMade {
             address,
             role,
+            app,
             by_app,
             ..
         } => {
             let role = role.as_str();
-            format!("invited {address} with the role {role}{}", asked_by(by_app))
+            let opens = app.as_ref().map_or_else(String::new, |app| {
+                format!(", to open {} once they join", app.title)
+            });
+            format!(
+                "invited {address} with the role {role}{opens}{}",
+                asked_by(by_app)
+            )
         }
         Event::InvitationEnded { address, .. } => format!("ended the invitation of {address}"),
         // Whoever did it is who joined.

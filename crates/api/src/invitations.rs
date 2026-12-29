@@ -2,7 +2,7 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Actor, FailedLetter, GroupId, INVITATION_LASTS, Invitation, InvitationFailure,
+    Actor, AppId, FailedLetter, GroupId, INVITATION_LASTS, Invitation, InvitationFailure,
     InvitationFilter, InvitationId, InvitationKind, InvitationState, JobId,
     LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute, MemberChange, MembershipId, Named,
     NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS, Permission, Role, Sending, Thing,
@@ -77,7 +77,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<InvitationMade>(),
             invite,
         )
-        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. An agent is not handed it unless a person allows that. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first.")
+        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. An agent is not handed it unless a person allows that. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first. A customer of an app can name that app, which they can then open once they join.")
         .takes::<PersonToInvite>()
         .creates(),
         Route::inside(
@@ -151,6 +151,10 @@ pub struct InvitationShown {
     /// What they become inside Hallkeep.
     role: RoleShown,
     groups: Vec<Short>,
+    /// The app that they can open once they join, when the invitation itself gives one. Null otherwise. What the
+    /// groups give is not said here.
+    #[schema(required = true, example = json!(null))]
+    app: Option<Short>,
     state: InvitationStateShown,
     /// Why its link does not work although nobody ended it, with what to do. Null for all but a suspended
     /// one.
@@ -324,6 +328,11 @@ pub struct PersonToInvite {
     /// The ids or short names of the groups that they come into, which give them access to apps.
     #[schema(max_items = 50, nullable = false)]
     groups: Option<Vec<String>>,
+    /// An app that they can open once they join, by its id or short name. Only for a customer of an app, and only
+    /// that app: the one that the organization was made for. It takes the permission `manage_access` too.
+    /// Without this the invitation itself gives no app.
+    #[schema(nullable = false)]
+    app: Option<String>,
     /// Whether to send the link. With false it is in the answer, to be passed on by hand. Without this
     /// it is sent when there is a mail server.
     #[schema(nullable = false)]
@@ -391,6 +400,11 @@ impl From<Invitation> for InvitationShown {
             groups: groups
                 .map(|group| Short::of(group, GroupId::as_uuid))
                 .collect(),
+            app: one.app.map(|app| Short {
+                id: app.id.as_uuid(),
+                name: app.name,
+                title: app.title,
+            }),
             state,
             why: is_suspended.then(|| suspended.to_owned()),
             over_at,
@@ -701,6 +715,7 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             a_reference(one, GroupId::from_uuid)
         })
     });
+    let app = body.may("app", |value| a_reference(value, AppId::from_uuid));
     let delivery = Delivery::of(&mut body);
     let address = body.done(address)?;
     let left = who_left(&call, &address).await?;
@@ -713,9 +728,25 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         link: link.new.clone(),
     };
     let once = call.once.as_ref();
-    let done = call.storage.invite(&call.by, &new, once, call.now).await;
-    // Nothing else that this names can be missing.
-    let done = done.map_err(|error| failed(error).at("groups"))?;
+    let done = match &app {
+        Some(app) => {
+            let invited = call
+                .storage
+                .invite_with_app(&call.by, &new, app, once, call.now);
+            invited.await
+        }
+        None => call.storage.invite(&call.by, &new, once, call.now).await,
+    };
+    // What this names beside the address can be missing: a group, or the app.
+    let done = done.map_err(|error| {
+        let problem = failed(error);
+        let field = if problem.code == Code::AppNotFound {
+            "app"
+        } else {
+            "groups"
+        };
+        problem.at(field)
+    })?;
     let before = matches!(done, Made::Before(_));
     let shown = made(done.into_inner(), link, before, left);
     Ok(Answer::made(&shown, before))
@@ -809,6 +840,13 @@ impl From<InvitationFailure> for Problem {
                 format!(
                     "To get a new link, use \"POST /api/v1/organizations/{{organization}}/invitations/{id}/send-again\". To invite them as something else, end that one first."
                 ),
+            )
+            .as_problem(),
+            InvitationFailure::NotCustomersApp => Fault::new(
+                "app",
+                Code::NotTheCustomersApp,
+                "An invitation can give only the app that this organization was made for, while it is open to it. Nobody was invited.",
+                "Leave \"app\" out, and give them what they are to have when they have joined: by a group, or with \"POST /api/v1/organizations/{organization}/access\".",
             )
             .as_problem(),
             InvitationFailure::AcceptedAlready => Self::new(

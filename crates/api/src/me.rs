@@ -76,7 +76,23 @@ pub struct Mine {
     /// The only apps that the caller's key changes something of. Null when it is not for named ones.
     #[schema(required = true)]
     only_apps: Option<Vec<Short>>,
+    /// Of a customer of an app, which was made for that one app and has it open still: that app. Null otherwise, and
+    /// when `role` is.
+    #[schema(required = true, example = json!(null))]
+    customer_of: Option<CustomerOf>,
     notes: Vec<Note>,
+}
+
+/// The app that an organization is a customer of.
+#[derive(Serialize, ToSchema)]
+pub struct CustomerOf {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60")]
+    app: Uuid,
+    #[schema(example = "Notes")]
+    title: String,
+    /// The title of the organization that the app belongs to.
+    #[schema(example = "Northwind Dental")]
+    from: String,
 }
 
 /// Any of those there are.
@@ -124,6 +140,7 @@ pub async fn me<S: Storage>(
                             role: None,
                             permissions: Vec::new(),
                             only_apps: None,
+                            customer_of: None,
                             notes: vec![Note::new(why.code.as_str(), why.detail, why.fix)],
                         }
                     }
@@ -154,6 +171,17 @@ async fn mine<S: Storage>(storage: &S, by: &Acting) -> Result<Mine, Problem> {
         "The role member opens apps, and can do nothing here.",
         "Ask an admin of the organization for the role auditor or admin.",
     );
+    let customer_of = match storage.app_of_customer(by).await.map_err(failed)? {
+        Some(app) => {
+            let of = storage.whose_customer(by).await.map_err(failed)?;
+            of.map(|of| CustomerOf {
+                app: app.as_uuid(),
+                title: of.title,
+                from: of.owner_title,
+            })
+        }
+        None => None,
+    };
     Ok(Mine {
         id: whoami.organization.id.as_uuid(),
         name: whoami.organization.name,
@@ -167,6 +195,7 @@ async fn mine<S: Storage>(storage: &S, by: &Acting) -> Result<Mine, Problem> {
             let apps = apps.into_iter();
             apps.map(|app| Short::of(app, AppId::as_uuid)).collect()
         }),
+        customer_of,
         notes: if permissions.is_empty() {
             vec![nothing]
         } else {

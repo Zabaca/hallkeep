@@ -176,7 +176,8 @@ const Inside = ({ it }: { it: Shown }) => {
 
       <Section title={words.gets.title}>
         {it.role !== "member" && <p>{words.gets.role(shared.roles[it.role])}</p>}
-        <p>
+        {it.app !== null && <p>{words.gets.app(it.app.title)}</p>}
+        <p hidden={it.app !== null && it.groups.length === 0}>
           {it.groups.length === 0
             ? words.gets.nothing
             : words.gets.groups(
