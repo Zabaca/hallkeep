@@ -10,8 +10,8 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    AppId, BegunTry, CameFrom, FullySignedIn, MeansVersion, OrganizationId, OutsideLogin,
-    OutsideLoginId, OutsideLoginToTry, PersonId, Storage,
+    AppId, BegunTry, CameFrom, FullySignedIn, MeansVersion, MembershipId, Named, OrganizationId,
+    OutsideLogin, OutsideLoginId, OutsideLoginToTry, PersonId, Place, Storage,
 };
 
 /// How long an account that nobody knows waits for whoever says that it is theirs.
@@ -32,6 +32,8 @@ pub enum WhoseLogins {
 pub struct OutsideButton {
     pub login: OutsideLoginId,
     pub title: String,
+    /// The title of the organization that it belongs to.
+    pub place: String,
 }
 
 /// A login that is turned on, with what it takes to send somebody there and to believe them when they are back.
@@ -105,6 +107,56 @@ impl fmt::Debug for OutsideAccount {
     }
 }
 
+/// An account at another server that gets somebody in as a person, for that person alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectedAccount {
+    pub id: Uuid,
+    pub organization: OrganizationId,
+    /// Theirs there, also when it has ended.
+    pub membership: MembershipId,
+    pub login: Named<OutsideLoginId>,
+    /// The title of the organization.
+    pub place: String,
+    /// What the other server said when it was connected, which is not known to be theirs.
+    pub address: Option<String>,
+    /// Its id there.
+    pub subject: String,
+    pub connected_at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
+    /// Not where the login is turned off, or they do not belong any more. Either can change without them.
+    pub lets_in: bool,
+}
+
+impl ConnectedAccount {
+    pub fn place(&self) -> Place {
+        Place {
+            organization: self.organization,
+            membership: self.membership,
+        }
+    }
+
+    /// By what they tell it from another of theirs.
+    pub fn called(&self) -> &str {
+        // Nobody has looked at an id that is not written in plain letters.
+        let is_plain = self.subject.bytes().all(|byte| byte.is_ascii_graphic());
+        let id = if is_plain {
+            &self.subject
+        } else {
+            "An account"
+        };
+        self.address.as_deref().unwrap_or(id)
+    }
+}
+
+/// Why nobody came in by an outside login, for its admins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NobodyCame {
+    /// The name of the fault in the crate for outside logins.
+    pub fault: String,
+    /// The browser says so, and not the other server to us.
+    pub brought_by_browser: bool,
+}
+
 /// What came of connecting an account to somebody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Connected {
@@ -147,11 +199,13 @@ pub trait OutsidePeople: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<BegunOutside>, Self::Error>> + Send;
 
-    /// Whom an account was connected to by this login, also when they do not belong to its organization any more.
+    /// Whom an account was connected to by this login, also when they do not belong to its organization any more. It
+    /// notes that it was used.
     fn person_of_account(
         &self,
         login: OutsideLogin,
         account: &OutsideAccount,
+        now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<(PersonId, MeansVersion)>, Self::Error>> + Send;
 
     /// Keeps one for [`UNKNOWN_LASTS`], in the place of any other that this browser came with by the login.
@@ -179,12 +233,19 @@ pub trait OutsidePeople: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Connected, Self::Error>> + Send;
 
+    /// Every account that gets somebody in as this person, or would if its login were turned on, oldest first. An
+    /// organization that has ended is left out.
+    fn own_accounts(
+        &self,
+        person: PersonId,
+    ) -> impl Future<Output = Result<Vec<ConnectedAccount>, Self::Error>> + Send;
+
     /// Writes down for the login's organization that nobody could come in by it, and why. `reference` is what they
     /// were shown.
     fn outside_login_failed(
         &self,
         login: OutsideLogin,
-        why: &str,
+        why: &NobodyCame,
         reference: &str,
         from: Option<CameFrom>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;

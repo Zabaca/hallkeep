@@ -167,13 +167,24 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::MailSettingsChanged { .. } | Event::MailSettingsRemoved => {
             "Change how letters are sent".to_owned()
         }
-        Event::LookChanged { app: Some(app), .. } => {
-            format!(
-                "Change where {} links to when signing in",
-                short(&app.title)
-            )
+        Event::LookChanged { app, changes } => {
+            let shows = changes
+                .iter()
+                .any(|one| one.field == "line" || one.field.starts_with("picture"));
+            match (app, shows) {
+                (Some(app), false) => {
+                    format!(
+                        "Change where {} links to when signing in",
+                        short(&app.title)
+                    )
+                }
+                (Some(app), true) => {
+                    format!("Change what {} shows when signing in", short(&app.title))
+                }
+                (None, false) => "Change where the sign-in page links to".to_owned(),
+                (None, true) => "Change what the sign-in page shows".to_owned(),
+            }
         }
-        Event::LookChanged { app: None, .. } => "Change where the sign-in page links to".to_owned(),
         Event::OrganizationChanged { .. } if risk == Risk::ShortensLog => {
             "Remove old entries of the audit log".to_owned()
         }
@@ -182,6 +193,16 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             "Go back to the certificate for SAML from before".to_owned()
         }
         Event::SamlKeyActivated { .. } => "Change the certificate for SAML".to_owned(),
+        Event::SamlAppKeyChanged {
+            app, back: true, ..
+        } => format!(
+            "Go back to the certificate from before for the app {}",
+            quoted(&app.title)
+        ),
+        Event::SamlAppKeyChanged { app, .. } => format!(
+            "Change the certificate for SAML of the app {}",
+            quoted(&app.title)
+        ),
         // None of these is risky by itself.
         _ => "Change something".to_owned(),
     }
@@ -1161,6 +1182,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             expires_at,
             back,
             since,
+            apps_stay: false,
             given,
             ..
         } => {
@@ -1182,6 +1204,31 @@ fn will(event: &Event, known: &[Known]) -> String {
                 "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is.{apps}"
             )
         }
+        // It waits for nobody by itself, and stands beside what does.
+        Event::SamlKeyActivated {
+            fingerprint,
+            expires_at,
+            ..
+        } => format!(
+            "Sign in to apps that are added from now on with another certificate for SAML. Its fingerprint (SHA-256) is {fingerprint}, and it ends on {}. Each app that is there stays with the one that it has.",
+            day(*expires_at)
+        ),
+        Event::SamlAppKeyChanged {
+            app,
+            fingerprint,
+            expires_at,
+            back,
+            ..
+        } => format!(
+            "Sign in to the app {} with {}. Its fingerprint (SHA-256) is {fingerprint}, and it ends on {}. An app that was not given this very one lets nobody in until it is.",
+            of(app),
+            if *back {
+                "the certificate from before"
+            } else {
+                "the certificate that new apps get"
+            },
+            day(*expires_at)
+        ),
         Event::SamlPersonIdChanged {
             app,
             member,
@@ -1668,6 +1715,7 @@ mod tests {
                 expires_at: datetime!(2032-01-09 12:00 UTC),
                 back,
                 since: datetime!(2027-01-10 01:05 +2),
+                apps_stay: false,
                 given,
             }])
         };
@@ -1704,6 +1752,48 @@ mod tests {
         ] {
             let said = says(&of(false, Some(SamlGiven { apps, more })), &ops());
             assert!(said[0].ends_with(says_it), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn another_key_for_one_app_names_the_app() {
+        let of = |back| {
+            asked(vec![Event::SamlAppKeyChanged {
+                app: hallkeep_core::Mention {
+                    id: hallkeep_core::AppId::new(),
+                    name: "wiki".to_owned(),
+                    title: "Wiki".to_owned(),
+                },
+                key: hallkeep_core::SamlKeyId::new(),
+                fingerprint: "AB:CD".to_owned(),
+                expires_at: datetime!(2032-01-09 12:00 UTC),
+                back,
+            }])
+        };
+        for (back, called, with) in [
+            (
+                false,
+                "Change the certificate for SAML of the app \"Wiki\"",
+                "the certificate that new apps get",
+            ),
+            (
+                true,
+                "Go back to the certificate from before for the app \"Wiki\"",
+                "the certificate from before",
+            ),
+        ] {
+            assert_eq!(title(&of(back)), called);
+            let said = says(&of(back), &ops());
+            assert_eq!(said.len(), 1);
+            assert!(
+                said[0].starts_with("Sign in to the app \"Wiki\""),
+                "{}",
+                said[0]
+            );
+            let ends = format!(
+                " with {with}. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
+            );
+            assert!(said[0].ends_with(&ends), "{}", said[0]);
         }
     }
 
@@ -1897,7 +1987,7 @@ mod tests {
         let usual = agreed(Part::Usual, [(Kind::Make, 40), (Kind::Match, 1)].into());
         assert_eq!(
             will(&usual, &[]),
-            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs. Whose each account is that is there already, only what the app has shown says. Look at it there first."
+            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs, opened again if it is closed. Whose each account is that is there already, only what the app has shown says. Look at it there first."
         );
         let deletions = agreed(Part::Deletions, [(Kind::Delete, 2)].into());
         assert_eq!(

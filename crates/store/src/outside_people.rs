@@ -4,10 +4,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, Connected, Event, FullySignedIn,
-    MeansVersion, MembershipId, Named, OrganizationId, OutsideAccount, OutsideButton, OutsideLogin,
-    OutsideLoginFailure, OutsideLoginId, OutsidePeople, OutsideWay, PersonId, Place, UNKNOWN_LASTS,
-    UnknownAccount, WAITING_OF_A_NETWORK, WhoseLogins,
+    BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, Connected, ConnectedAccount, Event,
+    FullySignedIn, MeansVersion, MembershipId, Named, NobodyCame, OrganizationId, OutsideAccount,
+    OutsideButton, OutsideLogin, OutsideLoginFailure, OutsideLoginId, OutsidePeople, OutsideWay,
+    PersonId, Place, UNKNOWN_LASTS, UnknownAccount, WAITING_OF_A_NETWORK, WhoseLogins,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -61,16 +61,22 @@ impl Store {
             let organizations: BTreeSet<_> = asked.iter().filter_map(whose).collect();
             let shown = |id: Uuid| {
                 format!(
-                    "SELECT organization_id, id, title::text AS title FROM outside_logins
-                    WHERE organization_id = '{id}' AND disabled_at IS NULL ORDER BY id"
+                    "SELECT l.organization_id, l.id, l.title::text AS title, o.title::text AS place
+                    FROM outside_logins l JOIN organizations o ON o.id = l.organization_id
+                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL ORDER BY l.id"
                 )
             };
             let mut buttons: HashMap<Uuid, Vec<OutsideButton>> = HashMap::new();
             for row in tx.of_each_organization(&organizations, shown).await? {
-                let Called(title) = row.try_get("title")?;
+                let (Called(title), Called(place)) = (row.try_get("title")?, row.try_get("place")?);
                 let login = OutsideLoginId::from_uuid(row.try_get("id")?);
                 let of = buttons.entry(row.try_get("organization_id")?);
-                of.or_default().push(OutsideButton { login, title });
+                let button = OutsideButton {
+                    login,
+                    title,
+                    place,
+                };
+                of.or_default().push(button);
             }
             let of = |of: &WhoseLogins| Some((*of, buttons.get(&whose(of)?)?.clone()));
             let found = asked.iter().filter_map(of).collect();
@@ -204,10 +210,11 @@ impl OutsidePeople for Store {
         &self,
         login: OutsideLogin,
         account: &OutsideAccount,
+        now: OffsetDateTime,
     ) -> Result<Option<(PersonId, MeansVersion)>> {
         self.system(System::FindPerson, |mut tx| async move {
-            let person: Option<Uuid> = sqlx::query_scalar(
-                "SELECT person_id FROM outside_people
+            let found: Option<(Uuid, Uuid)> = sqlx::query_as(
+                "SELECT id, person_id FROM outside_people
                 WHERE organization_id = $1 AND login_id = $2 AND issuer = $3 AND subject = $4",
             )
             .bind(login.organization().as_uuid())
@@ -216,8 +223,22 @@ impl OutsidePeople for Store {
             .bind(&account.subject)
             .fetch_optional(tx.connection())
             .await?;
-            let person = person.map(PersonId::from_uuid);
+            // The same is asked where nobody is known: none has the id zero.
+            let (id, person) = found.unwrap_or_default();
+            let person = found.map(|_| PersonId::from_uuid(person));
             let mut tx = tx.as_person(person.unwrap_or_else(nobody)).await?;
+            sqlx::query(
+                "UPDATE outside_people SET last_used_at = $3
+                WHERE person_id = $1 AND id = $2 AND login_id = $4
+                    AND outside_login_stands(login_id, $5, organization_id)",
+            )
+            .bind(tx.person())
+            .bind(id)
+            .bind(now)
+            .bind(login.id.as_uuid())
+            .bind(login.edition)
+            .execute(tx.connection())
+            .await?;
             let version: Option<i64> =
                 sqlx::query_scalar("SELECT means_version FROM people WHERE id = $1")
                     .bind(tx.person())
@@ -354,10 +375,18 @@ impl OutsidePeople for Store {
         .await
     }
 
+    async fn own_accounts(&self, person: PersonId) -> Result<Vec<ConnectedAccount>> {
+        self.as_person(person, |mut tx| async move {
+            let accounts = tx.own_accounts().await?;
+            Ok((tx, accounts))
+        })
+        .await
+    }
+
     async fn outside_login_failed(
         &self,
         login: OutsideLogin,
-        why: &str,
+        why: &NobodyCame,
         reference: &str,
         from: Option<CameFrom>,
     ) -> Result<()> {
@@ -381,7 +410,8 @@ impl OutsidePeople for Store {
             if let Some(Called(name)) = title {
                 let event = Event::OutsideLoginFailed {
                     login: Named { id: login.id, name },
-                    why: why.to_owned(),
+                    why: why.fault.clone(),
+                    brought_by_browser: why.brought_by_browser,
                 };
                 tx.record_for(None, reference, &event).await?;
             }
@@ -417,7 +447,7 @@ impl Tx<AsPerson> {
         now: OffsetDateTime,
     ) -> Result<Connected> {
         const TAKEN_UP: &str =
-            "UPDATE outside_people SET login_id = $4, address = $7, connected_at = $8
+            "UPDATE outside_people SET login_id = $4, address = $7, connected_at = $8, last_used_at = NULL
             WHERE person_id = $1 AND organization_id = $2 AND issuer = $5 AND subject = $6
                 AND outside_login_stands($4, $3, $2) AND $9::uuid IS NOT NULL";
         // Somebody else's row is not seen here, only that there is one.
@@ -454,13 +484,99 @@ impl Tx<AsPerson> {
             Connected::Over
         })
     }
+
+    /// See [`OutsidePeople::own_accounts`].
+    pub(crate) async fn own_accounts(&mut self) -> Result<Vec<ConnectedAccount>> {
+        let rows = sqlx::query(
+            "SELECT p.id, p.organization_id, p.login_id, p.address, p.subject, p.connected_at,
+                p.last_used_at, m.id AS membership_id, m.ended_at IS NULL AS belongs
+            FROM outside_people p JOIN memberships m USING (organization_id, person_id)
+            WHERE p.person_id = $1 AND p.login_id IS NOT NULL ORDER BY p.connected_at, p.id",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        let organizations = rows.iter().map(|row| row.try_get("organization_id"));
+        let organizations: BTreeSet<Uuid> = organizations.collect::<Result<_, _>>()?;
+        if organizations.is_empty() {
+            return Ok(Vec::new());
+        }
+        // What a login is called is its organization's, and a person reads none of it.
+        let named = |id: Uuid| {
+            format!(
+                "SELECT l.id, l.title::text AS title, o.title::text AS place, l.disabled_at IS NULL AS is_on
+                FROM outside_logins l JOIN organizations o ON o.id = l.organization_id
+                WHERE l.organization_id = '{id}'"
+            )
+        };
+        let mut logins = HashMap::new();
+        for row in self.of_each_organization(&organizations, named).await? {
+            let (Called(name), Called(place)) = (row.try_get("title")?, row.try_get("place")?);
+            let is_on: bool = row.try_get("is_on")?;
+            logins.insert(row.try_get::<Uuid, _>("id")?, (name, place, is_on));
+        }
+        let mut accounts = Vec::new();
+        for row in &rows {
+            let login: Uuid = row.try_get("login_id")?;
+            let Some((name, place, is_on)) = logins.get(&login).cloned() else {
+                continue;
+            };
+            accounts.push(ConnectedAccount {
+                id: row.try_get("id")?,
+                organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
+                membership: MembershipId::from_uuid(row.try_get("membership_id")?),
+                login: Named {
+                    id: OutsideLoginId::from_uuid(login),
+                    name,
+                },
+                place,
+                address: row.try_get("address")?,
+                subject: row.try_get("subject")?,
+                connected_at: row.try_get("connected_at")?,
+                last_used_at: row.try_get("last_used_at")?,
+                lets_in: is_on && row.try_get("belongs")?,
+            });
+        }
+        Ok(accounts)
+    }
+
+    /// From here on the account gets nobody in, behind [`hold`]. The row stays, so that whoever is ended later is
+    /// known by it still. What the login proved in a session that goes on is gone too, as with a password.
+    pub(crate) async fn take_account_off(&mut self, account: &ConnectedAccount) -> Result<()> {
+        sqlx::query("UPDATE outside_people SET login_id = NULL WHERE person_id = $1 AND id = $2")
+            .bind(self.person())
+            .bind(account.id)
+            .execute(self.connection())
+            .await?;
+        sqlx::query("DELETE FROM session_proofs WHERE person_id = $1 AND outside_login_id = $2")
+            .bind(self.person())
+            .bind(account.login.id.as_uuid())
+            .execute(self.connection())
+            .await?;
+        let login = account.login.clone();
+        let event = Event::OutsideLoginDisconnected { login };
+        self.record(Some(account.place()), None, &event).await
+    }
+
+    /// The same for all of them.
+    pub(crate) async fn take_accounts_off(&mut self) -> Result<()> {
+        for account in self.own_accounts().await? {
+            self.take_account_off(&account).await?;
+        }
+        // Also at an organization that has ended, and can be brought back.
+        sqlx::query("UPDATE outside_people SET login_id = NULL WHERE person_id = $1")
+            .bind(self.person())
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Acting, OutsideLogins, SessionId, Sessions, SignInRefusal, SignedInBy,
-        decide_fully_signed_in,
+        Acting, Changed, Means, MeansChange, OutsideLogins, SessionId, Sessions, SignInRefusal,
+        SignedInBy, decide_fully_signed_in,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use tokio::task::JoinSet;
@@ -514,7 +630,9 @@ mod tests {
     }
 
     async fn whose(store: &Store, login: OutsideLogin, subject: &str) -> Option<PersonId> {
-        let found = store.person_of_account(login, &account(subject)).await;
+        let found = store
+            .person_of_account(login, &account(subject), now())
+            .await;
         found.unwrap().map(|(person, _)| person)
     }
 
@@ -542,7 +660,7 @@ mod tests {
             issuer: format!("{ISSUER}/"),
             ..account("0042")
         };
-        let found = store.person_of_account(a.outside, &elsewhere).await;
+        let found = store.person_of_account(a.outside, &elsewhere, now()).await;
         assert_eq!(found, Ok(None));
         // Another organization has a login at the same server. There it is free, for somebody else too, and
         // neither hears of the other.
@@ -643,6 +761,25 @@ mod tests {
                 );
             }
         }
+        // What waits is of the login as it was when they came, whatever is said of it later.
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let unknown = came(store, a.outside).await;
+        let change = format!("{LOGIN} client_id = 'another'");
+        fixture.database.run(change).await;
+        let edition = format!(
+            "SELECT edition FROM outside_editions WHERE login_id = '{}'",
+            a.outside.id
+        );
+        let edition = fixture.database.value(edition).await.parse().unwrap();
+        let unknown = UnknownAccount {
+            login: OutsideLogin::of(a.organization, a.outside.id, edition),
+            ..unknown
+        };
+        let by = full(store, &a.member).await;
+        let account = account("0042");
+        let done = store.connect_account(&by, &unknown, &account, None, now());
+        assert_eq!(done.await, Ok(Connected::Over));
         // By a login of an organization that they are not of.
         let fixture = Fixture::create().await;
         let theirs = connects(&fixture.store, &fixture.a.member, fixture.b.outside, "1");
@@ -660,7 +797,9 @@ mod tests {
             Connected::Done
         );
         let comes = async |cookie| {
-            let found = store.person_of_account(a.outside, &account("0042")).await;
+            let found = store
+                .person_of_account(a.outside, &account("0042"), now())
+                .await;
             let (person, version) = found.unwrap().expect("they are known");
             let by = SignedInBy::OutsideLogin(a.outside);
             let by = hallkeep_core::JustShown::new(by, version);
@@ -707,6 +846,135 @@ mod tests {
             Connected::Done
         );
         assert_eq!(whose(store, another, "0042").await, Some(a.member.person));
+    }
+
+    /// Refusal R60: somebody sees every account that gets somebody in as them, and none of anybody else's. One that they
+    /// take off gets nobody in from then on, is nobody else's, and is theirs again only when they connect it.
+    #[tokio::test]
+    async fn an_account_is_listed_and_taken_off_by_its_person_alone() {
+        let fixture = Fixture::create().await;
+        fixture.database.run("DELETE FROM outside_people").await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        for (member, login, subject) in [
+            (&a.shared, a.outside, "here"),
+            (&b.shared, b.outside, "there"),
+            (&a.member, a.outside, "another's"),
+        ] {
+            let done = connects(store, member, login, subject).await;
+            assert_eq!(done, Connected::Done);
+        }
+        let person = a.shared.person;
+        let listed = async || {
+            let all = store.own_accounts(person).await.unwrap();
+            let said = |one: &ConnectedAccount| {
+                let used = one.last_used_at.is_some();
+                format!("{} {} {} {used}", one.subject, one.place, one.lets_in)
+            };
+            all.iter().map(said).collect::<Vec<_>>().join(", ")
+        };
+        assert_eq!(whose(store, a.outside, "here").await, Some(person));
+        assert_eq!(
+            listed().await,
+            "here Organization a true true, there Organization b true false"
+        );
+        // It says so where one gets nobody in for now, since that can change without them.
+        let off = format!(
+            "UPDATE outside_logins SET disabled_at = now() WHERE id = '{}'",
+            b.outside.id
+        );
+        fixture.database.run(off).await;
+        let by = Acting::operator(a.organization);
+        end_membership(store, &by, a.shared.membership)
+            .await
+            .unwrap();
+        assert_eq!(
+            listed().await,
+            "here Organization a false true, there Organization b false false"
+        );
+        let fixture = Fixture::create().await;
+        fixture.database.run("DELETE FROM outside_people").await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        assert_eq!(
+            connects(store, &a.member, a.outside, "0042").await,
+            Connected::Done
+        );
+        let (found, version) = store
+            .person_of_account(a.outside, &account("0042"), now())
+            .await
+            .unwrap()
+            .unwrap();
+        let comes = async |cookie, version| {
+            let by = SignedInBy::OutsideLogin(a.outside);
+            let by = hallkeep_core::JustShown::new(by, version);
+            store.start_session(found, by, [cookie; 32], now()).await
+        };
+        assert!(comes(1, version).await.unwrap().is_ok());
+        let id = store.own_accounts(found).await.unwrap()[0].id;
+        let take_off = MeansChange::TakeAccountOff { id };
+        let other = full(store, &a.admin).await;
+        let done = store.change_means(&other, &take_off, now()).await;
+        assert_eq!(done, Ok(Changed::Gone));
+        assert_eq!(whose(store, a.outside, "0042").await, Some(found));
+
+        // The session that goes on has both.
+        let proves = format!(
+            "INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                outside_login_id, outside_edition)
+            SELECT gen_random_uuid(), '{}', '{}', 'outside_login', organization_id, now(), login_id, edition
+            FROM outside_editions WHERE login_id = '{}'",
+            a.member.session.as_uuid(),
+            found.as_uuid(),
+            a.outside.id
+        );
+        fixture.database.run(proves).await;
+        let by = full(store, &a.member).await;
+        let done = store.change_means(&by, &take_off, now()).await;
+        assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
+        assert_eq!(whose(store, a.outside, "0042").await, None);
+        assert_eq!(store.own_accounts(found).await, Ok(vec![]));
+        // Whoever had come by it is out, and so is whoever was on the way in.
+        let late = comes(2, version).await.unwrap();
+        assert_eq!(late, Err(SignInRefusal::OutsideLoginChanged));
+        let open = format!(
+            "SELECT string_agg(id::text, ',') FROM sessions WHERE person_id = '{}' AND revoked_at IS NULL",
+            found.as_uuid()
+        );
+        let own = a.member.session.as_uuid().to_string();
+        assert_eq!(fixture.database.value(open).await, own);
+        let proofs = format!(
+            "SELECT string_agg(method, ',') FROM session_proofs WHERE session_id = '{own}'"
+        );
+        assert_eq!(fixture.database.value(proofs).await, "passkey");
+        let noted = "SELECT concat(kind, details #>> '{login,name}', actor_id) FROM audit_log
+            WHERE organization_id IS NOT NULL ORDER BY id DESC LIMIT 1";
+        let title = "SELECT title FROM outside_logins ORDER BY organization_id = (
+            SELECT organization_id FROM outside_people) DESC LIMIT 1";
+        let title = fixture.database.value(title).await;
+        assert_eq!(
+            fixture.database.value(noted).await,
+            format!("outside_login_disconnected{title}{}", a.member.membership)
+        );
+        let done = store.change_means(&by, &take_off, now()).await;
+        assert_eq!(done, Ok(Changed::Gone));
+        let theirs = connects(store, &a.admin, a.outside, "0042").await;
+        assert_eq!(theirs, Connected::SomebodyElses);
+        assert_eq!(
+            connects(store, &a.member, a.outside, "0042").await,
+            Connected::Done
+        );
+        assert_eq!(whose(store, a.outside, "0042").await, Some(found));
+
+        // By no statement of theirs does one come back while the login is off.
+        let off = "UPDATE outside_people SET login_id = NULL; UPDATE outside_logins SET disabled_at = now()";
+        fixture.database.run(off).await;
+        let again = store.as_person(found, |mut tx| async move {
+            let sql = format!("UPDATE outside_people SET login_id = '{}'", a.outside.id);
+            let done = tx.connection().execute(AssertSqlSafe(sql)).await;
+            done.map_err(Error::from)?;
+            Ok::<_, Error>((tx, ()))
+        });
+        let state = "42501".to_owned();
+        assert_eq!(again.await, Err(Error::Refused { state }));
     }
 
     /// Refusal R60: in this version nobody turns a login on but by SQL, as somebody who runs the database. Nothing

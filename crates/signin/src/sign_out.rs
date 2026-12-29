@@ -59,9 +59,9 @@ pub async fn page<S: Storage>(
     let (id, request) = request.unzip();
     let for_app = request.and_then(|request| request.app);
     // The app's look, under the line of this server: nobody is signing in to it.
-    let look = app.named(for_app.as_ref()).await?.look;
+    let way = app.named(for_app.as_ref()).await?;
     show(&SignOutPage {
-        frame: Frame::of(&here).looking(&look),
+        frame: Frame::of(&here).looking(&way.look, &way.owner),
         name,
         app: for_app.map(|app| app.title),
         request: id.map(|id| id.to_string()),

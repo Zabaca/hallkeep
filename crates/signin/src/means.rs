@@ -135,6 +135,10 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/ways-in/passkeys/{id}/name", post(own::rename::<S>))
         .route("/ways-in/passkeys/{id}/remove", post(own::remove::<S>))
         .route(
+            "/ways-in/accounts/{id}/remove",
+            post(own::take_account_off::<S>),
+        )
+        .route(
             "/ways-in/password",
             get(password::set_page::<S>).post(password::set::<S>),
         )

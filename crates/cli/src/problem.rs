@@ -501,11 +501,19 @@ pub(crate) fn with_commands(text: &str) -> String {
     });
     let text = text.replace(", with \"saml\"", ", with \"hallkeep saml add\"");
     let text = text.replace("in `was`", "with --was");
+    let text = text.replace(
+        "the same request with \"apps_stay\": true",
+        "the same command with --apps-stay",
+    );
     let parts: Vec<_> = text
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
         .collect();
-    let text = parts.join("\"");
+    // Which app it is stands beside the request, and is a word of the command.
+    let text = parts
+        .join("\"")
+        .replace("--app\" with \"app\": \"", "--app ")
+        .replace("--app\" with \"app\"", "--app APP\"");
     // What an app with SAML alone has is changed by a command of its own.
     if text.contains("\"--address\"") || text.contains("\"--attribute\"") {
         return text.replace("\"hallkeep app change ", "\"hallkeep saml change ");
@@ -576,6 +584,7 @@ fn command_for(request: &str) -> Option<String> {
         }
         ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
+        ("POST", ["saml", "keys", key, "sign"]) => format!("hallkeep saml sign-with {key} --app"),
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
@@ -617,6 +626,8 @@ fn command_for(request: &str) -> Option<String> {
         ("PATCH", ["apps", app, "look"]) => format!("hallkeep look set --app {app}"),
         ("GET", ["apps", app, "roles"]) => format!("hallkeep app-role list {app}"),
         ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
+        ("GET", ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app}"),
+        ("DELETE", ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app} --off"),
         ("DELETE", ["apps", app, "organizations", ""]) => format!("hallkeep app close {app} --to"),
         ("POST", ["apps", app, "offers"]) => format!("hallkeep offer make {app} --to"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
@@ -711,6 +722,18 @@ mod tests {
             (
                 "Look: \"GET /api/v1/organizations/northwind/saml\". Or \"POST /api/v1/organizations/northwind/saml/keys\".",
                 "Look: \"hallkeep saml show\". Or \"hallkeep saml new-key\".",
+            ),
+            (
+                "Say so: \"POST /api/v1/organizations/northwind/saml/keys/0193/sign\" with \"app\": \"notes\".",
+                "Say so: \"hallkeep saml sign-with 0193 --app notes\".",
+            ),
+            (
+                "Say so of it: \"POST /api/v1/organizations/northwind/saml/keys/KEY/sign\" with \"app\", where KEY is its id.",
+                "Say so of it: \"hallkeep saml sign-with KEY --app APP\", where KEY is its id.",
+            ),
+            (
+                "First: the same request with \"apps_stay\": true.",
+                "First: the same command with --apps-stay.",
             ),
             (
                 "Say so before anybody opens it: \"another_account\": true.",

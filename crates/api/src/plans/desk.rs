@@ -10,12 +10,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, Through};
+use hallkeep_core::{Acting, OrganizationId, Through};
+use time::OffsetDateTime;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 use uuid::Uuid;
 
+use crate::mail::Times;
 use crate::problem::{Code, Problem};
 
 /// How many files are worked on at once in one copy of the program...
@@ -23,6 +25,10 @@ const MADE_AT_ONCE: usize = 2;
 /// ...and how many plans are applied, which mostly wait for the database. Those have places of their
 /// own, so that nobody who may only read keeps them from someone who may change something.
 const APPLIED_AT_ONCE: usize = 4;
+/// ...and how many pictures are drawn anew. The reader takes one at a time.
+const DRAWN_AT_ONCE: usize = 1;
+/// How many pictures an organization may send in an hour. Each is read and drawn anew.
+const PICTURES_AN_HOUR: usize = 30;
 /// How many requests of one caller are here at once, with the one that has its turn.
 const OF_ONE_CALLER: usize = 5;
 /// The same for an organization, of which one has its turn as well.
@@ -34,6 +40,26 @@ const WAITS: Duration = Duration::from_secs(5);
 pub struct Desks {
     pub making: Desk,
     pub applying: Desk,
+    pub drawing: Desk,
+    pictures: Times,
+}
+
+impl Desks {
+    /// Counts one more picture that an organization sends, or says when it can send one again.
+    pub fn one_more_picture(&self, of: OrganizationId, now: OffsetDateTime) -> Result<(), Problem> {
+        let in_an_hour = (PICTURES_AN_HOUR, time::Duration::HOUR);
+        let counted = self.pictures.one_more(of, now, in_an_hour);
+        counted.map_err(|wait| Problem {
+            retry_after: Some(wait.whole_seconds().max(1).unsigned_abs()),
+            ..Problem::new(
+                Code::TooManyRequests,
+                format!(
+                    "{PICTURES_AN_HOUR} pictures were sent within an hour. Nothing was changed."
+                ),
+                "Wait, then send it again.",
+            )
+        })
+    }
 }
 
 impl Default for Desks {
@@ -41,6 +67,8 @@ impl Default for Desks {
         Self {
             making: Desk::with(MADE_AT_ONCE),
             applying: Desk::with(APPLIED_AT_ONCE),
+            drawing: Desk::with(DRAWN_AT_ONCE),
+            pictures: Times::default(),
         }
     }
 }

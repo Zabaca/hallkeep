@@ -45,9 +45,11 @@ pub enum Does {
     SpeaksToAnotherApp,
     SpeaksForAnotherServer,
     RefusesOurSecret,
+    RefusesWhatWeAsk,
     AnswersNothing,
     IsAway,
     KeepsTheAddress,
+    HasNotVerifiedIt,
 }
 
 pub struct Theirs {
@@ -92,7 +94,7 @@ impl Theirs {
         let mut claims = json!({
             "iss": THEIRS, "sub": subject, "aud": US, "nonce": began["nonce"],
             "iat": now, "exp": now + 300, "name": "Robin <Vega>",
-            "email": address, "email_verified": true,
+            "email": address, "email_verified": does != Does::HasNotVerifiedIt,
         });
         let mut say = |name: &str, value: &str| claims[name] = value.into();
         match does {
@@ -151,6 +153,9 @@ impl Theirs {
             "/token" if does == Does::AnswersNothing => return Err(NotSent::NoAnswer),
             "/token" if does == Does::RefusesOurSecret => {
                 (401, json!({ "error": "invalid_client" }))
+            }
+            "/token" if does == Does::RefusesWhatWeAsk => {
+                (400, json!({ "error": "invalid_scope" }))
             }
             "/token" => {
                 let form = question.form.as_ref().unwrap();
@@ -846,6 +851,8 @@ async fn what_a_browser_brings_back_is_written_down_nowhere() {
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writes.clone())
         .finish();
+    // While there is only one, a line that another test comes by first is taken for one that nobody listens to.
+    let _another = tracing::Dispatch::new(tracing_subscriber::registry());
     let _here = tracing::subscriber::set_default(listens);
     let all = All::start().await;
     let admin = all.admin().await;

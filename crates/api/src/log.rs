@@ -332,6 +332,10 @@ pub struct Details {
     /// Since when that key had stood beside the one that signed.
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     since: Option<OffsetDateTime>,
+    /// Whether the apps that were there stayed with the key that they were answered with, each until it goes over by
+    /// itself.
+    #[schema(nullable = false)]
+    apps_stay: Option<bool>,
     // 32c
     /// Who was called so at the app before, the last one last. The member opens there what was theirs, and is
     /// among them when they got back what they were called. Of somebody who could not open the app, it is who
@@ -381,6 +385,12 @@ pub struct Details {
     /// left, and whose id was in it.
     #[schema(nullable = false)]
     had_by: Option<Who>,
+    /// Which account the app was told to delete: SHA-256 over the app's own id for it.
+    #[schema(nullable = false)]
+    account: Option<String>,
+    /// Whether somebody said yes to deleting this one, and not only to how the app is looked after.
+    #[schema(nullable = false)]
+    agreed: Option<bool>,
     /// Others here who had one of the addresses that were in the account.
     #[schema(nullable = false)]
     beside: Option<Vec<Who>>,
@@ -727,6 +737,9 @@ fn fields(changes: &[Change]) -> String {
         "family_name" => "last name".to_owned(),
         "needs_full_name" => "whether it needs a first and a last name".to_owned(),
         "colour" => "the colour".to_owned(),
+        "line" => "the line of text".to_owned(),
+        "picture" => "the picture".to_owned(),
+        "picture_dark" => "the picture for dark screens".to_owned(),
         "help_address" => "the address for help".to_owned(),
         "terms_address" => "the address of the terms".to_owned(),
         "privacy_address" => "the address of the privacy notice".to_owned(),
@@ -822,9 +835,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("changes_way_in", Some(member), None, _) => Some(format!("start a recovery for {member}")),
         ("changes_mail", ..) => Some("change how letters are sent".to_owned()),
         ("changes_sign_in_page", _, _, Some(app)) => {
-            Some(format!("change what the sign-in page of {app} links to"))
+            Some(format!("change what the sign-in page of {app} shows"))
         }
-        ("changes_sign_in_page", ..) => Some("change what the sign-in page links to".to_owned()),
+        ("changes_sign_in_page", ..) => Some("change what the sign-in page shows".to_owned()),
         // From before it was written down, or by a later version.
         _ => None,
     };
@@ -886,7 +899,10 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
     let each = counts.iter().map(|(kind, many)| {
         let (one, more) = match kind {
             Kind::Make => ("is made", "are made"),
-            Kind::Match => ("is there and becomes theirs", "are there and become theirs"),
+            Kind::Match => (
+                "is there and becomes theirs, opened again if it is closed",
+                "are there and become theirs, opened again if they are closed",
+            ),
             Kind::Change => ("is changed", "are changed"),
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
@@ -1104,7 +1120,16 @@ pub fn did(event: &Event) -> String {
         Event::SamlKeyActivated { back: true, .. } => {
             "went back to the key for SAML that signed before".to_owned()
         }
+        Event::SamlKeyActivated {
+            apps_stay: true, ..
+        } => "began to sign with another key for SAML, while each app that was there stayed with its own"
+            .to_owned(),
         Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
+        Event::SamlAppKeyChanged { app, back, .. } => format!(
+            "had {} answered with the {} key for SAML",
+            app.title,
+            if *back { "former" } else { "new" }
+        ),
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
         // 44
         Event::OutsideLoginAdded { login, set_up } => {
@@ -1130,11 +1155,25 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginConnected { login } => {
             format!("connected an account of theirs at {}", login.name)
         }
-        Event::OutsideLoginFailed { login, why } => format!(
-            "could not come in by the outside login {}. {}",
-            login.name,
-            hallkeep_outside::Fault::named(why).map_or(why.clone(), |fault| fault.to_string())
-        ),
+        Event::OutsideLoginDisconnected { login } => {
+            format!("took off the account that they had at {}", login.name)
+        }
+        Event::OutsideLoginFailed {
+            login,
+            why,
+            brought_by_browser,
+        } => {
+            let fault = hallkeep_outside::Fault::named(why);
+            let why = fault.map_or(why.clone(), |fault| fault.to_string());
+            let login = &login.name;
+            if *brought_by_browser {
+                format!(
+                    "could not come in by the outside login {login}. Only the browser says why, and anybody can write that: try the login before you change anything. It says: {why}"
+                )
+            } else {
+                format!("could not come in by the outside login {login}. {why}")
+            }
+        }
         // 32c
         Event::SamlPersonIdChanged {
             app, member, was, ..
@@ -1169,6 +1208,10 @@ pub fn did(event: &Event) -> String {
         }
         Event::BroughtPasswordEnded { member } => format!(
             "ended the password that came with {} from another login server, since nobody used it in time",
+            member.name
+        ),
+        Event::BroughtNameChanged { member } => format!(
+            "changed the sign-in name that came with {} from another login server to the one that they have there by now",
             member.name
         ),
         Event::AppPersonIdKept { app, member } => format!(
@@ -1244,6 +1287,23 @@ pub fn did(event: &Event) -> String {
                 format!("had accounts in {} deleted: {}", app(one), accounts(counts))
             }
         },
+        Event::AccountDeletionSent {
+            app: one,
+            member,
+            agreed,
+            ..
+        } => {
+            let since = if *agreed {
+                ", as somebody had said yes to"
+            } else {
+                ", who can open it no more"
+            };
+            format!(
+                "told {} to delete the account of {}{since}",
+                app(one),
+                member.name
+            )
+        }
         Event::AccountAnswered {
             app: one,
             member,

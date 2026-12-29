@@ -29,6 +29,7 @@ mod called;
 mod changes;
 mod codes;
 mod customers;
+mod deletions;
 mod departures;
 mod ending;
 mod error;
@@ -176,8 +177,10 @@ struct Pages {
     /// Whose apps are, and how they look.
     apps_shown: Together<hallkeep_core::AppId, hallkeep_core::OfApp>,
     /// The look of the only organization.
-    only_look: Together<(), hallkeep_core::Look>,
+    only_look: Together<(), (String, hallkeep_core::Look)>,
     outside_buttons: Together<hallkeep_core::WhoseLogins, Vec<hallkeep_core::OutsideButton>>,
+    /// The pictures of looks, by their organizations and hashes.
+    pictures: Together<(Uuid, String), Arc<[u8]>>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
     /// By their links.
@@ -272,7 +275,7 @@ impl Store {
     /// The same, over the connections of another kind of work.
     fn over(&self, lane: &Lane, limits: scope::Limits) -> Self {
         let Lane { pool, open } = lane.clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         let limits = match self.limits {
             scope::Limits::PATIENT => scope::Limits::PATIENT,
             _ => limits,

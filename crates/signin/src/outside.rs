@@ -552,6 +552,7 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     let text = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
     let of = of_theirs(&by, &login);
     let said = said(here, others, of, &used, text, returned, now).await?;
+    let said = said.map_err(|why| why.fault);
     let came = said.and_then(|said| Came::of(&said, &login.settings));
     let came = match came {
         Ok(came) => came,
@@ -573,6 +574,22 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     })
 }
 
+/// Why nobody is known by what came back.
+pub struct NotSaid {
+    pub fault: Fault,
+    /// It is by what stood in the address, where anybody can write anything. The other server was not asked yet.
+    pub brought_by_browser: bool,
+}
+
+impl From<Fault> for NotSaid {
+    fn from(fault: Fault) -> Self {
+        Self {
+            fault,
+            brought_by_browser: false,
+        }
+    }
+}
+
 /// What the other server says of whoever came back, with everything about it checked. `begun` is what was kept when
 /// they left.
 pub async fn said<O: Sends>(
@@ -583,24 +600,29 @@ pub async fn said<O: Sends>(
     begun: &str,
     returned: Returned,
     now: OffsetDateTime,
-) -> Result<Result<Said, Fault>, Problem> {
+) -> Result<Result<Said, NotSaid>, Problem> {
     let kept = match Begun::read(begun) {
         Ok(kept) => kept,
-        Err(fault) => return Ok(Err(fault)),
+        Err(fault) => return Ok(Err(fault.into())),
     };
     let mut server = match others.server(of, used, now).await? {
         Ok(server) => server,
-        Err(not) => return Ok(Err(not.fault)),
+        Err(not) => return Ok(Err(not.fault.into())),
     };
     let came = match kept.back(returned, used, &server, browser(here)?, now) {
         Ok(came) => came,
-        Err(fault) => return Ok(Err(fault)),
+        Err(fault) => {
+            return Ok(Err(NotSaid {
+                fault,
+                brought_by_browser: true,
+            }));
+        }
     };
     let finished = came.finish(&others.sends, &mut server, now);
     let said = others.asks(of.organization, finished).await;
     // Also after a fault: it knows when it was last asked for its keys.
     others.keep(of.settings, server, now);
-    said
+    Ok(said?.map_err(NotSaid::from))
 }
 
 #[cfg(test)]

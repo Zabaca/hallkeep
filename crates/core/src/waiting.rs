@@ -12,10 +12,13 @@
 //! step and a pending request are found only together with it, so neither goes on in another browser.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{AppId, CameFrom, Look, Mention, OfApp, PersonId, RequestId, StepId, Storage};
+use crate::{
+    AppId, CameFrom, Look, Mention, OfApp, OrganizationId, PersonId, RequestId, StepId, Storage,
+};
 
 /// How long a passkey may take, from asking for it to using it.
 pub const STEP_LASTS: Duration = Duration::minutes(5);
@@ -97,9 +100,17 @@ pub trait Waiting: Storage {
     fn of_app(&self, app: AppId)
     -> impl Future<Output = Result<Option<OfApp>, Self::Error>> + Send;
 
-    /// The look of the only organization there is, which a sign-in for no app shows. With several,
-    /// none is set.
-    fn only_look(&self) -> impl Future<Output = Result<Look, Self::Error>> + Send;
+    /// The title and the look of the only organization there is, which a sign-in for no app shows. With
+    /// several, both are empty.
+    fn only_look(&self) -> impl Future<Output = Result<(String, Look), Self::Error>> + Send;
+
+    /// The bytes of a picture that a look of the organization names, for anybody who knows both. None
+    /// when there is no such picture, which is also said where there is no such organization.
+    fn picture(
+        &self,
+        organization: OrganizationId,
+        hash: &str,
+    ) -> impl Future<Output = Result<Option<Arc<[u8]>>, Self::Error>> + Send;
 
     /// Takes a request out, so that of any number of answers one is given. Whether this is the one.
     fn take_request(

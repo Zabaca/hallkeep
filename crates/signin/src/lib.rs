@@ -39,6 +39,7 @@ mod moves;
 mod outside;
 mod pages;
 mod passkeys;
+mod picture;
 mod problem;
 mod recover;
 mod setup;
@@ -208,6 +209,10 @@ pub fn routes<S: Storage>(
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))
+        .route(
+            "/look/picture/{organization}/{file}",
+            get(picture::send::<S>),
+        )
         .fallback(async || Problem::NotFound)
         .layer(DefaultBodyLimit::max(LONGEST_BODY))
         .layer(from_fn(problem::dress))

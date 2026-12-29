@@ -80,6 +80,7 @@ impl Reading {
             Some(AskedAbout {
                 id_there: person.known_as.uuid.to_string(),
                 login: person.known_as.login.clone(),
+                writes_login: person.changes_login,
                 address: person.address.clone()?,
             })
         });
@@ -123,9 +124,7 @@ impl Reading {
                             .filter(|here| !here.eq_ignore_ascii_case(address))
                             .cloned(),
                         login: person.known_as.login.clone(),
-                        login_here: login_here
-                            .filter(|here| **here != person.known_as.login)
-                            .cloned(),
+                        login_here: login_here.cloned(),
                         ids: ids.collect(),
                         comes_in: self.comes_in(*id),
                         here,
@@ -272,9 +271,12 @@ impl Reading {
         let logins = self.moving.people.iter();
         let logins = logins.filter(|(id, person)| self.wrote_login(**id, person));
         let logins = logins.map(|(id, _)| id);
+        let wrote_logins = self.moving.people.keys();
+        let wrote_logins = wrote_logins.filter(|id| self.is_known_to_have_written(**id));
         ChangedThere {
             since: self.changed.since,
             logins: logins.filter_map(comes).collect(),
+            wrote_logins: wrote_logins.filter_map(comes).collect(),
             people: newest(&self.changed.last),
             signed_up: newest(&self.changed.signed_up),
             before: before.filter_map(|(id, _)| comes(id)).collect(),
@@ -290,6 +292,11 @@ impl Reading {
 
     fn wrote(&self, id: TheirPerson) -> Wrote {
         self.changed.wrote.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Whether the log says that they wrote what they sign in as.
+    fn is_known_to_have_written(&self, id: TheirPerson) -> bool {
+        self.wrote(id).has_login_they_wrote
     }
 
     /// Or may have, for all that the log tells.
@@ -417,7 +424,8 @@ impl Reading {
             let came_as_another = list
                 .people
                 .get(&named)
-                .is_some_and(|one| one.login_here.is_some());
+                .and_then(|one| one.login_here.as_ref())
+                .is_some_and(|here| here.stays.is_some());
             if comes.tells_login && came_as_another {
                 without
                     .entry(named)

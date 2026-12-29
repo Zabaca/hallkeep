@@ -45,209 +45,287 @@
    "takes": "robin@northwind.example"
   },
   {
+   "name": "good-prefix-list",
+   "what": "The signature names a prefix that is declared outside of the assertion",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
+   "name": "good-prefix-list-of-the-list",
+   "what": "The same for the list of what is signed",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
+   "name": "good-prefix-list-twice",
+   "what": "Both of them name it",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
+   "name": "good-prefix-list-inside",
+   "what": "The prefix is declared where it is used, in the assertion",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
+   "name": "good-prefix-list-default",
+   "what": "The signature names the default namespace too, which is declared outside",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
    "name": "wrapped-1",
    "what": "The signed answer inside the signature of a forged one",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "wrapped-2",
    "what": "The signed answer beside its signature, in a forged one",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "wrapped-3",
    "what": "A forged assertion before the signed one",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "one-assertion"
   },
   {
    "name": "wrapped-4",
    "what": "The signed assertion inside a forged one",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "wrapped-5",
    "what": "A forged assertion with the signature, the signed one behind it",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "wrapped-6",
    "what": "The signed assertion inside the signature of a forged one",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "wrapped-7",
    "what": "A forged assertion in Extensions, before the signed one",
-   "refuses": "one-assertion"
+   "refuses": "one-assertion",
+   "says": "one-assertion"
   },
   {
    "name": "wrapped-8",
    "what": "The signed assertion in an Object of the signature of a forged one",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "same-id-before",
    "what": "As 3, and the forged one has the same ID",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "same-id-behind",
    "what": "The forged one with the same ID stands behind",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "same-id-around",
    "what": "As 4, with the same ID",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "same-id-signature-moved",
    "what": "As 5, with the same ID",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "unsigned-behind",
    "what": "One that nobody signed behind the signed one",
-   "refuses": "one-assertion"
+   "refuses": "one-assertion",
+   "says": "one-assertion"
   },
   {
    "name": "in-advice",
    "what": "The signed one, in the advice of a forged one",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "signature"
   },
   {
    "name": "signature-in-extensions",
    "what": "The signature stands in Extensions with the signed one, the forged one where it belongs",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "signature-in-status",
    "what": "The signed one is hidden in the details of the status",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "two-signed",
    "what": "Two assertions, both signed",
-   "refuses": "one-assertion"
+   "refuses": "one-assertion",
+   "says": "signature"
   },
   {
    "name": "two-in-signed-response",
    "what": "Two assertions in an answer that is signed",
-   "refuses": "one-assertion"
+   "refuses": "one-assertion",
+   "says": "one-assertion"
   },
   {
    "name": "another-id-attribute",
    "what": "The answer has the ID of the signed one in another namespace",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "id-twice-by-namespace",
    "what": "The forged one has two IDs, one of them that of the signed one",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "id-in-two-letters",
    "what": "The forged one has the ID of the signed one as Id",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "id-in-small-letters",
    "what": "The forged one has the ID of the signed one as id",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "id-of-xml",
    "what": "The forged one has the ID of the signed one as xml:id",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "signature-under-xml-xmlns",
    "what": "A signature whose namespace is declared where none can be (The Fragile Lock, 2025)",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "signature"
   },
   {
    "name": "unsigned",
    "what": "Nothing is signed",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "signature-empty",
    "what": "The signature has no value",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "altered-name",
    "what": "Another name after signing",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "altered-around",
    "what": "The answer is signed, and its assertion was changed",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
+  },
+  {
+   "name": "altered-prefix",
+   "what": "A prefix that the signature names stands for something else, outside of the assertion",
+   "refuses": "signature",
+   "certificate": "northwind-after.pem",
+   "says": "signature"
   },
   {
    "name": "altered-digest",
    "what": "Another name, with the right digest for it",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "digest-in-a-comment",
    "what": "The right digest for another name, in a comment (CVE-2025-29775)",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "two-signed-infos",
    "what": "Two lists of what is signed, the forged one first (CVE-2025-29774)",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "two-signed-infos-behind",
    "what": "The same, the forged one behind",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "void-digest",
    "what": "A relative namespace, where some libraries take the digest of nothing, which was signed once",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "form"
   },
   {
    "name": "void-signature",
    "what": "The same for the list of what is signed, with a signature over nothing",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "form"
   },
   {
    "name": "covers-nothing",
    "what": "Signed, and the list of what is signed is empty",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "covers-something-else",
    "what": "Signed is something with another ID that is not there",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "signature"
   },
   {
    "name": "covers-another-site",
    "what": "What is signed stands at another site",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "algorithm"
   },
   {
    "name": "covers-a-file",
    "what": "What is signed is a file of ours",
-   "refuses": "signature"
+   "refuses": "signature",
+   "says": "algorithm"
   },
   {
    "name": "two-references",
    "what": "Two things are signed by one signature",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "signature"
   },
   {
    "name": "name-left-out",
    "what": "A rule in the signature leaves the name out of what is signed",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "algorithm"
   },
   {
    "name": "a-program-in-it",
    "what": "A stylesheet in the signature says what is signed",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "algorithm"
   },
   {
    "name": "comments-signed",
@@ -258,57 +336,68 @@
   {
    "name": "sha1",
    "what": "Signed with SHA-1",
-   "refuses": "algorithm"
+   "refuses": "algorithm",
+   "says": "algorithm"
   },
   {
    "name": "sha1-digest",
    "what": "Signed with SHA-256, over a digest with SHA-1",
-   "refuses": "algorithm"
+   "refuses": "algorithm",
+   "says": "algorithm"
   },
   {
    "name": "hmac-with-certificate",
    "what": "A signature with a shared secret, which is the certificate",
-   "refuses": "algorithm"
+   "refuses": "algorithm",
+   "says": "algorithm"
   },
   {
    "name": "hmac-with-public-key",
    "what": "A signature with a shared secret, which is the public key",
-   "refuses": "algorithm"
+   "refuses": "algorithm",
+   "says": "algorithm"
   },
   {
    "name": "hmac-with-nothing",
    "what": "A signature with a shared secret, which is the nothing",
-   "refuses": "algorithm"
+   "refuses": "algorithm",
+   "says": "algorithm"
   },
   {
    "name": "another-certificate",
    "what": "Signed by another customer, whose certificate comes along",
-   "refuses": "certificate"
+   "refuses": "certificate",
+   "says": "certificate"
   },
   {
    "name": "another-certificate-hidden",
    "what": "Signed by another customer, with the right certificate beside it",
-   "refuses": "certificate"
+   "refuses": "certificate",
+   "says": "certificate"
   },
   {
    "name": "another-certificate-both",
    "what": "Both certificates come along",
-   "refuses": "certificate"
+   "refuses": "certificate",
+   "says": "certificate"
   },
   {
    "name": "old-certificate",
    "what": "Signed with the key that they had before",
-   "refuses": "certificate"
+   "refuses": "certificate",
+   "says": "certificate"
   },
   {
    "name": "bare-key",
    "what": "A bare key comes along in place of a certificate",
-   "refuses": "certificate"
+   "refuses": "certificate",
+   "says": "certificate"
   },
   {
    "name": "inside-is-another",
    "what": "The assertion is signed by a stranger, inside an answer that nobody signed",
-   "refuses": "certificate"
+   "refuses": "certificate",
+   "says": "certificate"
   },
   {
    "name": "comment-in-name",
@@ -343,202 +432,242 @@
   {
    "name": "element-in-name",
    "what": "An element inside the name",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "two-names",
    "what": "Two names",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "no-name",
    "what": "An empty name",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "name"
   },
   {
    "name": "doctype",
    "what": "A DOCTYPE",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "doctype-in-small-letters",
    "what": "A doctype, which is no XML",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "doctype-entity",
    "what": "An entity that writes the name",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "doctype-file",
    "what": "An entity that is a file of ours",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "doctype-attribute",
    "what": "An attribute that the DOCTYPE makes an ID",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "doctype-laughs",
    "what": "Entities in entities, a thousand million times",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "two-roots",
    "what": "A second answer behind the first",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "attribute-twice",
    "what": "An attribute twice",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "undeclared-prefix",
    "what": "A prefix that nobody declared",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "cut",
    "what": "The end is missing",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "another-namespace",
    "what": "Elements with the right names in a namespace that looks right",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "signature"
   },
   {
    "name": "another-root",
    "what": "An answer about signing out",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "signature"
   },
   {
    "name": "assertion-alone",
    "what": "An assertion that is in no answer",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "encoding-that-lies",
    "what": "It says that it is in an encoding in which it reads otherwise",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "encrypted",
    "what": "An encrypted assertion",
-   "refuses": "encrypted"
+   "refuses": "encrypted",
+   "says": "encrypted"
   },
   {
    "name": "encrypted-beside",
    "what": "An encrypted one beside the signed one",
-   "refuses": "encrypted"
+   "refuses": "encrypted",
+   "says": "encrypted"
   },
   {
    "name": "for-another-app",
    "what": "For another app of theirs",
-   "refuses": "audience"
+   "refuses": "audience",
+   "says": "audience"
   },
   {
    "name": "for-nobody-in-particular",
    "what": "It does not say for whom",
-   "refuses": "audience"
+   "refuses": "audience",
+   "says": "audience"
   },
   {
    "name": "for-us-and-only-another",
    "what": "Two restrictions, and only one has us in it",
-   "refuses": "audience"
+   "refuses": "audience",
+   "says": "audience"
   },
   {
    "name": "unknown-condition",
    "what": "A condition that we do not know",
-   "refuses": "audience"
+   "refuses": "audience",
+   "says": "audience"
   },
   {
    "name": "to-another-address",
    "what": "It is for another address",
-   "refuses": "address"
+   "refuses": "address",
+   "says": "address"
   },
   {
    "name": "sent-to-another-address",
    "what": "The answer around it is for another address",
-   "refuses": "address"
+   "refuses": "address",
+   "says": "address"
   },
   {
    "name": "from-another-issuer",
    "what": "Signed by them in the name of another",
-   "refuses": "issuer"
+   "refuses": "issuer",
+   "says": "issuer"
   },
   {
    "name": "issuer-of-the-answer",
    "what": "The answer around it names another",
-   "refuses": "issuer"
+   "refuses": "issuer",
+   "says": "issuer"
   },
   {
    "name": "to-another-request",
    "what": "It answers a request that this browser did not make",
-   "refuses": "request"
+   "refuses": "request",
+   "says": "request"
   },
   {
    "name": "to-another-request-inside",
    "what": "The answer around it says ours, what is signed says another",
-   "refuses": "request"
+   "refuses": "request",
+   "says": "request"
   },
   {
    "name": "to-no-request",
    "what": "Nobody asked",
-   "refuses": "request"
+   "refuses": "request",
+   "says": "request"
   },
   {
    "name": "to-no-request-inside",
    "what": "Only the part that nobody signed says that it answers ours",
-   "refuses": "request"
+   "refuses": "request",
+   "says": "request"
   },
   {
    "name": "too-late",
    "what": "It was over a while ago",
-   "refuses": "time"
+   "refuses": "time",
+   "says": "time"
   },
   {
    "name": "too-early",
    "what": "It begins in an hour",
-   "refuses": "time"
+   "refuses": "time",
+   "says": "time"
   },
   {
    "name": "without-end",
    "what": "It says of no end",
-   "refuses": "time"
+   "refuses": "time",
+   "says": "time"
   },
   {
    "name": "not-for-whoever-brings-it",
    "what": "Whoever brings it has to show a key",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "without-confirmation",
    "what": "It does not say how whoever brings it is known",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "old-version",
    "what": "Version 1.1",
-   "refuses": "form"
+   "refuses": "form",
+   "says": "form"
   },
   {
    "name": "they-said-no",
    "what": "They said no, with an assertion all the same",
-   "refuses": "status"
+   "refuses": "status",
+   "says": "status"
   },
   {
    "name": "they-said-no-alone",
    "what": "They said no",
-   "refuses": "status"
+   "refuses": "status",
+   "says": "status"
   },
   {
    "name": "no-assertion",
    "what": "They said yes and nothing else, signed",
-   "refuses": "one-assertion"
+   "refuses": "one-assertion",
+   "says": "one-assertion"
   }
  ]
 }

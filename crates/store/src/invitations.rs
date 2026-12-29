@@ -3669,6 +3669,7 @@ mod tests {
         run("DELETE FROM passwords WHERE person_id = $1;
             DELETE FROM second_steps WHERE person_id = $1;
             DELETE FROM person_emails WHERE person_id = $1;
+            UPDATE outside_people SET login_id = NULL WHERE person_id = $1;
             UPDATE passkeys SET credential_id = 'theirs' WHERE person_id = $1")
         .await;
         let shown = JustShown::with(SignedInBy::Passkey, MeansVersion::default(), b"theirs");
@@ -3700,6 +3701,9 @@ mod tests {
         let show_address = "INSERT INTO person_emails (id, person_id, address, verified_at, given)
             VALUES (uuidv7(), $1, 'late@example.com', now(), true)";
         let change_password = "UPDATE passwords SET changed_at = now() WHERE person_id = $1";
+        let connect_account = "UPDATE outside_people p SET connected_at = now(), login_id = (
+                SELECT id FROM outside_logins l WHERE l.organization_id = p.organization_id LIMIT 1)
+            WHERE person_id = $1";
         for (happens, asks) in [
             (add_passkey, "passkey"),
             (set_password, "passkey password"),
@@ -3707,6 +3711,9 @@ mod tests {
             (set_up_step, "passkey password step"),
             (change_codes, "passkey password step"),
             (show_address, "passkey password step address"),
+            (connect_account, "passkey password step address account"),
+            // Taken off and connected again it is another one.
+            (connect_account, "passkey password step address account"),
         ] {
             run(happens).await;
             let keeps = ticks(&seen, |_| true);
@@ -3735,21 +3742,22 @@ mod tests {
                 (SELECT count(*) FROM passwords WHERE person_id = $1),
                 (SELECT count(*) FROM second_steps WHERE person_id = $1),
                 (SELECT count(verified_at) FROM person_emails WHERE person_id = $1),
+                (SELECT count(login_id) FROM outside_people WHERE person_id = $1),
                 (SELECT string_agg(id::text, ',') FROM sessions
                     WHERE person_id = $1 AND revoked_at IS NULL))";
         let left = left.replace("$1", &format!("'{id}'"));
         let left = fixture.database.value(left).await;
         assert!(
-            left.ends_with(&format!(" 0 0 0 {}", session.as_uuid())),
+            left.ends_with(&format!(" 0 0 0 0 {}", session.as_uuid())),
             "{left}"
         );
         assert!(!left.contains("another"), "{left}");
         let log = "SELECT string_agg(kind, ' ' ORDER BY kind)
             FROM (SELECT DISTINCT kind FROM audit_log
-                WHERE kind LIKE '%removed' OR kind = 'address_given_up') l";
+                WHERE kind LIKE '%removed' OR kind IN ('address_given_up', 'outside_login_disconnected')) l";
         assert_eq!(
             fixture.database.value(log).await,
-            "address_given_up passkey_removed password_removed recovery_codes_removed second_step_removed"
+            "address_given_up outside_login_disconnected passkey_removed password_removed recovery_codes_removed second_step_removed"
         );
     }
 

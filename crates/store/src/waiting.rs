@@ -2,11 +2,12 @@
 //! when there is none (ticket 10b).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use hallkeep_core::{
-    AppId, CameFrom, Look, OfApp, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId,
-    STEP_LASTS, StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON,
-    Waiting,
+    AppId, CameFrom, Look, OfApp, OrganizationId, PendingRequest, REQUEST_LASTS,
+    REQUESTS_OF_A_BROWSER, RequestId, STEP_LASTS, StepId, Visitor, WAITING_IN_ALL,
+    WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON, Waiting,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -249,7 +250,18 @@ impl Waiting for Store {
             .await
     }
 
-    async fn only_look(&self) -> Result<Look> {
+    async fn picture(&self, organization: OrganizationId, hash: &str) -> Result<Option<Arc<[u8]>>> {
+        // What is not a hash names nothing, and is not asked about.
+        let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+        if hash.len() != 64 || !hash.bytes().all(is_hex) {
+            return Ok(None);
+        }
+        let key = (organization.as_uuid(), hash.to_owned());
+        self.together(|store| &store.pages.pictures, key, Self::pictures)
+            .await
+    }
+
+    async fn only_look(&self) -> Result<(String, Look)> {
         let found = self.together(|store| &store.pages.only_look, (), Self::only_looks);
         Ok(found.await?.unwrap_or_default())
     }

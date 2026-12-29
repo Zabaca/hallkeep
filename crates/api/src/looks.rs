@@ -1,16 +1,24 @@
 //! What an organization, and each of its apps, shows of itself on the pages of the way in (ticket 43).
 
+use std::future::Future;
+
 use axum::http::Method;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_config::values;
-use hallkeep_core::{AppId, Look, LookChange, LookNow, Permission, Ref, Thing};
+use hallkeep_core::{
+    Acting, AppId, Look, LookChange, LookNow, NewPicture, Permission, PictureOf, Ref, Thing,
+};
+use hallkeep_look::picture::{self, Picture, Refused};
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
 
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::Read;
-use crate::problem::Problem;
+use crate::fields::{Read, text, wrong};
+use crate::plans::{Desks, apart};
+use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::Short;
 use crate::{Storage, rules};
@@ -18,10 +26,133 @@ use crate::{Storage, rules};
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[];
 
+const PICTURE: &str = "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it.";
+
+/// The bytes of a JSON body with the largest file that is taken, in base64.
+const LONGEST_PICTURE: usize = 700 * 1024;
+
+/// One white dot.
+const SAMPLE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEUaf2RUs9sEAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==";
+
+/// A route that sets one of the two pictures of a look, from the file in the body.
+fn put<S: Storage, F>(
+    path: &'static str,
+    id: &'static str,
+    summary: &'static str,
+    needs: Permission,
+    run: fn(Call<S>) -> F,
+) -> Route<S>
+where
+    F: Future<Output = Result<Answer, Problem>> + Send + 'static,
+{
+    Route::inside(
+        Method::PUT,
+        path,
+        id,
+        summary,
+        needs,
+        Shape::of::<LookShown>(),
+        run,
+    )
+    .more(PICTURE)
+    .takes::<PictureToKeep>()
+    .takes_picture()
+    .longest(LONGEST_PICTURE)
+    .versioned()
+    .tells_version()
+}
+
+/// A route that takes one of them away.
+fn remove<S: Storage, F>(
+    path: &'static str,
+    id: &'static str,
+    summary: &'static str,
+    needs: Permission,
+    run: fn(Call<S>) -> F,
+) -> Route<S>
+where
+    F: Future<Output = Result<Answer, Problem>> + Send + 'static,
+{
+    Route::inside(
+        Method::DELETE,
+        path,
+        id,
+        summary,
+        needs,
+        Shape::of::<LookShown>(),
+        run,
+    )
+    .versioned()
+    .tells_version()
+}
+
+fn pictures<S: Storage>() -> [Route<S>; 8] {
+    let own = Permission::ChangeOrganization;
+    let apps = Permission::ManageApps;
+    [
+        put(
+            "/look/picture",
+            "put_look_picture",
+            "Sets the picture that the organization's sign-in pages show.",
+            own,
+            keep_light,
+        ),
+        remove(
+            "/look/picture",
+            "remove_look_picture",
+            "Takes away the picture of the organization's sign-in pages.",
+            own,
+            remove_light,
+        ),
+        put(
+            "/look/picture-dark",
+            "put_look_picture_dark",
+            "Sets the picture that the organization's sign-in pages show on a dark screen.",
+            own,
+            keep_dark,
+        ),
+        remove(
+            "/look/picture-dark",
+            "remove_look_picture_dark",
+            "Takes away the picture for dark screens of the organization's sign-in pages.",
+            own,
+            remove_dark,
+        ),
+        put(
+            "/apps/{app}/look/picture",
+            "put_app_look_picture",
+            "Sets the picture that the sign-in pages of an app show in place of the organization's.",
+            apps,
+            keep_light,
+        ),
+        remove(
+            "/apps/{app}/look/picture",
+            "remove_app_look_picture",
+            "Takes away the picture of an app's sign-in pages.",
+            apps,
+            remove_light,
+        ),
+        put(
+            "/apps/{app}/look/picture-dark",
+            "put_app_look_picture_dark",
+            "Sets the picture that the sign-in pages of an app show on a dark screen.",
+            apps,
+            keep_dark,
+        ),
+        remove(
+            "/apps/{app}/look/picture-dark",
+            "remove_app_look_picture_dark",
+            "Takes away the picture for dark screens of an app's sign-in pages.",
+            apps,
+            remove_dark,
+        ),
+    ]
+}
+
 const COLOUR: &str = "The colour fills the side of the page where people answer. What stands on it, buttons too, is drawn so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page.";
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
-    vec![
+    let mut all = vec![
         Route::inside(
             Method::GET,
             "/look",
@@ -69,7 +200,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .takes::<LookToChange>()
         .versioned()
         .tells_version(),
-    ]
+    ];
+    all.extend(pictures());
+    all
 }
 
 /// The parts of a look. Each is null where it is not set.
@@ -78,6 +211,9 @@ pub struct LookParts {
     /// The one colour.
     #[schema(required = true, example = "#1a7f64")]
     colour: Option<String>,
+    /// One line of their own words, shown under the name of whoever says it.
+    #[schema(required = true, example = "Welcome back. Lost? Ask the front desk.")]
+    line: Option<String>,
     /// Where somebody who cannot get in asks for help.
     #[schema(required = true, example = "https://example.com/help")]
     help_address: Option<String>,
@@ -87,15 +223,48 @@ pub struct LookParts {
     /// Where it says what is done with what is known of somebody.
     #[schema(required = true, example = "https://example.com/privacy")]
     privacy_address: Option<String>,
+    /// The picture that the pages show.
+    #[schema(required = true)]
+    picture: Option<PictureShown>,
+    /// The one for a dark screen. Without it the other is shown there too.
+    #[schema(required = true)]
+    picture_dark: Option<PictureShown>,
+}
+
+/// A picture as it is kept: a PNG, which anybody can fetch who knows where.
+#[derive(Serialize, ToSchema)]
+pub struct PictureShown {
+    /// From the root of this server.
+    #[schema(
+        example = "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png"
+    )]
+    address: String,
+    #[schema(example = 240)]
+    width: u32,
+    #[schema(example = 72)]
+    height: u32,
+}
+
+impl From<PictureOf> for PictureShown {
+    fn from(picture: PictureOf) -> Self {
+        Self {
+            address: picture.address(),
+            width: picture.width,
+            height: picture.height,
+        }
+    }
 }
 
 impl From<Look> for LookParts {
     fn from(look: Look) -> Self {
         Self {
             colour: look.colour,
+            line: look.line,
             help_address: look.help_address,
             terms_address: look.terms_address,
             privacy_address: look.privacy_address,
+            picture: look.picture.map(Into::into),
+            picture_dark: look.picture_dark.map(Into::into),
         }
     }
 }
@@ -139,6 +308,10 @@ pub struct LookToChange {
     /// Written `#rgb`, `#rrggbb`, `rgb()`, `hsl()` or `oklch()`, and kept as `#rrggbb`.
     #[schema(max_length = 100)]
     colour: Option<String>,
+    /// One line of plain words, with nothing in it that could be read as a link, an email address or a
+    /// number to call. It waits for a person when an agent sends it.
+    #[schema(max_length = 120)]
+    line: Option<String>,
     /// Each address begins with https:// and has no name or password in it.
     #[schema(max_length = 2000)]
     help_address: Option<String>,
@@ -150,6 +323,10 @@ pub struct LookToChange {
 
 fn colour(value: &Value) -> Read<String> {
     rules::held(value, values::colour)
+}
+
+fn words(value: &Value) -> Read<String> {
+    rules::held(value, values::look_line)
 }
 
 fn link(value: &Value) -> Read<String> {
@@ -171,14 +348,126 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(LookShown::answer(found.map_err(failed)?))
 }
 
+/// What a picture is set from.
+#[derive(ToSchema)]
+#[schema(example = json!({ "picture": SAMPLE }))]
+#[allow(dead_code, reason = "it describes what `keep` reads")]
+pub struct PictureToKeep {
+    /// The file in base64. The file itself can be the body instead.
+    #[schema(max_length = 700_000)]
+    picture: String,
+}
+
+fn file(value: &Value) -> Read<Vec<u8>> {
+    STANDARD.decode(text(value)?).or_else(|_| {
+        let fix = "Send the file in base64, or as the body itself.";
+        wrong("This is not base64.", fix)
+    })
+}
+
+async fn keep_light<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    keep(call, false).await
+}
+
+async fn keep_dark<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    keep(call, true).await
+}
+
+async fn remove_light<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let change = LookChange {
+        picture: Some(None),
+        ..LookChange::default()
+    };
+    made(call, change).await
+}
+
+async fn remove_dark<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let change = LookChange {
+        picture_dark: Some(None),
+        ..LookChange::default()
+    };
+    made(call, change).await
+}
+
+/// Draws anew what was sent, which alone is kept. Read one at a time for each organization before it
+/// waits for the one turn of the program.
+async fn keep<S: Storage>(mut call: Call<S>, dark: bool) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let sent = body.need("picture", "the file in base64", file);
+    let sent = body.done(sent)?;
+    call.desks
+        .one_more_picture(call.by.organization(), call.now)?;
+    let drawn = draw(&call.desks, &call.by, sent).await?;
+    let new = Some(Some(NewPicture {
+        png: drawn.png().to_vec(),
+        width: drawn.width(),
+        height: drawn.height(),
+    }));
+    let change = match dark {
+        false => LookChange {
+            picture: new,
+            ..LookChange::default()
+        },
+        true => LookChange {
+            picture_dark: new,
+            ..LookChange::default()
+        },
+    };
+    made(call, change).await
+}
+
+/// The same from the base64 of a request that was kept.
+pub(crate) async fn drawn(desks: &Desks, by: &Acting, sent: &str) -> Result<Picture, Problem> {
+    let sent = STANDARD.decode(sent).map_err(Problem::failed)?;
+    draw(desks, by, sent).await
+}
+
+async fn draw(desks: &Desks, by: &Acting, sent: Vec<u8>) -> Result<Picture, Problem> {
+    let place = desks.drawing.place(by).await?;
+    let (_, drawn) = apart(place, move || picture::clean(&sent)).await?;
+    drawn.map_err(|refused| {
+        let to_do = to_do(refused);
+        Problem::new(
+            Code::PictureRefused,
+            format!("{refused} Nothing was changed."),
+            to_do,
+        )
+    })
+}
+
+/// What to do about a file that is not taken. The limits of a file are said only to one that may be
+/// over them.
+pub(crate) fn to_do(refused: Refused) -> &'static str {
+    match refused {
+        Refused::TooManyBytes | Refused::TooWide => {
+            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side; of a photo, one of some 300 by 400."
+        }
+        Refused::TooDetailed => "Of a photo, send one of some 300 by 400.",
+        Refused::TooManyWebpBytes => "Save it as PNG and send that.",
+        Refused::OtherKind | Refused::Animated => "Send a still PNG, JPEG or WebP picture.",
+        Refused::Broken => "Save it again and send that.",
+    }
+}
+
+async fn made<S: Storage>(call: Call<S>, change: LookChange) -> Result<Answer, Problem> {
+    let app = wanted(&call)?;
+    let changed = call
+        .storage
+        .change_look(&call.by, app.as_ref(), call.version, &change)
+        .await;
+    Ok(LookShown::answer(changed.map_err(failed)?))
+}
+
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = wanted(&call)?;
     let mut body = std::mem::take(&mut call.body);
     let change = LookChange {
         colour: body.may_end("colour", colour),
+        line: body.may_end("line", words),
         help_address: body.may_end("help_address", link),
         terms_address: body.may_end("terms_address", link),
         privacy_address: body.may_end("privacy_address", link),
+        ..LookChange::default()
     };
     body.done(Some(()))?;
     let changed = call

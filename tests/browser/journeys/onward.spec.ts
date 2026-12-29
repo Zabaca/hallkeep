@@ -3,7 +3,7 @@
 // names of these tests stand in crates/hallkeep/tests/forms.rs, beside each address that takes a form.
 
 import type { Page } from "@playwright/test";
-import { App, anotherOrganization } from "../app.ts";
+import { App, anotherOrganization, everybodyFromElsewhere } from "../app.ts";
 import { ask, held } from "../console.ts";
 import { expect, type Hallkeep, setUp, test } from "../hallkeep.ts";
 import { digitsOf } from "../post.ts";
@@ -172,6 +172,25 @@ test("signing up leads on to the app, and the digits alone do for whoever is kno
   await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
   await asks(2);
   await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+});
+
+test("somebody signed in signs up as who they are, and it leads on to the app", async ({
+  hallkeep,
+  page,
+}) => {
+  const app = await begin(hallkeep, page, ["passkey"]);
+  const signUp = `${hallkeep.address}/api/v1/organizations/northwind-dental/apps/wiki/sign-up`;
+  const on = await page.request.post(signUp, {
+    headers: { origin: hallkeep.address },
+    data: { owner: ROBIN },
+  });
+  expect(on.ok(), await on.text()).toBe(true);
+  await everybodyFromElsewhere(hallkeep);
+  await page.goto(app.address);
+  await follow(page, "Sign up to Wiki");
+  await expect(page.getByText("You are invited to Customers of Wiki, as its owner.")).toBeVisible();
+  await press(page, "Sign up as Robin Vega");
+  await expect(hello(page)).toBeVisible();
 });
 
 test("showing an address leads on to an app that asks for no more", async ({ hallkeep, page }) => {

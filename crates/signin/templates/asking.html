@@ -12,7 +12,7 @@ the same whatever the reason was that they were turned away: see `asking.rs`. -#
 <input type="hidden" name="form" value="{{ frame.form }}">{% for (name, value) in &ask.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
 {% if ask.is_among_apps() %}<button class="b">Ask for {{ ask.title }} again</button>
 {% else %}<div class="f"><label for="why">Why do you need it? (optional)</label><input class="in" id="why" name="why" type="text" maxlength="300" autocomplete="off"></div>
-<button class="b yes">Ask for access</button>
+<button class="b{% if !ask.is_beside %} yes{% endif %}">Ask for access</button>
 {% endif %}</form>
 {% else if ask.waits_for_most && !ask.is_among_apps() %}<p>You wait for ten answers already. You can ask again when one comes or its 30 days are over.</p>
 {% endif %}</div>

@@ -9,8 +9,8 @@
 <body>
 <main class="door">
 <div class="ask">
-<p class="place">Hallkeep</p>
-<div><h1>Going on to {{ app }}</h1></div>
+{% let place = "Hallkeep" %}{% include "place.html" %}
+<div><h1>Going on to {{ app }}</h1>{% if let Some(by) = &line.by %}{% let owner = by.owner.as_str() %}{% include "says.html" %}{% endif %}</div>
 <div class="last">
 {% include "links.html" %}
 <p class="soft small">If this page stays, press the button.</p>

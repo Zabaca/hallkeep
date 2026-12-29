@@ -11,10 +11,11 @@
 <body>
 <main class="door">
 <div class="ask">
-<p class="place">{{ frame.place }}</p>
+{% let look = &frame.look %}{% let place = frame.place.as_str() %}{% include "place.html" %}
 <div>
 <h1{% block size %}{% endblock %}>{% block question %}{% endblock %}</h1>
 {% block more %}{% endblock %}
+{% let look = &frame.look %}{% let owner = frame.owner.as_str() %}{% include "says.html" %}
 </div>
 <div class="last">
 {% let look = &frame.look %}{% include "links.html" %}

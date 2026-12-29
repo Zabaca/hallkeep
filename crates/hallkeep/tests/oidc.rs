@@ -369,7 +369,8 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     for name in names {
         assert!(listed("claims_supported", &name), "{name}");
     }
-    let through = "SELECT json_build_object('id', id, 'name', name) FROM organizations";
+    let through = "SELECT json_build_object('id', id, 'name', name, 'title', title)
+        FROM organizations";
     let through = server.database.value(through).await;
     let through: Value = serde_json::from_str(&through).unwrap();
     assert_eq!(id["organization"], through);
@@ -378,6 +379,9 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     assert_eq!((&access["sub"], &access["sid"]), (&id["sub"], &id["sid"]));
     assert_eq!(number(&access, "exp") - number(&access, "iat"), 300);
     assert_eq!(access["client_id"], app.client_id.as_str());
+    // For an API that asks nobody: which organization, and nothing of it that can change.
+    assert_eq!(access["organization"], json!({ "id": through["id"] }));
+    assert!(access.get("roles").is_none() && access.get("groups").is_none());
 
     let told = userinfo(&server, &tokens["access_token"]).await;
     assert_eq!(told.status, 200, "{}", told.body);
@@ -481,6 +485,36 @@ async fn asked_first(browser: &mut Browser, app: &App) -> (String, Page) {
     let page = browser.get(&to).await;
     assert_eq!(page.status, 200, "{}", page.body);
     (to, page)
+}
+
+/// A request can name another organization than the app's. The button for that one's login says whose it is.
+#[tokio::test]
+async fn a_button_for_an_outside_login_says_whose_it_is() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let other = hallkeep_core::OrganizationId::new();
+    let made = format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{other}', 'other', 'The Other Company')"
+    );
+    server.database.run(made).await;
+    server.database.outside_login(other).await;
+    let button = "<small>The login of The Other Company</small>";
+    for (names, is_there) in [
+        (vec![("organization", other.to_string())], true),
+        (vec![], false),
+    ] {
+        let names: Vec<_> = names
+            .iter()
+            .map(|(name, is)| (*name, is.as_str()))
+            .collect();
+        let mut stranger = server.browser();
+        let to = stranger.get(&app.asking(&names)).await.onward();
+        let page = stranger.get(&to).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert_eq!(page.body.contains(button), is_there, "{}", page.body);
+        assert_eq!(page.body.contains("/outside/go/"), is_there);
+    }
 }
 
 /// They press "Not now", or "Go on without it", and the app is told nothing.

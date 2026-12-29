@@ -27,7 +27,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::hashing::Sets;
 use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
-use crate::pages::{Frame, show, show_as};
+use crate::pages::{Frame, Way, said_of, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, onward, with_cookie};
@@ -172,15 +172,7 @@ struct JoinPage {
     session: String,
     /// They signed in too long ago to join without doing so again.
     signs_in_first: bool,
-    makes_passkey: bool,
-    /// Whoever reads the mail that comes to the address of the invitation can get in there as them.
-    code_is_enough: bool,
-    /// The passkey that they just used is not among those that they are asked about.
-    keeps_passkey: bool,
-    /// They are signed in on another device, where joining signs them out.
-    is_elsewhere: bool,
-    /// What they are asked about.
-    asks: Vec<Row>,
+    theirs: Theirs,
     /// Something of it is new since they were asked.
     is_new: bool,
 }
@@ -191,13 +183,56 @@ impl JoinPage {
     }
 }
 
+/// What somebody who is signed in is asked about before they join, and what joining does to them.
+#[derive(Default)]
+pub struct Theirs {
+    pub makes_passkey: bool,
+    /// Whoever reads the mail that comes to the address that they join with can get in there as them.
+    pub code_is_enough: bool,
+    /// The passkey that they just used is not among those that they are asked about.
+    pub keeps_passkey: bool,
+    /// They are signed in on another device, where joining signs them out.
+    pub is_elsewhere: bool,
+    /// What they are asked about.
+    pub asks: Vec<Row>,
+}
+
+impl Theirs {
+    /// With a tick at what they have said is theirs, `keeps`.
+    pub fn of(joins: &ToJoin, keeps: &Keeps) -> Self {
+        let row = |one: &Opens| Row {
+            is_ticked: keeps.mine.contains(&one.key()),
+            ..Row::of(one)
+        };
+        let is_passkey = |one: &Opens| matches!(one, Opens::Passkey(_));
+        Self {
+            // Whoever is asked about something is told on the next page, once it is known what is left.
+            makes_passkey: joins.opens.is_empty() && joins.needs_passkey(&Keeps::default()),
+            code_is_enough: joins.code_is_enough(),
+            keeps_passkey: joins.opens.iter().any(is_passkey) && joins.used_passkey,
+            is_elsewhere: joins.signed_in_elsewhere,
+            asks: joins.opens.iter().map(row).collect(),
+        }
+    }
+}
+
+/// What somebody joins, and by which page.
+pub struct Joins {
+    /// The path of the page. Its steps are below it.
+    pub at: String,
+    /// The organization's title.
+    pub to: String,
+    pub way: Way,
+    /// What the page's address holds, to go back with the button.
+    pub fields: Vec<(&'static str, String)>,
+}
+
 /// What stops working, before it does.
 #[derive(Template)]
 #[template(path = "join_stops.html")]
-struct StopsPage {
+pub struct StopsPage {
     frame: Frame,
-    link: String,
-    invited: Invited,
+    joins: Joins,
     session: String,
     /// What they were asked about and what they ticked, to go back with the button.
     fields: Vec<String>,
@@ -243,7 +278,7 @@ impl Typed {
     }
 
     /// For what has no page of its own to say it on.
-    fn faults(&self) -> Vec<WrongField> {
+    pub fn faults(&self) -> Vec<WrongField> {
         let wrong = [
             ("given_name", self.wrong_given),
             ("family_name", self.wrong_family),
@@ -257,13 +292,13 @@ impl Typed {
 }
 
 /// One thing that lets somebody in as them.
-struct Row {
-    key: String,
-    what: String,
+pub struct Row {
+    pub key: String,
+    pub what: String,
     /// Words of ours with days in them, and nothing that somebody typed.
-    more: HtmlSafeOutput<String>,
+    pub more: HtmlSafeOutput<String>,
     /// They have said that it is theirs.
-    is_ticked: bool,
+    pub is_ticked: bool,
 }
 
 impl Row {
@@ -297,6 +332,16 @@ impl Row {
             Opens::Address { address, .. } => {
                 let more = "Whoever reads its mail can get in".to_owned();
                 (address.clone(), more)
+            }
+            Opens::Account(account) => {
+                let used = account.last_used_at.as_ref().map(day);
+                let used = used.map_or_else(
+                    || "not used since".to_owned(),
+                    |day| format!("last used on {day}"),
+                );
+                let made = day(&account.connected_at);
+                let more = format!("An account elsewhere, connected on {made}, {used}");
+                (said_of(account), more)
             }
         };
         Self {
@@ -385,18 +430,30 @@ async fn page_again<S: Storage>(
     }
     if joins.opens.is_empty() || !parts.faults().is_empty() {
         let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
-        let frame = frame.looking(&page.invited.look);
+        let frame = frame.looking(&page.invited.look, &page.invited.to);
         return show(&JoinPage {
             frame,
             typed: parts,
             ..page
         });
     }
-    let page = stops_page(&app, frame, named, invited, &session, &joins, &keeps);
-    show(&StopsPage {
-        typed: parts,
-        ..page
-    })
+    let to = by_link(&named, invited);
+    show(&stops_page(
+        &app, frame, to, &session, &joins, &keeps, parts,
+    ))
+}
+
+fn by_link(link: &str, invited: Invited) -> Joins {
+    Joins {
+        at: format!("/invitation/{link}"),
+        way: Way {
+            by: None,
+            look: invited.look,
+            owner: invited.to.clone(),
+        },
+        to: invited.to,
+        fields: Vec::new(),
+    }
 }
 
 /// Someone who has just signed in.
@@ -442,7 +499,7 @@ async fn shown<S: Storage>(
             None => (invited.name.clone().unwrap_or_default(), Typed::default()),
         };
         return show(&InvitationPage {
-            frame: frame.looking(&invited.look),
+            frame: frame.looking(&invited.look, &invited.to),
             link,
             name,
             typed,
@@ -479,22 +536,21 @@ async fn look_again<S: Storage>(
 }
 
 /// What stops working if they keep no more than this.
-fn stops_page<S: Storage>(
+pub fn stops_page<S: Storage>(
     app: &App<S>,
     frame: Frame,
-    link: String,
-    invited: Invited,
+    to: Joins,
     session: &Session,
     joins: &ToJoin,
     keeps: &Keeps,
+    typed: Typed,
 ) -> StopsPage {
     let lost = joins.lost(keeps);
     let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
     StopsPage {
-        typed: Typed::default(),
-        frame: frame.looking(&invited.look),
-        link,
-        invited,
+        typed,
+        frame: frame.on(to.way.clone()),
+        joins: to,
         session: session.id.as_uuid().to_string(),
         fields: fields(joins, keeps),
         loses_for_good: !app.sends_mail && lost.iter().any(is_address),
@@ -515,29 +571,15 @@ async fn join_page<S: Storage>(
     keeps: &Keeps,
 ) -> Result<JoinPage, Problem> {
     let home = app.storage.home(session).await;
-    let opens = joins.iter().flat_map(|joins| &joins.opens);
-    let is_passkey = |one: &Opens| matches!(one, Opens::Passkey(_));
-    let asks_of_passkeys = opens.clone().any(is_passkey);
-    let row = |one: &Opens| Row {
-        is_ticked: keeps.mine.contains(&one.key()),
-        ..Row::of(one)
-    };
-    let asks: Vec<_> = opens.map(row).collect();
     Ok(JoinPage {
-        frame: Frame::of(here).looking(&invited.look),
+        frame: Frame::of(here).looking(&invited.look, &invited.to),
         link,
         invited,
         name: home.map_err(Problem::stored::<S>)?.name,
         typed: Typed::default(),
         session: session.id.as_uuid().to_string(),
         signs_in_first: joins.is_none(),
-        // Whoever is asked about something is told on the next page, once it is known what is left.
-        makes_passkey: asks.is_empty()
-            && joins.is_some_and(|joins| joins.needs_passkey(&Keeps::default())),
-        code_is_enough: joins.is_some_and(ToJoin::code_is_enough),
-        keeps_passkey: asks_of_passkeys && joins.is_some_and(|joins| joins.used_passkey),
-        is_elsewhere: joins.is_some_and(|joins| joins.signed_in_elsewhere),
-        asks,
+        theirs: joins.map_or_else(Theirs::default, |joins| Theirs::of(joins, keeps)),
         is_new: false,
     })
 }
@@ -594,7 +636,7 @@ struct Pressed {
 /// each has a name of its own.
 #[derive(Default, Deserialize)]
 #[serde(transparent)]
-struct Ticked(HashMap<String, String>);
+pub struct Ticked(HashMap<String, String>);
 
 const ASKED: &str = "asked-";
 const MINE: &str = "mine-";
@@ -604,7 +646,7 @@ const SURE: &str = "sure";
 const BACK_TO_ALL: &str = "back";
 
 impl Ticked {
-    fn keeps(&self) -> Keeps {
+    pub fn keeps(&self) -> Keeps {
         let with = |start: &str| -> BTreeSet<String> {
             let keys = self.0.keys().filter_map(|name| name.strip_prefix(start));
             keys.map(str::to_owned).collect()
@@ -615,11 +657,11 @@ impl Ticked {
         }
     }
 
-    fn is_sure(&self) -> bool {
+    pub fn is_sure(&self) -> bool {
         self.0.contains_key(SURE)
     }
 
-    fn goes_back(&self) -> bool {
+    pub fn goes_back(&self) -> bool {
         self.0.contains_key(BACK_TO_ALL)
     }
 }
@@ -695,9 +737,10 @@ async fn join<S: Storage>(
     };
     let loses = !joins.lost(&keeps).is_empty() && !sent.ticked.is_sure();
     if joins.needs_passkey(&keeps) || loses {
-        let frame = Frame::of(&here);
-        let page = stops_page(&app, frame, named, invited, &session, &joins, &keeps);
-        return show(&StopsPage { typed, ..page });
+        let (frame, to) = (Frame::of(&here), by_link(&named, invited));
+        return show(&stops_page(
+            &app, frame, to, &session, &joins, &keeps, typed,
+        ));
     }
     let to = match accepted(&app, link, &full, &keeps, None, &parts).await? {
         Accepted::SignedOut => return first_shows(&app, &here, SIGN_IN, link).await,
@@ -872,7 +915,7 @@ async fn password_page<S: Storage>(
 ) -> Result<Response, Problem> {
     let (_, invited) = with_password(&app, &here, &link).await?;
     show(&JoinPasswordPage {
-        frame: Frame::of(&here).looking(&invited.look),
+        frame: Frame::of(&here).looking(&invited.look, &invited.to),
         link,
         name: invited.name.clone().unwrap_or_default(),
         address: invited.address.clone(),
@@ -908,7 +951,7 @@ async fn password<S: Storage>(
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let again = |wrong_name, wrong| {
         let page = JoinPasswordPage {
-            frame: Frame::of(&here).looking(&invited.look),
+            frame: Frame::of(&here).looking(&invited.look, &invited.to),
             link: link.clone(),
             name: typed.name.trim().to_owned(),
             address: invited.address.clone(),

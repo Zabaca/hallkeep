@@ -673,6 +673,7 @@ mod tests {
             address: String::new(),
             called: called.to_owned(),
             is_here,
+            told: true,
         };
         let all = |list: &MoveList, kept: &[crate::KeptId]| {
             let mut list = list.clone();
@@ -742,5 +743,39 @@ mod tests {
         without.apps[0].without = BTreeMap::from([("1".to_owned(), WhyNoId::Written)]);
         let (otherwise, _, lose_nothing) = all(&without, &one);
         assert_eq!((otherwise, lose_nothing), (vec![], 1));
+
+        // What no app was told is put right by the next yes, unless somebody keeps what they would get.
+        let right = |list: &MoveList, kept: &[(&str, &str, bool)]| {
+            let kept = kept.iter().map(|(who, called, told)| crate::KeptId {
+                app: "wiki".to_owned(),
+                id_there: Some((*who).to_owned()),
+                name: format!("Name {who}"),
+                address: String::new(),
+                called: (*called).to_owned(),
+                is_here: true,
+                told: *told,
+            });
+            let mut list = list.clone();
+            list.set_ids_here(&kept.collect::<Vec<_>>());
+            let app = &list.apps[0];
+            let right = app.kept_otherwise.iter().filter(|one| one.put_right);
+            let right: Vec<_> = right.map(|one| one.person.clone()).collect();
+            (
+                right.concat(),
+                app.without.keys().cloned().collect::<String>(),
+            )
+        };
+        let is = |right: &str, without: &str| (right.to_owned(), without.to_owned());
+        assert_eq!(right(&read, &[("1", "hash-9", false)]), is("1", ""));
+        // Two who have each other's, and somebody new who waits for one that is let go of.
+        let swapped = [("1", "hash-2", false), ("2", "hash-1", false)];
+        assert_eq!(right(&read, &swapped), is("12", ""));
+        let waits = [("1", "hash-2", false)];
+        assert_eq!(right(&read, &waits), is("1", ""));
+        // 3 waits for 2, who waits for 1, who was told of.
+        let told = [("1", "hash-2", true), ("2", "hash-3", false)];
+        assert_eq!(right(&read, &told), is("", "3"));
+        // Whoever keeps none by this list lets go of none.
+        assert_eq!(right(&without, &[("1", "hash-2", false)]), is("", "12"));
     }
 }

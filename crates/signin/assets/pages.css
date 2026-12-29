@@ -132,6 +132,12 @@ code {
   background: var(--on-accent-soft);
   border-color: var(--on-accent-soft);
 }
+.b small {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-small);
+  font-weight: 450;
+}
 .b.key {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -200,6 +206,35 @@ code {
   font-size: 3rem;
   line-height: 1.08;
 }
+/* The organization's picture, over the name of the place. Its own, or the app's. */
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+/* The picture of a look. Its <picture> is no box of its own, so that it is measured against what it
+   stands in, and no side of it is squeezed. */
+.brand picture {
+  display: contents;
+}
+.look-picture {
+  display: block;
+  flex: none;
+  width: auto;
+  height: auto;
+  max-width: min(15rem, 100%);
+  max-height: 4.5rem;
+}
+/* One that was made for a dark screen alone. */
+.look-picture.dark-only {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  .look-picture.dark-only {
+    display: block;
+  }
+}
 /* A title can be 200 characters. The last line of the question says it whole, so above that line it is
    cut short, and the answer stays near. */
 .door .place,
@@ -233,16 +268,40 @@ code {
 .last .links a {
   padding-block: 0.125rem;
 }
+/* An organization's own line of text: quoted, under its name. */
+.quoted {
+  max-width: 34rem;
+  margin: var(--space-3) 0 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 0.1875rem solid var(--edge);
+  overflow-wrap: anywhere;
+}
+.quoted blockquote {
+  margin: 0;
+  overflow: hidden;
+}
+.quoted figcaption {
+  display: flex;
+  gap: 0.35em;
+  white-space: nowrap;
+}
+.quoted bdi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* What somebody else wrote never looks like the words around it, or a title could say them itself.
    Letters alone will not do it, since some are drawn thin whatever weight is asked for: each title
    also stands on a ground of its own, which goes on over a line break. The first of these is the
    address, which nobody else wrote. The ground takes no room, or long titles would push the answer
    off a phone's screen. */
-.line bdi {
+.line bdi,
+.quoted bdi {
   color: var(--ink);
   font-weight: 600;
 }
-.line bdi ~ bdi {
+.line bdi ~ bdi,
+.quoted bdi {
   border-radius: var(--radius-s);
   background: var(--rule);
   box-shadow: 0 0 0 0.15em var(--rule);
@@ -251,7 +310,8 @@ code {
 }
 /* A ground and its shadow are dropped where the colours are forced, and an edge stays. */
 @media (forced-colors: active) {
-  .line bdi ~ bdi {
+  .line bdi ~ bdi,
+  .quoted bdi {
     /* Nearly square, or the corners would cross the first and the last letter. */
     border-radius: 2px;
     outline: 1px solid CanvasText;
@@ -843,6 +903,42 @@ noscript .trouble {
   padding-top: var(--space-3);
   border-top: 1px solid var(--rule);
 }
+/* What a person says yes to: each picture on every ground that it will stand on, and as large as
+   anybody will see it, also on a phone. Small print that shows to others shows here. */
+.pictured {
+  margin: var(--space-5) 0 0;
+}
+.pictured dt {
+  margin-top: var(--space-3);
+  font-size: var(--text-small);
+  font-weight: 700;
+}
+.pictured dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+}
+.pictured .shown {
+  flex: 0 1 calc(15rem + 2 * var(--space-2) + 2px);
+}
+.pictured .look-picture {
+  max-width: min(15rem, 100%);
+  max-height: 4.5rem;
+}
+/* A picture on the ground that it is made for. */
+.shown {
+  display: block;
+  padding: var(--space-2);
+  color-scheme: light;
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  /* Also where the colours are forced, or both grounds would be one. */
+  forced-color-adjust: none;
+}
+.shown.on-dark {
+  color-scheme: dark;
+}
 .compared ~ p {
   margin-top: var(--space-3);
 }
@@ -938,6 +1034,20 @@ noscript .trouble {
   }
   .door h1 + .lede {
     margin-top: var(--space-4);
+  }
+  /* Beside the name, so that the answer stays near. */
+  .brand {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+  /* Under the picture where no room is left beside it, so that it is never cut away. */
+  .brand .place {
+    flex: 1 1 6rem;
+    min-width: 0;
+  }
+  .look-picture {
+    max-width: min(9rem, 100%);
+    max-height: 2.5rem;
   }
   /* With links under it, a heading that names much gives up a line, and the answer stays near. */
   .ask:has(.links) h1.named {
