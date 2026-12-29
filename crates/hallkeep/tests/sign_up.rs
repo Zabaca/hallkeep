@@ -643,12 +643,6 @@ async fn a_flood_of_one_app_keeps_nobody_out_of_another() {
                 WHERE kind = '{kind}' AND {which}"
             ))
             .await;
-        if kind == "sign_up_of_all" {
-            let page = browser
-                .fill_in(&there, &[("address", "new@example.com")])
-                .await;
-            assert_eq!(page.status, 303, "{}", page.body);
-        }
         let page = browser
             .fill_in(&here, &[("address", "new@example.com")])
             .await;
@@ -658,6 +652,13 @@ async fn a_flood_of_one_app_keeps_nobody_out_of_another() {
         let number = number.map(|(_, rest)| rest.split('.').next().unwrap().to_owned());
         let (_, _, body) = seen(&page, "new@example.com");
         said.push(body.replace(&number.unwrap_or_default(), "NUMBER"));
+        // What was just said of the one is not remembered of the other.
+        if kind == "sign_up_of_all" {
+            let page = browser
+                .fill_in(&there, &[("address", "new@example.com")])
+                .await;
+            assert_eq!(page.status, 303, "{}", page.body);
+        }
         place.server.start_again();
         browser.base.clone_from(&place.server.base);
     }
