@@ -580,6 +580,10 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         ("sign_up_domain", "Many are signing up from where you are"),
         ("sign_up_from", "Many are signing up from where you are"),
     ];
+    // The next one has to be there still: what is all left again is forgotten a moment after the program starts.
+    place
+        .run("CREATE RULE kept AS ON DELETE TO tries DO INSTEAD NOTHING")
+        .await;
     for (kind, title) in used_up {
         let all = format!(
             "UPDATE tries SET held_until = now() + interval '9 minutes 30 seconds'
@@ -600,10 +604,6 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         // network has less of an app that is short.
         place
             .run(&all.replace("+ interval '9 minutes 30 seconds'", "- interval '30 days'"))
-            .await;
-        // The next one has to be there still: what is all left again is forgotten when the program starts.
-        place
-            .run("UPDATE tries SET kept_until = now() + interval '1 hour'")
             .await;
         place.server.start_again();
     }
