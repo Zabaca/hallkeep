@@ -162,6 +162,28 @@ impl Store {
     }
 }
 
+/// This part's share of the changes that [`crate::changes`] makes.
+#[cfg(test)]
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    use hallkeep_core::Departures;
+
+    // Whoever makes the changes is an owner for this one, and the member left a month ago with no account.
+    let member = walk.side.member.membership;
+    let gone = format!(
+        "SET session_replication_role = replica;
+        UPDATE membership_roles SET role_id = '{}' WHERE membership_id = '{}';
+        UPDATE memberships SET ended_at = now() - interval '31 days',
+            last_ended_at = now() - interval '31 days' WHERE id = '{member}';
+        DELETE FROM app_accounts WHERE membership_id = '{member}';
+        DELETE FROM jobs WHERE membership_id = '{member}'",
+        walk.side.roles.owner.as_uuid(),
+        walk.side.admin.membership
+    );
+    walk.prepare(gone).await;
+    let done = walk.store.remove_name(walk.by, member).await;
+    walk.did("forget", done).await;
+}
+
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
