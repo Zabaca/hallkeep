@@ -8,9 +8,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, Departure, Departures, FileNames, GroupId,
-    InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, NameKept, Named, Part,
-    Permission, PersonId, Reported, RequestLeft, RoleChange, SignInsLeft, Thing, Through,
+    Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, Departure, Departures, Event, FileNames,
+    GroupId, InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, NameKept, Named,
+    Part, Permission, PersonId, ReportLine, Reported, RequestLeft, RoleChange, SignInsLeft, Thing,
+    Through, Tick, Ticking,
 };
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Executor, Row};
@@ -93,6 +94,21 @@ impl Departures for Store {
                 .what_ends(by.through(), &whom, Done::Would, asked)
                 .await?;
             Ok((tx, has.departure))
+        })
+        .await
+    }
+
+    async fn tick(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+        line: &ReportLine,
+        done: bool,
+    ) -> Result<Ticking> {
+        let asked = Instant::now();
+        self.change(by, Permission::ManagePeople, |mut tx, _| async move {
+            let came = tx.tick_line(by.actor(), id, line, done, asked).await?;
+            Ok((tx, came))
         })
         .await
     }
@@ -358,6 +374,8 @@ impl Tx<InOrganization> {
             Through::Key(key) => self.goes_back_to(key).await? == Some(id),
             Through::Session { .. } | Through::Machine => false,
         };
+        let open = told.open_to_anybody.unwrap_or_default();
+        open_to_anybody(apps.values_mut(), &open);
         let mut apps: Vec<_> = apps.into_values().collect();
         apps.sort_by(|one, other| {
             let by = |app: &AppLeft| (app.app.title.to_lowercase(), app.app.id);
@@ -385,6 +403,7 @@ impl Tx<InOrganization> {
             files_unknown,
             log_since,
             unread: reading.unread,
+            ticks: BTreeMap::new(),
         };
         Ok(Has {
             departure,
@@ -434,7 +453,8 @@ impl Tx<InOrganization> {
                         SELECT k.id FROM keys k WHERE k.organization_id = $1
                             AND coalesce(k.made_by_membership, k.goes_back_to) = $2)))) i) AS invitations,
             (SELECT coalesce(jsonb_agg(f ORDER BY f.file), '[]') FROM ({NAMED_IN}) f) AS files,
-            ARRAY({UNKNOWN_FILES}) AS files_unknown"
+            ARRAY({UNKNOWN_FILES}) AS files_unknown,
+            ARRAY({OPEN_TO_ANYBODY}) AS open_to_anybody"
         );
         let read = sqlx::query_as::<_, Told>(AssertSqlSafe(sql))
             .bind(self.organization())
@@ -676,7 +696,9 @@ impl Tx<InOrganization> {
         let row = sqlx::query(
             "SELECT m.person_id, m.last_ended_at, m.ended_at IS NULL AS is_here, m.back_since,
                 m.last_ended_at < audit_kept_since($1) AS is_long_ago,
-                d.id, d.made_at, d.report, d.at < audit_kept_since($1) AS is_old
+                d.id, d.made_at, d.report, d.at < audit_kept_since($1) AS is_old,
+                ARRAY(SELECT app_id FROM sign_ups
+                    WHERE organization_id = $1 AND on_since IS NOT NULL) AS open_to_anybody
             FROM memberships m LEFT JOIN LATERAL (
                 SELECT * FROM departures d WHERE d.organization_id = $1 AND d.membership_id = $2
                     AND d.made_at >= m.last_ended_at
@@ -745,7 +767,114 @@ impl Tx<InOrganization> {
         report.unread.remove(&Part::Files);
         report.unread.remove(&Part::Customers);
         report.unread.extend(reading.unread);
+        let open: Vec<Uuid> = row.try_get("open_to_anybody")?;
+        open_to_anybody(report.apps.iter_mut(), &open);
+        report.ticks = self.ticks_of(departure).await?;
         Ok(Reported::Of(Box::new(report)))
+    }
+
+    /// Ticks a line of the report on the last time that they left, or takes the tick back. It is logged when
+    /// something changed.
+    async fn tick_line(
+        &mut self,
+        actor: Actor,
+        id: MembershipId,
+        line: &ReportLine,
+        done: bool,
+        asked: Instant,
+    ) -> Result<Ticking> {
+        self.person_here(id).await?;
+        let report = match self.departure_now(id, asked).await? {
+            Reported::Of(report) => *report,
+            none => return Ok(Ticking::NoReport(none)),
+        };
+        let was = report.ticks.get(line).cloned();
+        if was.is_none() && !report.lines().contains(line) {
+            return Ok(Ticking::NoSuchLine);
+        }
+        if was.is_some() == done {
+            return Ok(Ticking::Is(was));
+        }
+        // What `departure_now` read.
+        let departure: Uuid = sqlx::query_scalar(
+            "SELECT id FROM departures WHERE organization_id = $1 AND membership_id = $2
+            ORDER BY made_at DESC LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let Some(what) = report.ticked(line) else {
+            return Ok(Ticking::NoSuchLine);
+        };
+        let member = report.person.clone();
+        let (now, event) = if done {
+            let by = self.called(actor).await?;
+            let (by_member, by_agent) = match &by {
+                Maker::Person(person) => (Some(person.id.as_uuid()), None),
+                Maker::Agent(agent) => (None, Some(agent.id.as_uuid())),
+                Maker::Operator => (None, None),
+            };
+            let at: OffsetDateTime = sqlx::query_scalar(
+                "INSERT INTO departure_ticks (organization_id, departure_id, line, by_membership, by_agent)
+                VALUES ($1, $2, $3, $4, $5) RETURNING ticked_at",
+            )
+            .bind(self.organization())
+            .bind(departure)
+            .bind(line.to_string())
+            .bind(by_member)
+            .bind(by_agent)
+            .fetch_one(self.connection())
+            .await?;
+            let event = Event::DepartureTicked { member, line: what };
+            (Some(Tick { by, at }), event)
+        } else {
+            sqlx::query(
+                "DELETE FROM departure_ticks
+                WHERE organization_id = $1 AND departure_id = $2 AND line = $3",
+            )
+            .bind(self.organization())
+            .bind(departure)
+            .bind(line.to_string())
+            .execute(self.connection())
+            .await?;
+            (None, Event::DepartureUnticked { member, line: what })
+        };
+        self.record(actor, &event).await?;
+        Ok(Ticking::Is(now))
+    }
+
+    /// The lines of a report that somebody ticked, with whoever did as they are called now.
+    async fn ticks_of(&mut self, departure: Uuid) -> Result<BTreeMap<ReportLine, Tick>> {
+        let rows: Vec<TickRow> = sqlx::query_as(
+            "SELECT t.line, t.ticked_at, t.by_membership, m.name::text AS member, t.by_agent,
+                a.name::text AS agent
+            FROM departure_ticks t
+            LEFT JOIN memberships m
+                ON m.organization_id = t.organization_id AND m.id = t.by_membership
+            LEFT JOIN agents a ON a.organization_id = t.organization_id AND a.id = t.by_agent
+            WHERE t.organization_id = $1 AND t.departure_id = $2",
+        )
+        .bind(self.organization())
+        .bind(departure)
+        .fetch_all(self.connection())
+        .await?;
+        let tick = |row: TickRow| {
+            let by = match (row.by_membership, row.by_agent) {
+                (Some(id), _) => Maker::Person(Named {
+                    id: MembershipId::from_uuid(id),
+                    name: row.member.map(|Called(name)| name).unwrap_or_default(),
+                }),
+                (None, Some(id)) => Maker::Agent(Named {
+                    id: AgentId::from_uuid(id),
+                    name: row.agent.map(|Called(name)| name).unwrap_or_default(),
+                }),
+                (None, None) => Maker::Operator,
+            };
+            let at = row.ticked_at;
+            Some((ReportLine::read(&row.line)?, Tick { by, at }))
+        };
+        Ok(rows.into_iter().filter_map(tick).collect())
     }
 
     /// What came of telling the apps of this departure, as far as it is done.
@@ -853,6 +982,7 @@ struct Told {
     invitations: Json<Vec<InvitationRow>>,
     files: Json<Vec<FileRow>>,
     files_unknown: Option<Vec<String>>,
+    open_to_anybody: Option<Vec<Uuid>>,
 }
 
 /// The half of a report that ends with them.
@@ -866,6 +996,27 @@ struct Ending {
     signed: Json<Vec<SignedRow>>,
     is_all_told: Option<bool>,
     told: Json<Vec<CameRow>>,
+}
+
+/// The apps of the organization that anybody may sign up to.
+const OPEN_TO_ANYBODY: &str =
+    "SELECT app_id FROM sign_ups WHERE organization_id = $1 AND on_since IS NOT NULL";
+
+/// Says of each app whether anybody may sign up to it.
+fn open_to_anybody<'a>(apps: impl Iterator<Item = &'a mut AppLeft>, open: &[Uuid]) {
+    for app in apps {
+        app.open_sign_up = open.contains(&app.app.id.as_uuid());
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct TickRow {
+    line: String,
+    ticked_at: OffsetDateTime,
+    by_membership: Option<Uuid>,
+    member: Option<Called>,
+    by_agent: Option<Uuid>,
+    agent: Option<Called>,
 }
 
 /// A group, or an app.
@@ -1085,13 +1236,38 @@ fn unknown(app: Mention<AppId>) -> AppLeft {
         sign_ins: SignInsLeft::Unknown,
         has_front_check: None,
         is_customer: false,
+        open_sign_up: false,
     }
+}
+
+/// This part's share of the changes that [`crate::changes`] makes.
+#[cfg(test)]
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    let (store, by, member) = (walk.store, walk.by, walk.side.member.membership);
+    // Where whoever walks has ended, this is refused as the ticking is.
+    let _ = store
+        .end_membership(by, member, OffsetDateTime::now_utc())
+        .await;
+    let organization = walk.side.organization;
+    let named = format!(
+        "INSERT INTO known_files (organization_id, file) VALUES ('{organization}', 'main.toml')
+            ON CONFLICT DO NOTHING;
+        INSERT INTO named_in_files (organization_id, file, membership_id)
+            VALUES ('{organization}', 'main.toml', '{member}') ON CONFLICT DO NOTHING"
+    );
+    walk.prepare(named).await;
+    let line = ReportLine::File("main.toml".to_owned());
+    let done = store.tick(by, member, &line, true).await;
+    walk.did("tick", done).await;
+    let done = store.tick(by, member, &line, false).await;
+    walk.did("tick taking_back", done).await;
 }
 
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Doing, Given, Jobs, Management, Met, NotAllowed, Organizations, Ref, Role, Thing, Work,
+        Doing, Given, InvitationId, Jobs, KeyId, Management, Met, NotAllowed, Organizations, Ref,
+        Role, Thing, Work,
     };
 
     use std::sync::Arc;
@@ -1101,6 +1277,8 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
+    use crate::error::Error;
+    use crate::manage::tests::{agent, inside};
     use crate::testing::{Fixture, Side, open};
 
     fn now() -> OffsetDateTime {
@@ -1712,6 +1890,134 @@ mod tests {
             .await;
         let later = later(store, &by, me).await;
         assert_eq!(later.unread, BTreeSet::new());
+    }
+
+    /// What the log has of the lines of reports: what was ticked and taken back, and by whom.
+    async fn ticked_in_the_log(fixture: &Fixture) -> String {
+        let all = "SELECT coalesce(string_agg(kind || ' ' || actor, ', ' ORDER BY at, id), '')
+            FROM audit_log WHERE kind LIKE 'departure\\_%'";
+        fixture.database.value(all).await
+    }
+
+    #[tokio::test]
+    async fn a_line_is_ticked_by_whoever_may_end_people_and_by_nobody_else() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let (by, me) = (operator(a), a.member.membership);
+        store.end_membership(&by, me, now()).await.unwrap();
+        let line = ReportLine::App(a.app);
+        let who = a.shared.membership;
+        store.give_role(&by, who, Role::Auditor).await.unwrap();
+        let auditor = inside(store, a, &a.shared).await;
+        let refused = store.tick(&auditor, me, &line, true).await;
+        assert_eq!(refused, Err(Error::NotAllowed(NotAllowed::Permission)));
+        // Nor does an owner of another organization, which has no such person.
+        let theirs = inside(store, b, &b.admin).await;
+        let refused = store.tick(&theirs, me, &line, true).await;
+        assert_eq!(refused, Err(missing(Thing::Person)));
+        assert_eq!(later(store, &auditor, me).await.ticks, BTreeMap::new());
+        assert_eq!(ticked_in_the_log(&fixture).await, "");
+
+        // An agent needs no yes, and is named.
+        let (agent, _) = agent(store, a, "helpdesk", [7; 32]).await;
+        let ticked = store.tick(&agent, me, &line, true).await.unwrap();
+        let Ticking::Is(Some(tick)) = ticked else {
+            panic!("{ticked:?}");
+        };
+        assert!(
+            matches!(&tick.by, Maker::Agent(one) if one.name == "helpdesk"),
+            "{tick:?}"
+        );
+        let read = later(store, &auditor, me).await;
+        assert_eq!(read.ticks, BTreeMap::from([(line.clone(), tick)]));
+        let refused = store.tick(&auditor, me, &line, false).await;
+        assert_eq!(refused, Err(Error::NotAllowed(NotAllowed::Permission)));
+        assert_eq!(ticked_in_the_log(&fixture).await, "departure_ticked agent");
+    }
+
+    #[tokio::test]
+    async fn only_a_line_that_needs_somebody_is_ticked() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        let wiki = ReportLine::App(a.app);
+        let early = store.tick(&by, me, &wiki, true).await.unwrap();
+        assert_eq!(early, Ticking::NoReport(Reported::NeverLeft));
+        // One that they could open and never did, as far as the log goes.
+        let unused = app(&fixture, a, "Desk", Some(me)).await;
+        read_log(&fixture).await;
+        store.end_membership(&by, me, now()).await.unwrap();
+        for line in [
+            ReportLine::App(unused),
+            ReportLine::App(AppId::new()),
+            ReportLine::Key(KeyId::new()),
+            ReportLine::Invitation(InvitationId::new()),
+            ReportLine::File("other.toml".to_owned()),
+        ] {
+            for done in [true, false] {
+                let said = store.tick(&by, me, &line, done).await.unwrap();
+                assert_eq!(said, Ticking::NoSuchLine, "{line} {done}");
+            }
+        }
+        assert_eq!(ticked_in_the_log(&fixture).await, "");
+    }
+
+    #[tokio::test]
+    async fn a_tick_changes_nothing_but_the_report_and_keeps_who_ticked_first() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        store.end_membership(&by, me, now()).await.unwrap();
+        let line = ReportLine::App(a.app);
+        let before = later(store, &by, me).await;
+        assert!(before.lines().contains(&line), "{before:?}");
+
+        let not_ticked = store.tick(&by, me, &line, false).await.unwrap();
+        assert_eq!(not_ticked, Ticking::Is(None));
+        let first = store.tick(&by, me, &line, true).await.unwrap();
+        assert!(
+            matches!(&first, Ticking::Is(Some(tick)) if tick.by == Maker::Operator),
+            "{first:?}"
+        );
+        let admin = inside(store, a, &a.admin).await;
+        assert_eq!(store.tick(&admin, me, &line, true).await.unwrap(), first);
+        let after = later(store, &by, me).await;
+        assert_eq!(after.ticks.len(), 1);
+        let ticks = BTreeMap::new();
+        assert_eq!(Departure { ticks, ..after }, before);
+
+        for _ in 0..2 {
+            let back = store.tick(&admin, me, &line, false).await.unwrap();
+            assert_eq!(back, Ticking::Is(None));
+        }
+        assert_eq!(later(store, &by, me).await, before);
+        let logged = "departure_ticked operator, departure_unticked person";
+        assert_eq!(ticked_in_the_log(&fixture).await, logged);
+    }
+
+    #[tokio::test]
+    async fn ticks_go_when_the_report_goes_and_a_later_one_has_none() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        store.end_membership(&by, me, now()).await.unwrap();
+        let line = ReportLine::App(a.app);
+        store.tick(&by, me, &line, true).await.unwrap();
+        let back = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = NULL, back_since = clock_timestamp() WHERE id = '{me}'"
+        );
+        fixture.database.run(back).await;
+        // The report on the time before can still be worked on.
+        assert_eq!(later(store, &by, me).await.ticks.len(), 1);
+        store.end_membership(&by, me, now()).await.unwrap();
+        assert_eq!(later(store, &by, me).await.ticks, BTreeMap::new());
+        let of = format!("organization_id = '{}' AND line = '{line}'", a.organization);
+        let kept = format!("SELECT count(*) FROM departure_ticks WHERE {of}");
+        assert_eq!(fixture.database.value(&kept).await, "1");
+        let old = format!("DELETE FROM departures WHERE membership_id = '{me}'");
+        fixture.database.run(old).await;
+        assert_eq!(fixture.database.value(&kept).await, "0");
     }
 
     #[tokio::test]

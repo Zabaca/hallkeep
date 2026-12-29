@@ -45,6 +45,7 @@ audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
 departure_apps    | si   |      |      |      |
+departure_ticks   | sid  |      |      |      |
 departures        | si   |      |      |      |
 email_codes       |      |      |      |      | sign_in siu
 first_steps       |      |      |      |      | sign_in sid

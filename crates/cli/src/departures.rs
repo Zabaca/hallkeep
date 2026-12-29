@@ -35,10 +35,13 @@ pub fn departure(report: &Value) -> String {
         ));
     }
     parts.push(apps(report));
+    parts.extend(next_holder(report));
+    parts.extend(open_to_anybody(report));
     parts.extend(files(report));
     parts.extend(invitations(report));
     parts.extend(keys(report));
     parts.extend(requests(report));
+    parts.extend(ticks(report));
     let groups = items(report, "/groups").iter();
     let groups: Vec<_> = groups.map(|group| text(group, "/title")).collect();
     for (what, all) in [
@@ -267,6 +270,73 @@ fn sign_ins(app: &Value, is_before: bool) -> String {
     }
 }
 
+/// What an app that knows people by their address can do with it, once anybody else has it.
+fn next_holder(report: &Value) -> Option<String> {
+    let mut apps = items(report, "/apps").iter();
+    apps.any(|app| !is_customer(app)).then(|| {
+        format!(
+            "An app that knows people by their address may give whoever has {} next the old account. Close it there before that address is invited again.",
+            text(report, "/person/address")
+        )
+    })
+}
+
+/// The apps that they can come into again by themselves.
+fn open_to_anybody(report: &Value) -> Option<String> {
+    let open: Vec<_> = items(report, "/apps")
+        .iter()
+        .filter(|app| flag(app, "/anybody_may_sign_up") && !is_customer(app))
+        .map(|app| text(app, "/title"))
+        .collect();
+    (!open.is_empty()).then(|| {
+        format!(
+            "Anybody may sign up to {}: they can come in again as somebody new, and an app that knows them by their address gives them their old account.",
+            open.join(" and to ")
+        )
+    })
+}
+
+/// Who ticked a line, and when.
+pub fn ticked(line: &Value) -> String {
+    let name = text(line, "/ticked/by/name");
+    let who = match text(line, "/ticked/by/kind").as_str() {
+        "operator" => "at the machine".to_owned(),
+        "person" => name,
+        kind => format!("the {kind} {name}"),
+    };
+    format!("{who}, {}", time(line, "/ticked/at"))
+}
+
+/// Each line that needs somebody, and who saw to it.
+fn ticks(report: &Value) -> Option<String> {
+    let id = text(report, "/person/id");
+    let mut rows = Vec::new();
+    for (at, what) in [
+        ("/apps", ("/title", "")),
+        ("/files", ("/file", "the file ")),
+        ("/invitations", ("/address", "the invitation to ")),
+        ("/keys", ("/agent/name", "the key of ")),
+    ] {
+        for one in items(report, at) {
+            let line = text(one, "/line");
+            if line.is_empty() {
+                continue;
+            }
+            let ticked = match time(one, "/ticked/at") {
+                none if none.is_empty() => "not yet".to_owned(),
+                _ => ticked(one),
+            };
+            rows.push([line, format!("{}{}", what.1, text(one, what.0)), ticked]);
+        }
+    }
+    (!rows.is_empty()).then(|| {
+        format!(
+            "Tick what is done, with \"hallkeep person tick {id} LINE\".\n\n{}",
+            table(["LINE", "WHAT", "TICKED"], rows)
+        )
+    })
+}
+
 fn files(report: &Value) -> Option<String> {
     let mut said = Vec::new();
     let (applied, planned): (Vec<_>, Vec<_>) = items(report, "/files")
@@ -362,6 +432,8 @@ mod tests {
         let group = json!([{ "group": { "name": "staff" }, "role": "editor" }]);
         let (last, none) = (json!("2027-01-08T09:30:00Z"), Value::Null);
         let said = "The app answered with 500.";
+        let by = json!({ "kind": "agent", "name": "helpdesk" });
+        let ticked = json!({ "by": by, "at": "2027-01-11T09:00:00Z" });
         let mut report = json!({
             "person": { "id": "an-id", "name": "Ana Duarte", "address": "ana@example.com" },
             "at": "2027-01-10T14:03:11Z",
@@ -379,11 +451,11 @@ mod tests {
                 app("Wiki", json!([own[0], group[0]]), last, state("not_told", json!("2027-01-11T14:03:14Z"), json!(said)), false),
             ],
             "tokens_until": "2027-01-10T14:08:11Z",
-            "keys": [{ "id": "a-key", "agent": { "name": "deploy" } }],
+            "keys": [{ "id": "a-key", "agent": { "name": "deploy" }, "line": "key:a-key", "ticked": ticked }],
             "requests": [{ "id": "a-request", "agent": { "name": "deploy" }, "asked_at": "2027-01-10T09:30:00Z" }],
-            "invitations": [{ "id": "an-invitation", "address": "sam@example.com" }],
+            "invitations": [{ "id": "an-invitation", "address": "sam@example.com", "line": "invitation:an-invitation", "ticked": null }],
             "files": [
-                { "file": "hallkeep.toml", "in_effect": true, "planned_at": null },
+                { "file": "hallkeep.toml", "in_effect": true, "planned_at": null, "line": "file:hallkeep.toml" },
                 { "file": "next.toml", "in_effect": false, "planned_at": "2027-01-09T10:00:00Z" },
             ],
             "files_unknown": ["old.toml"],
@@ -391,6 +463,10 @@ mod tests {
             "unread": ["keys", "files"],
             "kept_until": "2028-01-10T14:03:11Z",
         });
+        report["apps"][0]["line"] = json!("app:books");
+        report["apps"][0]["ticked"] =
+            json!({ "by": { "kind": "operator" }, "at": "2027-01-11T08:00:00Z" });
+        report["apps"][7]["anybody_may_sign_up"] = json!(true);
         let expected = "Ana Duarte (ana@example.com) left the organization at 2027-01-10 14:03 UTC. Robin Vega ended it. As a member of it, Hallkeep lets them into no app any more. To have them back, invite them again.
 
 Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. If they have the app through another organization too, it is the same account. Ask them before you remove it. Sign-ins are known since 2026-01-10 00:00 UTC. That is as far as the log goes back.
@@ -406,6 +482,10 @@ Status  status  2027-01-08 09:30 UTC  group staff             ended, app is not 
 Wiki    wiki    2027-01-08 09:30 UTC  own, group staff        ended, app NOT told 2027-01-11 14:03 UTC: The app answered with 500.
 
 An app that was not told can keep them signed in until it ends that itself. Sign them out there.
+
+An app that knows people by their address may give whoever has ana@example.com next the old account. Close it there before that address is invited again.
+
+Anybody may sign up to Wiki: they can come in again as somebody new, and an app that knows them by their address gives them their old account.
 
 These configuration files name them, and the next plan of each is refused until they are out of it: hallkeep.toml.
 
@@ -427,6 +507,14 @@ What was asked for with those keys and still waits for a yes is over with them. 
 
 AGENT   ASKED                 ID
 deploy  2027-01-10 09:30 UTC  a-request
+
+Tick what is done, with \"hallkeep person tick an-id LINE\".
+
+LINE                      WHAT                               TICKED
+app:books                 Books                              at the machine, 2027-01-11 08:00 UTC
+file:hallkeep.toml        the file hallkeep.toml             not yet
+invitation:an-invitation  the invitation to sam@example.com  not yet
+key:a-key                 the key of deploy                  the agent helpdesk, 2027-01-11 09:00 UTC
 
 They had the groups Staff, Office.
 

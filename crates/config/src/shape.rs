@@ -811,6 +811,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Nobody stays because a line is missing in a file.",
     ),
     (
+        "tick_departure_line.line",
+        "A tick says that somebody has done one thing about somebody who left. A file says how things are to be.",
+    ),
+    ("untick_departure_line", "As for ticking a line."),
+    (
         "change_mail",
         "Only a letter shows whether a mail server, its login and its password work together, so they are set and tried by hand. An exported file says when there are such settings.",
     ),

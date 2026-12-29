@@ -1,14 +1,15 @@
 //! Somebody leaves an organization: what they had, what ended with it, and what is left to do by hand.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, Given, GroupId, InvitationId, KeyLowered, Maker,
-    MembershipId, Mention, Named, Role, Storage,
+    Acting, AgentId, AppId, ApprovalId, Given, GroupId, InvitationId, KeyId, KeyLowered, Maker,
+    MembershipId, Mention, Named, Role, Storage, TickedLine,
 };
 
 /// How long the tokens work that an app is given. One that checks them by itself takes the last of somebody
@@ -54,6 +55,114 @@ pub struct Departure {
     pub log_since: Option<OffsetDateTime>,
     /// What is not known. With nothing here the report is complete.
     pub unread: BTreeSet<Part>,
+    /// The lines that somebody has ticked. They are kept beside the report, and are none in what would end.
+    #[serde(skip)]
+    pub ticks: BTreeMap<ReportLine, Tick>,
+}
+
+impl Departure {
+    /// The lines that need a person once they have left: what only somebody can see or do. There are none
+    /// before.
+    pub fn lines(&self) -> BTreeSet<ReportLine> {
+        if self.left.is_none() {
+            return BTreeSet::new();
+        }
+        let blind = self.unread.contains(&Part::AppsOpened);
+        let apps = self.apps.iter().filter(|app| app.needs_a_person(blind));
+        let keys = self.keys.iter().map(|key| ReportLine::Key(key.id));
+        let invitations = self.invitations.iter();
+        let files = self.files.iter();
+        apps.map(|app| ReportLine::App(app.app.id))
+            .chain(keys)
+            .chain(invitations.map(|one| ReportLine::Invitation(one.id)))
+            .chain(files.map(|one| ReportLine::File(one.file.clone())))
+            .collect()
+    }
+
+    /// What a line is, in the words of the report. None when it names nothing of it, but for a file, which can
+    /// be gone from it since it was ticked.
+    pub fn ticked(&self, line: &ReportLine) -> Option<TickedLine> {
+        match line {
+            ReportLine::App(id) => {
+                let app = self.apps.iter().find(|one| one.app.id == *id)?;
+                Some(TickedLine::App {
+                    app: app.app.clone(),
+                })
+            }
+            ReportLine::Key(id) => {
+                let key = self.keys.iter().find(|one| one.id == *id)?;
+                Some(TickedLine::Key {
+                    agent: key.agent.clone(),
+                })
+            }
+            ReportLine::Invitation(id) => {
+                let one = self.invitations.iter().find(|one| one.id == *id)?;
+                Some(TickedLine::Invitation {
+                    invitation: one.clone(),
+                })
+            }
+            ReportLine::File(file) => Some(TickedLine::File { file: file.clone() }),
+        }
+    }
+}
+
+/// A line of a report, by which it is ticked: `app:`, `key:`, `invitation:` or `file:` and which one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReportLine {
+    App(AppId),
+    Key(KeyId),
+    Invitation(InvitationId),
+    File(String),
+}
+
+impl fmt::Display for ReportLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::App(id) => write!(f, "app:{}", id.as_uuid()),
+            Self::Key(id) => write!(f, "key:{}", id.as_uuid()),
+            Self::Invitation(id) => write!(f, "invitation:{}", id.as_uuid()),
+            Self::File(file) => write!(f, "file:{file}"),
+        }
+    }
+}
+
+impl ReportLine {
+    /// The longest that a line is.
+    pub const LONGEST: usize = 250;
+
+    /// The line that reads so. None for anything else.
+    pub fn read(said: &str) -> Option<Self> {
+        if said.len() > Self::LONGEST {
+            return None;
+        }
+        let (kind, which) = said.split_once(':')?;
+        let id = || uuid::Uuid::parse_str(which).ok();
+        match kind {
+            "app" => id().map(|id| Self::App(AppId::from_uuid(id))),
+            "key" => id().map(|id| Self::Key(KeyId::from_uuid(id))),
+            "invitation" => id().map(|id| Self::Invitation(InvitationId::from_uuid(id))),
+            "file" if !which.is_empty() => Some(Self::File(which.to_owned())),
+            _ => None,
+        }
+    }
+}
+
+/// Who ticked a line, and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tick {
+    pub by: Maker,
+    pub at: OffsetDateTime,
+}
+
+/// What came of ticking a line, or of taking its tick back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ticking {
+    /// How the line stands now.
+    Is(Option<Tick>),
+    /// The report has no such line that needs a person.
+    NoSuchLine,
+    /// There is no report to tick: never [`Reported::Of`].
+    NoReport(Reported),
 }
 
 /// What an agent asked for and nobody has answered, which is over.
@@ -111,6 +220,20 @@ pub struct AppLeft {
     /// that: then the account inside it is theirs as a customer too. It is looked up each time.
     #[serde(skip)]
     pub is_customer: bool,
+    /// Anybody may sign up to it, so whoever left can come into it as somebody new. It is looked up each time.
+    #[serde(skip)]
+    pub open_sign_up: bool,
+}
+
+impl AppLeft {
+    /// Whether it may still hold an account of theirs that somebody has to look at: they used it, or could have
+    /// for all that is known (`blind`: which apps they opened could not be read). Whoever keeps it as a customer
+    /// keeps their account there.
+    pub fn needs_a_person(&self, blind: bool) -> bool {
+        let used =
+            blind || self.last_opened_at.is_some() || !matches!(self.sign_ins, SignInsLeft::None);
+        used && !self.is_customer
+    }
 }
 
 /// What became of their sign-ins to an app.
@@ -242,6 +365,16 @@ pub trait Departures: Storage {
         by: &Acting,
         id: MembershipId,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Ticks a line of the report on the last time that they left, or takes the tick back. A tick changes
+    /// nothing but the report. A line that is ticked already keeps who ticked it first.
+    fn tick(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+        line: &ReportLine,
+        done: bool,
+    ) -> impl Future<Output = Result<Ticking, Self::Error>> + Send;
 
     /// The report on the last time that they left, with what has become of it since.
     fn departure(
