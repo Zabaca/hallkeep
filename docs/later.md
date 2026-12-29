@@ -471,3 +471,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Outside logins: when a login is removed while its server is being looked up, its secret still goes to that server once, the one that it was meant for | Borne | PR 205 |
 | The page for certificates: when the new key does not open while the old one does, it lets each app go back, but ending the new key takes the command | A button, if anybody meets it | 32g-5 |
 | A certificate: an app that stayed with a key is told as changed when the command brings all others back to that key | Words of the command | 32g-5 |
+| The tests `whoever_gets_a_role_is_never_put_together_with_others` and `a_long_log_does_not_keep_an_agent_from_asking` can be red at a load of 50 and more: the plan runs into its own time limit (`plan_too_long` after 8.4 s). Green alone, and in CI so far | A smaller plan in the test, if CI ever shows it | PR 200, 217 |
