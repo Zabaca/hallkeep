@@ -5334,15 +5334,23 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     let (person, agent) = (api.console(a.admin.person).await, api.admin(a).await);
     let path = format!("{HERE}/apps/wiki/provisioning");
     let lines = format!("{path}/preview/{}/lines", ids["preview"]);
-    let strange = "UPDATE provisioning_steps SET step = '{ \"kind\": \"asks\", \"should\": \"have\", \"step\": { \"matched\": {
-        \"account\": { \"id\": \"robin\", \"user_name\": \"robin@example.com\", \"addresses\": [\"office@example.com\"], \"is_open\": true },
-        \"by\": \"account\", \"strange\": [{ \"address\": \"office@example.com\", \"of\": [] }] } } }'";
+    let of: Vec<_> = [&a.member, &a.admin]
+        .map(|who| json!({ "member": who.membership }))
+        .into();
+    let strange = json!({ "kind": "asks", "should": "have", "step": { "matched": {
+        "account": { "id": "robin", "user_name": "robin@example.com", "addresses": ["office@example.com"], "is_open": true },
+        "by": "account", "strange": [{ "address": "office@example.com", "of": of }],
+    } } });
+    let strange = format!("UPDATE provisioning_steps SET step = '{strange}'");
     api.fixture.database.run(strange).await;
     let read = api.get(&lines, &person).await;
     assert!(read.text.contains("office@example.com"), "{}", read.text);
     let one = &read.good()["items"][0];
     assert_eq!(one["step"]["strange"][0]["address"], "office@example.com");
     assert_eq!(one["step"]["why"]["code"], "strange_address");
+    // Whoever it is about is nobody else.
+    let others = one["others"].as_array().unwrap();
+    assert!(others.len() == 1 && others[0]["id"] != one["person"]["id"]);
     let told = api.get(&lines, &agent).await;
     for theirs in ["office@example.com", "robin@example.com", "strange"] {
         assert!(!told.text.contains(theirs), "{}", told.text);
