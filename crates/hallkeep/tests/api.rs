@@ -865,7 +865,10 @@ async fn a_change_with_the_consoles_session_comes_from_our_own_page() {
     }
     // The same requests from our own page, in an order in which each still finds what it names. The
     // admin is not in the group.
-    let mut good: Vec<_> = changes().collect();
+    // Those at a customer are for the app's key and no session.
+    let mut good: Vec<_> = changes()
+        .filter(|route| route.for_customer().is_none())
+        .collect();
     // Their own place goes last, and the session with it.
     good.sort_by_key(|route| (route.id == "end_membership", route.method == Method::DELETE));
     let mut ended = BTreeSet::new();
@@ -961,7 +964,7 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
     let a = &api.fixture.a;
     let ids = api.ids(a).await;
     // Several keys, because one may not ask for so much at once.
-    for route in table::<Store>() {
+    for route in of_an_organization() {
         let admin = api.admin(a).await;
         let good = asked(&route, &ids, "org-a");
         let place = route.id;

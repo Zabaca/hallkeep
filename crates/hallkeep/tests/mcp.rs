@@ -1337,6 +1337,9 @@ async fn all_that_is_told(
     let asked = by_agent(place, key, "post", &asked, &role).await;
     assert_eq!(asked.0, 202, "{}", asked.1);
     for (path, _, about) in routes.iter().filter(|(_, method, _)| *method == "get") {
+        if is_of_an_apps_key(about) {
+            continue;
+        }
         let at = place.filled_in(path).await;
         for (n, filter) in (0..).zip(filters(path, about, &app, &id.to_string())) {
             // One session may ask only so much at once.
@@ -1351,7 +1354,10 @@ async fn all_that_is_told(
         }
     }
 
-    for (path, method, _) in routes.iter().filter(|(_, method, _)| *method != "get") {
+    let writes = routes
+        .iter()
+        .filter(|(_, method, about)| *method != "get" && !is_of_an_apps_key(about));
+    for (path, method, _) in writes {
         for (first, body) in about_a_person(method, path, &app, &id.to_string(), &other) {
             for by_an_agent in [true, false] {
                 database.run(as_it_was.clone()).await;
@@ -1395,6 +1401,18 @@ async fn all_that_is_told(
     told.into_iter()
         .map(|(what, said)| (without_what_is_new(&what), without_what_is_new(&said)))
         .collect()
+}
+
+/// Only the app's own key calls these, at a customer of it. What it is told there is tried in `api`.
+fn is_of_an_apps_key(about: &Value) -> bool {
+    let of_a_key = [
+        "see_customer",
+        "list_customer_people",
+        "invite_to_customer_app",
+        "give_customer_access",
+        "take_customer_access",
+    ];
+    of_a_key.contains(&about["operationId"].as_str().unwrap())
 }
 
 /// How a route that reads is asked: as it is, and by each of its filters with all that it takes. What takes

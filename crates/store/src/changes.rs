@@ -346,8 +346,8 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "apply_or_try turns an app off",
         "apply_or_try removes a group",
         "apply_or_try removes an app",
-        "end_by",
         "take_app",
+        "end_by",
     ];
     assert_eq!(
         takes_access, known,
