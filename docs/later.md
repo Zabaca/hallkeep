@@ -603,3 +603,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | An app that was open to another organization and is closed since gets no sentence in `check` that people there had it | Say it as for one that is open | PR 235 |
 | `mcp` `two_who_leave_read_the_same_though_one_has_the_app_elsewhere_too` was red once under load: one answer came while the old log was still being read | Wait for the log to be read before the two are compared | PR 235 |
 | `a_login_that_changes_at_that_very_moment_leaves_no_proof` holds a lock until it has seen who waits, with the usual limits, and was red once at a load of about 45 | `testing::patient` | PR 218 |
+| Turning sign-up off at an app whose organization for it is gone writes `sign_up_turned_off` to the log, though it was off already | Look at `into_organization_id` too before it is written | ticket 41, part 6 |
