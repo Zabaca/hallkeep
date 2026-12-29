@@ -78,6 +78,11 @@ help_address = "https://example.com/charts/help"
 terms_address = ""
 privacy_address = ""
 
+[apps.grafana.sign_up]             # Who can sign up to it by themselves, whom nobody invited.
+open = false                       # Turned on once by hand first: "hallkeep app sign-up grafana --owner ADDRESS".
+domains = ["example.com"]          # Only addresses there. [] for every address.
+waits = true                       # Whether they wait until somebody gives them access.
+
 [apps.grafana.roles]               # What the app knows people as, and what each is called.
 admin = "Admin"
 editor = { title = "Editor", renamed_from = "writer" }

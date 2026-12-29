@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, InvitedThere, MaySignUp, Mention,
-    NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpFailure, SignUpRules,
-    SignUpRulesChange, SignUpSet, SignUps, TakesPeople,
+    NewCustomer, OrganizationId, Permission, PersonId, PlanFailure, Ref, ShownCode, SignUpFailure,
+    SignUpRules, SignUpRulesChange, SignUpSet, SignUpThere, SignUps, TakesPeople,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -165,6 +165,8 @@ impl SignUps for Store {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.own_app(app).await?;
             tx.goes_before_who_signs_up(app.id).await?;
+            // Each change of it goes through the app's version, as those of its look do.
+            tx.app_to_change(&Ref::Id(app.id), rules.version).await?;
             let is = tx.sign_up_of(app).await?;
             let rules = rules.of(&is).map_err(Failure::SignUp)?;
             if rules.own && tx.counts_for().await?.is_some() {
@@ -204,6 +206,7 @@ impl SignUps for Store {
             .execute(tx.connection())
             .await?;
             let was_on = is.on_since.is_some();
+            tx.count_app_change(is.app.id).await?;
             let is = tx.sign_up_of(is.app).await?;
             let app = is.app.clone();
             let event = if was_on {
@@ -226,17 +229,7 @@ impl SignUps for Store {
     async fn let_nobody_sign_up(&self, by: &Acting, app: &Ref<AppId>) -> Result<SignUpSet> {
         self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.own_app(app).await?;
-            tx.goes_before_who_signs_up(app.id).await?;
-            let off = "UPDATE sign_ups SET on_since = NULL
-                WHERE organization_id = $1 AND app_id = $2 AND on_since IS NOT NULL";
-            let off = sqlx::query(off)
-                .bind(tx.organization())
-                .bind(app.id.as_uuid());
-            let was_on = off.execute(tx.connection()).await?.rows_affected() > 0;
-            if was_on {
-                let event = Event::SignUpTurnedOff { app: app.clone() };
-                tx.record(by.actor(), &event).await?;
-            }
+            tx.stop_sign_up(by, &app).await?;
             let (tx, is) = tx.sign_up_set_of(app).await?;
             Ok((tx, is, Ended::no_access()))
         })
@@ -312,41 +305,104 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// Nobody new signs up from then on.
+    pub(crate) async fn stop_sign_up(&mut self, by: &Acting, app: &Mention<AppId>) -> Result<()> {
+        self.goes_before_who_signs_up(app.id).await?;
+        let off = "UPDATE sign_ups SET on_since = NULL
+            WHERE organization_id = $1 AND app_id = $2 AND on_since IS NOT NULL";
+        let off = sqlx::query(off)
+            .bind(self.organization())
+            .bind(app.id.as_uuid());
+        if off.execute(self.connection()).await?.rows_affected() > 0 {
+            self.count_app_change(app.id).await?;
+            let event = Event::SignUpTurnedOff { app: app.clone() };
+            self.record(by.actor(), &event).await?;
+        }
+        Ok(())
+    }
+
+    /// What a file says of it, where [`hallkeep_core::work_out`] has found that it can be so: `opens` only where there
+    /// is an organization that they go into. Rules that are set while it is off hold once it is on.
+    pub(crate) async fn sign_up_by_file(
+        &mut self,
+        by: &Acting,
+        app: Mention<AppId>,
+        change: &SignUpRulesChange,
+        opens: bool,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.goes_before_who_signs_up(app.id).await?;
+        let is = self.sign_up_of(app).await?;
+        if opens && (is.into.is_none() || is.rules.own) {
+            return Err(PlanFailure::Changed(Vec::new()).into());
+        }
+        let mut rules = is.rules.clone();
+        rules.domains = change.domains.clone().unwrap_or(rules.domains);
+        rules.waits = change.waits.unwrap_or(rules.waits);
+        // What is off because its organization has ended goes on being that, should somebody take the end back.
+        sqlx::query(
+            "INSERT INTO sign_ups (organization_id, app_id, domains, waits, on_since)
+            VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, app_id)
+            DO UPDATE SET domains = $3, waits = $4, on_since = coalesce($5, sign_ups.on_since)",
+        )
+        .bind(self.organization())
+        .bind(is.app.id.as_uuid())
+        .bind(rules.domains.iter().collect::<Vec<_>>())
+        .bind(rules.waits)
+        .bind(opens.then_some(now))
+        .execute(self.connection())
+        .await?;
+        self.count_app_change(is.app.id).await?;
+        let event = if opens {
+            Event::SignUpTurnedOn {
+                app: is.app,
+                into: is.into,
+                waits: rules.waits,
+                domains: rules.domains.into_iter().collect(),
+            }
+        } else {
+            let changes = is.rules.changes(&rules);
+            Event::SignUpChanged {
+                app: is.app,
+                changes,
+            }
+        };
+        self.record(by.actor(), &event).await
+    }
+
+    /// Of each app of the organization for which anything of it was ever set.
+    pub(crate) async fn every_sign_up(&mut self) -> Result<Vec<PgRow>> {
+        let query = format!("{SIGN_UPS} AND s.app_id IS NOT NULL");
+        let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(self.organization());
+        Ok(rows.fetch_all(self.connection()).await?)
+    }
+
     /// Where the organization that they go into has ended, or is gone, it is off, and not where each makes their own. Who can sign up stays as it was set:
     /// whoever turns it on again is not to let in more people by that.
     async fn sign_up_of(&mut self, app: Mention<AppId>) -> Result<SignUpSet> {
-        let row = sqlx::query(
-            "SELECT s.on_since, s.domains, s.waits, s.own, o.served_organization_id, o.served_name::text,
-                o.served_title::text
-            FROM sign_ups s LEFT JOIN app_organizations o ON o.organization_id = s.organization_id
-                AND o.app_id = s.app_id AND o.served_organization_id = s.into_organization_id
-                AND o.made_for_app
-                AND NOT EXISTS (SELECT FROM organization_ends e
-                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)
-            WHERE s.organization_id = $1 AND s.app_id = $2",
-        )
-        .bind(self.organization())
-        .bind(app.id.as_uuid())
-        .fetch_optional(self.connection())
-        .await?;
-        let mut set = SignUpSet {
+        let query = format!("{SIGN_UPS} AND a.id = $2");
+        let row = sqlx::query(sqlx::AssertSqlSafe(query))
+            .bind(self.organization())
+            .bind(app.id.as_uuid())
+            .fetch_one(self.connection())
+            .await?;
+        let there = there_in(&row)?;
+        let of_into = ["served_organization_id", "served_name", "served_title"];
+        let into = there
+            .has_organization
+            .then(|| mention(&row, of_into, OrganizationId::from_uuid));
+        Ok(SignUpSet {
             app,
-            on_since: None,
-            into: None,
-            rules: SignUpRules::default(),
+            on_since: if there.is_on {
+                row.try_get("on_since")?
+            } else {
+                None
+            },
+            into: into.transpose()?,
+            rules: there.rules,
             waiting: 0,
-        };
-        let Some(row) = row else { return Ok(set) };
-        set.rules = rules_in(&row)?;
-        let into: Option<Uuid> = row.try_get("served_organization_id")?;
-        if into.is_some() || set.rules.own {
-            set.on_since = row.try_get("on_since")?;
-        }
-        if into.is_some() {
-            let of_into = ["served_organization_id", "served_name", "served_title"];
-            set.into = Some(mention(&row, of_into, OrganizationId::from_uuid)?);
-        }
-        Ok(set)
+            version: row.try_get("version")?,
+        })
     }
 
     async fn sign_up_set_of(mut self, app: Mention<AppId>) -> Result<(Self, SignUpSet)> {
@@ -382,6 +438,32 @@ impl Tx<InOrganization> {
         let waiting = waiting.unsigned_abs();
         Ok((tx, SignUpSet { waiting, ..set }))
     }
+}
+
+/// The apps of an organization, each with what is set of signing up to it, if anything is.
+const SIGN_UPS: &str =
+    "SELECT a.id AS app_id, a.version, s.on_since, coalesce(s.domains, '{}') AS domains,
+        coalesce(s.waits, false) AS waits, coalesce(s.own, false) AS own, o.served_organization_id,
+        o.served_name::text, o.served_title::text
+    FROM apps a LEFT JOIN sign_ups s ON s.organization_id = a.organization_id AND s.app_id = a.id
+    LEFT JOIN app_organizations o ON o.organization_id = s.organization_id
+        AND o.app_id = s.app_id AND o.served_organization_id = s.into_organization_id
+        AND o.made_for_app
+        AND NOT EXISTS (SELECT FROM organization_ends e
+            WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)
+    WHERE a.organization_id = $1";
+
+/// What a row of [`SIGN_UPS`] says.
+pub(crate) fn there_in(row: &PgRow) -> Result<SignUpThere> {
+    let rules = rules_in(row)?;
+    let into: Option<Uuid> = row.try_get("served_organization_id")?;
+    let on_since: Option<OffsetDateTime> = row.try_get("on_since")?;
+    let has_organization = into.is_some();
+    Ok(SignUpThere {
+        is_on: on_since.is_some() && (has_organization || rules.own),
+        has_organization,
+        rules,
+    })
 }
 
 /// The columns `domains`, `waits` and `own`.
@@ -440,6 +522,7 @@ mod tests {
         waits: None,
         own: None,
         keeps_apart: false,
+        version: None,
     };
     const ROBIN: &str = "robin@example.com";
 

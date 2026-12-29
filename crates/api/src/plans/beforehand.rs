@@ -1,7 +1,7 @@
 //! What a plan warns of: what comes with a change and does not show in it. Each of these is said in the
 //! help of the same change by itself as well, and whoever writes a new one there adds it here.
 
-use hallkeep_core::{Change, Does, Kind, Outlasting, PlanEntry};
+use hallkeep_core::{Change, Does, Kind, Outlasting, PlanEntry, SIGN_UP_OPEN};
 
 use super::words::{NAMED, called, first_of, listed, named, quoted};
 use crate::shown::Note;
@@ -17,7 +17,7 @@ struct Warning {
     fix: &'static str,
 }
 
-const WARNINGS: [Warning; 11] = [
+const WARNINGS: [Warning; 12] = [
     Warning {
         code: "log_shortened",
         kind: Kind::Organization,
@@ -67,6 +67,17 @@ const WARNINGS: [Warning; 11] = [
             ". Another file or a command that uses the old one does not find it any more, also in other organizations that the app is open to.",
         ],
         fix: "Give the role the same name in the settings of the app itself and in the other files, and tell the other organizations.",
+    },
+    Warning {
+        code: "strangers_sign_up",
+        kind: Kind::App,
+        field: SIGN_UP_OPEN,
+        one: |entry, change| (change.to == "true").then(|| of_app(entry)),
+        detail: [
+            "People whom nobody invited sign up to these apps by themselves, within what is set of their domains and of waiting for a yes: ",
+            ". That includes people whose membership here you ended. They come as somebody new.",
+        ],
+        fix: "Say in the file which domains count and whether they wait, or leave \"open\" out. What is set now is in \"GET /api/v1/organizations/{organization}/apps/{app}/sign-up\".",
     },
     Warning {
         code: "redirect_address_goes",

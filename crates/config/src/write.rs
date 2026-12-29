@@ -7,7 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
     AppConnection, AppThere, GrantThere, GroupId, Holder, Look, MembershipId, Role,
-    SamlCertificate, SamlConnection, SamlSaid, Setup,
+    SamlCertificate, SamlConnection, SamlSaid, Setup, SignUpThere,
 };
 
 use crate::LONGEST;
@@ -126,6 +126,24 @@ fn pem(certificate: &SamlCertificate) -> String {
 
 fn line(file: &mut String, name: &str, value: impl std::fmt::Display) {
     let _ = writeln!(file, "{name} = {value}");
+}
+
+/// Who can sign up to an app, once anything of that was ever set.
+fn sign_up(file: &mut String, app: &str, there: &SignUpThere) {
+    if *there == SignUpThere::default() {
+        return;
+    }
+    let _ = write!(file, "\n[apps.{app}.sign_up]\n");
+    line(file, "open", there.is_on);
+    line(
+        file,
+        "domains",
+        texts(&there.rules.domains.iter().cloned().collect::<Vec<_>>()),
+    );
+    line(file, "waits", there.rules.waits);
+    if there.rules.own {
+        file.push_str("# Each who signs up makes an organization of their own. A file neither says nor changes that.\n");
+    }
 }
 
 /// What is set of a look, under the heading `at`. A file holds no pictures, so a look of pictures alone
@@ -380,6 +398,7 @@ impl Writer<'_> {
                 by_saml(file, saml, own.said);
             }
             look(file, &format!("apps.{}.look", app.name), &own.look);
+            sign_up(file, &app.name, &own.sign_up);
             if let Some(there) = &own.front_check {
                 let check = &there.check;
                 let _ = write!(file, "\n[apps.{}.front_check]\n", app.name);
