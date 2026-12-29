@@ -4,13 +4,17 @@ Sign people in to a TypeScript app with Hallkeep, on Node 22 and later, Bun and 
 
 ## 1. Tell Hallkeep of the app
 
+`hallkeep` is the program itself, and works with a server that runs. Give it the server's address and a key that may manage apps:
+
 ```sh
+export HALLKEEP_SERVER=https://login.example.com HALLKEEP_KEY=...
 hallkeep app add notes --title Notes \
   --redirect http://localhost:3000/auth/callback \
   --logout http://localhost:3000/ \
   --tell-sign-out http://localhost:3000/auth/backchannel \
   --offline-access
-hallkeep access grant --app notes --person robin@example.com
+hallkeep app-role add notes editor --title Editor
+hallkeep access grant --app notes --person robin@example.com --role editor
 ```
 
 The first command prints the client id and secret. In production the addresses begin with `https://`. `--tell-sign-out` has Hallkeep tell the app at once when somebody is signed out; Hallkeep reaches a private address only when `HALLKEEP_OUTGOING_NETWORKS` names it.
@@ -28,6 +32,7 @@ const hallkeep = createHallkeep({
   url: "http://localhost:3000", // this app
   secret: process.env.SECRET!, // openssl rand -base64 32
   store: memoryStore(), // one process only: see "The store"
+  roles: ["editor"], // the app's own, as they are named in Hallkeep
 });
 
 const escaped = (text: string) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -39,12 +44,13 @@ async function app(request: Request): Promise<Response> {
 
     const session = await hallkeep.session(request); // who is this
     const html = session
-      ? `<p>Hello ${escaped(session.person.name ?? "")}</p>
+      ? `<p>Hello ${escaped(session.person.name ?? "")}, at ${escaped(session.organization.title)}</p>
+         ${session.hasRole("editor") ? "<p>You may write here.</p>" : ""}
          <form method="post" action="${hallkeep.signOutPath}"><button>Sign out</button></form>`
       : `<a href="${hallkeep.signInPath("/")}">Sign in</a>`;
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
   } catch (error) {
-    if (error instanceof HallkeepError) return error.response(); // such as: Hallkeep did not answer
+    if (error instanceof HallkeepError) return hallkeep.problem(error, request); // such as: Hallkeep did not answer
     throw error;
   }
 }
@@ -84,7 +90,7 @@ let hallkeep: Hallkeep | undefined;
 
 export default {
   fetch(request: Request, env: Env) {
-    hallkeep ??= createHallkeep({ /* as above, from env */ store: durableStore(env.HALLKEEP) });
+    hallkeep ??= createHallkeep({ /* as above, with env.CLIENT_ID and so on */ store: durableStore(env.HALLKEEP) });
     // as `app` above
   },
 };
@@ -96,15 +102,47 @@ export default {
 "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HallkeepStore"] }]
 ```
 
+The two secrets do not go into that file: `wrangler secret put CLIENT_SECRET`, and the same for `SECRET`. They are then in `env`.
+
 **Safari, on your own machine:** it drops `Secure` cookies on `http://localhost`, so signing in fails there. Try your app in Chrome or Firefox, or serve it over `https` on your machine and give that address as `url` and to Hallkeep.
+
+## 3. An app with customers
+
+Each customer is an organization, and **a sign-in is somebody at one of them.** Whoever belongs to two has the same `sub` at both. Three rules keep their data apart:
+
+1. **Keep everything by `session.organization.id`,** and look for each thing by that and its own id together: at `/o/<Lakeside>/notes/17`, note 17 can be of Harbor Books, and only your query sees it. Keep what is somebody's own by that and `session.person.sub` together. By `sub` or `email` alone, what Ana has at Lakeside Bakery shows at Harbor Books.
+2. **Name the organization in the address of each page and form,** such as `/o/<id>/notes`, **and ask for the session there:**
+
+   ```js
+   const session = await hallkeep.session(request, { organization: idFromTheAddress });
+   ```
+
+   A browser has one sign-in. Somebody who goes over to Harbor Books in one tab still has a form of Lakeside Bakery open in another, and without this it would write into the wrong one. With it, that throws a `HallkeepError` with the code `organization` (409), and `hallkeep.problem` answers with a page that has the button to go over. The same goes for what the script of a page fetches: give the organization in those addresses too. One that is given and is undefined, as when a route has another name for it, is an error and not a sign-in at any.
+3. **Look at the role each time:** `session.hasRole("editor")`. The app names its roles once, in `roles`, and any other is an error. Roles are those at this organization.
+
+**Your own forms need a guard against sister hosts.** The cookie does not come with a form of another site, but it does with one of `other.example.com` when the app is at `app.example.com`. The library's routes turn that away, and yours can too:
+
+```js
+if (request.method === "POST" && request.headers.get("sec-fetch-site") !== "same-origin") return new Response(null, { status: 403 });
+```
+
+To go over, a form sends a `POST` to `hallkeep.switchPath`, with the field `organization` or without it to be asked, and with `return_to`. A link cannot do it. `signInPath("/", { organization })` leads somebody who is not signed in yet to that one.
+
+`session.organization` has the `id`, which never changes, the short name `name`, and the `title`. **Show the title as text, and find nothing by it:** somebody there typed it, it can change, and two organizations can have the same.
+
+At Hallkeep this is the parameter `organization` of the request to sign in, for an app that does without this library. It takes the `id` alone, and a request with anything else in it is refused as `invalid_request`.
+
+`signUpPath()` leads to signing up, for an app that takes people who are new (`hallkeep app sign-up notes --owner ops@example.com`).
 
 ## What you get
 
-- `session.person` has `sub`, `name`, `email` and `emailVerified`. Keep `sub` as who they are: it never changes. `email` is there only when Hallkeep knows that the address is theirs.
-- Every five minutes `session` asks Hallkeep again whether the person may still be there. `refresh(request)` asks at once. When Hallkeep does not answer, both throw a `HallkeepError` with the code `unavailable`, and the app keeps the sign-in. If Hallkeep did answer and the answer was lost both times it was asked, Hallkeep may end the sign-in when the person comes back more than 30 seconds later, and they sign in again.
-- `signInPath("/reports")` comes back to that path. Only paths of your app count.
+- `session.person` has `sub`, `name`, `email` and `emailVerified`. `sub` never changes. `email` is there only when Hallkeep knows that the address is theirs, and another organization can show another one.
+- Every five minutes `session` asks Hallkeep again whether the person may still be there, and which roles they have. **A role that was taken away can work for those five minutes,** since Hallkeep tells an app at once only of whoever lost it altogether. `refresh(request)` asks now: call it before what cannot be undone, and not for every request. Several calls at one moment for one person, from several copies of the app, can sign that person out. When Hallkeep does not answer, or does not say which roles they have by now, both throw a `HallkeepError` with the code `unavailable`, and the app keeps the sign-in. If Hallkeep did answer and the answer was lost both times it was asked, Hallkeep may end the sign-in when the person comes back more than 30 seconds later, and they sign in again.
+- `signInPath("/reports")` comes back to that path. Only paths of your app count, and one of more than 2,000 letters leads to the front page.
 - Signing out is a `POST` to `signOutPath`. It ends the sign-in at Hallkeep too: for that the browser is sent there with the ID token in the address, so the browser's history and the logs in front of Hallkeep can hold it.
 - PKCE, `state` and `nonce` are always on. The browser has one cookie with a sealed id; the tokens are kept in your store, sealed.
+- `session.accessToken` is left out when a session is copied or made into JSON, so that it does not end up in a page.
+- What is wrong with the settings goes to the console, or to `log`, and visitors read only that something is.
 
 ## An API
 
@@ -113,17 +151,19 @@ Send `session.accessToken` from your server as `Authorization: Bearer ...`, and 
 ```ts
 import { HallkeepError, tokenCheck } from "@hallkeep/js";
 
-const check = tokenCheck({ issuer: "https://login.example.com", clientId: "..." });
+const check = tokenCheck({ issuer: "https://login.example.com", clientId: "..." }); // of the app that sends the token
 
 try {
-  const { sub, scopes } = await check(request);
+  const { sub, organization } = await check(request, { organization: idFromTheAddress });
 } catch (error) {
   if (error instanceof HallkeepError) return error.response(); // 401, or 503
   throw error;
 }
 ```
 
-It refuses a token of another app or issuer, one that has ended, and an ID token.
+It refuses a token of another app or issuer, one that has ended, an ID token, and one of a sign-in at another organization than you ask for. **Take the organization from the token and never from a header beside it.**
+
+The check asks nobody, so it knows no roles, and a token works until it ends, five minutes at most, also after a sign-out. For what a role decides, `tokenWho({ issuer, clientId, roles: ["editor"] })` checks the token and then asks Hallkeep: it gives `person`, `organization`, `roles` and `hasRole` as they are now, for one request to Hallkeep each time.
 
 ## The store
 
@@ -131,12 +171,13 @@ Three functions: `get`, `set` with a time to keep, and `delete`. A `get` must gi
 
 ## What it does not do yet
 
-- Roles, groups and organizations.
+- Groups. An organization makes its own, and one of a customer's could be called `admins`: use roles, which are yours.
+- Two sign-ins of one browser at once, such as two customers side by side.
+- Telling the app that a role was changed.
 - Anything for React or for code in a browser, and apps without a client secret.
 - An app under a path, such as `https://example.com/notes`.
 - A new `secret` without signing everyone out.
 - A store for Redis or a database: write the three functions.
-- The check of a token does not ask Hallkeep, so a token works until it ends, five minutes at most, also after a sign-out.
 - A sign-in lasts 30 days at most.
 
 ## What it is built on

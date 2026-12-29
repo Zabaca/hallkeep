@@ -61,6 +61,19 @@ export const kinds: Record<string, Kind> = {
     "membership that ended",
     "memberships that ended",
   ),
+  leave_date_set: sought(
+    "A date of leaving was set",
+    "dates of leaving",
+    "date of leaving that was set",
+    "dates of leaving that were set",
+  ),
+  leave_date_taken_back: sought(
+    "A date of leaving was taken back",
+    "dates taken back",
+    "date of leaving that was taken back",
+    "dates of leaving that were taken back",
+  ),
+  leave_date_held: told("A membership did not end on its date", "only owner"),
   member_changed: sought(
     "A name or address was changed",
     "names and addresses",

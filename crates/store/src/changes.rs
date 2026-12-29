@@ -210,7 +210,7 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 21] = [
+const SHARES: [Share; 22] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
     |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::invitations::every_change(walk)),
@@ -232,6 +232,7 @@ const SHARES: [Share; 21] = [
     |walk| Box::pin(crate::looks::every_change(walk)),
     |walk| Box::pin(crate::ending::every_change(walk)),
     |walk| Box::pin(crate::sign_ups::every_change(walk)),
+    |walk| Box::pin(crate::leave_dates::every_change(walk)),
 ];
 
 /// How things are when the changes are made.
@@ -347,6 +348,7 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "apply_or_try removes a group",
         "apply_or_try removes an app",
         "end_by",
+        "end_by_date",
     ];
     assert_eq!(
         takes_access, known,
@@ -381,6 +383,7 @@ async fn whatever_an_app_has_to_be_told_of_is_looked_for() {
         "apply_or_try takes a member",
         "apply_or_try removes a role in an app",
         "apply_or_try removes a group",
+        "end_by_date",
     ];
     assert_eq!(followed, known, "the ones that an app is told of");
 }
@@ -410,6 +413,10 @@ async fn every_change_is_in_the_log_of_its_organization() {
 #[tokio::test]
 async fn no_change_is_made_by_someone_who_stands_there_no_more() {
     for change in every_change(When::Ended).await {
+        // Nobody asks for this one: it was decided, and whoever decided it may have gone since.
+        if change.name == "end_by_date" {
+            continue;
+        }
         let refused = Err(Error::NotAllowed(NotAllowed::Permission));
         assert_eq!(change.result, refused, "{}", change.name);
         assert_eq!(change.noted.events, [], "{}", change.name);
