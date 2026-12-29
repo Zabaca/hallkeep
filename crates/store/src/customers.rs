@@ -782,8 +782,8 @@ impl Tx<InOrganization> {
             .make_invitation(invitation, maker, &to, &new.link, letters_a_day, now)
             .await?;
         // After its first letter, which is one of this organization's.
-        if let Some(app) = counts_for {
-            there.counts_from_now_on(app, None).await?;
+        if let Some(counts) = counts_for {
+            there.counts_from_now_on(counts.app, None).await?;
         }
         let mut tx = there.in_organization(app.owner).await?;
         (tx.word, tx.watched) = (word, watched);
@@ -1200,7 +1200,7 @@ impl Tx<InOrganization> {
         }
         let mut owner = tx.in_organization(app.owner).await?;
         let counts_for = owner.counts_for().await?;
-        let counts_for = counts_for.unwrap_or(app.app.id.as_uuid());
+        let counts_for = counts_for.map_or(app.app.id.as_uuid(), |counts| counts.app);
         let mut tx = owner.in_organization(here).await?;
         let by = (app.app.id, person, address.as_str());
         tx.counts_from_now_on(counts_for, Some(by)).await?;

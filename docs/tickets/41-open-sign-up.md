@@ -348,7 +348,7 @@ What the store does where whoever signs up makes an organization of their own, a
 | Customers of one app that one person makes, or that are made with one address. Those that have ended count until they are removed, 30 days later | 10 |
 | Letters a day of all such customers of one app together, and of all that these have made | 1,000 |
 | Letters a day of one of them, to its own people and to the owners of customers that it makes | 125 |
-| Letters that each has when all together have none left. That holds while fewer than about 50 new customers use theirs in a day | 20 |
+| Letters that each has when all together have none left, only where somebody made it by signing up and not where one of these made it. That holds while fewer than about 50 new customers use theirs in a day | 20 |
 
 The limit of the app's own organization on letters for more customers does not hold for these. The letters count in `tries`, which is why it is 500 at once and one more each 173 seconds: in the worst day 1,000, and with those that each has always up to 1,500. An admin whose letter is held back reads that it is, when the next can go, and that the link can be passed on by hand.
 

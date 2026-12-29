@@ -581,7 +581,7 @@ async fn a_letter_of_a_customer_of_their_own_counts_with_what_sends_it() {
     assert!(twice.is_err());
     let given_up = store.in_organization(by.organization(), async |tx| {
         let app = own.fixture.a.app.as_uuid();
-        let (mut tx, next) = tx.counts_with_all_own(app, 0, now()).await?;
+        let (mut tx, next) = tx.counts_with_all_own(app, true, now()).await?;
         assert_eq!(next, None);
         // Whatever is saved with it is on the disk, as any change is.
         let waits = "SELECT current_setting('synchronous_commit')";
@@ -691,7 +691,8 @@ async fn what_an_organization_of_their_own_makes_counts_with_it() {
         Ok((tx, app))
     });
     let app = own.fixture.a.app.as_uuid();
-    assert_eq!(there.await.unwrap(), Some(app));
+    let counts = there.await.unwrap().unwrap();
+    assert_eq!((counts.app, counts.has_few), (app, false));
 
     // One share for both.
     own.have_used(0).await;
@@ -768,6 +769,28 @@ async fn second_app_of(store: &Store, by: &Acting) -> AppId {
     };
     let (Made::Now(app) | Made::Before(app)) = store.add_app(by, &new, None, now()).await.unwrap();
     app.id
+}
+
+/// Refusal: the few letters that are left for each when all together have none are for whoever signed up. Whoever makes
+/// customers by hand, of an app of their own, has them no more often, or one person would use up what everybody has.
+#[tokio::test]
+async fn customers_made_by_hand_have_no_few_letters_of_their_own() {
+    let own = Own::create().await;
+    let store = &own.fixture.store;
+    let by = own.makes(ROBIN).await;
+    writes_to(store, &by, "one@example.com").await.unwrap();
+    let mine = second_app_of(store, &by).await;
+    let new = customer(mine, 1);
+    store.make_customer(&by, &new, None, now()).await.unwrap();
+    let there = own.owns(&by, new.id).await;
+    // While there are some for all, they write like the others.
+    writes_to(store, &there, "two@example.com").await.unwrap();
+
+    own.have_used(LETTERS_OF_OWN_CUSTOMERS / 2).await;
+    assert!(of_all(&writes_to(store, &there, "three@example.com").await));
+    writes_to(store, &by, "three@example.com").await.unwrap();
+    let kim = own.makes("kim@example.com").await;
+    writes_to(store, &kim, "first@example.com").await.unwrap();
 }
 
 /// Refusal: the same address makes no more of them by ending each, after which whoever comes with it is somebody new.
@@ -853,11 +876,13 @@ async fn whoever_only_belonged_to_a_customer_did_not_have_the_app() {
         let member = MembershipId::new();
         let run = async |sql: &str| {
             let person = own.fixture.b.member.person.as_uuid().to_string();
+            let other = own.fixture.a.member.person.as_uuid().to_string();
             let sql = sql
                 .replace("{there}", &robin.organization().to_string())
                 .replace("{member}", &member.to_string())
                 .replace("{app}", &own.fixture.a.app.to_string())
-                .replace("{person}", &person);
+                .replace("{person}", &person)
+                .replace("{other}", &other);
             own.fixture.database.run(sql).await;
         };
         run(
@@ -865,6 +890,15 @@ async fn whoever_only_belonged_to_a_customer_did_not_have_the_app() {
             VALUES ('{member}', '{there}', '{person}', 'Kim', 'member-b@example.com')",
         )
         .await;
+        // Somebody else there had it.
+        run(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+            VALUES ('{person}', '{there}', '{other}', 'Sam', 'sam@example.com');
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES ('{person}', '{there}', '{app}', '{person}')",
+        )
+        .await;
+        own.ends(&robin, "sam@example.com").await;
         run(before).await;
         own.ends(&robin, B).await;
         run(&format!("SET session_replication_role = replica; {after}")).await;
