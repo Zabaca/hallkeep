@@ -84,6 +84,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Whoever belongs only to an organization that has ended, and signs up elsewhere with the same address in its 30 days, is somebody new there. If the organization comes back, the command names them and says what to do | One of their two accounts is then without its address | 40 |
 | Somebody who leaves keeps their account in an app as long as they still have that app another way, through another organization or as its customer. The admin reads that it stays because they still have the app, and nothing more | An admin learns that there is another way. Whoever wants the account gone removes it in the app itself | 33, 34 |
 | A customer whose SAML server sends another name for a person at each sign-in is refused, and reads what to set. SimpleSAMLphp does that as it comes | One setting on the customer's side before the first person gets in | 45 |
+| Whoever is to leave on a date cannot move it or take it back themselves, an owner neither, unless they set it | Another owner or admin has to do it | 34 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 
