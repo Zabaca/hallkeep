@@ -78,6 +78,13 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} mana
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "preview": "{id}",
                 "part": "usual", "counts": { "make": 40, "turn_off": 2 } }"#,
         ),
+        (
+            "account_answered",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
+                "member": { "id": "{id}", "name": "Robin Vega" }, "answer": "hand_over",
+                "had_by": { "id": "{id}", "name": "Kim Lee" },
+                "beside": [{ "id": "{id}", "name": "Sam Lind" }] }"#,
+        ),
     ],
     ..Part::NONE
 };

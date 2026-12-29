@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useApi } from "../../api/organization.ts";
 import { ActionButton } from "../../kit/Button.tsx";
 import { Field } from "../../kit/Form.tsx";
-import { atField, ProblemError, toProblem } from "../../lib/problem.ts";
+import { readTheirs } from "./read-theirs.ts";
 import { words } from "./TheirSide.words.ts";
-import { asAsked, filledFrom } from "./theirs.ts";
+import { filledFrom } from "./theirs.ts";
 
 /** Reads what an app says of itself in a file or at a link, into the blanks that ask for it. */
 export const TheirSide = ({
@@ -22,21 +22,10 @@ export const TheirSide = ({
   const [notes, setNotes] = useState<readonly string[] | undefined>(undefined);
   const read = async () => {
     setNotes(undefined);
-    if (pasted.trim() === "") {
-      throw new ProblemError({
-        code: "value_missing",
-        title: words.nothing,
-        detail: "",
-      });
-    }
-    const said = await api.post("/saml/metadata", {}, asAsked(pasted)).catch((thrown) => {
-      // What is wrong with what was pasted is said, and not only that something is.
-      const problem = toProblem(thrown);
-      throw new ProblemError(atField(problem, "text") ?? atField(problem, "address") ?? problem);
-    });
-    fill(filledFrom(blanks, said.value));
+    const said = await readTheirs(api, pasted);
+    fill(filledFrom(blanks, said));
     // What to do about it is said in this page's words: the API's are for who writes the request.
-    setNotes(said.value.notes.map((one) => `${one.detail} ${words.instead(app)}`));
+    setNotes(said.notes.map((one) => `${one.detail} ${words.instead(app)}`));
   };
   return (
     <details className="quiet-details">
