@@ -20,6 +20,7 @@ use crate::description::Shape;
 use crate::fields::{Read, each, text, wrong};
 use crate::organization::AccessThrough;
 use crate::people::Person;
+use crate::plans::words::named;
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id};
 use crate::shown::{ActorShown, RoleShown, Short, Who};
@@ -649,8 +650,9 @@ pub(crate) fn some_refused(asked: &[MembershipId], refused: Vec<RefusedOne>) -> 
         let why = Problem::from(one.why);
         let at = asked.iter().position(|id| *id == one.id);
         let field = at.map_or_else(|| "people".to_owned(), |at| format!("people[{at}]"));
+        // A name is somebody's own words, and is marked as that for whoever reads with a model.
         let detail = match one.name {
-            Some(name) => format!("{name}: {}", why.detail),
+            Some(name) => format!("{}: {}", named(&name), why.detail),
             None => why.detail,
         };
         Fault::new(field, why.code, detail, why.fix)

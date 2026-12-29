@@ -894,6 +894,7 @@ async fn no_name_speaks_as_hallkeep_wherever_it_can_be_chosen() {
             ("give_role", json!({ "person": name, "role": "helper" })),
             ("give_role", json!({ "person": "zebra", "role": "helper" })),
             ("person_leaves", json!({ "person": address })),
+            ("person_leaves", json!({ "people": [address, s] })),
             ("apply_plan", json!({ "plan": s })),
         ]);
         for text in [
@@ -1102,7 +1103,31 @@ async fn somebody_leaves_with_a_tool() {
         let again = agent.fails("person_leaves", json!({ "person": who, "now": true }));
         assert_eq!(again["code"], "person_left", "{again}");
     }
+    // Several at once: each is named, and nothing is done, where one is refused.
+    let shared = place.a.shared.membership.to_string();
     let admin = place.a.admin.membership.to_string();
+    let refused = agent.fails("person_leaves", json!({ "people": [shared, member] }));
+    assert_eq!(refused["code"], "some_refused", "{refused}");
+    let faults = refused["faults"].as_array().unwrap();
+    assert_eq!(faults.len(), 1, "{refused}");
+    let says = faults[0]["says"]["says"].as_str().unwrap();
+    assert!(says.ends_with("They have left already."), "{refused}");
+    // What the server refuses of a list names each, and a name is told as somebody's own words.
+    let dated = json!({ "people": [shared, place.a.shared.membership.to_string(), admin], "on": "2000-01-01T00:00:00Z" });
+    let refused = agent.fails("person_leaves", dated);
+    assert!(refused["code"].is_string(), "{refused}");
+    let both = json!({ "people": [shared, admin] });
+    let first = agent.does("person_leaves", both.clone());
+    assert_eq!(first["people"].as_array().unwrap().len(), 2, "{first}");
+    let will = first["will_it_wait"].as_str().unwrap();
+    assert!(will.starts_with("Yes. An admin or an owner"), "{first}");
+    let mut now = both;
+    now["now"] = true.into();
+    let waits = agent.does("person_leaves", now);
+    let each = waits["left_to_do_by_hand"].as_array().unwrap();
+    assert_eq!(each.len(), 2, "{waits}");
+    let ended = format!("SELECT ended_at IS NOT NULL FROM memberships WHERE id = '{shared}'");
+    assert_eq!(place.server.database.value(&ended).await, "false");
     let first = agent.does("person_leaves", json!({ "person": admin }));
     let will = first["will_it_wait"].as_str().unwrap();
     assert!(will.starts_with("Yes. An admin or an owner"), "{first}");
@@ -1534,6 +1559,12 @@ fn about_a_person(
             .collect(),
         ("delete", "/people/{person}") => vec![(None, nothing)],
         ("put", "/people/{person}/leaving") => vec![(None, in_a_month())],
+        ("post", "/departures") => vec![(None, json!({ "people": [person] }))],
+        ("put", "/leaving") => {
+            let mut dated = in_a_month();
+            dated["people"] = json!([person]);
+            vec![(None, dated)]
+        }
         ("delete", "/people/{person}/leaving") => after(
             "/api/v1/organizations/{organization}/people/{person}/leaving",
             &in_a_month(),
