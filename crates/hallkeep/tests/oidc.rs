@@ -1864,6 +1864,141 @@ async fn an_outside_login_is_no_sign_in_from_just_now() {
     assert_eq!(browser.get(&back).await.onward(), sign_in);
 }
 
+/// Refusal R60: an organization takes its outside login alone, and an app asks for a sign-in from just now, which that
+/// login is none of. They show their passkey and then come by the login again, in whichever order, and are in. The
+/// passkey makes the login's older proof no younger.
+#[tokio::test]
+async fn an_app_asks_again_where_only_the_outside_login_is_taken() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server.comes_by_an_outside_login().await;
+    let only = r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}';
+        UPDATE session_proofs SET proven_at = now() - interval '5 minutes'"#;
+    server.database.run(only).await;
+    app.code(&browser.get(&app.asking(&[])).await);
+    // Whoever turns the login off later finds whom it let into which app.
+    let by = "SELECT count(*)::text FROM audit_log e JOIN outside_logins l
+        ON e.details->'login' = jsonb_build_object('id', l.id, 'name', l.title) WHERE e.kind = 'app_opened'";
+    assert_eq!(server.database.value(by).await, "1");
+
+    for asks in [("prompt", "login"), ("max_age", "60")] {
+        let sign_in = browser.get(&app.asking(&[asks])).await.onward();
+        let page = browser.get(&sign_in).await;
+        assert!(page.body.contains("Use your passkey"), "{asks:?}");
+        assert!(!page.body.contains("/outside/go/"), "{asks:?}");
+        let back = browser.sign_in(&sign_in, &mut passkey).await.onward();
+        // Five minutes are too long ago for what counts there.
+        let sign_in = browser.get(&back).await.onward();
+        assert!(sign_in.contains("/sign-in?"), "{asks:?}: {sign_in}");
+        let page = browser.get(&sign_in).await;
+        assert!(page.body.contains("/outside/go/"), "{asks:?}");
+        assert!(page.body.contains("Wiki also asks for the login of"));
+        assert!(!page.body.contains("Use your passkey"), "{asks:?}");
+        let again = "UPDATE session_proofs SET proven_at = now() WHERE method = 'outside_login'";
+        server.database.run(again).await;
+        app.code(&browser.get(&back).await);
+        let old = "UPDATE session_proofs SET proven_at = now() - interval '5 minutes'";
+        server.database.run(old).await;
+    }
+
+    // Whoever has nothing but a passkey in this session is led to the login by the page that turns them away.
+    let none = "DELETE FROM session_proofs WHERE method = 'outside_login'";
+    server.database.run(none).await;
+    let turned_away = browser.get(&app.asking(&[])).await.onward();
+    let page = browser.get(&turned_away).await;
+    assert!(page.body.contains("asks for another way to sign in"));
+    assert!(page.body.contains("/outside/go/"), "{}", page.body);
+}
+
+/// The other way round: what they have stays on the page wherever it does as well.
+#[tokio::test]
+async fn what_somebody_has_is_not_hidden_behind_an_outside_login() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server.comes_by_an_outside_login().await;
+    let sign_in = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let sign_in = sign_in.onward();
+    // They came by a code, which another organization here takes.
+    let by_code = r#"SET session_replication_role = replica;
+        UPDATE person_emails SET verified_at = now();
+        INSERT INTO passwords (person_id, hash) SELECT id, 'none' FROM people;
+        UPDATE organizations SET rules =
+            '{"methods": ["passkey", "password", "outside_login"], "second_step": false}';
+        DELETE FROM session_proofs;
+        INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+            SELECT gen_random_uuid(), id, person_id, 'email_code', now() FROM sessions"#;
+    server.database.run(by_code).await;
+    let away = sign_in.replace("/sign-in?", "/no-access?");
+    let away = browser.get(&away).await.body;
+    assert!(away.contains("Use your passkey"), "{away}");
+    // That button leads here.
+    let page = browser.get(&sign_in).await.body;
+    assert!(!page.contains("also asks for the login of"), "{page}");
+    assert!(page.contains("data-passkey"), "{page}");
+}
+
+/// Refusal R60: the button of an outside login stands in place of what somebody has only where that login alone lets
+/// them in, and it is then the one of the organization that they come through.
+#[tokio::test]
+async fn nobody_is_sent_to_a_login_that_does_not_help() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server.comes_by_an_outside_login().await;
+    let no_outside = "DELETE FROM session_proofs WHERE method = 'outside_login'";
+    server.database.run(no_outside).await;
+    let (instead, has_passkey) = ("Wiki also asks for the login of", "Use your passkey");
+
+    // They showed their passkey, which is enough, and go back in the browser.
+    let sign_in = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let sign_in = sign_in.onward();
+    let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+    let page = browser.get(&sign_in).await;
+    assert!(page.body.contains(has_passkey), "{}", page.body);
+    assert!(!page.body.contains(instead), "{}", page.body);
+    app.code(&browser.get(&done).await);
+
+    // They showed a password first, where a passkey is taken and a password is not.
+    let sign_in = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let sign_in = sign_in.onward();
+    let by_password = "SET session_replication_role = replica;
+        INSERT INTO passwords (person_id, hash) SELECT id, 'none' FROM people;
+        CREATE TABLE public.by_passkey AS SELECT * FROM session_proofs;
+        DELETE FROM session_proofs;
+        INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+            SELECT gen_random_uuid(), session_id, person_id, 'password', now() FROM public.by_passkey";
+    server.database.run(by_password).await;
+    let page = browser.get(&sign_in).await;
+    assert!(page.body.contains(has_passkey), "{}", page.body);
+    assert!(!page.body.contains(instead), "{}", page.body);
+
+    // They belong to a customer of the app alone, which takes its own login and nothing else.
+    let north = server.database.value("SELECT id FROM organizations");
+    let north = north.await;
+    let south = second_organization(&server, &app).await;
+    let theirs = server.database.outside_login(south.parse().unwrap()).await;
+    let of_south = format!(
+        r#"SET session_replication_role = replica;
+        UPDATE organizations SET rules = '{{"methods": ["outside_login"]}}' WHERE id = '{south}';
+        DELETE FROM session_proofs;
+        INSERT INTO session_proofs SELECT * FROM public.by_passkey;
+        UPDATE memberships SET ended_at = now() WHERE organization_id = '{north}'"#
+    );
+    server.database.run(of_south).await;
+    let turned_away = browser.get(&app.asking(&[])).await.onward();
+    let page = browser.get(&turned_away).await;
+    assert_eq!(
+        page.body.matches("/outside/go/").count(),
+        1,
+        "{}",
+        page.body
+    );
+    let its = format!("/outside/go/{}", theirs.id);
+    assert!(page.body.contains(&its), "{}", page.body);
+}
+
 /// An app can insist on how someone signed in. It then gets that or an error, and never a sign-in of
 /// another kind that it would have to look for.
 #[tokio::test]

@@ -226,7 +226,8 @@ pub trait Sessions: Storage {
     ) -> impl Future<Output = Result<Result<SessionId, SignInRefusal>, Self::Error>> + Send;
 
     /// The same in a browser that holds the cookie of another session, `before`, whether that is still
-    /// open or not. Nothing that was proven in it counts in the new one.
+    /// open or not. What was proven in it does not count in the new one, but for what
+    /// [`SessionRow::signed_in_again`] leaves.
     ///
     /// Signing in again is not signing out: when it was the same person's, the sign-ins to apps that
     /// were begun with it go on with the new one. When it was somebody else's, they are signed out.
@@ -425,7 +426,7 @@ impl Proven {
     }
 
     /// Whether it is the person's own, and not an organization's word for them.
-    pub(crate) fn is_own(self) -> bool {
+    pub fn is_own(self) -> bool {
         !matches!(self, Self::SignIn(SignedInBy::OutsideLogin(_)))
     }
 
@@ -625,6 +626,24 @@ impl SessionRow {
             })
             .collect();
         proofs.push(new);
+        proofs
+    }
+
+    /// The same when they signed in again, which begins with what they show then. **What an outside login
+    /// proved and what they show by themselves do not take each other's place:** an organization can take the
+    /// one alone, and an app can ask for the other from just now. So neither could be had without losing the
+    /// other. Each keeps its own time.
+    pub fn signed_in_again(
+        &self,
+        new: ProofRow,
+        belongs_to: &[RulesRow],
+        now: OffsetDateTime,
+    ) -> Vec<ProofRow> {
+        let is_new_own = new.proven.is_own();
+        let mut proofs = self.stepped_up(new, belongs_to, now);
+        let last = proofs.pop();
+        proofs.retain(|proof| proof.proven.is_own() != is_new_own);
+        proofs.extend(last);
         proofs
     }
 }
@@ -1164,6 +1183,49 @@ mod tests {
                 proof(PASSWORD, NOW, Duration::ZERO),
             ]
         );
+    }
+
+    /// Whoever signs in again begins anew. A passkey takes the place of a password, and not of an outside login, which
+    /// gets no younger by it.
+    #[test]
+    fn an_outside_login_and_ones_own_means_stand_beside_each_other() {
+        let here = OrganizationId::new();
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(here)));
+        let mut before = session(&[PASSWORD, TOTP, outside]);
+        let old = NOW - 2 * HOUR;
+        for proof in &mut before.proofs {
+            proof.at = old;
+        }
+        let only_outside = [RulesRow {
+            organization: here,
+            ..belongs_to(rules(&[Method::OutsideLogin], false))
+        }];
+        let again = |new, belongs_to: &[RulesRow]| {
+            let proofs = before.signed_in_again(ProofRow::new(new, NOW), belongs_to, NOW);
+            let proofs = proofs.iter().map(|proof| (proof.proven, proof.at));
+            proofs.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            again(PASSKEY, &only_outside),
+            [(outside, old), (PASSKEY, NOW)]
+        );
+        assert_eq!(
+            again(outside, &only_outside),
+            [(PASSWORD, old), (TOTP, old), (outside, NOW)]
+        );
+        // They have left it.
+        assert_eq!(again(PASSKEY, &[]), [(PASSKEY, NOW)]);
+
+        // The organization goes by the outside login's own time.
+        let mut session = session(&[]);
+        session.proofs = before.signed_in_again(ProofRow::new(PASSKEY, NOW), &only_outside, NOW);
+        let rules = &only_outside[0].rules;
+        let since = |rules: &Rules| session.proofs_for(here, rules, NOW).map(|all| all.since);
+        assert_eq!(since(rules), Ok(old));
+        let mut lately = rules.clone();
+        lately.longest_hours = 1;
+        let missing = Missing::Method(BTreeSet::from([Method::OutsideLogin]));
+        assert_eq!(since(&lately), Err(missing));
     }
 
     #[test]

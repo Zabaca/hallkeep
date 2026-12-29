@@ -29,6 +29,7 @@ webauthn-rs.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+futures-util.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
