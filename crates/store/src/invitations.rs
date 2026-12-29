@@ -1068,9 +1068,17 @@ impl Tx<InOrganization> {
         if all >= letters_a_day {
             return Err(InvitationFailure::TooManyLetters(letters_a_day).into());
         }
-        let Some(app) = self.signed_up_to().await? else {
+        self.within_limits_of_own(all, now).await
+    }
+
+    /// One letter more, after `invited` to people here within a day, where this organization came of somebody who
+    /// signed up. The letters to the owners of its own customers are its own as well, so a second app is no way to
+    /// write to more people.
+    async fn within_limits_of_own(mut self, invited: i64, now: OffsetDateTime) -> Result<Self> {
+        let Some(app) = self.counts_for().await? else {
             return Ok(self);
         };
+        let all = invited + self.customers_made(now).await?;
         if all >= LETTERS_OF_ONE_OWN_CUSTOMER {
             let most = InvitationFailure::TooManyLettersOfOwn(LETTERS_OF_ONE_OWN_CUSTOMER);
             return Err(most.into());
@@ -1083,9 +1091,16 @@ impl Tx<InOrganization> {
         tx.in_organization(here).await
     }
 
-    /// The app that somebody has made this organization for by signing up. Nobody else has looked at it.
-    async fn signed_up_to(&mut self) -> Result<Option<Uuid>> {
-        let app = "SELECT app_id FROM customers_by_sign_up WHERE organization_id = $1";
+    /// The same for the letter to the owner of a customer that is made here.
+    pub(crate) async fn may_write_to_an_owner(mut self, now: OffsetDateTime) -> Result<Self> {
+        let (invited, _) = self.letters_sent("", now).await?;
+        self.within_limits_of_own(invited, now).await
+    }
+
+    /// The app whose customers the letters of this organization are counted with, where somebody has made it by signing
+    /// up, or where it is a customer of one that came of that. Nobody else has looked at it.
+    pub(crate) async fn counts_for(&mut self) -> Result<Option<Uuid>> {
+        let app = "SELECT counts_for FROM customers_by_sign_up WHERE organization_id = $1";
         let app = sqlx::query_scalar(app).bind(self.organization());
         Ok(app.fetch_optional(self.connection()).await?)
     }
@@ -1175,9 +1190,10 @@ impl Tx<InOrganization> {
         if to_one >= LETTERS_TO_ONE_IN_A_DAY || all >= letters_a_day {
             return Ok((self.anywhere(), false));
         }
-        let Some(app) = self.signed_up_to().await? else {
+        let Some(app) = self.counts_for().await? else {
             return Ok((self.anywhere(), true));
         };
+        let all = all + self.customers_made(now).await?;
         if all >= LETTERS_OF_ONE_OWN_CUSTOMER {
             return Ok((self.anywhere(), false));
         }

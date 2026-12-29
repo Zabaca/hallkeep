@@ -342,6 +342,7 @@ const WORDS: &[&str] = &[
     "look_changed",
     "loses_for_good",
     "made_and_removed",
+    "made_by_signing_up",
     "mail",
     "mail_settings_changed",
     "mail_settings_removed",

@@ -99,6 +99,17 @@ fn hashed(kind: &str, parts: &[&[u8]]) -> [u8; 32] {
     hash
 }
 
+/// The address, in whichever case, that somebody has shown who made an organization of their own by signing up to this
+/// app. It hides nothing from whoever reads the database and guesses: the owner's address stands there as it is, and goes
+/// when this does.
+pub(crate) fn hash_of_address(app: AppId, address: &str) -> [u8; 32] {
+    let address = address.to_ascii_lowercase();
+    hashed(
+        "made one of their own",
+        &[app.as_uuid().as_bytes(), address.as_bytes()],
+    )
+}
+
 /// Where someone comes from, which many people can share. IPv6 gives each customer a network of
 /// their own, of which the first half of the address is the name. All that come from nowhere are together.
 pub(crate) fn network(from: Option<CameFrom>) -> [u8; 32] {

@@ -99,7 +99,7 @@ pub struct SignUp {
 
 impl SignUp {
     fn of(set: SignUpSet) -> Self {
-        let is_over = set.on_since.is_none() || !set.rules.waits;
+        let is_over = set.on_since.is_none() || !set.rules.waits_for_a_yes();
         let notes = match &set.into {
             Some(into) if is_over && set.waiting > 0 => vec![still_wait(set.waiting, &into.title)],
             _ => Vec::new(),
@@ -111,8 +111,8 @@ impl SignUp {
             organization: set
                 .into
                 .map(|into| Short::of(into, OrganizationId::as_uuid)),
+            waits: set.rules.waits_for_a_yes(),
             domains: set.rules.domains.into_iter().collect(),
-            waits: set.rules.waits,
             waiting: set.waiting,
             notes,
         }
@@ -152,7 +152,12 @@ impl From<SignUpFailure> for Problem {
             SignUpFailure::NobodySaysYes => Self::new(
                 Code::NobodySaysYes,
                 "Whoever signs up would make an organization of their own and wait there for a yes, and nobody else is there to say it. Nothing was changed.",
-                "Choose one of the two: an organization for each, or one for all in which they wait. With one for each, \"waits\" has to be false.",
+                "Choose one of the two: an organization for each, or one for all in which they wait. With one for each, leave \"waits\" out.",
+            ),
+            SignUpFailure::MadeBySigningUp => Self::new(
+                Code::MadeBySigningUp,
+                "This organization was made by somebody who signed up, or as a customer of such an organization. Whoever signs up to one of its apps cannot make an organization of their own. Nothing was changed.",
+                "Have everybody who signs up go into one organization, which is made for them, or make each customer yourself.",
             ),
         }
     }

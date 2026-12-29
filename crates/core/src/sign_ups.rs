@@ -43,7 +43,7 @@ pub struct SignUpRules {
     /// They belong there, and the app opens to them once somebody who may give access there does.
     pub waits: bool,
     /// Each makes an organization of their own, which the app is opened to, and is its owner. Nobody is there then
-    /// who could say yes, so it never goes together with `waits`.
+    /// who could say yes, so `waits` holds only once this does not any more: see [`Self::waits_for_a_yes`].
     pub own: bool,
 }
 
@@ -56,6 +56,9 @@ pub enum SignUpFailure {
     HasToKeepApart,
     /// Each would make an organization of their own and wait there for a yes, which nobody but they could give.
     NobodySaysYes,
+    /// The organization that the app belongs to was made by somebody who signed up, or by such an organization. Whoever
+    /// signs up to its apps goes into one organization.
+    MadeBySigningUp,
 }
 
 impl SignUpRules {
@@ -65,22 +68,32 @@ impl SignUpRules {
         self.domains.is_empty() || domain.is_some_and(is_named)
     }
 
+    /// Whether whoever signs up waits, as it holds now.
+    pub fn waits_for_a_yes(&self) -> bool {
+        self.waits && !self.own
+    }
+
     /// The domains as the log has them, with a space between two.
     fn named(&self) -> String {
         let all: Vec<_> = self.domains.iter().map(String::as_str).collect();
         all.join(" ")
     }
 
-    /// What is another one afterwards.
+    /// What is another one afterwards. Where each begins to make their own, or does no more, it says of the waiting what
+    /// that does to it.
     pub fn changes(&self, to: &Self) -> Vec<Change> {
         let change = |field: &str, from: String, to: String| Change {
             field: field.to_owned(),
             from,
             to,
         };
+        let waits = |rules: &Self| match self.own == to.own {
+            true => rules.waits.to_string(),
+            false => rules.waits_for_a_yes().to_string(),
+        };
         let mut changes = vec![
             change(SIGN_UP_DOMAINS, self.named(), to.named()),
-            change(SIGN_UP_WAITS, self.waits.to_string(), to.waits.to_string()),
+            change(SIGN_UP_WAITS, waits(self), waits(to)),
             change(SIGN_UP_OWN, self.own.to_string(), to.own.to_string()),
         ];
         changes.retain(|one| one.from != one.to);
@@ -109,7 +122,7 @@ impl SignUpRulesChange {
             own: self.own.unwrap_or(set.rules.own),
         };
         let holds_already = set.rules.own && set.on_since.is_some();
-        if rules.own && rules.waits {
+        if rules.own && self.waits == Some(true) {
             return Err(SignUpFailure::NobodySaysYes);
         }
         if rules.own && !holds_already && !self.keeps_apart {
@@ -324,7 +337,13 @@ mod tests {
                 true,
                 rules(&[], true),
                 said(Some(true), true),
-                Err(NobodySaysYes),
+                Ok(own(rules(&[], true))),
+            ),
+            (
+                true,
+                own(rules(&[], true)),
+                said(Some(false), false),
+                Ok(rules(&[], true)),
             ),
             (true, one(), said(None, true), Ok(one())),
         ] {
@@ -349,6 +368,26 @@ mod tests {
             waiting: 0,
         };
         assert_eq!(waits.of(&set), Err(NobodySaysYes));
+
+        // What was set of the waiting before is not lost, and each time it is said what holds from then on.
+        let (one, each) = (rules(&[], true), own(rules(&[], true)));
+        assert!(one.waits_for_a_yes() && !each.waits_for_a_yes());
+        let said = |from: &SignUpRules, to: &SignUpRules| {
+            let changes = from.changes(to).into_iter();
+            changes
+                .map(|one| (one.field, one.from, one.to))
+                .collect::<Vec<_>>()
+        };
+        let change = |field: &str, from: bool| {
+            let to = !from;
+            (field.to_owned(), from.to_string(), to.to_string())
+        };
+        let on = [change(SIGN_UP_WAITS, true), change(SIGN_UP_OWN, false)];
+        assert_eq!(said(&one, &each), on);
+        let back = [change(SIGN_UP_WAITS, false), change(SIGN_UP_OWN, true)];
+        assert_eq!(said(&each, &one), back);
+        let not_waiting = own(rules(&[], false));
+        assert_eq!(said(&each, &not_waiting), [change(SIGN_UP_WAITS, true)]);
     }
 
     #[test]

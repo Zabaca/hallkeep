@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    FEW_LETTERS_OF_OWN_CUSTOMER, Failure, FullySignedIn, InvitationFailure, Keeps,
-    LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_OF_OWN_CUSTOMERS, Letter, MOST_OWN_CUSTOMERS, MailRoute,
-    NewLink, Opens, SIGN_UP_OWN, Sessions, SignUpFailure, SignedInBy, WhoSignsUp, decide_inside,
+    Customers, FEW_LETTERS_OF_OWN_CUSTOMER, Failure, FullySignedIn, InvitationFailure, Keeps,
+    LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_OF_OWN_CUSTOMERS, Letter, MOST_OWN_CUSTOMERS, Made,
+    MailRoute, Management, MembershipId, NewApp, NewLink, Opens, SIGN_UP_OWN, Sessions,
+    SignUpFailure, SignedInBy, WhoSignsUp, decide_inside,
 };
 
 use super::*;
@@ -170,6 +171,22 @@ fn letter_to(address: &str, of: &Acting) -> NewInvitation {
     }
 }
 
+/// The same to the owner of a customer that is made here.
+fn customer_by_letter(app: AppId, address: &str, of: &Acting) -> NewCustomer {
+    let mut new = customer(app, 1);
+    address.clone_into(&mut new.owner);
+    new.link = letter_to(address, of).link;
+    if let Some(letter) = &mut new.link.letter {
+        letter.job.whose = Whose::Organization(new.id);
+    }
+    new
+}
+
+fn of_all(refused: &Result<()>) -> bool {
+    let all = |why: &InvitationFailure| matches!(why, InvitationFailure::TooManyLettersOfAll(_));
+    matches!(refused, Err(Error::Management(Failure::Invitation(why))) if all(why))
+}
+
 async fn writes_to(store: &Store, by: &Acting, address: &str) -> Result<()> {
     let new = letter_to(address, by);
     store.invite(by, &new, None, now()).await.map(drop)
@@ -265,6 +282,7 @@ async fn an_address_of_another_domain_makes_no_customer_of_its_own() {
 #[tokio::test]
 async fn customers_of_their_own_take_the_makers_word() {
     let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
     fixture.agents_need_no_approval().await;
     let own = Own { fixture };
     let (store, a) = (&own.fixture.store, &own.fixture.a);
@@ -335,6 +353,7 @@ async fn customers_of_their_own_take_the_makers_word() {
 #[tokio::test]
 async fn while_each_makes_their_own_nobody_goes_into_the_one_for_all() {
     let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
     let own = Own { fixture };
     let (store, a) = (&own.fixture.store, &own.fixture.a);
     let admin = inside(store, a, &a.admin).await;
@@ -428,6 +447,11 @@ async fn one_person_makes_only_so_many_customers_of_their_own() {
     opens_to(&own.fixture, second, &another()).await;
     let there = known(store, second, &another(), &by, B).await;
     assert!(matches!(there, Ok(SignedUp::Joined(_))));
+    // With another address of theirs they make no more.
+    let other = "UPDATE person_emails SET address = 'other@example.com' WHERE address = 'member-b@example.com'";
+    own.fixture.database.run(other).await;
+    let asked = own.asked(&by, "other@example.com").await;
+    assert_eq!(asked, Some(SignedUp::MadeMost));
 }
 
 /// Refusal: nobody has looked at whoever makes one, and it writes to strangers through the mail server of the
@@ -476,14 +500,6 @@ async fn customers_of_their_own_write_to_only_so_many() {
     // As many again, and then the few wait too.
     own.have_used(LETTERS_OF_OWN_CUSTOMERS).await;
     let refused = writes_to(store, &few, "second@example.com").await;
-    let of_all = |refused: &Result<()>| {
-        matches!(
-            refused,
-            Err(Error::Management(Failure::Invitation(
-                InvitationFailure::TooManyLettersOfAll(_)
-            )))
-        )
-    };
     assert!(of_all(&refused), "{refused:?}");
 
     // Those of another app have their own.
@@ -588,4 +604,365 @@ async fn whoever_had_the_app_before_is_told_of_with_the_new_customer() {
     let elsewhere = "SELECT count(*) FROM audit_log WHERE organization_id <> '{a}'
         AND details ? 'had_app'";
     assert_eq!(own.value(elsewhere).await, "0");
+}
+
+/// Refusal: nobody has looked at an organization that came of one by signing up either. What it writes to the owners of
+/// customers of its own is of the same share, all of them count for the app that the first came by, and none of them
+/// lets others make one each.
+#[tokio::test]
+async fn what_an_organization_of_their_own_makes_counts_with_it() {
+    let own = Own::create().await;
+    let store = &own.fixture.store.with_letters_a_day(1000);
+    let by = own.makes(ROBIN).await;
+    let mine = second_app_of(store, &by).await;
+    let one_more = async |number: i64| {
+        let new = customer_by_letter(mine, &format!("c{number}@example.com"), &by);
+        store
+            .make_customer(&by, &new, None, now())
+            .await
+            .map(|_| new.id)
+    };
+    let rows = "SELECT string_agg(concat_ws(' ', counts_for = '{app}', app_id = '{app}'), ', ' ORDER BY app_id)
+        FROM customers_by_sign_up";
+    let few = FEW_LETTERS_OF_OWN_CUSTOMER;
+    for number in 0..few / 2 {
+        writes_to(store, &by, &format!("a{number}@example.com"))
+            .await
+            .unwrap();
+        one_more(number).await.unwrap();
+    }
+    // All together have used up what there is, and it has had its few.
+    let count = async || {
+        let left =
+            "SELECT count(*) || ' ' || max(held_until) FROM tries WHERE kind = 'letters_of_own'";
+        own.value(left).await
+    };
+    let held = count().await;
+    assert!(held.starts_with("1 "), "{held}");
+    own.have_used(LETTERS_OF_OWN_CUSTOMERS).await;
+    let (held, before) = (count().await, own.how_many().await);
+    assert!(of_all(&one_more(900).await.map(drop)));
+    assert!(of_all(&writes_to(store, &by, "late@example.com").await));
+    assert_eq!((count().await, own.how_many().await), (held, before));
+    // By a link that they pass on themselves it can be made, and is one of them all the same.
+    let by_hand = customer(mine, 1);
+    store
+        .make_customer(&by, &by_hand, None, now())
+        .await
+        .unwrap();
+    let there = store.in_organization(by_hand.id, async |mut tx| {
+        let app = tx.counts_for().await?;
+        Ok((tx, app))
+    });
+    let app = own.fixture.a.app.as_uuid();
+    assert_eq!(there.await.unwrap(), Some(app));
+
+    // One share for both.
+    own.have_used(0).await;
+    for number in few + 1..LETTERS_OF_ONE_OWN_CUSTOMER {
+        one_more(number).await.unwrap();
+    }
+    let most = InvitationFailure::TooManyLettersOfOwn(LETTERS_OF_ONE_OWN_CUSTOMER);
+    let (held, before) = (count().await, own.how_many().await);
+    assert_eq!(one_more(901).await.map(drop), Err(most.clone().into()));
+    let refused = writes_to(store, &by, "late@example.com").await;
+    assert_eq!(refused, Err(most.into()));
+    assert_eq!((count().await, own.how_many().await), (held, before));
+    // A copy of a letter as well.
+    let id = "SELECT letter_id FROM invitations WHERE address = 'a0@example.com'";
+    let id = JobId::from_uuid(own.value(id).await.parse().unwrap());
+    let has = store.in_organization(by.organization(), async |tx| {
+        tx.has_room_for_copy(id, 1000, now()).await
+    });
+    assert!(!has.await.unwrap());
+
+    // Whoever signs up there makes none.
+    let app = Ref::Id(mine);
+    let on = store.let_people_sign_up(&by, &app, None, &OWN, now()).await;
+    assert_eq!(
+        on.map(drop),
+        Err(Failure::SignUp(SignUpFailure::MadeBySigningUp).into())
+    );
+    assert_eq!(store.sign_up_set(&by, &app).await.unwrap().on_since, None);
+    // They go into one, which is one of these again.
+    let for_all = customer(mine, 2);
+    let on = store.let_people_sign_up(&by, &app, Some(&for_all), &AS_IT_IS, now());
+    assert!(on.await.unwrap().unwrap().on_since.is_some());
+    // And were it on, what they made would be too.
+    let on = "UPDATE sign_ups SET own = true, into_organization_id = NULL WHERE app_id <> '{app}'";
+    let on = on.replace("{app}", &own.fixture.a.app.to_string());
+    own.fixture.database.run(on).await;
+    let made = stranger(store, mine, &another(), "kim@example.com").await;
+    assert!(matches!(made, SignedUp::Joined(_)), "{made:?}");
+    let all = own.value(rows).await;
+    let each: Vec<_> = all.split(", ").collect();
+    // Robin's, Kim's, the two by hand and those by a letter.
+    let by_letter = few / 2 + LETTERS_OF_ONE_OWN_CUSTOMER - few - 1;
+    assert_eq!(each.len(), 4 + by_letter as usize, "{all}");
+    assert!(each.iter().all(|one| one.starts_with('t')), "{all}");
+    assert_eq!(each.iter().filter(|one| **one == "t t").count(), 1);
+    assert_eq!(each.iter().filter(|one| **one == "t f").count(), 1);
+
+    // What somebody makes at an organization that did not come so is none of them.
+    let admin = inside(store, &own.fixture.a, &own.fixture.a.admin).await;
+    let looked_at = customer_by_letter(own.fixture.a.app, "owner@example.com", &admin);
+    store
+        .make_customer(&admin, &looked_at, None, now())
+        .await
+        .unwrap();
+    assert_eq!(own.value(rows).await, all);
+}
+
+async fn second_app_of(store: &Store, by: &Acting) -> AppId {
+    let new = NewApp {
+        name: "mine".to_owned(),
+        title: "Mine".to_owned(),
+        secret: Some([33; 32]),
+        pkce_required: true,
+        redirect_addresses: vec!["https://mine.example.com/callback".to_owned()],
+        logout_addresses: Vec::new(),
+        groups_in_id_token: false,
+        profile_in_id_token: false,
+        launch_address: None,
+        offline_access: false,
+        outlasts_sign_out: false,
+        tell_sign_out_address: None,
+        needs_full_name: false,
+        template: None,
+    };
+    let (Made::Now(app) | Made::Before(app)) = store.add_app(by, &new, None, now()).await.unwrap();
+    app.id
+}
+
+/// Refusal: the same address makes no more of them by ending each, after which whoever comes with it is somebody new.
+/// It can again once one of them is removed.
+#[tokio::test]
+async fn nobody_makes_more_customers_of_their_own_by_ending_each() {
+    let own = Own::create().await;
+    let store = &own.fixture.store;
+    let mut made = Vec::new();
+    for number in 0..MOST_OWN_CUSTOMERS {
+        // It is the same one in whichever case.
+        let address = match number % 2 {
+            0 => ROBIN.to_owned(),
+            _ => ROBIN.to_ascii_uppercase(),
+        };
+        let by = own.makes(&address).await;
+        let id = by.organization();
+        let name = format!("SELECT name FROM organizations WHERE id = '{id}'");
+        let name = own.value(&name).await;
+        store.end_organization(&by, &name).await.unwrap();
+        made.push(id);
+    }
+    let people = "SELECT count(DISTINCT person_id) FROM customers_by_sign_up";
+    assert_eq!(own.value(people).await, MOST_OWN_CUSTOMERS.to_string());
+    let before = own.how_many().await;
+    assert_eq!(own.comes(ROBIN).await, SignedUp::MadeMost);
+    assert_eq!(own.how_many().await, before);
+    // Others are told nothing of it, and whoever it belongs to is told at once.
+    let known_by = own.known().await;
+    assert_ne!(own.asked(&known_by, ROBIN).await, Some(SignedUp::MadeMost));
+    let now_theirs = format!(
+        "DELETE FROM person_emails WHERE lower(address) = '{ROBIN}';
+        UPDATE person_emails SET address = '{ROBIN}' WHERE address = '{B}'"
+    );
+    own.fixture.database.run(now_theirs).await;
+    assert_eq!(own.asked(&known_by, ROBIN).await, Some(SignedUp::MadeMost));
+    assert!(matches!(
+        own.comes("kim@example.com").await,
+        SignedUp::Joined(_)
+    ));
+
+    let long_ago = format!(
+        "SET session_replication_role = replica;
+        UPDATE organization_ends SET ended_at = now() - interval '31 days' WHERE organization_id = '{}'",
+        made[0]
+    );
+    own.fixture.database.run(long_ago).await;
+    assert_eq!(store.remove_ended().await, Ok(vec![made[0]]));
+    let app = own.fixture.a.app;
+    let one_more = known(store, app, &another(), &known_by, ROBIN).await;
+    assert!(matches!(one_more, Ok(SignedUp::Joined(_))), "{one_more:?}");
+    assert_eq!(own.asked(&known_by, ROBIN).await, Some(SignedUp::MadeMost));
+}
+
+/// The log says that somebody had the app before only of whoever could open it there: not of those who belonged to a
+/// customer without it, and not of those who had it at an organization that was not made for it.
+#[tokio::test]
+async fn whoever_only_belonged_to_a_customer_did_not_have_the_app() {
+    let own = Own::create().await;
+    let there = own.makes(ROBIN).await.organization();
+    let member = MembershipId::new();
+    let run = async |sql: &str| {
+        let sql = sql
+            .replace("{there}", &there.to_string())
+            .replace("{member}", &member.to_string())
+            .replace("{app}", &own.fixture.a.app.to_string())
+            .replace(
+                "{person}",
+                &own.fixture.b.member.person.as_uuid().to_string(),
+            );
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        own.fixture.database.run(sql).await;
+    };
+    let by = own.known().await;
+    let keeps = own.keeps(&by, B).await;
+    let is_told_of = async || {
+        let came = own.presses(&by, B, &keeps).await;
+        assert!(matches!(came, SignedUp::Joined(_)), "{came:?}");
+        let last = "SELECT coalesce(details ->> 'had_app', 'false') FROM audit_log
+            WHERE organization_id = '{a}' AND kind = 'organization_made' ORDER BY id DESC LIMIT 1";
+        own.value(last).await == "true"
+    };
+    run("INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+        VALUES ('{member}', '{there}', '{person}', 'Kim', 'member-b@example.com', now());
+        INSERT INTO groups (id, organization_id, name, title) VALUES ('{there}', '{there}', 'all', 'All');
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+        VALUES ('{there}', '{there}', '{member}')")
+    .await;
+    assert!(!is_told_of().await, "only belonged there");
+    let gone =
+        "DELETE FROM access WHERE organization_id = '{there}' AND id IN ('{member}', '{there}');
+        DELETE FROM last_chosen WHERE person_id = '{person}'";
+    for (how, had) in [
+        (
+            "given to them",
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES ('{member}', '{there}', '{app}', '{member}')",
+        ),
+        (
+            "by a group",
+            "INSERT INTO access (id, organization_id, app_id, group_id)
+            VALUES ('{there}', '{there}', '{app}', '{there}')",
+        ),
+        // Access that was taken before they were ended leaves this.
+        (
+            "opened through there",
+            "INSERT INTO last_chosen (person_id, app_id, chosen) VALUES ('{person}', '{app}', '{there}')",
+        ),
+    ] {
+        run(had).await;
+        assert!(is_told_of().await, "{how}");
+        let made_for = "UPDATE app_organizations SET made_for_app = {is}
+            WHERE served_organization_id = '{there}'";
+        run(&made_for.replace("{is}", "false")).await;
+        assert!(!is_told_of().await, "{how}, not made for the app");
+        run(&made_for.replace("{is}", "true")).await;
+        run(gone).await;
+        assert!(!is_told_of().await, "{how}, and gone");
+    }
+}
+
+/// What was set about waiting is there again when all go into one organization again, and does not hold until then.
+#[tokio::test]
+async fn whoever_waited_waits_again_after_each_made_their_own() {
+    let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
+    let own = Own { fixture };
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let admin = inside(store, a, &a.admin).await;
+    let (app, new) = (Ref::Id(a.app), customer(a.app, 1));
+    let waits = SignUpRulesChange {
+        waits: Some(true),
+        ..AS_IT_IS
+    };
+    let set = store.let_people_sign_up(&admin, &app, Some(&new), &waits, now());
+    assert!(set.await.unwrap().unwrap().rules.waits_for_a_yes());
+
+    let set = own.set(&OWN).await.unwrap().unwrap();
+    assert!(!set.rules.waits_for_a_yes());
+    let made = own.makes(ROBIN).await.organization();
+    let opens = format!("SELECT count(*) FROM access WHERE organization_id = '{made}'");
+    assert_eq!(own.value(&opens).await, "1");
+    let by = own.known().await;
+    let keeps = own.keeps(&by, B).await;
+    let came = own.presses(&by, B, &keeps).await;
+    assert!(matches!(came, SignedUp::Joined(_)), "{came:?}");
+
+    let one = SignUpRulesChange {
+        own: Some(false),
+        ..AS_IT_IS
+    };
+    let set = own.set(&one).await.unwrap().unwrap();
+    assert!(set.rules.waits_for_a_yes());
+    let for_all = SignsUpTo::Customer(new.id);
+    let joined = stranger(store, a.app, &for_all, "kim@example.com").await;
+    assert_eq!(joined, SignedUp::Joined(new.id));
+    let asks = format!(
+        "SELECT (SELECT count(*) FROM jobs WHERE kind = 'pass_on_asking') || ' '
+            || (SELECT count(*) FROM access WHERE organization_id = '{0}' AND membership_id IS NOT NULL)",
+        new.id
+    );
+    assert_eq!(own.value(&asks).await, "1 0");
+    // Turned on again as it was, the log says the same of it as the page does.
+    store.let_nobody_sign_up(&admin, &app).await.unwrap();
+    own.set(&OWN).await.unwrap().unwrap();
+    let noted =
+        "SELECT string_agg(coalesce(details ->> 'waits', 'false'), ' ' ORDER BY id) FROM audit_log
+        WHERE kind = 'sign_up_turned_on'";
+    assert_eq!(own.value(noted).await, "true false");
+}
+
+/// Whoever changes what holds for signing up is not kept waiting by those who come later, however many there are. They
+/// wait behind the change and find what it has set.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_has_its_turn_before_whoever_signs_up_later() {
+    let own = Own::create().await;
+    let (a, store) = (&own.fixture.a, own.fixture.store.with_connections(20));
+    let by = inside(&store, a, &a.admin).await;
+    let app = Ref::Id(a.app);
+    let only = SignUpRulesChange {
+        domains: Some(BTreeSet::from(["northwind.example".to_owned()])),
+        ..AS_IT_IS
+    };
+    let waiting = async |many: &str| {
+        let waits = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+        for _ in 0..500 {
+            if own.value(waits).await == many {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{many} do not wait");
+    };
+    for is_off in [true, false] {
+        let on = "UPDATE sign_ups SET on_since = now(), own = true, domains = '{}'";
+        own.fixture.database.run(on).await;
+        // Somebody who is signing up and not done yet.
+        let mut first = store
+            .begin(InOrganization::new(a.organization))
+            .await
+            .unwrap();
+        first.signs_up_to(a.app).await.unwrap();
+        let change = async {
+            if is_off {
+                store.let_nobody_sign_up(&by, &app).await.map(drop)
+            } else {
+                let set = store.let_people_sign_up(&by, &app, None, &only, now());
+                set.await.map(drop)
+            }
+        };
+        let later = async {
+            waiting("1").await;
+            let before = own.how_many().await;
+            let one = own.comes(ROBIN);
+            let done = async {
+                waiting("2").await;
+                assert_eq!(own.how_many().await, before);
+                drop(first);
+            };
+            let (came, ()) = tokio::join!(one, done);
+            assert_eq!(own.how_many().await, before);
+            came
+        };
+        let (changed, came) = tokio::join!(change, later);
+        changed.unwrap();
+        let refused = if is_off {
+            SignedUp::NotOpen
+        } else {
+            SignedUp::WrongDomain
+        };
+        assert_eq!(came, refused);
+    }
 }

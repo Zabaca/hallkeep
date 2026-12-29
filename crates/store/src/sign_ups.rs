@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, InvitedThere, MaySignUp, Mention,
-    NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpRules,
+    NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpFailure, SignUpRules,
     SignUpRulesChange, SignUpSet, SignUps, TakesPeople,
 };
 use sqlx::Row;
@@ -164,8 +164,12 @@ impl SignUps for Store {
     ) -> Result<Option<SignUpSet>> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.own_app(app).await?;
+            tx.goes_before_who_signs_up(app.id).await?;
             let is = tx.sign_up_of(app).await?;
             let rules = rules.of(&is).map_err(Failure::SignUp)?;
+            if rules.own && tx.counts_for().await?.is_some() {
+                return Err(Failure::SignUp(SignUpFailure::MadeBySigningUp).into());
+            }
             let changes = is.rules.changes(&rules);
             if is.on_since.is_some() && changes.is_empty() {
                 let (tx, is) = tx.with_who_waits(is).await?;
@@ -208,8 +212,8 @@ impl SignUps for Store {
                 Event::SignUpTurnedOn {
                     app,
                     into: is.into.clone().filter(|_| !rules.own),
+                    waits: rules.waits_for_a_yes(),
                     domains: rules.domains.into_iter().collect(),
-                    waits: rules.waits,
                 }
             };
             tx.record(by.actor(), &event).await?;
@@ -222,6 +226,7 @@ impl SignUps for Store {
     async fn let_nobody_sign_up(&self, by: &Acting, app: &Ref<AppId>) -> Result<SignUpSet> {
         self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.own_app(app).await?;
+            tx.goes_before_who_signs_up(app.id).await?;
             let off = "UPDATE sign_ups SET on_since = NULL
                 WHERE organization_id = $1 AND app_id = $2 AND on_since IS NOT NULL";
             let off = sqlx::query(off)
@@ -279,7 +284,7 @@ impl Tx<System> {
                 into: OrganizationId::from_uuid(row.try_get("into_organization_id")?),
                 into_title: name_in(row, "served_title")?,
                 is_for_some: !rules.domains.is_empty(),
-                waits: rules.waits,
+                waits: rules.waits_for_a_yes(),
             };
             Ok((takes.app.id.as_uuid(), (takes, rules)))
         };
@@ -288,6 +293,25 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
+    /// Whoever makes an organization of their own by signing up to this app holds this together with all others who do,
+    /// until theirs is saved. What the app says of it stays so until then.
+    pub(crate) async fn signs_up_to(&mut self, app: AppId) -> Result<()> {
+        let hold = "SELECT pg_advisory_xact_lock_shared(hashtextextended('signs up to ' || $1::uuid::text, 0))";
+        let hold = sqlx::query(hold).bind(app.as_uuid());
+        hold.execute(self.connection()).await?;
+        Ok(())
+    }
+
+    /// Whoever changes that waits for those who hold it, and all who come later wait behind the change. By a lock on
+    /// the row they would go past it, and it would never have its turn while many sign up.
+    async fn goes_before_who_signs_up(&mut self, app: AppId) -> Result<()> {
+        let hold =
+            "SELECT pg_advisory_xact_lock(hashtextextended('signs up to ' || $1::uuid::text, 0))";
+        let hold = sqlx::query(hold).bind(app.as_uuid());
+        hold.execute(self.connection()).await?;
+        Ok(())
+    }
+
     /// Where the organization that they go into has ended, or is gone, it is off, and not where each makes their own. Who can sign up stays as it was set:
     /// whoever turns it on again is not to let in more people by that.
     async fn sign_up_of(&mut self, app: Mention<AppId>) -> Result<SignUpSet> {
