@@ -669,3 +669,40 @@ async fn the_key_gives_and_takes_what_is_by_name() {
     );
     assert_eq!(there.rows().await, before);
 }
+
+/// Refusal R58: neither who waits for a yes at the customer nor, while new people wait, somebody new gets past
+/// an admin there by the app's key.
+#[tokio::test]
+async fn the_key_goes_past_neither_a_wait_nor_a_no() {
+    let there = There::start().await;
+    let a = &there.api.fixture.a;
+    let key = there.app_key().await;
+    let invite = there.path("/invitations");
+    let robin = there.path(&format!("/people/{}", there.robin));
+    let waits = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since, waits)
+        VALUES ('{}', '{}', '{}', now(), true) ON CONFLICT (organization_id, app_id)
+            DO UPDATE SET into_organization_id = excluded.into_organization_id, on_since = now(), waits = true;
+        UPDATE memberships SET is_stranger = true WHERE id = '{}'",
+        a.organization,
+        a.app,
+        there.id,
+        there.robin.as_uuid()
+    );
+    there.api.fixture.database.run(waits).await;
+    let before = there.rows().await;
+
+    let put = Asked {
+        path: robin,
+        body: Some(json!({})),
+    };
+    let given = there.api.ask(&Method::PUT, &put, &key).await;
+    assert_eq!(given.problem(), "their_admin_decides");
+    for address in ["member-a@example.com", "new@example.com"] {
+        let body = json!({ "address": address });
+        let invited = there.api.post(&invite, body, &key).await;
+        assert_eq!(invited.problem(), "their_admin_decides", "{address}");
+    }
+    assert_eq!(there.rows().await, before);
+}

@@ -206,3 +206,8 @@ What differs from the paper, or it did not say:
 - Only losing the app is remembered. A role that an admin took while the app stayed can be given again by the key.
 - An invitation that the key sent brings back nobody who was ended or left there, whatever address it went to, since somebody can have several or had theirs changed. The key is answered as for anybody. An admin of the customer who sends it again makes it their own.
 - The maker of the key being lowered while a change of the key waits is not looked at again; the key, its agent, the app and the opening are.
+- Whoever signed up at the customer and waits for a yes there, or was told no, the key does not let in: `their_admin_decides`, and what they asked for stays open.
+- The invitation that 42c promises is not made everywhere: at the one customer that the app's sign-up leads into, while new people wait for a yes, the app's server invites nobody new, and an admin there does. An admin's invitation goes past the wait, as before.
+- The key's invitation does go past "only these domains", since that is the app's maker's own setting.
+- An invitation that the key sent before the waiting was turned on still lets in, and whoever turns it on is not told how many are out. After a no, or after the app was taken, such an invitation gives nothing: whoever was told so belongs there, and who belongs uses no invitation.
+- What the key is given of addresses is not written to `told_addresses`, because it counts already: the key reaches only customers that were made for its app, and is given only a verified address that the member said there is theirs, which is what `has_it!` in `settling.rs` counts. It counts while they show that address there, and no longer once they change it or lose the app.
