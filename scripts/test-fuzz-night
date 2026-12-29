@@ -84,7 +84,7 @@ grep -q -- " two .*/inputs .*/seeds -- -a=1 -max_total_time=3600 .*-print_funcs=
 echo finds >does.two
 if as_a_night; then wrong "a night with a find is not green"; fi
 grep -q 'two | \*\*it failed' "$told" || wrong "it does not name the target that failed"
-grep -q '^cargo +nightly fuzz run two target/fuzz-night/finds/two/crash-1 -- -a=1$' "$told" ||
+grep -q '^ASAN_OPTIONS=symbolize=0 cargo +nightly fuzz run two target/fuzz-night/finds/two/crash-1 -- -a=1$' "$told" ||
   wrong "it does not say how to run it again: $(cat "$told")"
 [ "$(cat target/fuzz-night/finds/two/crash-1)" = bad ] || wrong "the find is not kept where it says"
 [ ! -e target/fuzz-night/finds/two/slow-unit-1 ] || wrong "slow is no find"

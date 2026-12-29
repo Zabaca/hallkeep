@@ -4,8 +4,9 @@
 #   cargo install --locked cargo-fuzz
 #   cargo +nightly fuzz run saml_answer corpus/saml_answer ../tests/saml/hostile/answers
 #
-# On a Mac a run can stand still for minutes, unless it ends with `-- -print_funcs=0`. All of them run each night on
-# main (scripts/fuzz-night), and a new one does too once it has its [[bin]] here.
+# On a Mac a run can stand still for good while it looks up names, unless it ends with `-- -print_funcs=0`, and with
+# `ASAN_OPTIONS=symbolize=0` before it for one that fails. All of them run each night on main (scripts/fuzz-night), and
+# a new one does too once it has its [[bin]] here.
 [package]
 name = "hallkeep-fuzz"
 version = "0.0.0"
