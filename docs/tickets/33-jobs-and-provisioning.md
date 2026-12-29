@@ -465,3 +465,24 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **For 33f:** the report on whoever leaves says the one sentence of an account that stays, the same for a customer and for another organization.
 
 **Tried:** 67 guards were taken out one at a time. 63 made a test fail. That a known id is asked for by itself before a preview matters only where the app's list leaves it out, and it is asked for again when it is their turn. That a membership has ended, and whose access it is, the walls of the person's scope hold as well. In which round somebody is asked is no more than a choice.
+
+## Result of 33e-1a
+
+**There is:** three routes at `/apps/{app}/provisioning`. GET shows how an app is connected, PATCH connects it or changes that, DELETE removes the connection. Nothing is done in an app by them: that takes a yes, and its routes are 33e-1b, with the look, the preview and who waits. The command is 33e-2, files and plans are 33e-3. Until then an app that is connected stays at `setting_up`, and a note says so. No migration was needed.
+
+`AppSetup` in `core` is what the API is handed to connect an app with, and `Setup` in `scim` is it, so the API still knows no protocol.
+
+**Decided here** (the first with the lead)
+
+- **Two apps of one organization are not connected at one place.** A second one is refused and names the first (`address_connected`, 409), before the app is asked anything; of two at once one is saved. A place is the origin and the path, however they are written. So several workspaces of one app that share an address, and are told apart by their tokens, cannot be connected side by side in one organization.
+- **Across organizations nothing is said of it.** But whether somebody still uses an account (33d-stays) is asked of the place and not of the one app: whoever has any other app that is connected there, whoever's it is, keeps the account. Where both know the account by an id and the ids differ, it is another account and does not count, since many organizations have one address at a big app. Of whoever is known by nothing but an address in the account, only other apps of the same owner count, by the rule of 33d-stays (ADR 0002).
+- **An app is tried before it is saved,** whenever a token is given: it is asked for one account. When it does not let Hallkeep in, nothing is saved and the log has nothing. So an agent's request is tried as well before a person is asked, and once more after the yes.
+- **An address is looked at each time,** also without a token. One with a key after a question mark, a name or a password in it, or without https is refused in words that do not repeat it.
+- **What was tried is what is saved.** The change is tied to the version that was read before, so the token goes to no address that somebody else gave the app in between. That one is told `version_old`, also without an `If-Match`.
+- **What a try sends is held as whatever else Hallkeep asks of apps** (`outgoing`): only public addresses, or those of a network that the operator named; a name is looked up once, and what it leads to is what is asked; no redirect is followed. Whoever sent it is told one of a few things in our words, and nothing of what was answered.
+- **Whoever may not connect this app has nobody asked,** a key that is good for other apps alone too (`Provisioning::may_try_app`).
+- **15 tries at once for an organization, and one more every 4 minutes,** which is no more than 30 in an hour, over all copies of the program and for people and agents together. Each has 10 seconds: a request may take 15, and then Hallkeep would be blamed for a slow app.
+- **Removing says how many accounts stay** as they are, and that nothing here can close them any more. So does a change to another host.
+- **No file has these settings yet,** and it names them as left out.
+
+**Known:** an app that people only sign in to, and that is not connected, cannot be known to be at the same place.
