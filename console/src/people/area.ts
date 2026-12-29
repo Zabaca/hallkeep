@@ -17,6 +17,11 @@ export const area: Area = {
     invitation: { title: words.invitation, needs: "read", part: () => import("./Invitation.tsx") },
     "not-come": { title: words.notCome, needs: "read", part: () => import("./NotCome.tsx") },
     leaving: { title: words.leaving, needs: "manage_people", part: () => import("./Leaving.tsx") },
+    "several-leaving": {
+      title: words.severalLeaving,
+      needs: "manage_people",
+      part: () => import("./Several.tsx"),
+    },
   },
   jobs: [
     {
@@ -24,6 +29,12 @@ export const area: Area = {
       words: words.otherWords,
       needs: "manage_people",
       to: "people?open=new-person",
+    },
+    {
+      title: words.severalLeaving,
+      words: words.severalWords,
+      needs: "manage_people",
+      to: "people?open=several-leaving",
     },
   ],
   finds: {

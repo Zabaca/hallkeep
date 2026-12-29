@@ -190,7 +190,7 @@ hallkeep import authentik check https://authentik.example.com wiki
 
 | It says | What to do |
 |---|---|
-| **It can be switched** | Go on. It says how many were looked at, and **how many were not, with their names: the yes is not about those.** They joined here meanwhile, or are no members here yet |
+| **It can be switched** | It is told the same of everybody who was looked at. **Read [what each app needs](#what-each-app-needs) before you switch it:** some need more than that. It says how many were looked at, and **how many were not, with their names: the yes is not about those.** They joined here meanwhile, or are no members here yet |
 | **Do not switch this app**: none is kept | Run `hallkeep import authentik people` as in step 4: the new page says of whom it can be put right. Then check again. Let nobody open the app from here before |
 | ... another one is kept than authentik tells it today | The same |
 | ... the app was told of them from here already | **That cannot be put right here.** Join the two that they have in the app by hand, or leave the app with authentik |
@@ -199,11 +199,11 @@ hallkeep import authentik check https://authentik.example.com wiki
 | **Do not switch this app yet** | They can open it here, and it may know them from authentik. But there they have another address by now, or none of their own, or are disabled, or cannot open the app. Give them the address that they have there, end whoever left, and check again |
 | **Whether it can be switched is not known** | It is behind a proxy, uses SAML or is a mere link, or authentik fails when it is asked. See in the app itself by what it knows people |
 
-It ends with 0 only when each app can be switched, and otherwise with 11, with the whole answer on standard output. Without a name it passes over an app that is not here yet, and with its name that is no yes either. So name one app where a script asks.
+It ends with 0 only when each app can be switched, and otherwise with 11, with the whole answer on standard output. The 0 is about ids and sign-in names alone, as the yes is, so a script must not switch an app by it before somebody has read what that app needs. Without a name it passes over an app that is not here yet, and with its name that is no yes either. So name one app where a script asks.
 
 **If the app is open to other organizations too, it says so, also beside a yes.** Nobody there was looked at. And whoever opened it only through one of them can be known to it by another id already, also when they are a member here. It cannot say who, since an organization is not told who belongs to another one. So ask those organizations, or look in the app, before you switch it.
 
-**The id and the sign-in name are all that it compares.** A few apps keep the address of their login too, and refuse everybody until that is changed: [what each app needs](#what-each-app-needs) says which. An app that finds people by their address is told none from here until they have said that it is theirs.
+**The id and the sign-in name are all that it compares.** Some apps keep the address of their login too, and then nobody is who they were until that is changed: [what each app needs](#what-each-app-needs) says which of those that we tried, and what to do with any other. An app that finds people by their address is told none from here until they have said that it is theirs.
 
 Then it names whoever can open the app here and not there, with the reason. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, each with what to do next. Without the name of an app it goes through all of them, and through the groups.
 
@@ -217,23 +217,31 @@ For each app you change **three settings, once: the issuer, the client id and th
 
 1. Make sure that an admin of the app gets in without any login server. The app's own documentation says how.
 2. Write down what the three are now, with the names of the settings that have them. Some apps want the issuer in pieces, as an address for each thing. `look` named the settings, if it knows the app.
-3. Make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account.
-4. If the app gives rights by a group's name, write the new name of the group into its settings, where `look` said "It has another name here". Write down the old one for the way back.
-5. Let one person sign in who is no admin, and see that they find what is theirs.
+3. **Read first [what each app needs](#what-each-app-needs),** also when `check` said yes. Then make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account. An app that was connected without a secret gets none: `hallkeep app show wiki` has what you need.
+4. **If `look` said that the app cannot use PKCE,** let it do without, before you change the settings: `hallkeep app change wiki --pkce false`. Hallkeep asks it of every new app, and nobody gets in otherwise. The app says "This app has to use PKCE" then. Do it for no other app: PKCE is what makes a stolen code of a sign-in worth nothing. If the app has no secret at authentik either, it needs one here, and `look` says how.
+5. If the app gives rights by a group's name, write the new name of the group into its settings, where `look` said "It has another name here". Write down the old one for the way back.
+6. Let one person sign in who is no admin, and see that they find what is theirs.
 
 ### What each app needs
 
-Each of these was moved there and back by this guide, with an authentik 2026.11: two people had something of theirs in it, found it again both times, and the app had as many accounts as before. They said yes when Hallkeep asked whether their address is theirs. Whoever says "Not now" there is told to the app without one, and some apps let nobody in then.
+Each of these was moved there and back by this guide, with an authentik 2026.11: two people came to it by authentik and one of them left something in it. It was there again for them both times, and the app had the same accounts as before. They said yes when Hallkeep asked whether their address is theirs. Whoever says "Not now" there is told to the app without one, and some apps let nobody in then.
 
 | App | It knows people by | What you change | What else |
 |---|---|---|---|
-| Grafana 13.4 | the id that it is told | `client_id`, `client_secret`, and in place of the issuer `auth_url`, `token_url` and `api_url`, with `jwk_set_url` if you have set it | Nothing. If an id is wrong, it says "User sync failed" and lets nobody in |
+| Grafana 13.4 | the id that it is told | `client_id`, `client_secret`, and in place of the issuer `auth_url`, `token_url` and `api_url`, with `jwk_set_url` if you have set it | Nothing. It says "User sync failed" of an id that it does not know. **With another person's id it opens that person's account,** and says nothing: so do not go on without the yes of `check` |
 | Paperless-ngx 3.6 | the id, together with the `provider_id` of the connection | in `PAPERLESS_SOCIALACCOUNT_PROVIDERS`: `client_id`, `secret` and `server_url` | **Leave `provider_id` as it is,** also when it says "authentik": it stands in the redirect address too. If somebody is asked to complete a form with a new name, they must not: that makes a second account. Go back, and run `check` |
+| Gitea 28.5 | the id, together with the authentication source | in the same authentication source: Client ID (Key), Client Secret, OpenID Connect Auto Discovery URL | It cannot use PKCE: step 4. **Leave the name of the source as it is:** it stands in the redirect address |
+| Forgejo 17.0 | the same | the same | The same |
+| Portainer 2.45 | the name that "User identifier" picks, and nothing else. Here it was the address | Client ID, Client secret, Authorization URL, Access token URL, Resource URL, and Logout URL if it is set | It cannot use PKCE: step 4. It keeps no id, so whoever comes with somebody's name there is that person: look that each has the same one here |
+| Nextcloud 35.0, with `user_oidc` | the id, together with the provider in its list | in the same provider: Client ID, Client secret, Discovery endpoint | Nothing. **Do not remove the provider and add another:** everybody would be somebody new |
+| Immich 4.0 | the id | `issuer_url`, `client_id`, `client_secret` | Nothing |
+| GitLab 19.7 | what `uid_field` names, together with the name of the provider. **Look first what it is:** authentik's own guide sets it to `preferred_username`, the sign-in name. Without it, it is the id | in the entry of `omniauth_providers`: `issuer`, `identifier`, `secret`; then reconfigure | **Leave `name` and `uid_field` as they are,** also where our template has `sub`: with another one everybody is somebody new, or is joined by their address if `omniauth_auto_link_user` is set. Hallkeep tells the sign-in name of whoever came with one, and `check` compares it. Whoever joins here later has none, and cannot get in by it. The sign-in page is there before GitLab has read the new settings: wait until reconfiguring is done, before anybody signs in |
+| Home Assistant, with `auth_oidc` 1.4 | a hash of the issuer and the id | `client_id`, `discovery_url`, and `client_secret` if it is set | **It gives everybody a second account, without a word, unless its file of accounts is changed too,** and so again on the way back. See below |
 | Vaultwarden 1.38 | the issuer and the id together | `SSO_AUTHORITY`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET` | **It refuses everybody who was in it until its own link to the old login is changed,** and so again on the way back. See below |
 
 **Vaultwarden** says "Existing SSO user with same email", for a moment only; its log keeps it. `check` does not see this. There are two ways, and each was tried. The master passwords and all that is in the vaults stay as they are.
 
-- **On its admin page** (`/admin`, for which `ADMIN_TOKEN` has to be set): under Users, press "Delete SSO Association" for each person, after you have changed the three settings. It has you type each address. At their next sign-in it links them anew, by their address. So that has to be the same in Vaultwarden as at the login, the login has to say that it is verified, and `SSO_SIGNUPS_MATCH_EMAIL` must not be off. Hallkeep says so of an address once somebody has said that it is theirs. authentik says it only with a mapping of your own, so without one go back by the database. Do it for all at once, and let them sign in soon: until then the account goes to whoever comes with that address.
+- **On its admin page** (`/admin`, for which `ADMIN_TOKEN` has to be set): under Users, press "Delete SSO Association" for each person, after you have changed the three settings. It has you type each address. At their next sign-in it links them anew, by their address. So that has to be the same in Vaultwarden as at the login: if a colleague has somebody's old address by now, they would get that person's account. And the login has to say that it is verified, and `SSO_SIGNUPS_MATCH_EMAIL` must not be off. Hallkeep says so of an address once somebody has said that it is theirs. authentik says it only with a mapping of your own, so without one go back by the database. Do it for all at once, and let them sign in soon: until then the account goes to whoever comes with that address.
 - **In its database,** for many people. Stop Vaultwarden, keep a copy of the database, and change the issuer that stands before each id. authentik's issuer ends in a slash, and one more stands between it and the id:
 
   ```sql
@@ -243,7 +251,26 @@ Each of these was moved there and back by this guide, with an authentik 2026.11:
 
   For the way back, the same with the two changed for each other.
 
-For an app that is not in the table, look first whether it keeps the issuer beside the id, and let one person try who has little in it.
+**Home Assistant:** `check` does not see this either. The integration knows a person by a hash that the issuer goes into, so with another issuer nobody is who they were.
+
+1. Under `auth_oidc` in `configuration.yaml`, write `require_existing_user: true` under `features`. Whoever it does not know is refused from then on, in place of getting a second account. Take it out again when you are done, if new people are to get in by themselves.
+2. Get the ids that authentik tells it, one on each line. This is for a provider whose Subject mode is "Based on the User's hashed ID", as it is when nobody chose otherwise. For the others, take `pk`, `uuid`, `username` or `email` in place of `uid`. With more than 100 people, do it again with `page=2` and so on, and `>>`.
+
+   ```sh
+   printf 'header = "Authorization: Bearer %s"' "$AUTHENTIK_TOKEN" |
+     curl -sS -K - 'https://authentik.example.com/api/v3/core/users/?page_size=100&page=1' | jq -r '.results[].uid' > ids.txt
+   ```
+
+3. Change `client_id` and `discovery_url`, and stop Home Assistant. If `client_secret` is there, it gets the new secret. If the app has none here, take that line out: the integration would send Hallkeep the one from authentik. It writes its file of accounts anew as it stops.
+4. Put the new issuer in place of the old one, with [home-assistant.py](home-assistant.py). authentik's issuer ends in a slash, Hallkeep's does not. Then start it. Run it as root, or as whoever Home Assistant runs as.
+
+   ```sh
+   python3 home-assistant.py /config/.storage/auth https://authentik.example.com/application/o/home-assistant/ https://login.example.com < ids.txt
+   ```
+
+It keeps the file from before beside it, and names whoever has an account and no id in the list. If somebody signed in too early and has two accounts, the one that Home Assistant made first is theirs. If that one has to be changed, it changes nothing yet, and says by their IDs which to keep and which to remove. Do that before you go on. **Go by the ID, not by the name:** the two can have the same one, and the wrong one takes everything of theirs with it. For the way back, the same with the two issuers changed for each other. Keep `ids.txt` for that. Whoever came to Home Assistant from here first has no account at authentik, and is named then.
+
+**For an app that is not in the table,** look first whether it keeps the issuer beside the id, and let one person try who has little in it.
 
 An app behind a front check has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
 

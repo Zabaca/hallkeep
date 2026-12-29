@@ -81,6 +81,8 @@ crates/cli/src/config_files.rs: hallkeep apply {id}
 crates/cli/src/departures.rs: hallkeep person departure {}
 crates/cli/src/departures.rs: hallkeep person tick {id}
 crates/cli/src/import/check.rs: hallkeep person invite {}
+crates/cli/src/import/look.rs: hallkeep app change {name}
+crates/cli/src/import/look.rs: hallkeep app new-secret {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {app} --role {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {name}
 crates/cli/src/organization.rs: hallkeep app-role add {app}

@@ -197,6 +197,8 @@ fn known(request: &str) -> Option<String> {
             "give_role".to_owned()
         }
         ("DELETE", ["people", _]) => "person_leaves".to_owned(),
+        ("POST", ["departures"]) => "person_leaves with people and now".to_owned(),
+        ("PUT", ["leaving"]) => "person_leaves with people and on".to_owned(),
         ("PUT", ["people", _, "leaving"]) => "person_leaves with on".to_owned(),
         ("DELETE", ["people", _, "leaving"]) => "person_leaves with stays".to_owned(),
         ("GET", ["leaving"]) => shows("people"),
