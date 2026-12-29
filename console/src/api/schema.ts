@@ -728,7 +728,7 @@ export interface paths {
         put?: never;
         /**
          * Gives somebody the id by which an app with SAML knows them already.
-         * @description Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in "was". Needs the permission `manage_apps`.
+         * @description Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in "was". Where somebody has it at another account of the service, "at_other_accounts" says whether they keep it. Needs the permission `manage_apps`.
          */
         post: operations["set_saml_person_id"];
         delete?: never;
@@ -5139,6 +5139,12 @@ export interface components {
          *     }
          */
         PersonIdToSet: {
+            /**
+             * @description What becomes of the id where somebody else has it at another account of the service, which is an app here with
+             *     the same id: `kept`, and both have it, each at their own, or `given_up`, and they have it there no more. An
+             *     answer that refuses it for this names them. If the two are one account, two who keep it are one person there.
+             */
+            at_other_accounts?: string;
             /** @description The one by which the app knows them already. */
             id_there: string;
             /**
@@ -5970,8 +5976,8 @@ export interface components {
             notes: components["schemas"]["Note"][];
             /**
              * Format: int32
-             * @description So many people have a name that somebody else has at one of those, and could sign in to neither until
-             *     somebody says whose it is. It goes by what people are called in this organization. What they are called in
+             * @description So many people have a name that somebody else has at an app with the same id or address, and could sign in to
+             *     neither until somebody says whose it is, also with "another_account" where the address is the same. It goes by what people are called in this organization. What they are called in
              *     another is not known here, and a note says so where one of these apps is or was open to one.
              * @example 0
              */
@@ -6178,7 +6184,9 @@ export interface components {
             /**
              * @description Another app has or had this id, and this one is another account at the service, with people of its own,
              *     such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
-             *     person at the other. It cannot be taken back. It is over when one of the two gets another address.
+             *     person at the other. It cannot be taken back. It is over when one of the two gets another address or
+             *     id. A name that somebody has at the other one takes a role that reaches them here too, and at one address it is
+             *     one person's.
              */
             another_account?: boolean;
             /**

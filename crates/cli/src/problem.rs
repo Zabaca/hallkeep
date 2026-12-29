@@ -526,6 +526,12 @@ pub(crate) fn with_commands(text: &str) -> String {
     });
     let text = text.replace(", with \"saml\"", ", with \"hallkeep saml add\"");
     let text = text.replace("in `was`", "with --was");
+    let text = ["kept", "given_up"].iter().fold(text, |text, what| {
+        text.replace(
+            &format!("\"at_other_accounts\": \"{what}\""),
+            &format!("--at-other-accounts {what}"),
+        )
+    });
     let text = text.replace(
         "the same request with \"apps_stay\": true",
         "the same command with --apps-stay",
@@ -610,6 +616,7 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("POST", ["saml", "keys", key, "sign"]) => format!("hallkeep saml sign-with {key} --app"),
+        ("POST", ["apps", app, "saml", "people"]) => format!("hallkeep saml give-id {app}"),
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
@@ -779,6 +786,14 @@ mod tests {
             (
                 "Send it again with everybody who had it in `was`: 7.",
                 "Send it again with everybody who had it with --was: 7.",
+            ),
+            (
+                "Say it: \"at_other_accounts\": \"kept\" when both have it, and \"at_other_accounts\": \"given_up\" when not.",
+                "Say it: --at-other-accounts kept when both have it, and --at-other-accounts given_up when not.",
+            ),
+            (
+                "Say whose it is: \"POST /api/v1/organizations/northwind/apps/notes/saml/people\" gives it to one.",
+                "Say whose it is: \"hallkeep saml give-id notes\" gives it to one.",
             ),
             (
                 "If it posts its requests, change \"saml.checks_requests\" to false.",

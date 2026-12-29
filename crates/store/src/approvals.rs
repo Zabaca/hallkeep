@@ -123,6 +123,13 @@ impl Watched {
         }
     }
 
+    /// Whoever says yes to it needs this role, whatever the log says of the change.
+    pub(crate) fn saw_that_it_takes(&mut self, role: Role) {
+        if self.who.is_some() {
+            self.did.takes = self.did.takes.max(Some(role));
+        }
+    }
+
     pub(crate) fn saw_elsewhere(&mut self, what: &[(OrganizationId, Event)], gain: bool) {
         if self.who.is_some() {
             let what = what.iter().cloned();
