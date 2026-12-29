@@ -48,6 +48,6 @@ Rewritten by the lead at each step. Git wins where they disagree. After a new se
 
 **Held:** nothing.
 
-**45b**, the reading of a customer's signed answer, the crate alone (R64, R65), is on main as d7b7d40 (PR 219), cleared by two: nothing came out that was not signed, in 312 made answers and 4,000,000 altered ones. 45 itself waits for 44's 2b; its conditions stand in its ticket.
+**45b**, the reading of a customer's signed answer, the crate alone (R64, R65), is on main as d7b7d40 (PR 219), cleared by two: nothing came out that was not signed, in 312 made answers and 4,000,000 altered ones. 45 itself waits for 44's 2b; its conditions stand in its ticket. **Nights** (`nights`, hk-b10b): why the mutants of 28 December judged nothing, and a night for the fuzz targets, which 45 needs.
 
 **The order in which what clashes goes in** (`setup.rs`, `TABLES`, `SHARES`, the made files): 201, 205, 210, `look-pictures`, 199, 225 and 217 are in; then 214, then 34c and 36d-3; each joins the head of the one before it, also before that is on main, so that nobody joins twice.
