@@ -60,6 +60,15 @@ impl Place {
             .await;
     }
 
+    /// Whoever signs up goes into that one from now on.
+    async fn all_into_hillside(&self) {
+        self.run(
+            "UPDATE sign_ups SET own = false, into_organization_id =
+                (SELECT id FROM organizations WHERE title = 'Hillside Garage')",
+        )
+        .await;
+    }
+
     async fn withdraws_all(&self) {
         self.run("UPDATE invitations SET revoked_at = now()").await;
     }
@@ -235,12 +244,7 @@ async fn nobody_comes_into_another_organization_than_the_page_said() {
         page.body
     );
     // Theirs is not the one for all, once the app has that.
-    place
-        .run(
-            "UPDATE sign_ups SET own = false, into_organization_id =
-                (SELECT id FROM organizations WHERE title = 'Hillside Garage')",
-        )
-        .await;
+    place.all_into_hillside().await;
     let page = presses(into("own")).await;
     assert_eq!(page.status, 409, "{}", page.body);
     assert!(page.body.contains(CHANGED), "{}", page.body);
@@ -313,4 +317,106 @@ async fn an_app_that_names_an_organization_makes_nobody_one_of_their_own() {
         pages.push(words.split("If you ask").next().unwrap().to_owned());
     }
     assert_eq!(pages[0], pages[1]);
+}
+
+/// Refusal: the same for somebody who is signed in.
+#[tokio::test]
+async fn nobody_known_comes_into_another_organization_than_the_page_said() {
+    let mut place = Place::with_robin().await;
+    place.each_their_own().await;
+    let mut kim = place.kim_makes_hillside().await;
+    place.is_invited(&mut kim, ROBIN).await;
+    let there = place.value(THEIRS).await;
+    let to = place.robin_signs_up().await;
+    let mut robin = place.owner.clone();
+    let page = robin.get(&to).await;
+    let sent = sent_by(&page, JOIN);
+    let with = |into: &str| {
+        let mut sent = sent.clone();
+        sent.retain(|(name, _)| name != "into");
+        sent.push(("into".to_owned(), into.to_owned()));
+        sent.push(("organization".to_owned(), "Bayside Garage".to_owned()));
+        sent
+    };
+    let changed = async |robin: &mut Browser, into: &str| {
+        let page = press_with(robin, &page, with(into)).await;
+        assert_eq!(page.status, 409, "{}", page.body);
+        assert!(page.body.contains(CHANGED), "{}", page.body);
+        page
+    };
+    changed(&mut robin, "01890000-0000-7000-8000-000000000000").await;
+    changed(&mut robin, "").await;
+    place.withdraws_all().await;
+    let again = changed(&mut robin, &into_of(&page)).await;
+    assert_eq!(into_of(&again), "own");
+    place.all_into_hillside().await;
+    changed(&mut robin, "own").await;
+    assert_eq!(place.value(THEIRS).await, there);
+}
+
+/// Refusal: an invitation that is taken back while they make the passkey that is needed there lets them in no more.
+/// While it is open it does.
+#[tokio::test]
+async fn whoever_makes_a_passkey_for_it_comes_in_only_while_they_are_invited() {
+    let place = Place::with_robin().await;
+    place.each_their_own().await;
+    let mut kim = place.kim_makes_hillside().await;
+    place.is_invited(&mut kim, ROBIN).await;
+    let there = place.value(THEIRS).await;
+    place
+        .run(
+            "SET session_replication_role = replica; DELETE FROM passkeys;
+            UPDATE organizations SET rules = '{\"methods\":[\"passkey\",\"email_code\"],\"second_step\":false}'
+                WHERE title = 'Lakeside Bakery';
+            UPDATE organizations SET rules = '{\"methods\":[\"passkey\"],\"second_step\":false}'
+                WHERE title = 'Hillside Garage'",
+        )
+        .await;
+    let mut robin = place.server.browser();
+    let sign_in = place.opens_notes(&mut robin).await;
+    let code = sign_in.replace("/sign-in?", "/sign-in/code?");
+    let digits_at = robin.fill_in(&code, &[("address", ROBIN)]).await.onward();
+    let digits = place.digits(ROBIN, 1).await;
+    let on = robin.fill_in(&digits_at, &[("code", &digits)]).await;
+    let refused = robin.get(&on.onward()).await.onward();
+    let page = robin
+        .get(&refused.replace("/no-access?", "/sign-up?"))
+        .await;
+    let says = "Hillside Garage lets people in with a passkey, and you have none yet";
+    assert!(page.body.contains(says), "{}", page.body);
+
+    let mut data: serde_json::Map<_, _> = sent_by(&page, "/sign-up/as-i-am")
+        .into_iter()
+        .map(|(name, value)| (name, json!(value)))
+        .collect();
+    let form = page.form_token();
+    let sent = json!({ "form": form, "data": data });
+    data["into"] = json!("");
+    let unsaid = json!({ "form": form, "data": data });
+    let unsaid = robin.post("/sign-up/as-i-am/start", &unsaid).await;
+    assert_eq!(unsaid.code(), "sign_up_changed", "{}", unsaid.body);
+    for is_open in [false, true] {
+        let asked = robin.post("/sign-up/as-i-am/start", &sent).await;
+        assert_eq!(asked.status, 200, "{}", asked.body);
+        let asked = asked.json();
+        let made = Passkey::new().make(&asked["options"]);
+        if !is_open {
+            place.withdraws_all().await;
+        }
+        let done = robin.finish("/sign-up/as-i-am", &form, &asked, made).await;
+        if is_open {
+            assert_eq!(done.status, 200, "{}", done.body);
+            continue;
+        }
+        assert_eq!(done.code(), "sign_up_changed", "{}", done.body);
+        assert_eq!(place.value(THEIRS).await, there);
+        place
+            .run(
+                "SET session_replication_role = replica;
+                UPDATE invitations SET revoked_at = NULL",
+            )
+            .await;
+    }
+    let both = format!("{there}; Hillside Garage: {ROBIN} auditor 1");
+    assert_eq!(place.value(THEIRS).await, both);
 }
