@@ -1,7 +1,7 @@
 //! Accounts that an app is told to delete (ticket 33): how many that were in a day, and what took the app from whoever
 //! had one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hallkeep_core::provisioning::{Lost, MayDelete, ToSettle, deletions_in_a_day};
 use hallkeep_core::{Actor, AppId, EntryId, Event, Named, OrganizationId};
@@ -84,71 +84,237 @@ impl Store {
     }
 }
 
+/// Something in the log that has to do with who can open an app.
+struct Entry {
+    kind: String,
+    group: Option<Uuid>,
+    /// The membership that it is about.
+    member: Option<Uuid>,
+    lost: Lost,
+}
+
+/// What the log has of who could open an app, the last first, and how it is now. An entry says what was changed and not
+/// what it changed for somebody, and the log does not go back to the beginning.
+struct Past {
+    entries: Vec<Entry>,
+    /// Who is in which group, of those that are there.
+    inside: HashSet<(Uuid, Uuid)>,
+    /// The groups that are there, each with whether it leads to the app.
+    groups: HashMap<Uuid, bool>,
+    /// Whether anybody of the organization can open the app.
+    is_open: bool,
+}
+
+impl Past {
+    /// The entries before this one, the last first, and those after it, the first first.
+    fn around(&self, at: usize) -> (impl Iterator<Item = &Entry>, impl Iterator<Item = &Entry>) {
+        let (after, before) = self.entries.split_at(at);
+        (before.iter().skip(1), after.iter().rev())
+    }
+
+    /// Whether all that there ever was of this group is in the log.
+    fn is_whole(&self, group: Uuid) -> bool {
+        let mut entries = self.entries.iter();
+        entries.any(|one| one.kind == "group_added" && one.group == Some(group))
+    }
+
+    /// Whether a group led to the app right before an entry. None when nothing tells.
+    fn led(&self, group: Uuid, at: usize) -> Option<bool> {
+        let tells = |one: &&Entry| match one.kind.as_str() {
+            "access_given" | "access_taken" => one.group == Some(group),
+            kind => matches!(kind, "app_closed_to" | "app_role_removed"),
+        };
+        let (before, after) = self.around(at);
+        let before: Vec<_> = before.filter(tells).map(|one| one.kind.as_str()).collect();
+        let many = |kind: &str| before.iter().filter(|one| **one == kind).count();
+        match before.first() {
+            Some(&"access_given") => Some(true),
+            Some(&"app_closed_to") => Some(false),
+            // It can lead there by several roles, and each is given and taken by itself.
+            Some(&"access_taken") => (self.is_whole(group) && many("app_role_removed") == 0)
+                .then(|| many("access_given") > many("access_taken")),
+            Some(_) => None,
+            None => match (after.filter(tells).next(), self.groups.get(&group)) {
+                (Some(next), _) if next.kind == "access_taken" => Some(true),
+                (None, Some(leads)) => Some(*leads),
+                _ => self.is_whole(group).then_some(false),
+            },
+        }
+    }
+
+    /// Whether somebody was in a group right before an entry. None when nothing tells.
+    fn was_in(&self, group: Uuid, member: Uuid, at: usize) -> Option<bool> {
+        let tells = |one: &&Entry| {
+            one.member == Some(member)
+                && match one.kind.as_str() {
+                    "group_member_added" | "group_member_removed" => one.group == Some(group),
+                    kind => kind == "membership_ended",
+                }
+        };
+        let (mut before, mut after) = self.around(at);
+        if let Some(last) = before.find(tells) {
+            return Some(last.kind == "group_member_added");
+        }
+        match after.find(tells) {
+            Some(next) => Some(next.kind == "group_member_removed"),
+            None if self.groups.contains_key(&group) => {
+                Some(self.inside.contains(&(group, member)))
+            }
+            None => self.is_whole(group).then_some(false),
+        }
+    }
+
+    /// The change by which they lost the app, which is the last that took one of their ways to it. When it cannot be told
+    /// of one whether it did, it is not known.
+    fn took_from(&self, member: Uuid, has_left: bool) -> Option<&Entry> {
+        if has_left || !self.is_open {
+            return self.entries.iter().find(|one| {
+                let kind = one.kind.as_str();
+                has_left && kind == "membership_ended" && one.member == Some(member)
+                    || !has_left && kind == "app_closed_to"
+            });
+        }
+        for (at, one) in self.entries.iter().enumerate() {
+            let is_theirs = one.member == Some(member);
+            let is_one = match (one.kind.as_str(), one.group) {
+                ("access_taken", None) => Some(is_theirs),
+                ("access_taken", Some(group)) => self.was_in(group, member, at),
+                ("group_member_removed", Some(group)) if is_theirs => self.led(group, at),
+                ("group_removed", Some(group)) => {
+                    match (self.was_in(group, member, at), self.led(group, at)) {
+                        (Some(false), _) | (_, Some(false)) => Some(false),
+                        (was_in, led) => was_in.and(led),
+                    }
+                }
+                // For whom it did is in no entry.
+                ("app_closed_to" | "app_role_removed", _) => None,
+                ("membership_ended", _) if is_theirs => None,
+                _ => Some(false),
+            };
+            if is_one? {
+                return Some(one);
+            }
+        }
+        None
+    }
+}
+
 impl Tx<InOrganization> {
-    /// The last thing in the log that took this app from each of these people. Of a group it is said only when the log has
-    /// that they were in it until then, and that it led to the app. What nobody can tell is left out, and not guessed.
+    /// What took this app from each of these people, as far as the log can tell. Whom it is not certain of is left out.
     pub(crate) async fn what_took(
         &mut self,
         app: AppId,
         members: &[Uuid],
     ) -> Result<HashMap<Uuid, Lost>> {
-        let rows = sqlx::query(
-            "WITH led AS MATERIALIZED (
-                SELECT DISTINCT l.details -> 'to' -> 'group' ->> 'id' AS id
-                FROM audit_log_about a JOIN audit_log l ON l.id = a.entry_id
-                WHERE a.organization_id = $1 AND a.about = $2 AND l.kind = 'access_given'),
-            who AS MATERIALIZED (
-                SELECT m.id, m.ended_at, ARRAY(
-                    SELECT id FROM (
-                        SELECT DISTINCT ON (led.id) led.id, l.kind FROM audit_log_about a
-                        JOIN audit_log l ON l.id = a.entry_id JOIN led ON led.id = l.details -> 'group' ->> 'id'
-                        WHERE a.organization_id = $1 AND a.about = m.id
-                            AND l.kind IN ('group_member_added', 'group_member_removed')
-                        ORDER BY led.id, a.at DESC, a.entry_id DESC) AS last
-                    WHERE kind = 'group_member_added') AS groups
-                FROM memberships m JOIN app_accounts k ON k.organization_id = $1 AND k.app_id = $2
-                    AND k.membership_id = m.id
-                WHERE m.organization_id = $1 AND m.id = ANY ($3) AND k.seen ->> 'should' = 'have_none')
-            SELECT who.id AS member, took.* FROM who CROSS JOIN LATERAL (
-                SELECT l.id, l.at, l.kind, l.actor_name::text,
-                    coalesce(l.details #>> '{group,title}', l.details #>> '{group,name}',
-                        l.details #>> '{from,group,title}', l.details #>> '{from,group,name}') AS group_title
-                FROM audit_log_about a JOIN audit_log l ON l.id = a.entry_id
-                WHERE a.organization_id = $1 AND a.about = ANY (ARRAY[who.id, $2] || who.groups::uuid[])
-                    AND CASE l.kind
-                        WHEN 'membership_ended' THEN l.details -> 'member' ->> 'id' = who.id::text
-                        WHEN 'group_member_removed' THEN l.details -> 'member' ->> 'id' = who.id::text
-                            AND l.details -> 'group' ->> 'id' IN (SELECT id FROM led)
-                        WHEN 'group_removed' THEN l.details -> 'group' ->> 'id' = ANY (who.groups)
-                        WHEN 'access_taken' THEN l.details -> 'app' ->> 'id' = $2::text
-                            AND (l.details -> 'from' -> 'person' ->> 'id' = who.id::text
-                                OR l.details -> 'from' -> 'group' ->> 'id' = ANY (who.groups))
-                        ELSE false END
-                ORDER BY a.at DESC, a.entry_id DESC LIMIT 1) took",
+        let gone: Vec<(Uuid, bool)> = sqlx::query_as(
+            "SELECT m.id, m.ended_at IS NOT NULL FROM memberships m
+            JOIN app_accounts k ON k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = m.id
+            WHERE m.organization_id = $1 AND m.id = ANY ($3) AND k.seen ->> 'should' = 'have_none'",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(members)
         .fetch_all(self.connection())
         .await?;
-        let read = |row: &PgRow| -> Result<(Uuid, Lost)> {
-            let lost = Lost {
-                entry: EntryId::from_uuid(row.try_get("id")?),
-                at: row.try_get("at")?,
+        if gone.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let members: Vec<_> = gone.iter().map(|(id, _)| *id).collect();
+        let rows = sqlx::query(
+            "WITH near AS MATERIALIZED (
+                SELECT DISTINCT l.id, l.at, l.kind, l.actor_name, l.details,
+                    coalesce(l.details #>> '{group,id}', l.details #>> '{to,group,id}',
+                        l.details #>> '{from,group,id}')::uuid AS in_group,
+                    coalesce(l.details #>> '{member,id}', l.details #>> '{to,person,id}',
+                        l.details #>> '{from,person,id}')::uuid AS member
+                FROM audit_log_about a JOIN audit_log l ON l.id = a.entry_id
+                WHERE a.organization_id = $1 AND (
+                    a.about = $2 AND (l.kind IN ('access_given', 'access_taken', 'app_role_removed')
+                        OR l.kind = 'app_closed_to' AND l.details #>> '{organization,id}' = $1::text)
+                    OR a.about = ANY ($3)
+                        AND l.kind IN ('group_member_added', 'group_member_removed', 'membership_ended'))),
+            of_groups AS (
+                SELECT DISTINCT l.id, l.at, l.kind, l.actor_name, l.details, a.about AS in_group, NULL::uuid AS member
+                FROM audit_log_about a JOIN audit_log l ON l.id = a.entry_id
+                WHERE a.organization_id = $1 AND l.kind IN ('group_added', 'group_removed')
+                    AND a.about IN (SELECT in_group FROM near
+                        -- What led there can be older than the log.
+                        UNION SELECT (details #>> '{group,id}')::uuid FROM audit_log
+                            WHERE organization_id = $1 AND kind = 'group_removed'))
+            SELECT id, at, kind, actor_name::text, in_group, member,
+                coalesce(details #>> '{group,title}', details #>> '{group,name}',
+                    details #>> '{from,group,title}', details #>> '{from,group,name}') AS group_title
+            FROM (SELECT * FROM near WHERE member IS NULL OR member = ANY ($3)
+                UNION ALL SELECT * FROM of_groups) AS entries
+            ORDER BY at DESC, id DESC",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(&members)
+        .fetch_all(self.connection())
+        .await?;
+        let read = |row: &PgRow| -> Result<Entry> {
+            Ok(Entry {
                 kind: row.try_get("kind")?,
-                group: if_name_in(row, "group_title")?,
-                by: if_name_in(row, "actor_name")?,
-            };
-            Ok((row.try_get("member")?, lost))
+                group: row.try_get("in_group")?,
+                member: row.try_get("member")?,
+                lost: Lost {
+                    entry: EntryId::from_uuid(row.try_get("id")?),
+                    at: row.try_get("at")?,
+                    kind: row.try_get("kind")?,
+                    group: if_name_in(row, "group_title")?,
+                    by: if_name_in(row, "actor_name")?,
+                },
+            })
         };
-        rows.iter().map(read).collect()
+        let entries = rows.iter().map(read).collect::<Result<Vec<_>>>()?;
+        let named: Vec<_> = entries.iter().filter_map(|one| one.group).collect();
+        let groups: Vec<(Uuid, bool)> = sqlx::query_as(
+            "SELECT id, EXISTS (SELECT FROM access a
+                WHERE a.organization_id = $1 AND a.app_id = $2 AND a.group_id = g.id)
+            FROM groups g WHERE organization_id = $1 AND id = ANY ($3)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(&named)
+        .fetch_all(self.connection())
+        .await?;
+        let inside: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT group_id, membership_id FROM group_members
+            WHERE organization_id = $1 AND group_id = ANY ($2) AND membership_id = ANY ($3)",
+        )
+        .bind(self.organization())
+        .bind(&named)
+        .bind(&members)
+        .fetch_all(self.connection())
+        .await?;
+        let is_open: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM app_organizations WHERE app_id = $2 AND served_organization_id = $1)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let past = Past {
+            entries,
+            inside: inside.into_iter().collect(),
+            groups: groups.into_iter().collect(),
+            is_open,
+        };
+        let took = gone.into_iter().filter_map(|(member, has_left)| {
+            let took = past.took_from(member, has_left)?;
+            Some((member, took.lost.clone()))
+        });
+        Ok(took.collect())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use hallkeep_core::provisioning::ShouldBe;
-    use hallkeep_core::{Holder, Management as _, MembershipId, NewGroup, Ref};
+    use hallkeep_core::{
+        Holder, Management as _, MembershipId, NewAppRole, NewGroup, Organizations as _, Ref,
+    };
     use sqlx::{AssertSqlSafe, Executor as _};
     use time::OffsetDateTime;
     use tokio::task::JoinSet;
@@ -330,5 +496,154 @@ mod tests {
         assert_eq!(took().await, expected);
         end_membership(store, by, robin).await.unwrap();
         assert_eq!(took().await[0], of("membership_ended", None));
+    }
+
+    /// Whoever is asked about it is not told of a change that took nothing from them. Where the log cannot tell, nothing is
+    /// said.
+    #[tokio::test]
+    async fn no_older_change_is_said_to_have_taken_an_app() {
+        type Expected = Option<(&'static str, Option<&'static str>)>;
+        let office: Expected = Some(("group_member_removed", Some("OFFICE")));
+        let cases: [(&[&str], Expected); 14] = [
+            (
+                &["out office", "out sales"],
+                Some(("group_member_removed", Some("SALES"))),
+            ),
+            (&["out office", "closed"], Some(("app_closed_to", None))),
+            // One that led nowhere any more.
+            (
+                &["not office", "not sales", "out office"],
+                Some(("access_taken", Some("SALES"))),
+            ),
+            (
+                &["not office", "not sales", "gone office"],
+                Some(("access_taken", Some("SALES"))),
+            ),
+            // They were not in it any more.
+            (&["out sales", "out office", "not sales"], office),
+            (&["out sales", "out office", "gone sales"], office),
+            (&["out office", "role"], None),
+            (&["out office", "closed", "open"], None),
+            // One of two that a group had leads there as before.
+            (
+                &["out office", "also sales", "not sales", "out sales"],
+                Some(("group_member_removed", Some("SALES"))),
+            ),
+            (
+                &["out office", "also sales", "role", "not sales", "out sales"],
+                None,
+            ),
+            // What came before the log begins.
+            (
+                &["log", "out sales", "not sales"],
+                Some(("group_member_removed", Some("SALES"))),
+            ),
+            (
+                &["out office", "log", "out sales"],
+                Some(("group_member_removed", Some("SALES"))),
+            ),
+            (
+                &["out office", "not sales", "log"],
+                Some(("access_taken", Some("SALES"))),
+            ),
+            (&["out office", "gone sales", "forget sales"], None),
+        ];
+        for (steps, expected) in cases {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let by = &inside(store, a, &a.admin).await;
+            let (app, robin, now) = (
+                Ref::Id(a.app),
+                a.member.membership,
+                OffsetDateTime::now_utc(),
+            );
+            let run = async |sql: &str| {
+                let sql = format!("SET session_replication_role = replica; {sql}");
+                fixture.database.run(&sql).await;
+            };
+            run("DELETE FROM access; DELETE FROM group_members").await;
+            let role = NewAppRole {
+                name: "drafter".to_owned(),
+                title: "Drafter".to_owned(),
+            };
+            let role = store.add_app_role(by, &app, &role, None, now).await;
+            let role = Ref::Id(role.unwrap().into_inner().id);
+            let mut groups = Vec::new();
+            for name in ["office", "sales"] {
+                let new = NewGroup {
+                    name: name.to_owned(),
+                    title: name.to_uppercase(),
+                    external_id: None,
+                };
+                let made = store.add_group(by, &new, None, now).await;
+                let group = Ref::Id(made.unwrap().into_inner().id);
+                let to = Holder::Group(group.clone());
+                // Only the role leads by this one, where it is about the role.
+                let with =
+                    Some(&role).filter(|_| name == "sales" && steps == ["out office", "role"]);
+                let given = store.grant(by, &app, &to, with, None, now).await;
+                store.add_to_group(by, &group, robin).await.unwrap();
+                groups.push((name, group, given.unwrap().into_inner().id));
+            }
+            for step in steps {
+                let (what, name) = step.split_once(' ').unwrap_or((step, "sales"));
+                let (_, group, grant) = groups.iter().find(|(one, ..)| *one == name).unwrap();
+                match what {
+                    "out" => _ = store.remove_from_group(by, group, robin).await.unwrap(),
+                    "not" => _ = store.remove_grant(by, *grant).await.unwrap(),
+                    "gone" => _ = store.remove_group(by, group).await.unwrap(),
+                    "also" => {
+                        let to = Holder::Group(group.clone());
+                        let also = store.grant(by, &app, &to, Some(&role), None, now);
+                        also.await.unwrap();
+                    }
+                    "closed" => _ = store.close_app(by, &app, a.organization).await.unwrap(),
+                    "role" => _ = store.remove_app_role(by, &app, &role, None).await.unwrap(),
+                    "open" => {
+                        run(&format!(
+                            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                            VALUES ('{0}', '{1}', '{0}')",
+                            a.organization, a.app
+                        ))
+                        .await;
+                    }
+                    // All but the last entry.
+                    "log" => {
+                        run("CREATE TEMP TABLE old AS SELECT id FROM audit_log ORDER BY at DESC, id DESC OFFSET 1;
+                            DELETE FROM audit_log_about WHERE entry_id IN (SELECT id FROM old);
+                            DELETE FROM audit_log WHERE id IN (SELECT id FROM old)")
+                        .await;
+                    }
+                    _ => {
+                        let group = "(SELECT details #>> '{group,id}' FROM audit_log WHERE kind = 'group_removed')";
+                        run(&format!(
+                            "CREATE TEMP TABLE old AS SELECT id FROM audit_log WHERE kind <> 'group_removed'
+                                AND (details #>> '{{group,id}}' = {group} OR details #>> '{{to,group,id}}' = {group});
+                            DELETE FROM audit_log_about WHERE entry_id IN (SELECT id FROM old);
+                            DELETE FROM audit_log WHERE id IN (SELECT id FROM old)"
+                        ))
+                        .await;
+                    }
+                }
+            }
+            run(&format!(
+                "INSERT INTO app_accounts (organization_id, app_id, membership_id, seen, seen_at)
+                VALUES ('{}', '{}', '{robin}', '{{ \"should\": \"have_none\" }}', now())
+                ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET seen = excluded.seen, seen_at = now()",
+                a.organization, a.app
+            ))
+            .await;
+            let (app, ids) = (a.app, [robin.as_uuid()]);
+            let all = store.in_organization(a.organization, |mut tx| async move {
+                let all = tx.what_took(app, &ids).await?;
+                Ok((tx, all))
+            });
+            let mut all = all.await.unwrap();
+            let lost = all.remove(&robin.as_uuid());
+            let lost = lost
+                .as_ref()
+                .map(|one| (one.kind.as_str(), one.group.as_deref()));
+            assert_eq!(lost, expected, "{steps:?}");
+        }
     }
 }
