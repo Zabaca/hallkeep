@@ -146,7 +146,7 @@ export const Field = ({
   help?: string | undefined;
   value: string;
   onChange: (value: string) => void;
-  type?: "text" | "email" | "url" | "password";
+  type?: "text" | "email" | "url" | "password" | "date" | "time";
   mono?: boolean;
   autoComplete?: string;
   /** Several lines, such as a list that is pasted. */

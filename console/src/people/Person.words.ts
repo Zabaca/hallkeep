@@ -4,6 +4,16 @@ export const words = {
   kind: "Person",
   you: "This is you.",
   above: "Only someone with their role or a higher one can change anything about them here.",
+  date: {
+    title: "Leaves on a date",
+    leaves: (when: string) => `Leaves ${when}.`,
+    by: (name: string) => `Set by ${name}. Until then nothing changes, and nobody tells them.`,
+    held: (when: string) =>
+      `Was to leave ${when}, and is the only owner, so nothing was done. Make somebody else an owner, then set a date again or end the membership.`,
+    stays: "Take the date back",
+    taking: "Taking it back…",
+    you: "you",
+  },
   leaving: {
     title: "Leaving",
     detail: "Ends their membership and their access to apps. What will end is listed first.",

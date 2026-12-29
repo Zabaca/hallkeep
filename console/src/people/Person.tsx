@@ -1,14 +1,15 @@
 import type { Answer } from "../api/client.ts";
-import { useOrganization } from "../api/organization.ts";
-import { type Read, useRead } from "../api/read.ts";
+import { useApi, useOrganization } from "../api/organization.ts";
+import { type Read, readAgain, useRead } from "../api/read.ts";
 import { Section, Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
-import { Button } from "../kit/Button.tsx";
+import { ActionButton, Button } from "../kit/Button.tsx";
 import { HappenedTo } from "../log/Happened.tsx";
 import { Belongs } from "./Belongs.tsx";
 import { Details } from "./Details.tsx";
 import { Left } from "./Left.tsx";
 import { words as left } from "./Left.words.ts";
+import { moment } from "./moment.ts";
 import { Opens } from "./Opens.tsx";
 import { words } from "./Person.words.ts";
 import { inReach } from "./roles.ts";
@@ -41,6 +42,7 @@ const Here = ({ it, read }: { it: Shown; read: Read<Shown> }) => {
   return (
     <>
       {!reach && organization.may("manage_people") && <p>{words.above}</p>}
+      {it.leaving !== null && <Leaves it={it} date={it.leaving} may={may} read={read} />}
       <Opens id={it.id} />
       <Belongs person={it} />
       <Signing person={it} />
@@ -62,5 +64,42 @@ const Here = ({ it, read }: { it: Shown; read: Read<Shown> }) => {
         </Section>
       )}
     </>
+  );
+};
+
+/** That they leave, when, and the way back until then. */
+const Leaves = ({
+  it,
+  date,
+  may,
+  read,
+}: {
+  it: Shown;
+  date: NonNullable<Shown["leaving"]>;
+  may: boolean;
+  read: Read<Shown>;
+}) => {
+  const api = useApi();
+  const { caller } = useOrganization();
+  const by = date.by.id === caller.id ? words.date.you : (date.by.name ?? undefined);
+  const stays = async () => {
+    await api.remove("/people/{person}/leaving", { person: it.id });
+    await read.fresh().catch(() => undefined);
+    readAgain();
+  };
+  return (
+    <Section title={words.date.title}>
+      {date.held ? (
+        <p>{words.date.held(moment(date.at))}</p>
+      ) : (
+        <>
+          <p className="told-large">{words.date.leaves(moment(date.at))}</p>
+          {by !== undefined && <p className="soft">{words.date.by(by)}</p>}
+        </>
+      )}
+      {may && (
+        <ActionButton label={words.date.stays} busyLabel={words.date.taking} action={stays} />
+      )}
+    </Section>
   );
 };

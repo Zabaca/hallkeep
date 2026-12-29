@@ -1,5 +1,5 @@
 import { useOrganization } from "../api/organization.ts";
-import { type ReadList, useList } from "../api/read.ts";
+import { type ReadList, useList, useRead } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
 import { ListHeading, Page } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
@@ -10,6 +10,7 @@ import type { AuditEntry } from "../log/Sentence.tsx";
 import { type Approval, answers } from "./AgentAsk.tsx";
 import { type AccessRequest, Asked, othersOf } from "./Asked.tsx";
 import { words } from "./Home.words.ts";
+import { type Dates, Leaving } from "./Leaving.tsx";
 import "./Home.css";
 
 const PAGE = 50;
@@ -31,7 +32,11 @@ export default function Home() {
 const useWaiting = () => useList("/approvals", {}, { waiting: true });
 
 const WhoeverAnswers = () => (
-  <Shown asked={useList("/access-requests", {})} agents={useWaiting()} />
+  <Shown
+    asked={useList("/access-requests", {})}
+    agents={useWaiting()}
+    dates={useRead("/leaving", {})}
+  />
 );
 const WhoeverReads = () => <Shown agents={useWaiting()} />;
 
@@ -39,9 +44,11 @@ const WhoeverReads = () => <Shown agents={useWaiting()} />;
 const Shown = ({
   asked,
   agents,
+  dates,
 }: {
   asked?: ReadList<AccessRequest>;
   agents?: ReadList<Approval>;
+  dates?: Dates;
 }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
@@ -65,7 +72,9 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const settled = [load, asked?.load, agents?.load].every((one) => one?.state !== "loading");
+  const settled = [load, asked?.load, agents?.load, dates?.load].every(
+    (one) => one?.state !== "loading",
+  );
   const { unverified } = organization;
   const onePasskey = organization.onePasskey && organization.role === "owner";
   // What is theirs to do stands under the title, which then says so and not what happened.
@@ -113,6 +122,7 @@ const Shown = ({
               </p>
             </div>
           )}
+          {dates !== undefined && <Leaving of={dates} />}
           {jobs.length > 0 && (
             <ul className="jobs" aria-label={words.jobs}>
               {jobs.map((job) => (

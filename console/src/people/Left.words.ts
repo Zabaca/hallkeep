@@ -32,6 +32,7 @@ export const words = {
   ended: (when: string, by: string | undefined) =>
     by === undefined ? `Ended ${when}.` : `Ended ${when} by ${by}.`,
   you: "you",
+  onDate: (when: string) => `It was set to end ${when}.`,
   youOut: (organization: string) => `You are out of ${organization}.`,
   operator: "whoever runs Hallkeep",
   /** Where the headline would say what is true of whoever is gone, of someone who is back. */

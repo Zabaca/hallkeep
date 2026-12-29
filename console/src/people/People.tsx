@@ -98,6 +98,10 @@ export default function People() {
       const today = dayName(new Date(person.ended_at), new Date()) === time.today;
       return { tone: "plain", text: today ? words.leftToday : words.left };
     }
+    if (person.leaving !== null) {
+      const day = dayName(new Date(person.leaving.at), new Date());
+      return { tone: "plain", text: words.leaves(day === time.today ? "today" : day) };
+    }
     return person.id === organization.caller.id ? { tone: "plain", text: words.you } : undefined;
   };
 
