@@ -18,12 +18,26 @@ enum Through {
     ACustomer,
     /// By a group there.
     AGroup,
+    /// By an app of the other organization's own, which is connected at the same place.
+    AnotherApp,
 }
 
 impl World {
     /// The app is open to the other organization as well, where Kim belongs too.
     async fn is_open_elsewhere(&self, through: Through) {
         let Fixture { a, b, .. } = &self.fixture;
+        if through == Through::AnotherApp {
+            self.run(&format!(
+                "SET session_replication_role = replica;
+                DELETE FROM access WHERE app_id = '{0}';
+                INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
+                    SELECT '{2}', '{0}', address, 'sealed', ways, closing, puts_right FROM provisioning
+                    WHERE app_id = '{1}'",
+                b.app, a.app, b.organization
+            ))
+            .await;
+            return;
+        }
         self.fixture
             .open_app(a.app, a.organization, b.organization)
             .await;
@@ -44,10 +58,15 @@ impl World {
         } else {
             ("membership_id", b.shared.membership.as_uuid())
         };
+        let app = if through == Through::AnotherApp {
+            b.app
+        } else {
+            a.app
+        };
         self.run(&format!(
             "INSERT INTO access (id, organization_id, app_id, {to})
-            VALUES (gen_random_uuid(), '{}', '{}', '{id}')",
-            b.organization, a.app
+            VALUES (gen_random_uuid(), '{}', '{app}', '{id}')",
+            b.organization
         ))
         .await;
     }
@@ -68,8 +87,8 @@ impl World {
     async fn loses_it_elsewhere(&self) {
         let Fixture { a, b, .. } = &self.fixture;
         self.run(&format!(
-            "DELETE FROM access WHERE organization_id = '{}' AND app_id = '{}'",
-            b.organization, a.app
+            "DELETE FROM access WHERE organization_id = '{}' AND app_id IN ('{}', '{}')",
+            b.organization, a.app, b.app
         ))
         .await;
     }
@@ -128,6 +147,8 @@ async fn an_account_that_somebody_still_uses_stays() {
         (Through::ACustomer, false, Closes::Delete, STRICT),
         (Through::AGroup, true, Closes::Delete, KEEPS_NO_ID),
         (Through::ACustomer, true, Closes::Deactivate, LIKE_SLACK),
+        (Through::AnotherApp, true, Closes::Delete, STRICT),
+        (Through::AnotherApp, false, Closes::Deactivate, KEEPS_NO_ID),
     ] {
         let what = format!("{through:?} {only_the_app} {closing:?}");
         let (peer, world, id) = all_have_one(quirks, closing).await;

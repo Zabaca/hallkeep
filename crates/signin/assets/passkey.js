@@ -147,6 +147,15 @@ function describe(input) {
   else input.removeAttribute("aria-describedby");
 }
 
+/** A page can be older than what it is about. Then it is opened again, and asks what there is to ask by now. */
+function ofToday(error) {
+  const go = ["Open it again", location.href];
+  if ((error.fields ?? []).some(({ name }) => !form.elements.namedItem(name))) {
+    return new Told("This page is out of date", "Nothing was changed.", { go });
+  }
+  return error.code === "recovery_asks_now" ? Object.assign(error, { go }) : error;
+}
+
 function tell({ title, detail, fields = [], reference, go }) {
   const stays = isTyping();
   const marked = fields.map(({ name, message }) => {
@@ -223,7 +232,7 @@ form.addEventListener("submit", async (event) => {
     location.assign(go);
     return;
   } catch (error) {
-    tell(inWords(error));
+    tell(ofToday(inWords(error)));
   }
   busy = false;
   button.removeAttribute("aria-disabled");

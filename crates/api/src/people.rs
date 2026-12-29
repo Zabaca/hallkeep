@@ -2,7 +2,9 @@
 //! that has the same person knows them by another one (ADR 0002).
 
 use axum::http::Method;
-use hallkeep_core::{GroupId, Member, MemberFilter, MembershipId, Permission, Sorted, Thing};
+use hallkeep_core::{
+    GroupId, Member, MemberFilter, MembershipId, Permission, RecoveryUnderWay, Sorted, Thing,
+};
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -145,6 +147,16 @@ pub struct RecoveryShown {
     until: OffsetDateTime,
 }
 
+impl From<RecoveryUnderWay> for RecoveryShown {
+    fn from(recovery: RecoveryUnderWay) -> Self {
+        Self {
+            started_at: recovery.started_at,
+            by: recovery.by.into(),
+            until: recovery.until,
+        }
+    }
+}
+
 /// When what somebody is called or shown with was changed last, and by whom.
 #[derive(Serialize, ToSchema)]
 pub struct PersonLastChanged {
@@ -229,11 +241,7 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let version = person.version;
     let shown = PersonToShow {
         person: person.into(),
-        recovery: known.recovery.map(|recovery| RecoveryShown {
-            started_at: recovery.started_at,
-            by: recovery.by.into(),
-            until: recovery.until,
-        }),
+        recovery: known.recovery.map(RecoveryShown::from),
     };
     Ok(Answer::of(&shown).at_version(version))
 }

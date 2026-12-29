@@ -10,11 +10,26 @@ cd "$(dirname "$0")"
 
 [ $# = 0 ] || { sed -n '2,7s/^# \{0,1\}//p' "$0"; exit; }
 
+fail() {
+  echo "examples/app/try: $*" >&2
+  exit 1
+}
+
+demo="${TMPDIR:-/tmp}"
+demo="${demo%/}/hallkeep-demo"
 issuer="http://localhost:${HALLKEEP_PORT:-8480}"
 # Not localhost: a browser gives both the cookies of the other when only their ports differ.
 notes="http://127.0.0.1:${NOTES_PORT:-4480}"
-demo="${TMPDIR:-/tmp}"
-demo="${demo%/}/hallkeep-demo"
+if [ -f "$demo/notes.said" ]; then
+  # Hallkeep knows Notes by the address that it had the first time, whatever is asked for now.
+  issuer="$(sed -n 's/^HALLKEEP_ISSUER=//p' "$demo/notes.env")"
+  notes="$(sed -n 's/^NOTES_URL=//p' "$demo/notes.env")"
+elif [ -e "$demo/notes.begun" ]; then
+  fail "it was stopped while the customers were made. End what is there with scripts/demo end, then start again."
+fi
+if (exec 3<>"/dev/tcp/127.0.0.1/${notes##*:}") 2>/dev/null; then
+  fail "Notes runs already, or something else listens on port ${notes##*:}. NOTES_PORT sets another, after scripts/demo end."
+fi
 
 (cd ../../packages/js && bun install --frozen-lockfile --silent && bun run --silent build)
 bun install --frozen-lockfile --silent
@@ -24,6 +39,7 @@ echo "Hallkeep starts. The first time it is built, which takes minutes."
 # What Notes was given is beside the rest of the demo, so that it ends with it.
 if [ ! -f "$demo/notes.said" ]; then
   echo "Notes gets its two customers."
+  touch "$demo/notes.begun"
   HALLKEEP_DATABASE_URL="postgres://postgres@127.0.0.1:$(cat "$demo/postgres-port")/hallkeep" \
     bun fill.ts "$issuer" ../../target/debug/hallkeep "$notes" "$demo/notes.env" >"$demo/notes.part"
   mv "$demo/notes.part" "$demo/notes.said"

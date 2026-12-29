@@ -48,6 +48,7 @@ fn started(side: &Side, membership: MembershipId) -> StartedBy {
     StartedBy {
         organization: side.organization,
         membership,
+        unless_come: false,
     }
 }
 
@@ -529,7 +530,7 @@ async fn only_what_was_there_is_written_down_as_removed() {
     database.run(only_a_passkey).await;
     send(&fixture, Some(&fixture.a), LINK).await;
     let recovery = RecoverWith {
-        keeps_old: false,
+        keeps_old: Some(false),
         ..recover_with(person, a_passkey(1))
     };
     let done = store.recover(&recovery, now()).await;
@@ -1215,7 +1216,7 @@ fn recover_with(person: PersonId, means: NewMeans) -> RecoverWith {
         browser: BROWSER,
         person,
         means,
-        keeps_old: true,
+        keeps_old: Some(true),
         letter: None,
     }
 }
@@ -1492,7 +1493,7 @@ async fn a_second_step_on_the_page_of_a_link_counts_in_that_browser() {
     };
     assert_eq!(store.recover(&elsewhere, now()).await, Ok(None));
     let own = RecoverWith {
-        keeps_old: false,
+        keeps_old: Some(false),
         ..recover_with(person, a_passkey(1))
     };
     let done = store.recover(&own, now()).await;
@@ -1542,7 +1543,7 @@ async fn what_they_had_goes_when_they_say_so() {
         }
         send(&fixture, Some(&fixture.a), LINK).await;
         let recovery = RecoverWith {
-            keeps_old,
+            keeps_old: Some(keeps_old),
             ..recover_with(person, means)
         };
         let done = store.recover(&recovery, now()).await;
@@ -2211,7 +2212,7 @@ async fn a_password_from_a_recovery_opens_no_app_before_the_second_step() {
     let person = member.person;
     send(&fixture, Some(&fixture.a), LINK).await;
     let recovery = RecoverWith {
-        keeps_old: false,
+        keeps_old: Some(false),
         ..recover_with(person, NewMeans::Password("new".to_owned()))
     };
     let version = store.recover(&recovery, now()).await.unwrap().unwrap();
@@ -2336,7 +2337,7 @@ async fn keys_that_go_back_to_them_end_with_what_they_had() {
         start(a, LINK).await;
         start(b, [6; 32]).await;
         let recovery = RecoverWith {
-            keeps_old,
+            keeps_old: Some(keeps_old),
             ..recover_with(fixture.shared, a_passkey(1))
         };
         let done = store.recover(&recovery, now()).await;
@@ -2406,7 +2407,7 @@ async fn no_key_that_is_made_meanwhile_outlasts_a_recovery() {
         tokio::task::yield_now().await;
     }
     let recovery = RecoverWith {
-        keeps_old: false,
+        keeps_old: Some(false),
         ..recover_with(person, a_passkey(1))
     };
     let done = store.recover(&recovery, now()).await;
@@ -2603,4 +2604,57 @@ async fn as_much_is_done_for_an_address_that_nobody_has() {
     assert!(known.0 && !nobody.0);
     assert!(known.1.len() > 3 && known.2.len() > 3, "{known:?}");
     assert_eq!((known.1, known.2, known.3), (nobody.1, nobody.2, nobody.3));
+}
+
+/// Refusal R60: an account that somebody else connected is gone when the recovery is, also for whoever is on their way
+/// back with it.
+#[tokio::test]
+async fn nobody_comes_in_by_an_account_that_a_recovery_removes() {
+    use crate::outside_people::tests::{comes_as_it_goes, connects};
+
+    let fixture = Fixture::create().await;
+    fixture.database.run("DELETE FROM outside_people").await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let done = connects(store, &a.member, a.outside, "0042").await;
+    assert_eq!(done, hallkeep_core::Connected::Done);
+    send(&fixture, Some(a), LINK).await;
+    comes_as_it_goes(&fixture, a.outside, "0042", async {
+        let recovery = RecoverWith {
+            keeps_old: Some(false),
+            ..recover_with(a.member.person, a_passkey(9))
+        };
+        assert!(store.recover(&recovery, now()).await.unwrap().is_some());
+    })
+    .await;
+}
+
+/// Refusal: an account at another server is something from before, so it does not stay without a question either.
+#[tokio::test]
+async fn an_account_that_is_connected_is_asked_about() {
+    use crate::outside_people::tests::connects;
+
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let person = a.member.person;
+    fixture.database.run("DELETE FROM outside_people").await;
+    let done = connects(store, &a.member, a.outside, "0042").await;
+    assert_eq!(done, hallkeep_core::Connected::Done);
+    let brought = format!(
+        "SET session_replication_role = replica;
+        DELETE FROM passkeys; DELETE FROM passwords; DELETE FROM second_steps; DELETE FROM known_elsewhere;
+        INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made)
+            SELECT organization_id, id, person_id, 'authentik', '1', 'one', true FROM memberships
+            WHERE person_id = '{}' AND organization_id = '{}'",
+        person.as_uuid(),
+        a.organization
+    );
+    fixture.database.run(&brought).await;
+    send(&fixture, Some(a), LINK).await;
+    let recovery = RecoverWith {
+        keeps_old: None,
+        ..recover_with(person, a_passkey(9))
+    };
+    assert_eq!(store.recover(&recovery, now()).await, Ok(None));
+    fixture.database.run("DELETE FROM outside_people").await;
+    assert!(store.recover(&recovery, now()).await.unwrap().is_some());
 }

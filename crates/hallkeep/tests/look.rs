@@ -360,6 +360,85 @@ async fn a_second_file_cannot_set_the_look_that_a_first_one_sets() {
 }
 
 #[tokio::test]
+async fn the_preview_is_the_sign_in_page_with_nobodys_form_and_no_script() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    app(&mut owner, "Wiki").await;
+    let look = json!({ "colour": "#1a7f64", "line": "Welcome back.", "help_address": HELP });
+    set(&mut owner, LOOK, look).await;
+    let of_the_app = "/api/v1/organizations/northwind-dental/apps/wiki/look";
+
+    let page = async |owner: &mut Browser, path: &str| {
+        let got = owner.get(path).await;
+        assert_eq!(got.status, 200, "{path}: {}", got.body);
+        got.json()["page"].as_str().unwrap().to_owned()
+    };
+    let shown = page(&mut owner, &format!("{LOOK}/preview")).await;
+    for part in [
+        "Use your passkey",
+        "Welcome back.",
+        "/look/1a7f64.css",
+        ">Help</a>",
+    ] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    // Every link and form leads nowhere, those of the look too.
+    assert!(!shown.contains(HELP), "{shown}");
+    let mut leads = 0;
+    for tag in shown.split('<') {
+        let name = match tag.split_whitespace().next() {
+            Some("a") => " href=\"",
+            Some("form") => " action=\"",
+            _ => continue,
+        };
+        let to = tag
+            .split_once(name)
+            .and_then(|(_, rest)| rest.split('"').next());
+        assert_eq!(to, Some("about:invalid"), "{tag}");
+        leads += 1;
+    }
+    assert!(leads >= 3, "{shown}");
+    // Nothing on it runs, and nothing in it is anybody's.
+    assert!(!shown.contains("<script"), "{shown}");
+    assert!(!shown.contains("<noscript"), "{shown}");
+    assert!(shown.contains("name=\"form\" value=\"\""), "{shown}");
+    assert!(!shown.contains("name=\"request\""), "{shown}");
+
+    // A colour that is not saved, and none. What is saved stays as it is.
+    let tried = page(&mut owner, &format!("{LOOK}/preview?colour=%23ff8800")).await;
+    assert!(tried.contains("/look/ff8800.css"), "{tried}");
+    let without = page(&mut owner, &format!("{LOOK}/preview?colour=")).await;
+    assert!(!without.contains("/look/"), "{without}");
+    let saved = owner.get(LOOK).await.json();
+    assert_eq!(saved["set"]["colour"], "#1a7f64");
+
+    // An app's page names it and whose it is, and an app without a colour takes the organization's.
+    set(&mut owner, of_the_app, json!({ "colour": "#7a1f5c" })).await;
+    let own = page(&mut owner, &format!("{of_the_app}/preview")).await;
+    for part in [
+        "Sign in to open Wiki",
+        "an app of <bdi>Northwind Dental</bdi>",
+        "/look/7a1f5c.css",
+    ] {
+        assert!(own.contains(part), "{part}: {own}");
+    }
+    let theirs = page(&mut owner, &format!("{of_the_app}/preview?colour=")).await;
+    assert!(theirs.contains("/look/1a7f64.css"), "{theirs}");
+
+    for (path, code) in [
+        (format!("{LOOK}/preview?colour=nothing"), "colour"),
+        (format!("{LOOK}/preview?line=Other"), "line"),
+    ] {
+        let refused = owner.get(&path).await;
+        assert_eq!(refused.status, 422, "{path}: {}", refused.body);
+        let field = &refused.json()["faults"][0]["field"];
+        assert_eq!(field, code, "{path}: {}", refused.body);
+    }
+    let guest = server.browser().get(&format!("{LOOK}/preview")).await;
+    assert_eq!(guest.status, 401, "{}", guest.body);
+}
+
+#[tokio::test]
 async fn an_invitation_and_my_apps_look_as_their_organization() {
     let server = Server::start().await;
     let (mut owner, _) = server.set_up().await;

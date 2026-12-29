@@ -83,6 +83,30 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
   });
 });
 
+test("whose words a line of text is, is said by name, also where nothing else names anybody", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withApp(hallkeep, page, async (app) => {
+    // Longer than what was once said again beside the line.
+    const title = "Northwind Dental and Oral Surgery of Kent";
+    await hallkeep.database`UPDATE organizations SET title = ${title}`;
+    await hallkeep.database`INSERT INTO looks (organization_id, line)
+      SELECT id, 'Lost? Ask your manager.' FROM organizations`;
+    hallkeep.run("access", "grant", ...access);
+    await anotherOrganization(hallkeep);
+    const said = page.locator(".quoted figcaption");
+    await page.goto(app.address);
+    await expect(said).toContainText(title);
+    await page.getByRole("link", { name: "Open it in Southwind" }).click();
+    await expect(page.getByText("Hello Robin Vega")).toBeVisible();
+    // The page that asks about signing out has no other line that names the organization.
+    await page.goto(await app.signOut(false));
+    await expect(said).toContainText(title);
+  });
+});
+
 test("with a look, the sign-in page takes its colour and reads in either theme", async ({
   hallkeep,
   device: _,

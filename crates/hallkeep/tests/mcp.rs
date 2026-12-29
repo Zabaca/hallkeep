@@ -1283,11 +1283,14 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
             name = 'shared', created_at = now() - interval '30 days', ended_at = NULL, last_ended_at = NULL, back_since = NULL,
             came_back_at = NULL, changed_at = NULL, changed_by_membership = NULL, changed_by_agent = NULL WHERE id = '{id}';
         {}
+        DELETE FROM known_elsewhere WHERE membership_id = '{id}';
+        INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made)
+            VALUES ('{org}', '{id}', '{who}', 'authentik', 'shared there', 'shared', true);
         INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
-            VALUES (gen_random_uuid(), '{}', '{}', '{id}', '{who}', now(), now() + interval '30 days')",
+            VALUES (gen_random_uuid(), '{org}', '{}', '{id}', '{who}', now(), now() + interval '30 days')",
         if shown { &show } else { "" },
-        a.organization,
-        a.app.as_uuid()
+        a.app.as_uuid(),
+        org = a.organization,
     )
 }
 
@@ -1384,7 +1387,17 @@ async fn all_that_is_told(
                     (said.status, said.body)
                 };
                 let what = format!("{method} {path} {body}, by an agent: {by_an_agent}");
-                assert!(status < 300 || status == 409, "{what}: {status} {said}");
+                // Some things only a person does, which an agent reads whoever it is about.
+                let is_for_people = by_an_agent && said.contains("\"for_people\"");
+                assert!(
+                    status < 300 || status == 409 || is_for_people,
+                    "{what}: {status} {said}"
+                );
+                if *path == "/api/v1/organizations/{organization}/not-come/letters" && !by_an_agent
+                {
+                    let said: Value = serde_json::from_str(&said).unwrap();
+                    assert_eq!(said["sent"][0]["id"], json!(id.to_string()), "{said}");
+                }
                 let page: Option<Value> = serde_json::from_str(&said).ok();
                 let page =
                     page.and_then(|said| said["approval"]["page"].as_str().map(str::to_owned));
@@ -1436,6 +1449,8 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "app") => vec![app],
             (.., "group") => vec!["staff"],
             (.., "search") => vec!["guess", "shared"],
+            // A colour that is tried on the preview of a sign-in page: `#1a7f64`.
+            (.., "colour") => vec!["%231a7f64"],
             (.., "called") => vec!["shared"],
             (.., "address" | "their_id") => vec!["guess@example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
@@ -1511,6 +1526,8 @@ fn about_a_person(
             "/api/v1/organizations/{organization}/people/{person}/recovery",
             &nothing,
         ),
+        // Only whoever was brought and has not come gets one, and that they are among these is asked below.
+        ("post", "/not-come/letters") => vec![(None, json!({ "people": [person] }))],
         ("post", "/people/{person}/roles") => vec![(None, role)],
         ("delete", "/people/{person}/roles/{inside_role}") => after(
             "/api/v1/organizations/{organization}/people/{person}/roles",
@@ -1571,6 +1588,7 @@ fn about_a_person(
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
+        | ("patch" | "delete", "/apps/{app}/provisioning")
         | ("put" | "delete", "/look/picture" | "/look/picture-dark")
         | ("put" | "delete", "/apps/{app}/look/picture" | "/apps/{app}/look/picture-dark")
         | (

@@ -8,10 +8,12 @@ mod explain;
 mod front_check;
 mod look;
 mod mail_and_invitations;
+mod not_come;
 mod of_nobody;
 mod organization;
 mod outside_logins;
 mod plans;
+mod provisioning;
 mod saml_keys;
 
 pub struct Part {
@@ -64,8 +66,10 @@ pub const PARTS: &[Part] = &[
     plans::PART,
     approvals::PART,
     explain::PART,
+    not_come::PART,
     of_nobody::PART,
     asking::PART,
     saml_keys::PART,
     outside_logins::PART,
+    provisioning::PART,
 ];

@@ -688,6 +688,8 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
         (System::FindInvitation, "invitations"),
         (System::FindInvitation, "approvals"),
         (System::Operator, "memberships"),
+        (System::SignIn, "outside_editions"),
+        (System::FindPerson, "outside_people"),
     ];
     let ground = async |app: AppId| {
         let ground = format!("SELECT hallkeep.ground('{app}', '{}')", a.organization);
@@ -1095,10 +1097,8 @@ fn few_go_into_an_organization_that_may_have_ended() {
             // Who was refused, in the log.
             "oidc::app_request_refused",
             "oidc::app_worked",
-            // Whether somebody still has an app, so that their account there stays: a yes or no, and never through whom.
-            "settling::read_to_settle",
-            "settling::still_used_by_others",
-            "settling::who_has_without",
+            // Whether somebody still uses an account in an app, so that it stays: a yes or no, and never through whom.
+            "settling::still_uses",
             "signin::turned_away",
             "tries::note_one",
         ]

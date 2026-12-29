@@ -27,7 +27,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::hashing::Sets;
 use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
-use crate::pages::{Frame, Way, show, show_as};
+use crate::pages::{Frame, Way, said_of, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, onward, with_cookie};
@@ -37,7 +37,7 @@ use crate::when::{When, day, moment};
 use crate::{App, Storage};
 
 /// Where someone comes back to who had to sign in first.
-const BACK: &str = "/invitation";
+pub const BACK: &str = "/invitation";
 const SIGN_IN: &str = "/sign-in";
 
 /// The same whether a link was used, ended or never was one.
@@ -332,6 +332,16 @@ impl Row {
             Opens::Address { address, .. } => {
                 let more = "Whoever reads its mail can get in".to_owned();
                 (address.clone(), more)
+            }
+            Opens::Account(account) => {
+                let used = account.last_used_at.as_ref().map(day);
+                let used = used.map_or_else(
+                    || "not used since".to_owned(),
+                    |day| format!("last used on {day}"),
+                );
+                let made = day(&account.connected_at);
+                let more = format!("An account elsewhere, connected on {made}, {used}");
+                (said_of(account), more)
             }
         };
         Self {

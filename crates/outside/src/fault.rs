@@ -1,10 +1,15 @@
 //! Why nobody was signed in, in our words.
 
+use serde::de::IntoDeserializer;
+use serde::de::value::{Error as NotOne, StrDeserializer};
+use serde::{Deserialize, Serialize};
+
 use crate::Claimed;
 
 /// Why an outside login could not be set up, or nobody was signed in by it. None of them repeats what that
 /// server or the browser sent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
 pub enum Fault {
     // How it is set up. An admin can mend it.
     #[error(
@@ -145,6 +150,19 @@ pub enum Whose {
 }
 
 impl Fault {
+    /// The name it is written down by.
+    pub fn name(self) -> String {
+        let name = serde_json::to_value(self).ok();
+        let name = name.as_ref().and_then(serde_json::Value::as_str);
+        name.unwrap_or_default().to_owned()
+    }
+
+    /// None for a name that another version gave.
+    pub fn named(name: &str) -> Option<Self> {
+        let name: StrDeserializer<NotOne> = name.into_deserializer();
+        Self::deserialize(name).ok()
+    }
+
     pub fn whose(self) -> Whose {
         match self {
             Self::UnfitIssuer
