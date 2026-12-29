@@ -467,3 +467,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Where people can sign up to an app: somebody whose own company gave them the app, and does not take their outside login for it, reads "You do not have access to Notes" and no longer that it asks for another way to sign in. The button leads the right way | Say both, with 44's part 2 | PR 210 |
 | `vouch` prints the organizations of whom it takes an address from, and not whether they are an only owner there, which the README tells the operator to look at | Say the role | PR 216 |
 | The page of an app with SAML: "Nobody of Northwind Dental has been sent to Wiki" is not true to the letter for a member who came through another organization | "through Northwind Dental" in place of "of": true, and it tells nothing | PR 213 |
+| Outside logins: no test holds that GitHub's first answer is let go before the addresses are asked for | With 44's part 2 | PR 205 |
+| Outside logins: "Lie 20." in `crates/outside/tests/all/lies.rs` stands over the wrong test; it belongs to `an_answer_has_an_end` | With 44's part 2 | PR 205 |
+| Outside logins: when a login is removed while its server is being looked up, its secret still goes to that server once, the one that it was meant for | Borne | PR 205 |
