@@ -373,6 +373,7 @@ pub async fn test(
         code: None,
         link: None,
         good_until: None,
+        look: None,
     };
     match mailer.send(&mail).await {
         Ok(()) if json => Ok(format!("{:#}", json!({ "address": mail.to, "sent": true }))),
@@ -1055,6 +1056,7 @@ mod tests {
                 "https://login.example.com/invitation/hk_invite_abc".to_owned(),
             )),
             good_until: None,
+            look: None,
         }
     }
 
@@ -1387,6 +1389,7 @@ mod tests {
         let mailer = mailer(Some(opened(&server, MailSecurity::None)), None);
         let until = |from_now| Mail {
             good_until: Some(OffsetDateTime::now_utc() + from_now),
+            look: None,
             ..mail()
         };
         assert_eq!(mailer.send(&until(Span::seconds(-1))).await, Ok(()));

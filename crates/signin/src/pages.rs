@@ -129,8 +129,9 @@ impl Frame {
         self
     }
 
-    /// The same page with a look and no app: an invitation shows that of whoever invites, which is
-    /// `owner`.
+    /// The same page with a look that no way brought: that of an invitation, which is the app's over
+    /// its owner's where it brings one, or that of the app that asks for signing out. `owner` is whose
+    /// organization the page names with it.
     pub fn looking(mut self, look: &Look, owner: &str) -> Self {
         self.look = look.clone();
         owner.clone_into(&mut self.owner);

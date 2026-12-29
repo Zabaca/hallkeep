@@ -228,7 +228,7 @@ pub enum MoveRefused {
     )]
     NameTaken,
     #[error(
-        "An app was told the sign-in name with which they came, and keeps their things under it. Give them that name again there, or do not switch an app that is told one."
+        "An app was told the sign-in name with which they came, or can have been, and keeps their things under it. Give them that name again there, or do not switch an app that is told one."
     )]
     NameTold,
     #[error(
@@ -249,7 +249,9 @@ pub enum MoveRefused {
         "They opened this app through Hallkeep already, or have an account in it from here, and it knows them by another id. With this one they would be somebody else there."
     )]
     OpenedAlready,
-    #[error("The app was told another id of them already, and keeps their things under it.")]
+    #[error(
+        "The app was told another id of them already, or can have been, and keeps their things under it."
+    )]
     HasAnother,
     #[error(
         "The app is open to another organization too, and who opened it from there cannot be seen here. If people there have used it, do not go on: a day after they are signed out of it nobody can tell any more who they were. Otherwise close it to the others first."
@@ -260,7 +262,7 @@ pub enum MoveRefused {
     #[error("An id for an app has 1 to 255 letters, digits and signs, and no space at either end.")]
     IdInvalid,
     #[error(
-        "They came with another sign-in name than they have there by now, and the app would be told that one. Have an owner read the list again: their yes puts it right, unless an app was told it."
+        "They came with another sign-in name than they have there by now, and the app would be told that one. Have an owner read the list again: their yes puts it right, unless an app was told it, or can have been."
     )]
     OtherLogin,
 }

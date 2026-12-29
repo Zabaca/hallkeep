@@ -41,7 +41,7 @@ impl World {
         // What the program could not do since the database stood still it does later, and nobody here waits for that.
         fixture.store = patient(&fixture.store);
         let sql = "SET session_replication_role = replica;
-            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
+            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs; DELETE FROM told_addresses;
             UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
                 WHERE e.person_id = m.person_id AND m.ended_at IS NULL";
         fixture.database.run(sql).await;

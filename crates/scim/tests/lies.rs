@@ -485,6 +485,66 @@ async fn only_an_account_with_our_id_is_taken_for_the_one_that_was_made() {
     }
 }
 
+/// Refusal R40. An app can answer with an account that it had before, also when it says that it made one. It counts as made
+/// for them only when it says so and the account has what was sent, with no other address.
+#[tokio::test]
+async fn an_account_that_was_there_is_not_taken_for_a_new_one() {
+    let robin = has(ROBIN, "Robin Vega");
+    let sent = with(
+        account(ROBIN, "Robin Vega"),
+        json!({ "id": "a", "externalId": id(&robin) }),
+    );
+    let of = |more: Value| with(sent.clone(), more);
+    let not = Ways {
+        external_ids: ExternalIds::NotKept,
+        ..Ways::default()
+    };
+    for (ways, status, after, is_new) in [
+        (Ways::default(), 201, of(json!({})), true),
+        (not.clone(), 201, of(json!({ "externalId": null })), true),
+        (Ways::default(), 200, of(json!({})), false),
+        (Ways::default(), 500, of(json!({})), false),
+        (
+            Ways::default(),
+            201,
+            of(json!({ "displayName": "Kim Lee", "name": { "formatted": "Kim Lee" } })),
+            false,
+        ),
+        (
+            not,
+            201,
+            of(
+                json!({ "externalId": null, "emails": [{ "value": ROBIN, "primary": true }, { "value": KIM }] }),
+            ),
+            false,
+        ),
+    ] {
+        let app = App::new(
+            "https://app.example.com/scim/v2",
+            hallkeep_scim::Token::new(TOKEN).unwrap(),
+            ways,
+            Closing::Deactivate,
+            false,
+        );
+        let app = app.unwrap();
+        let sends = Makes {
+            answer: answer(status, &after.to_string()),
+            after: vec![after.clone()],
+            is_made: false.into(),
+        };
+        let step = app.look_up(&sends, &robin, &nobody(), NOW).await.unwrap();
+        assert!(matches!(step, Step::Make(_)));
+        let taken = app.take(&sends, &robin, &step, NOW).await.unwrap();
+        assert!(taken.account.is_some());
+        assert_eq!(taken.is_new, is_new, "{status} {after}");
+        // Made before, when nobody was there any more to hear of it.
+        if status == 500 {
+            let taken = app.take(&sends, &robin, &step, NOW).await.unwrap();
+            assert!(taken.account.is_some() && !taken.is_new);
+        }
+    }
+}
+
 /// Whoever leaves would keep the second one.
 #[tokio::test]
 async fn a_second_account_with_our_id_is_seen_and_in_any_capitals() {

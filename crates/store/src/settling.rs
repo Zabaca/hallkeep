@@ -11,8 +11,8 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{
-    Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled, ShouldBe, Side,
-    State, ToSettle, compared, is_one_place,
+    AccountThere, Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled,
+    ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
 };
 use hallkeep_core::{
     Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId,
@@ -111,24 +111,22 @@ impl<S> Tx<S> {
 }
 
 /// That a membership `m` has an app `o`, by itself or by a group. Of whoever is known by nothing but these addresses, $4,
-/// it counts only where the owner of the app knows one of them to be theirs already: the organization shows it, they
-/// said there that it is theirs, and they have opened the app through it or it was made for the app. Of any other
-/// address nothing is said, because whoever may write into an account of the app would learn from it who else has the
-/// app (ADR 0002).
+/// it counts only where the owner of the app knows one of them to be theirs already: the app was told it, through
+/// whichever organization, since it knows them by one id. Or the organization was made for the app, shows it, and they
+/// said there that it is theirs. Of any other address nothing is said, because whoever may write into an account of
+/// the app would learn from it who else has the app (ADR 0002).
 macro_rules! has_it {
     () => {
         "EXISTS (SELECT FROM access g
             WHERE g.organization_id = m.organization_id AND g.app_id = o.app_id
                 AND (g.membership_id = m.id OR g.group_id IN (SELECT i.group_id FROM group_members i
                     WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
-        AND ($4::text[] IS NULL OR m.address_said AND m.address_key = ANY ($4)
-            AND EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
-                AND e.verified_at IS NOT NULL AND e.address_key = m.address_key)
-            AND (o.made_for_app
-                OR EXISTS (SELECT FROM admissions a WHERE a.organization_id = m.organization_id
-                    AND a.membership_id = m.id AND a.app_id = o.app_id)
-                OR EXISTS (SELECT FROM last_opened l WHERE l.organization_id = m.organization_id
-                    AND l.membership_id = m.id AND l.app_id = o.app_id)))"
+        AND ($4::text[] IS NULL
+            OR EXISTS (SELECT FROM told_addresses t WHERE t.person_id = m.person_id AND t.app_id = o.app_id
+                AND t.address IN (SELECT told_address(o.app_id, one) FROM unnest($4) one))
+            OR o.made_for_app AND m.address_said AND m.address_key = ANY ($4)
+                AND EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
+                    AND e.verified_at IS NOT NULL AND e.address_key = m.address_key))"
     };
 }
 
@@ -278,9 +276,28 @@ impl Tx<InOrganization> {
         Ok((now.in_organization(owner).await?, have))
     }
 
+    /// The app itself, with every other one of the organization that is connected at the same place.
+    async fn own_apps_there(&mut self, at: Place<'_>) -> Result<Vec<Uuid>> {
+        let mut apps = vec![at.app.as_uuid()];
+        let Some(address) = at.address else {
+            return Ok(apps);
+        };
+        let others: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT app_id, address FROM provisioning WHERE organization_id = $1 AND app_id <> $2",
+        )
+        .bind(self.organization())
+        .bind(at.app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let others = others.into_iter();
+        let there = others.filter(|(_, other)| is_one_place(address, other));
+        apps.extend(there.map(|(app, _)| app));
+        Ok(apps)
+    }
+
     /// Whether somebody has the app without this organization who has to do with an account in it: one of these members, or
     /// whoever one of these addresses belongs to, as far as the app was told so. `own` is whose account it is to be, whose own
-    /// addresses are in it by right. They need not belong here, and what is told is no more than the yes or no.
+    /// addresses are in it by right. They need not belong here, and what is told is no more than this.
     ///
     /// The app is told no address that is not in here as [`compared`] has it.
     pub(crate) async fn still_used_by_others(
@@ -288,19 +305,27 @@ impl Tx<InOrganization> {
         app: AppId,
         own: MembershipId,
         members: &[MembershipId],
-        account: &[String],
-    ) -> Result<(Self, bool)> {
+        account: &AccountThere<'_>,
+    ) -> Result<(Self, StillUsed)> {
         let owner = OrganizationId::from_uuid(self.organization());
         let (mut tx, still_have) = self.who_has_without(app, members).await?;
-        let addresses: Vec<_> = account.iter().filter_map(|one| compared(one)).collect();
-        if !still_have.is_empty() || addresses.is_empty() {
-            return Ok((tx, !still_have.is_empty()));
+        if !still_have.is_empty() {
+            return Ok((tx, StillUsed::Yes));
         }
-        let own: Uuid = sqlx::query_scalar(
-            "SELECT person_id FROM memberships WHERE organization_id = $1 AND id = $2",
+        let addresses = account.addresses.iter();
+        let addresses: Vec<_> = addresses.filter_map(|one| compared(one)).collect();
+        if addresses.is_empty() {
+            return Ok((tx, StillUsed::No));
+        }
+        let (own, made_at): (Uuid, Option<OffsetDateTime>) = sqlx::query_as(
+            "SELECT person_id, (SELECT made_at FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $3 AND membership_id = $2 AND made_id = $4)
+            FROM memberships WHERE organization_id = $1 AND id = $2",
         )
         .bind(tx.organization())
         .bind(own.as_uuid())
+        .bind(app.as_uuid())
+        .bind(account.id)
         .fetch_one(tx.connection())
         .await?;
         let with = tx.own_connection(app).await?;
@@ -309,24 +334,76 @@ impl Tx<InOrganization> {
             app,
             address: with.as_ref().map(|with| with.connection.address.as_str()),
             id: None,
-            told: Some(&addresses),
+            told: None,
         };
-        let mut finding = tx.enter(System::FindPerson).await?;
-        let people: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT DISTINCT person_id FROM person_emails
-            WHERE verified_at IS NOT NULL AND address_key = ANY ($1) AND person_id <> $2 ORDER BY person_id",
+        let apps = tx.own_apps_there(at).await?;
+        let has_customers: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM app_organizations
+                WHERE organization_id = $1 AND app_id = ANY ($2) AND made_for_app)",
         )
+        .bind(tx.organization())
+        .bind(&apps)
+        .fetch_one(tx.connection())
+        .await?;
+        let mut finding = tx.enter(System::FindPerson).await?;
+        // Whom an app was told of may have taken the address out since.
+        let mut people: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT t.person_id FROM unnest($1::uuid[]) app CROSS JOIN unnest($2) one
+                JOIN told_addresses t ON t.app_id = app AND t.address = told_address(app, one)
+            WHERE t.person_id <> $3 ORDER BY person_id",
+        )
+        .bind(apps)
         .bind(&addresses)
         .bind(own)
         .fetch_all(finding.connection())
         .await?;
-        let mut is_used = false;
-        let mut now = finding.anywhere();
-        for person in people {
-            let (back, still_uses) = now.still_uses(PersonId::from_uuid(person), at).await?;
-            (now, is_used) = (back, is_used || still_uses);
+        let whose: Vec<(String, Option<Uuid>, Option<OffsetDateTime>)> = sqlx::query_as(
+            "SELECT one, e.person_id, e.verified_at FROM unnest($1) one
+                LEFT JOIN person_emails e ON e.verified_at IS NOT NULL AND e.address_key = one",
+        )
+        .bind(&addresses)
+        .fetch_all(finding.connection())
+        .await?;
+        if has_customers {
+            // Somebody is asked about for each address, also where nobody has it, so that the answer takes as long
+            // (ADR 0002).
+            let holder = |(_, one, _): &(_, Option<Uuid>, _)| {
+                let one = one.filter(|one| *one != own);
+                one.unwrap_or_else(|| PersonId::new().as_uuid())
+            };
+            people.extend(whose.iter().map(holder));
         }
-        Ok((now.in_organization(owner).await?, is_used))
+        // An address goes from one person to the next, and back. What the app was told of whoever had it before says nothing
+        // of an account that was made for this one, as long as the address has been theirs ever since: whatever takes it
+        // from them empties `verified_at`.
+        let whose = whose.into_iter();
+        let (own_ones, others): (Vec<_>, Vec<_>) = whose.partition(|(_, one, _)| *one == Some(own));
+        let since_made =
+            |since: Option<_>| made_at.zip(since).is_some_and(|(at, since)| since <= at);
+        let own_ones = own_ones
+            .into_iter()
+            .filter(|(.., since)| !since_made(*since));
+        let addresses_of =
+            |all: Vec<(String, _, _)>| all.into_iter().map(|(one, ..)| one).collect::<Vec<_>>();
+        let mut found = StillUsed::No;
+        let mut now = finding.anywhere();
+        for (told, so) in [
+            (addresses_of(own_ones.collect()), StillUsed::Unsure),
+            (addresses_of(others), StillUsed::Yes),
+        ] {
+            let at = Place {
+                told: Some(&told),
+                ..at
+            };
+            for person in people.iter().filter(|_| !told.is_empty()) {
+                let (back, still_uses) = now.still_uses(PersonId::from_uuid(*person), at).await?;
+                now = back;
+                if still_uses {
+                    found = so;
+                }
+            }
+        }
+        Ok((now.in_organization(owner).await?, found))
     }
 
     /// Whatever is written down as done here is followed in the apps. It is once for all that one transaction
@@ -699,14 +776,14 @@ impl Store {
 
     /// Whether somebody still has the app without this organization who has to do with this account: one of these members, or
     /// whoever an address in it is of, other than the one whose account it is to be.
-    pub async fn is_still_used(
+    pub async fn still_used(
         &self,
         owner: OrganizationId,
         app: AppId,
         own: MembershipId,
         members: &[MembershipId],
-        account: &[String],
-    ) -> Result<bool> {
+        account: &AccountThere<'_>,
+    ) -> Result<StillUsed> {
         self.in_organization(owner, |tx| {
             tx.still_used_by_others(app, own, members, account)
         })
@@ -878,6 +955,8 @@ impl Store {
                 "UPDATE app_accounts SET account_id = $4,
                     known_as = last_names(known_as || $5),
                     unsure_since = CASE WHEN $6 THEN unsure_since END,
+                    made_id = CASE WHEN $8 OR made_id = $4 THEN $4 END,
+                    made_at = CASE WHEN $8 THEN $9 WHEN made_id = $4 THEN made_at END,
                     other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END)
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
@@ -888,6 +967,9 @@ impl Store {
             .bind(known_as)
             .bind(was.can_come_late())
             .bind(other_id)
+            .bind(is_new)
+            // The app was asked for it after this.
+            .bind(was.read_at)
             .execute(tx.connection())
             .await?;
             Ok((tx, true))
@@ -1073,7 +1155,8 @@ impl Tx<InOrganization> {
         id: Option<&str>,
     ) -> Result<Option<MembershipId>> {
         let had = sqlx::query_scalar(
-            "UPDATE app_accounts SET account_id = NULL, other_id = NULL, wanted = wanted + 1
+            "UPDATE app_accounts SET account_id = NULL, other_id = NULL, made_id = NULL, made_at = NULL,
+                wanted = wanted + 1
             WHERE organization_id = $1 AND app_id = $2 AND account_id = $3 AND membership_id <> $4
             RETURNING membership_id",
         )

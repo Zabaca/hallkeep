@@ -612,6 +612,12 @@ impl Store {
                 return Ok((tx, Err((None, refused))));
             }
             let id = tx.hold_app(app).await?;
+            // Nor does another organization come to it meanwhile, by which all of these would count as told.
+            sqlx::query("SELECT FROM apps WHERE organization_id = $1 AND id = $2 FOR UPDATE")
+                .bind(tx.organization())
+                .bind(id.as_uuid())
+                .execute(tx.connection())
+                .await?;
             if let Some(refused) = tx.keeps_no_ids(id).await? {
                 return Ok((tx, Err((None, refused))));
             }
@@ -1709,6 +1715,13 @@ pub(crate) mod tests {
         async fn count(&self, from: &str) -> String {
             let database = &self.fixture.database;
             database.value(format!("SELECT count(*) FROM {from}")).await
+        }
+
+        /// As if no app had been told of anybody.
+        async fn no_app_was_told(&self) {
+            let none =
+                "SET session_replication_role = replica; UPDATE app_person_ids SET told_at = NULL";
+            self.fixture.database.run(none).await;
         }
 
         /// Nobody opened the app yet.
@@ -2869,7 +2882,7 @@ pub(crate) mod tests {
     }
 
     /// An app that is removed while people are signed in to it is told by the id that it knows them by. When all is
-    /// told, the id goes too.
+    /// told, the id goes too, and what is kept of which addresses it was told.
     #[tokio::test]
     async fn an_app_that_is_removed_hears_the_id_that_it_knows() {
         let moving = Moving::begin().await;
@@ -2905,7 +2918,15 @@ pub(crate) mod tests {
             database.run(ago).await;
             store.remove_expired().await.unwrap();
             assert_eq!(moving.count("app_person_ids").await, left, "{days}");
+            let told = format!(
+                "SELECT count(*) FROM told_addresses WHERE app_id = '{}'",
+                a.app
+            );
+            let is_kept = database.value(told).await != "0";
+            assert_eq!(is_kept, left == "1", "{days}");
         }
+        // Another app's stay.
+        assert_ne!(moving.count("told_addresses").await, "0");
     }
 
     /// Refusal: an app is not said to know somebody by an id that is kept for another app, nor by somebody else's.
@@ -2941,6 +2962,86 @@ pub(crate) mod tests {
                 .collect();
             assert_eq!(known, expected);
         }
+    }
+
+    /// Refusal: once an app is open to another organization, what it can have been told stays for everybody alike,
+    /// also when it is closed again.
+    #[tokio::test]
+    async fn what_an_app_was_open_to_others_with_stays_for_everybody_alike() {
+        let moving = Moving::begin().await;
+        let (database, a) = (&moving.fixture.database, &moving.fixture.a);
+        for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
+            moving.came(member, id).await;
+        }
+        moving.nobody_opened_it().await;
+        let ids = [("1", "robin"), ("2", "kim")];
+        let opened = format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            VALUES ('{}', '{}', '{}')",
+            a.organization, a.app, moving.fixture.b.organization
+        );
+        // Whoever keeps ids waits for an organization that is just coming.
+        let mut comes = database.superuser().await;
+        let begun = format!("BEGIN; {opened}");
+        comes.execute(AssertSqlSafe(begun)).await.unwrap();
+        let (store, app, known) = (&moving.fixture.store, Ref::Id(a.app), at_app(&ids, true));
+        let keeps = store.keep_app_person_ids(a.organization, moving.by, &app, &known, now());
+        let mut keeps = std::pin::pin!(keeps);
+        let soon = std::time::Duration::from_secs(1);
+        let waits = tokio::time::timeout(soon, &mut keeps).await;
+        assert!(waits.is_err(), "{waits:?}");
+        comes.execute("COMMIT").await.unwrap();
+        let kept = keeps.await.unwrap();
+        assert_eq!(kept, Err((None, MoveRefused::ServesOthers)));
+
+        let closed =
+            "DELETE FROM app_organizations WHERE organization_id <> served_organization_id";
+        database.run(closed).await;
+        assert_eq!(moving.keep(&ids, true).await, Ok(()));
+        assert_eq!(moving.was_told("1").await, "false");
+        let owner = Acting::operator(a.organization);
+        let offered = store.offer_app(&owner, &app, moving.fixture.b.organization, None, now());
+        let offered = offered.await.unwrap().into_inner();
+        let other = inside(store, &moving.fixture.b, &moving.fixture.b.admin).await;
+        store.accept_offer(&other, offered.id).await.unwrap();
+        let by_now = [("1", "one"), ("2", "two")];
+        let stay = by_now.map(|(id, _)| (id.to_owned(), MoveRefused::NameTold));
+        for is_open in [true, false] {
+            if !is_open {
+                database.run(closed).await;
+            }
+            for id in ["1", "2"] {
+                assert_eq!(moving.was_told(id).await, "true", "{id} {is_open}");
+            }
+            let put = moving.put_right(&by_now).await;
+            assert_eq!(put, Ok(BTreeMap::from(stay.clone())));
+        }
+        let another = moving.keep(&[("1", "sam")], true).await;
+        assert_eq!(
+            another,
+            Err((Some("1".to_owned()), MoveRefused::HasAnother))
+        );
+        assert_eq!(moving.names().await, "1 1 there, 2 2 there");
+
+        // A customer that is made for the app is another one too.
+        moving.no_app_was_told().await;
+        assert_eq!(moving.was_told("1").await, "false");
+        let customer = crate::customers::tests::customer(a.app, 1);
+        let made = hallkeep_core::Customers::make_customer(store, &owner, &customer, None, now());
+        made.await.unwrap();
+        for id in ["1", "2"] {
+            assert_eq!(moving.was_told(id).await, "true", "{id}");
+        }
+
+        // They go with the app all the same.
+        let gone = format!(
+            "SET session_replication_role = replica; DELETE FROM apps WHERE id = '{0}';
+            INSERT INTO removed_apps (app_id, removed_at) VALUES ('{0}', now() - interval '31 days')",
+            a.app
+        );
+        database.run(gone).await;
+        store.remove_expired().await.unwrap();
+        assert_eq!(moving.count("app_person_ids").await, "0");
     }
 
     /// Who has each other's things can have them both, and whoever waits for one that stays waits in vain, with all

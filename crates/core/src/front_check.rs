@@ -144,6 +144,8 @@ pub struct FrontSession {
     pub expires_at: OffsetDateTime,
     /// What the app's owner is told of the person.
     pub profile: Profile,
+    /// What of [`Profile::addresses`] the app was not told yet, as far as it is written down.
+    pub untold: Vec<String>,
 }
 
 impl FrontSession {
@@ -327,6 +329,7 @@ mod tests {
                 address: None,
                 name_there: None,
             },
+            untold: Vec::new(),
         };
         assert!(session.is_for(&guarded, NOW));
         type Spoil = fn(&mut FrontSession);

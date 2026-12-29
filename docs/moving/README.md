@@ -105,6 +105,7 @@ It reads authentik once more and holds each person against what the owner read. 
 
 The one with which they came stays, and an app that is told sign-in names is told that one:
 - **if such an app was told it already,** because they opened the app from here or have an account in it from here. It keeps their things under it, so it stays for good.
+- **if such an app is open to another organization, or ever was.** It can have been told it of anybody, so it stays for everybody, and for good. Put the names right before you open the app to others.
 - **if somebody else here has the new one, or nearly the same,** and keeps it. That can also be somebody who was ended here.
 - **if they can change theirs in authentik themselves.** Turn that off first.
 - **if they came before and stay behind this time, are disabled, or are gone from authentik.** Settle the first in authentik, and end whoever left here too.

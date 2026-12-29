@@ -68,6 +68,7 @@ console/src/apps/saml/CalledBefore.tsx: hallkeep saml give-id ${app.name}
 console/src/apps/saml/Change.tsx: hallkeep saml change {app} {by}
 console/src/audit/Entry.tsx: hallkeep audit --reference ${reference}
 console/src/groups/groups.words.ts: hallkeep group show ${name}
+console/src/people/NameOut.tsx: hallkeep saml take-id ${app.name} --person ${person.id}
 console/src/people/Person.words.ts: hallkeep person show ${id}
 crates/api/src/apps.rs: hallkeep access grant --app {0}
 crates/api/src/apps.rs: hallkeep app change {0}
@@ -149,6 +150,7 @@ crates/signin/templates/trial.html: hallkeep access who {{ name }}
 crates/signin/templates/trial.html: hallkeep app show {{ name }}
 crates/signin/templates/trial.html: hallkeep explain --person YOUR-ADDRESS --app {{ name }}
 crates/signin/templates/trial.html: hallkeep try {{ name }}
+crates/hallkeep/src/forgetting.rs: hallkeep saml take-id {} --person {}
 "#;
 
 /// The files that say something, without tests and what is made of the API's description.
