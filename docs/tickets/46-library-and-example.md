@@ -168,6 +168,8 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - **A role that the app does not name is an error** in the page too.
 - React is an optional peer, so an app without it installs nothing more. A test holds that nothing of the server gets into a page.
 
+**After its first reading:** the way back in the browser asks too when the page is read again from what the browser kept, which Chromium and Firefox do and call nothing "kept whole"; the README sends such pages with `no-store`. The newest question counts while an older one hangs, an answer that is not the app's covers nothing, and the cover has a heading that takes the focus. The README says that the cover hides and stops nothing.
+
 **Weak:** a page that nobody leaves and comes back to is not asked about, so it shows the earlier role until then. Two windows side by side are asked about when one of them is pressed.
 
 **Three rows of the reading of 46b-2 are done with it:** a file sent as a note is refused, HEAD answers as GET does, each "Remove" says which note, every page has a heading and a `main` (the library's `problem` page too), a test holds that an address of one customer leads back to that one, and `try` says in a sentence when a port is taken or when it was stopped while it filled, and keeps to the address that Hallkeep knows.

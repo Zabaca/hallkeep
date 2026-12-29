@@ -253,10 +253,11 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await expect(tab.getByRole("link", { name: "Back to the notes" })).toBeVisible();
     await goesTo("Harbor Books");
     await comesBack();
-    await expect(tab.getByRole("alert")).toContainText("You are at Harbor Books. This page is of Lakeside Bakery.");
+    await expect(tab.getByRole("alert")).toContainText("This page is of Lakeside Bakery.");
+    await expect(tab.getByRole("main").getByRole("heading", { name: "You are at Harbor Books" })).toBeFocused();
     await expect(tab.getByText("The oven is")).toBeHidden();
     // What is under the cover is not told of the other customer.
-    await expect(tab.locator("h1")).toHaveText("Search the notes of Lakeside Bakery");
+    await expect(tab.locator("h1", { hasText: "Search" })).toHaveText("Search the notes of Lakeside Bakery");
     await goesTo("Lakeside Bakery");
     await comesBack();
     await expect(tab.getByRole("alert")).toHaveCount(0);
@@ -297,7 +298,7 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
       .toBe(1);
     // And nothing is left of the page that she had open.
     await comesBack();
-    await expect(tab.getByRole("alert")).toContainText("You are signed out.");
+    await expect(tab.getByRole("alert")).toContainText("You are signed out");
     await expect(tab.getByText("The oven is")).toHaveCount(0);
     // An address of one customer leads back to that one, and Hallkeep does not ask which.
     await ana.goto(`${notes.url}${harbor}`);

@@ -68,7 +68,8 @@ export interface Hallkeep<Role extends string = string> {
    */
   session(request: Request, at?: At): Promise<Session<Role> | null>;
   /** The same, asking Hallkeep now: before what cannot be undone, and not for every request. Each call uses
-   * up a refresh token, and several at one moment from several copies of the app can sign somebody out. */
+   * up a refresh token, and several at one moment from several copies of the app can sign somebody out. On
+   * Workers, each request counts as a copy. */
   refresh(request: Request, at?: At): Promise<Session<Role> | null>;
   /** What a page may be told of a session, as plain data: for the provider of `@hallkeep/js/react`, or for a
    * script of your own. The route `/auth/me` answers the same. */
@@ -551,7 +552,7 @@ export function createHallkeep<const Role extends string = never>(options: Optio
   /** Who is there, for a page that somebody comes back to. Scripts of other sites cannot read it. */
   async function me(request: Request): Promise<Response> {
     try {
-      return Response.json(tells(await noting(log, () => here(request))), { headers: { "cache-control": "no-store" } });
+      return Response.json(tells(await noting(log, () => here(request))), { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     } catch (error) {
       if (error instanceof HallkeepError) return error.response();
       throw error;
