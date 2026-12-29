@@ -424,14 +424,8 @@ impl Previews for Store {
         })
         .await
     }
-}
 
-impl Store {
-    /// Somebody's yes to a part of what was shown. After the first one the accounts are looked after. Each step that
-    /// it covers is done once if it is still right by then, within [`AGREED_FOR`].
-    ///
-    /// Nothing is agreed to when the preview is not how it is any more: [`ProvisioningFailure::PreviewOld`].
-    pub async fn agree_to_preview(
+    async fn agree_to_preview(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
@@ -518,7 +512,9 @@ impl Store {
         })
         .await
     }
+}
 
+impl Store {
     /// Who is looked for in an app's list. What it is read for is of this moment, so this comes after the list.
     pub async fn who_is_to_read(&self, owner: OrganizationId, app: AppId) -> Result<Vec<ToRead>> {
         self.in_organization(owner, |mut tx| async move {

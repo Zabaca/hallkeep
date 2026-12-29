@@ -8,7 +8,7 @@ use hallkeep_core::provisioning::{
 use serde::Deserialize;
 use time::OffsetDateTime;
 
-use crate::{App, AppAccount, By, Fault, Field, Profile, Sends, Step, Token, Unclear, Who};
+use crate::{App, AppAccount, By, Fault, Field, Profile, Sends, Step, Token, Unclear, Waits, Who};
 
 pub struct Setup<S> {
     pub sends: S,
@@ -50,6 +50,23 @@ impl<S: Sends + Send + Sync> AppSetup for Setup<S> {
         Some(StepTold {
             account: Some(account(&there.account)),
             ..StepTold::default()
+        })
+    }
+
+    fn waits(&self, kept: &str) -> Option<StepTold> {
+        let waits: Waits = serde_json::from_str(kept).ok()?;
+        let told = waits.step().map(step).unwrap_or_default();
+        Some(match &waits {
+            Waits::Step(_) | Waits::Agreed { .. } => told,
+            Waits::MayBeThere(there) => StepTold {
+                account: there.as_ref().map(account),
+                why: Some(Puzzle::MayBeThere),
+                ..told
+            },
+            Waits::Refused(undone) | Waits::GivenUp(undone) => StepTold {
+                trouble: Some(undone.why.clone()),
+                ..told
+            },
         })
     }
 }
@@ -117,6 +134,7 @@ fn step(step: &Step) -> StepTold {
         changes,
         strange: strange.collect(),
         why: why(step),
+        trouble: None,
     }
 }
 

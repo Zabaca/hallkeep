@@ -20,7 +20,7 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
-use hallkeep_core::provisioning::{AppSetup, Previews, Provisioning};
+use hallkeep_core::provisioning::{AppSetup, AsksPeople, Previews, Provisioning};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, DrawsPreview,
     Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing,
@@ -104,6 +104,7 @@ pub trait Storage:
     + OutsideLogins
     + Provisioning
     + Previews
+    + AsksPeople
     + Clone
     + 'static
 {
@@ -137,6 +138,7 @@ impl<S> Storage for S where
         + OutsideLogins
         + Provisioning
         + Previews
+        + AsksPeople
         + Clone
         + 'static
 {

@@ -1563,6 +1563,14 @@ fn about_a_person(
             )),
             json!({ "their_id": "guess@example.com" }),
         )],
+        // Whom an app may be told of goes by what they have said here.
+        ("post", "/apps/{app}/provisioning/preview/{preview}/yes") => {
+            vec![(None, json!({ "part": "usual" }))]
+        }
+        ("post", "/apps/{app}/provisioning/waiting/yes") => vec![(
+            None,
+            json!({ "accounts": [{ "person": person, "read": "A".repeat(43) }] }),
+        )],
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }

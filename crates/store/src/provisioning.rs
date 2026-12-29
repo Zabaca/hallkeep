@@ -444,11 +444,13 @@ impl Tx<InOrganization> {
     pub(crate) async fn provisioned(&mut self, app: AppId) -> Result<Option<ProvisionedApp>> {
         let row = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, a.version, c.address, c.ways, c.closing,
-                c.puts_right, c.agreed_at, c.stopped,
-                (SELECT count(*) FROM app_accounts k WHERE k.organization_id = $1
-                    AND k.app_id = $2
-                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}')) AS known
+                c.puts_right, c.agreed_at, c.stopped, k.known, k.waiting, k.being_done
             FROM provisioning c
+            CROSS JOIN (SELECT count(*) FILTER (WHERE account_id IS NOT NULL OR known_as <> '{}') AS known,
+                    count(*) FILTER (WHERE waits IS NOT NULL AND NOT waits ? 'agreed'
+                        AND seen ->> 'should' IS DISTINCT FROM 'stays') AS waiting,
+                    count(*) FILTER (WHERE waits ? 'agreed') AS being_done
+                FROM app_accounts WHERE organization_id = $1 AND app_id = $2) k
             JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
             WHERE c.organization_id = $1 AND c.app_id = $2",
         )
@@ -457,13 +459,17 @@ impl Tx<InOrganization> {
         .fetch_optional(self.connection())
         .await?;
         let read = |row: &PgRow| -> Result<ProvisionedApp> {
-            let known: i64 = row.try_get("known")?;
+            let many = |of: &str| -> Result<u32> {
+                Ok(u32::try_from(row.try_get::<i64, _>(of)?).unwrap_or(u32::MAX))
+            };
             Ok(ProvisionedApp {
                 app: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
                 version: row.try_get("version")?,
                 connection: connection(row)?,
                 state: state(row)?,
-                known: u32::try_from(known).unwrap_or(u32::MAX),
+                known: many("known")?,
+                waiting: many("waiting")?,
+                being_done: many("being_done")?,
                 forgotten: 0,
             })
         };

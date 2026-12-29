@@ -376,11 +376,25 @@ impl Tx<InOrganization> {
         members: &[MembershipId],
         account: &AccountThere<'_>,
     ) -> Result<(Self, StillUsed)> {
-        let owner = OrganizationId::from_uuid(self.organization());
-        let (mut tx, still_have) = self.who_has_without(app, members).await?;
+        let (tx, still_have) = self.who_has_without(app, members).await?;
         // Of whoever cannot be told from somebody who uses it, no address says more.
         let of_members = still_have.into_iter().map(|(_, is)| is).max();
         let of_members = of_members.unwrap_or(StillUsed::No);
+        tx.or_used_by_an_address(app, own, of_members, account)
+            .await
+    }
+
+    /// The same where it is known of the members already ([`Self::who_has_without`]), who can be asked about at once for many
+    /// accounts.
+    pub(crate) async fn or_used_by_an_address(
+        self,
+        app: AppId,
+        own: MembershipId,
+        of_members: StillUsed,
+        account: &AccountThere<'_>,
+    ) -> Result<(Self, StillUsed)> {
+        let owner = OrganizationId::from_uuid(self.organization());
+        let mut tx = self;
         if of_members == StillUsed::Yes {
             return Ok((tx, StillUsed::Yes));
         }

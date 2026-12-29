@@ -955,7 +955,7 @@ async fn no_yes_takes_an_account_with_the_address_of_somebody_who_still_uses_it(
             asked.find(|one| one.member.name == "member")
         };
         let asked = robins_question().await.unwrap();
-        let named: Vec<_> = asked.beside.iter().map(|one| one.name.as_str()).collect();
+        let named: Vec<_> = asked.others.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(
             named,
             if kim_is_here { vec!["shared"] } else { vec![] },
@@ -1292,7 +1292,7 @@ async fn nobody_learns_from_an_account_who_has_the_app_elsewhere() {
             .find(|one| one.member.name == "member")
             .unwrap();
         assert_eq!(asked.takes_no_yes(), is_told, "{what}");
-        assert_eq!(asked.beside, [], "{what}");
+        assert_eq!(asked.others, [], "{what}");
         let said = world.yes_to(&[asked]).await;
         assert_eq!(said.is_err(), is_told, "{what} {said:?}");
         world.hours(&peer).await;
@@ -1334,7 +1334,7 @@ async fn what_is_closed_by_hand_says_that_somebody_still_uses_it() {
         let [asked] = &asked[..] else {
             panic!("{asked:?}")
         };
-        assert_eq!((asked.answer, asked.beside.len()), (None, 0));
+        assert_eq!((asked.answer, asked.others.len()), (None, 0));
         assert_eq!(asked.takes_no_yes(), is_told);
         assert!(
             peer.all()

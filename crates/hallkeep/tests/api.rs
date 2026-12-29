@@ -1608,13 +1608,30 @@ async fn the_description_is_true() {
             let none = "DELETE FROM saml_apps_staying";
             api.fixture.database.run(none).await;
         }
+        // Others can open the app by now.
+        if route.id == "agree_to_preview" {
+            let sql =
+                parts::provisioning::EVERYBODY.replace("{organization}", &ids["organization"]);
+            api.fixture.database.run(sql).await;
+        }
+        // A yes is to the question that was read.
+        if route.id == "agree_to_accounts" {
+            let list = right.path.trim_end_matches("/yes");
+            let console = api.console(a.admin.person).await;
+            let one = &api.get(list, &console).await.good()["items"][0];
+            right.body = Some(
+                json!({ "accounts": [{ "person": one["person"]["id"], "read": one["read"] }] }),
+            );
+        }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
             "let_people_sign_up"
             | "write_to_not_come"
             | "set_leave_date"
             | "take_back_leave_date"
-            | "turn_off_outside_login" => &api.console(a.admin.person).await,
+            | "turn_off_outside_login"
+            | "agree_to_preview"
+            | "agree_to_accounts" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
@@ -5424,7 +5441,7 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
         };
         next = format!("&after={after}");
     }
-    assert!(each.len() == 2);
+    assert!(each.len() > 2);
     assert_eq!(
         (&json!(each), &whole["next"]),
         (&whole["items"], &Value::Null)
@@ -5455,6 +5472,197 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
         let wrong = api.get(&format!("{lines}?after={after}"), &person).await;
         assert_eq!(wrong.problem(), "request_wrong", "{after}");
     }
+}
+
+/// Refusals R26 and R40. Whoever reads who waits is told what a yes would mean, whose word it takes and why somebody has to
+/// look, and is offered no yes that is not taken. An agent gets who it is about, and nothing that an app says.
+#[tokio::test]
+async fn who_waits_is_told_what_a_yes_would_mean() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let run = async |sql: String| api.fixture.database.run(sql).await;
+    let (person, agent) = (api.console(a.admin.person).await, api.admin(a).await);
+    let path = format!("{HERE}/apps/wiki/provisioning");
+    let (waiting, yes) = (format!("{path}/waiting"), format!("{path}/waiting/yes"));
+    let (robin, admin) = (a.member.membership, a.admin.membership);
+    let first = async || api.get(&waiting, &person).await.good()["items"][0].clone();
+
+    let read = api.get(&waiting, &person).await;
+    let one = &read.good()["items"][0];
+    assert_eq!(one["person"]["id"], json!(robin.to_string()));
+    assert_eq!(one["step"]["strange"][0]["address"], "office@example.com");
+    assert_eq!(one["step"]["why"]["code"], "strange_address");
+    assert_eq!(
+        (&one["answer"], &one["may_answer"], &one["needs_role"]),
+        (&json!("theirs"), &json!(true), &json!("admin"))
+    );
+    let told = api.get(&waiting, &agent).await;
+    for theirs in ["office@example.com", "robin@example.com", "strange"] {
+        assert!(!told.text.contains(theirs), "{}", told.text);
+    }
+    let told = told.good()["items"][0].clone();
+    assert_eq!(
+        (&told["person"], &told["step"]),
+        (&one["person"], &Value::Null)
+    );
+
+    // Each reason, and whether it offers a yes.
+    let account = json!({ "id": "robin", "user_name": "robin", "addresses": [], "is_open": true });
+    let close = json!({ "close": { "account": account, "by": "account", "strange": [], "how": "deactivate" } });
+    let another = json!({ "unclear": { "another_id": account } });
+    for (waits, side, answer, why, trouble) in [
+        (
+            json!({ "step": another }),
+            "have",
+            json!("take_over"),
+            json!("another_id"),
+            Value::Null,
+        ),
+        (
+            json!({ "step": another }),
+            "have_none",
+            Value::Null,
+            json!("another_id"),
+            Value::Null,
+        ),
+        (
+            json!({ "step": { "unclear": { "several_accounts": ["1", "2"] } } }),
+            "have",
+            Value::Null,
+            json!("several_accounts"),
+            Value::Null,
+        ),
+        (
+            json!({ "may_be_there": account }),
+            "have_none",
+            Value::Null,
+            json!("may_be_there"),
+            Value::Null,
+        ),
+        (
+            json!({ "step": close }),
+            "have_none",
+            json!("turn_off"),
+            Value::Null,
+            Value::Null,
+        ),
+        (
+            json!({ "refused": { "why": "The app says no.", "step": null } }),
+            "have",
+            Value::Null,
+            Value::Null,
+            json!("The app says no."),
+        ),
+    ] {
+        run(format!(
+            "UPDATE app_accounts SET waits = '{waits}', seen = '{{ \"should\": \"{side}\" }}', seen_at = now()
+            WHERE membership_id = '{robin}'"
+        ))
+        .await;
+        let one = first().await;
+        let step = &one["step"];
+        assert_eq!(
+            (&one["answer"], &step["why"]["code"], &step["trouble"]),
+            (&answer, &why, &trouble),
+            "{waits}"
+        );
+        assert_eq!(one["may_answer"], json!(!answer.is_null()), "{waits}");
+        if answer.is_null() {
+            let fix = step["why"]["fix"].to_string();
+            assert!(!fix.to_lowercase().contains("yes"), "{fix}");
+        }
+    }
+    // Somebody works with the account that is to be deleted, and is asked whether it is theirs.
+    let deletes = json!({ "step": { "close": { "account": account, "by": "account", "strange": [], "how": "delete" } } });
+    run(format!(
+        "UPDATE app_accounts SET waits = '{deletes}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'"
+    ))
+    .await;
+    assert_eq!(first().await["answer"], "delete");
+    let asked = json!({ "step": another });
+    run(format!(
+        "INSERT INTO app_accounts (organization_id, app_id, membership_id, waits, waits_since, seen, seen_at)
+        SELECT organization_id, app_id, '{admin}', '{asked}', waits_since + interval '1 microsecond',
+            '{{ \"should\": \"have\" }}', now() FROM app_accounts WHERE membership_id = '{robin}'"
+    ))
+    .await;
+    let one = first().await;
+    assert_eq!(
+        (&one["answer"], &one["step"]["why"]["code"]),
+        (&Value::Null, &json!("asked_of_another"))
+    );
+
+    // The list goes on where it stopped.
+    let page = api.get(&format!("{waiting}?limit=1"), &person).await.good();
+    let next = page["next"].as_str().unwrap();
+    let rest = format!("{waiting}?limit=1&after={next}");
+    let page = api.get(&rest, &person).await.good();
+    assert_eq!(
+        (&page["items"][0]["person"]["id"], &page["next"]),
+        (&json!(admin.to_string()), &Value::Null)
+    );
+    for after in ["a", "MSAx"] {
+        let wrong = api.get(&format!("{waiting}?after={after}"), &person).await;
+        assert_eq!(wrong.problem(), "request_wrong", "{after}");
+    }
+
+    // Whose word it takes is told by the rule that refuses the yes.
+    let is_owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{robin}', '{}')",
+        a.organization, a.roles.owner
+    );
+    run(format!(
+        "DELETE FROM app_accounts WHERE membership_id = '{admin}'; {is_owner}"
+    ))
+    .await;
+    let one = |read: &Value| json!({ "accounts": [{ "person": robin.to_string(), "read": read }] });
+    let theirs = first().await;
+    assert_eq!(
+        (
+            &theirs["answer"],
+            &theirs["may_answer"],
+            &theirs["needs_role"]
+        ),
+        (&json!("delete"), &json!(false), &json!("owner"))
+    );
+    let refused = api.post(&yes, one(&theirs["read"]), &person).await;
+    assert_eq!(refused.problem(), "role_above_own");
+    run(format!(
+        "DELETE FROM membership_roles WHERE membership_id = '{robin}' AND role_id = '{}'",
+        a.roles.owner
+    ))
+    .await;
+
+    // A yes is to the question that was read. An agent's waits for a person, whatever else agents may do here.
+    let counts = async || {
+        let is = api.get(&path, &person).await.good();
+        (is["waiting"].clone(), is["being_done"].clone())
+    };
+    assert_eq!(counts().await, (json!(1), json!(0)));
+    for (body, code) in [
+        (json!({ "accounts": [] }), "request_wrong"),
+        (one(&json!("a")), "request_wrong"),
+        (one(&json!("A".repeat(43))), "question_outdated"),
+    ] {
+        assert_eq!(api.post(&yes, body, &person).await.problem(), code);
+    }
+    let read = first().await["read"].clone();
+    let asked = api.post(&yes, one(&read), &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.text);
+    let done = api.post(&yes, one(&read), &person).await.good();
+    assert_eq!(done, json!({ "agreed": 1 }));
+    assert_eq!(counts().await, (json!(0), json!(1)));
+    assert_eq!(api.get(&waiting, &person).await.good()["items"], json!([]));
+
+    // Nobody can allow a yes to a preview for longer than it is shown.
+    let whole = format!("{path}/preview/{}/yes", ids["preview"]);
+    let asked = api.post(&whole, json!({ "part": "usual" }), &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.text);
+    let fix = asked.json()["fix"].as_str().unwrap().to_owned();
+    assert!(fix.contains("within an hour"), "{fix}");
+    let wrong = api.post(&whole, json!({ "part": "all" }), &person).await;
+    assert_eq!(wrong.problem(), "request_wrong");
 }
 
 /// A first and a last name are set and taken away apart from the name, never as empty text, and where an

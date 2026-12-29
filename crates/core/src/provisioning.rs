@@ -24,7 +24,7 @@ mod previews;
 mod settling;
 mod setup;
 
-pub use answers::{ANSWERED_AT_ONCE, AccountShown, Lost, Read, Waiting, YesTo};
+pub use answers::{ANSWERED_AT_ONCE, AccountShown, AsksPeople, Lost, Read, Waiting, YesTo};
 pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{
@@ -444,6 +444,11 @@ pub struct ProvisionedApp {
     /// Of how many people an account in it is known, or an address by which there can be one. Each account stays as
     /// it is when the connection is removed, and nothing here can close it after that.
     pub known: u32,
+    /// How many wait for somebody's word. It can be a few more than are listed: whoever is asked about the same account as
+    /// somebody who got a yes is in no list while that yes counts.
+    pub waiting: u32,
+    /// For how many somebody has said yes, and nobody got to it yet.
+    pub being_done: u32,
     /// How many were known at the host before, when it was changed to another one just now. They stay as they are
     /// there, and nothing is known of them any more.
     pub forgotten: u32,
