@@ -409,4 +409,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Metadata names the former key first while any app stays; going back with one app left on the new key puts the new one first, though most apps have the old. It matters to an app that reads again and keeps only the first | First is what most apps have | PR 199 |
 | When the version before swaps the keys while apps stay, taking such an app to the former key ends in a fault of the database; beginning again, or taking all, mends it | Words, or a row put right on the way | PR 199 |
 | Provisioning: no test notices when the check goes that nobody who is out gets a hand over (`provisioning.rs`); the same is looked at again in `scim/src/taking.rs` | A test | PR 198 |
+| Trying SAML: two lines can be broken with no test red, `signed: connection.signed` (always both) and the address (always the first) | A test each; the probes are in `../hallkeep-wt/lists/r200a/` | PR 200 |
+| Trying SAML: with ForceAuthn the page does not say that they must sign in again; an address that is told only as an attribute and was not said to be theirs is asked for on the way, and the page does not say so | Two sentences | PR 200 |
+| `hallkeep try --sent` with another organization's address: the command warns, the page still says that the app opens | The page says it too | PR 200 |
 
