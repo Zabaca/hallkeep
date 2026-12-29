@@ -582,6 +582,10 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["groups", group, "members"]) => format!("hallkeep group show {group}"),
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
         ("GET", ["apps", app]) => format!("hallkeep app show {app}"),
+        ("GET", ["apps", app, "customers"]) => format!("hallkeep app customers list {app}"),
+        ("GET", ["apps", app, asked]) if asked.starts_with("customers?their_id=") => {
+            format!("hallkeep app customers list {app} --their-id TEXT")
+        }
         ("GET", [asked]) if asked.starts_with("explanation?") => {
             let (_, asked) = asked.split_once('?')?;
             match asked.split_once('&') {
@@ -744,6 +748,10 @@ mod tests {
             (
                 "Give it \"saml.id\": \"a b\" in \"PATCH /api/v1/organizations/northwind/apps/wiki\".",
                 "Give it \"saml.id\": \"a b\" in \"hallkeep app change wiki\".",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/apps/wiki/customers?their_id=...\" shows which one.",
+                "\"hallkeep app customers list wiki --their-id TEXT\" shows which one.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             (

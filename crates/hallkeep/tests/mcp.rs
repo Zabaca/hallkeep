@@ -105,6 +105,15 @@ impl Place {
                 at = at.replace(part, &self.server.database.value(last).await);
             }
         }
+        if at.contains("{customer}") {
+            let last = format!(
+                "SELECT served_organization_id::text FROM app_organizations
+                WHERE organization_id = '{}' AND made_for_app ORDER BY created_at DESC LIMIT 1",
+                a.organization
+            );
+            let last = format!("SELECT coalesce(({last}), 'no customer')");
+            at = at.replace("{customer}", &self.server.database.value(last).await);
+        }
         at = at
             .replace("{organization}", "org-a")
             .replace("{person}", &a.shared.membership.to_string())
@@ -1257,8 +1266,8 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
         DELETE FROM known_files; DELETE FROM named_in_files; DELETE FROM named_in_plans;
         DELETE FROM saml_person_ids; DELETE FROM saml_names;
         DELETE FROM sign_ups; DELETE FROM app_organizations WHERE served_organization_id IN
-            (SELECT id FROM organizations WHERE title LIKE 'Customers of %');
-        DELETE FROM organizations WHERE title LIKE 'Customers of %';
+            (SELECT id FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery');
+        DELETE FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery';
         DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
@@ -1416,7 +1425,7 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "group") => vec!["staff"],
             (.., "search") => vec!["guess", "shared"],
             (.., "called") => vec!["shared"],
-            (.., "address") => vec!["guess@example.com"],
+            (.., "address" | "their_id") => vec!["guess@example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
             _ => panic!("{path}: say here how `{name}` is asked about a person"),
         };
@@ -1482,6 +1491,18 @@ fn about_a_person(
             &role,
         ),
         ("post", "/plans") => vec![(None, plan)],
+        // The owner of a new customer is written to, and whether the address is somebody's is not said.
+        ("post", "/apps/{app}/customers") => ["guess@example.com", "new@example.com"]
+            .map(|owner| (None, json!({ "title": "Lakeside Bakery", "owner": owner })))
+            .into(),
+        // The app's own id for a customer is any text, also an address.
+        ("patch", "/apps/{app}/customers/{customer}") => vec![(
+            Some((
+                "/api/v1/organizations/{organization}/apps/{app}/customers",
+                json!({ "title": "Lakeside Bakery", "owner": "guess@example.com" }),
+            )),
+            json!({ "their_id": "guess@example.com" }),
+        )],
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }
