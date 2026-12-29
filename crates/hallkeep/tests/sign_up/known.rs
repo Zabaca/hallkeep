@@ -6,7 +6,7 @@ use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST};
+use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST, SESSION};
 use crate::{KIM, NOT_OPEN, OPS, Place, THERE};
 
 const ROBIN: &str = "robin@example.com";
@@ -107,6 +107,30 @@ impl Place {
         assert_eq!(page.body.matches("class=\"b yes\"").count(), 1);
         assert!(page.body.contains("Ask for access"), "{}", page.body);
         to
+    }
+
+    /// Robin in a browser that is signed in by the outside login of the bakery, and by nothing else.
+    async fn by_an_outside_login(&self) -> Browser {
+        let token = RandomToken::new(TokenKind::Session).unwrap();
+        let bytes = *token.hash().as_bytes();
+        let hash: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        self.run(&format!(
+            "INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                SELECT md5('outside')::uuid, person_id, decode('{hash}', 'hex'), now() + interval '1 day'
+                FROM person_emails WHERE address = '{ROBIN}';
+            INSERT INTO outside_logins (id, organization_id)
+                SELECT id, id FROM organizations WHERE title = 'Lakeside Bakery';
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                    outside_login_id, outside_edition)
+                SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
+                    o.login_id, o.edition
+                FROM sessions s, outside_editions o WHERE s.id = md5('outside')::uuid"
+        ))
+        .await;
+        let mut there = self.server.browser();
+        let cookie = token.expose().to_owned();
+        there.cookies.insert(SESSION.to_owned(), cookie);
+        there
     }
 
     async fn asks_to_sign_up(&self, browser: &mut Browser, prompt: &str) -> Page {
@@ -380,6 +404,25 @@ async fn whoever_has_several_addresses_says_which_and_whoever_has_none_shows_one
     assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
 }
 
+/// That the first page says what is so, with asking as the way on, and that all of signing up leads there: a page
+/// that was open already as well.
+async fn leads_to_asking(place: &mut Place, to: &str, open: &Page, says: &str) {
+    let no_access = to.replace("/sign-up?", "/no-access?");
+    let pressed = press(&mut place.owner, open, |_| true).await;
+    let again = place.owner.get(to).await;
+    for page in [pressed, again] {
+        assert_eq!(page.onward(), no_access, "{says}");
+    }
+    let page = place.owner.get(&no_access).await;
+    assert!(page.body.contains(says), "{}", page.body);
+    for other in ["Sign up to Notes", "You can sign up", "/sign-up?"] {
+        assert!(!page.body.contains(other), "{other}: {}", page.body);
+    }
+    let asks = "<button class=\"b yes\">Ask for access</button>";
+    assert!(page.body.contains(asks), "{}", page.body);
+    assert_eq!(page.body.matches("class=\"b yes\"").count(), 1);
+}
+
 #[tokio::test]
 async fn whoever_belongs_there_or_was_ended_there_reads_so() {
     let mut place = Place::with_robin().await;
@@ -405,16 +448,8 @@ async fn whoever_belongs_there_or_was_ended_there_reads_so() {
             DELETE FROM access",
         )
         .await;
-    let there = place.owner.get(&to).await;
-    assert!(
-        there.body.contains("You belong there already"),
-        "{}",
-        there.body
-    );
-    let asks = to.replace("/sign-up?", "/no-access?");
-    assert!(there.body.contains(&asks), "{}", there.body);
-    let again = press(&mut place.owner, &page, |_| true).await;
-    assert!(again.body.contains("You belong there already"));
+    let belongs = "You belong to Customers of Notes, and Notes is not open to you there.";
+    leads_to_asking(&mut place, &to, &page, belongs).await;
 
     place
         .run(
@@ -423,14 +458,34 @@ async fn whoever_belongs_there_or_was_ended_there_reads_so() {
                 WHERE o.id = m.organization_id AND o.title = 'Customers of Notes'",
         )
         .await;
+    let was = "You cannot sign up to Notes by yourself any more. An admin of Customers of Notes can invite you.";
+    leads_to_asking(&mut place, &to, &page, was).await;
+    assert_eq!(place.value(THERE).await, "robin@example.com false");
+}
+
+/// Of the address alone, since it was somebody else who left with it.
+#[tokio::test]
+async fn whoever_has_the_address_of_somebody_who_left_reads_what_else_they_can_do() {
+    let mut place = Place::with_robin().await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    place
+        .run(&format!(
+            "SET session_replication_role = replica;
+            INSERT INTO people (id, name) VALUES (md5('before')::uuid, 'Alex Reyes');
+            INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+                SELECT md5('before')::uuid, id, md5('before')::uuid, 'Alex Reyes', '{ROBIN}', now()
+                FROM organizations WHERE title = 'Customers of Notes'"
+        ))
+        .await;
     for page in [
         place.owner.get(&to).await,
         press(&mut place.owner, &page, |_| true).await,
     ] {
         assert_eq!(page.status, 409, "{}", page.body);
         assert!(page.body.contains(ELSE), "{}", page.body);
+        assert!(!page.body.contains("Alex"), "{}", page.body);
     }
-    assert_eq!(place.value(THERE).await, "robin@example.com false");
 }
 
 /// Refusal: an admin of the organization that the app is from says whether it opens to whoever belongs there, or
@@ -446,27 +501,87 @@ async fn whoever_has_a_place_where_the_app_is_from_reads_who_opens_it() {
         WHERE o.name = 'northwind-dental'";
     let ended = "SET session_replication_role = replica;
         UPDATE memberships SET ended_at = now() WHERE id = md5('there')::uuid";
-    let no_access = to.replace("/sign-up?", "/no-access?");
     for change in [joins, ended] {
         place.run(change).await;
-        // The page that was open already, a new one, and the button of the app.
-        let pressed = press(&mut place.owner, &page, |_| true).await;
-        let again = place.owner.get(&to).await;
-        for page in [pressed, again] {
-            assert_eq!(page.onward(), no_access, "{change}");
-        }
+        let word = "Notes is from Northwind Dental. Whoever belongs or belonged there gets it from its admins alone.";
+        leads_to_asking(&mut place, &to, &page, word).await;
+        // The button of the app.
         let mut robin = place.owner.clone();
         let own = place.asks_to_sign_up(&mut robin, "create").await.onward();
         let own = robin.get(&own).await.onward();
         assert!(own.starts_with("/no-access?"), "{own}");
-        let says = place.owner.get(&no_access).await;
-        let word = "Notes is from Northwind Dental. Whoever belongs or belonged there gets it from its admins alone.";
-        assert!(says.body.contains(word), "{}", says.body);
-        for other in ["Sign up to Notes", "You can sign up", "/sign-up?"] {
-            assert!(!says.body.contains(other), "{other}: {}", says.body);
-        }
         assert_eq!(place.value(THERE).await, "");
     }
+}
+
+/// Refusal: the page without access says the same to every session that has no sign-in of its own, and what it
+/// says is so for each of them.
+#[tokio::test]
+async fn whoever_has_no_sign_in_of_their_own_reads_the_same_whoever_they_are() {
+    let place = Place::with_robin().await;
+    let mut there = place.by_an_outside_login().await;
+    let no_access = place.opens_notes(&mut there).await;
+    assert!(no_access.starts_with("/no-access?"), "{no_access}");
+    let to = no_access.replace("/no-access?", "/sign-up?");
+    let member = |id: &str, title: &str, ended: &str| {
+        format!(
+            "SET session_replication_role = replica;
+            DELETE FROM memberships WHERE id IN (md5('ours')::uuid, md5('customers')::uuid);
+            INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+                SELECT md5('{id}')::uuid, o.id, p.person_id, 'Robin Vega', '{ROBIN}', {ended}
+                FROM organizations o, person_emails p WHERE o.title = '{title}' AND p.address = '{ROBIN}'"
+        )
+    };
+    let mut all = Vec::new();
+    for change in [
+        "SELECT 1".to_owned(),
+        member("ours", "Northwind Dental", "NULL"),
+        member("ours", "Northwind Dental", "now()"),
+        member("customers", "Customers of Notes", "NULL"),
+        // And has the app there.
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT md5('has')::uuid, organization_id, md5('notes')::uuid, id FROM memberships
+            WHERE id = md5('customers')::uuid"
+            .to_owned(),
+        member("customers", "Customers of Notes", "now()"),
+        // The app is not open to the organization whose login it is.
+        "DELETE FROM app_organizations WHERE served_organization_id = md5('bakery')::uuid"
+            .to_owned(),
+    ] {
+        place.run(&change).await;
+        let page = there.get(&no_access).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        let form = page.form_token();
+        let on = there.get(&to).await;
+        let (at, way) = (on.header("location").to_owned(), on.status);
+        let (headers, sign_in) = (page.headers.len(), there.get(&on.onward()).await);
+        let sign_in = sign_in.body.replace(&sign_in.form_token(), "");
+        all.push((page.body.replace(&form, ""), headers, at, way, sign_in));
+    }
+    all.dedup();
+    assert_eq!(all.len(), 1, "{all:?}");
+    let (page, _, at, ..) = &all[0];
+    for says in [
+        "You came in by the login of an organization alone.",
+        "If you have none, ask an admin of your organization.",
+        &format!("<a class=\"b yes\" href=\"{ISSUER}{to}\">Sign in in a way of your own</a>"),
+    ] {
+        assert!(page.contains(says), "{says}: {page}");
+    }
+    assert!(
+        at.contains("/sign-in?") && at.ends_with("&then=sign-up"),
+        "{at}"
+    );
+    // The same person by a way of their own.
+    let mut robin = place.owner.clone();
+    let own = place.opens_notes(&mut robin).await;
+    let own = robin.get(&own).await;
+    assert!(
+        own.body
+            .contains("An admin of Customers of Notes can invite you."),
+        "{}",
+        own.body
+    );
 }
 
 /// As on every page on the way to an app: the last line says what it is for, before anybody types anything.

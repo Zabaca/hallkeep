@@ -7,9 +7,9 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    AppId, Decision, Home, JustShown, Mention, Missing, Next, OrganizationId, OwnMeans,
-    PendingRequest, PersonId, Proven, Reason, Refused, Role, Session, SetUp, Show, SignedInBy,
-    Takes, Try, decide_access, decide_inside_each, recovered_lately,
+    AppId, AsWhoTheyAre, Decision, Home, JustShown, Mention, Missing, Next, OrganizationId,
+    OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, Session, SetUp, Show,
+    SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each, recovered_lately,
 };
 use hallkeep_keys::reference_of;
 use serde::Deserialize;
@@ -18,7 +18,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::asking::Ask;
 use crate::means::{Said, fresh, fresh_to_change, next_shown, page_for};
-use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, YesPage, show};
+use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, ToThem, YesPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, Onward, Own, onward};
@@ -357,17 +357,21 @@ pub async fn no_access<S: Storage>(
         }
     };
     let is_not_given = why == NoAccess::NotGiven;
-    let takes = match is_not_given {
+    // Also where the login that they came in by opens nothing here: signing in in a way of their own is the way
+    // on from both.
+    let has_no_own = why == NoAccess::AnotherProof && !session.has_own_sign_in();
+    let takes = match is_not_given || has_no_own {
         true => app.takes_new(wanted.id, &asked).await?,
         false => None,
     };
-    let by_owner = match &takes {
-        Some(_) => app.storage.goes_by_owner(person, wanted.id).await,
-        None => Ok(false),
+    let why = match takes {
+        Some(_) => NoAccess::NotGiven,
+        None => why,
     };
-    let by_owner = by_owner.map_err(Problem::stored::<S>)?;
-    let takes_new = takes.is_some() && !by_owner;
-    let by_owner = takes.filter(|_| by_owner).map(|takes| takes.owner_title);
+    let takes_people = match takes {
+        Some(takes) => Some(app.is_to_them(&here, &session, &asked, takes).await?),
+        None => None,
+    };
     // The app names the organization. That it is open to them through another is then neither a yes to say
     // here nor a way on.
     let said_yes = said_yes && !(is_not_given && asked.named().is_some());
@@ -378,7 +382,7 @@ pub async fn no_access<S: Storage>(
     }
     let ask = is_not_given.then(|| App::<S>::ask_for(&session, &all, &wanted, &asked, now));
     let ask = ask.flatten().map(|ask| Ask {
-        is_beside: takes_new,
+        is_beside: takes_people.as_ref().is_some_and(ToThem::leads_on),
         ..ask
     });
     // One visit has one number and one entry, however often this page is loaded, as it is after they asked. It
@@ -403,13 +407,43 @@ pub async fn no_access<S: Storage>(
         app: wanted.title,
         said_yes,
         why,
-        takes_new,
-        by_owner,
+        takes_people,
         to_show: to_show.next().filter(|_| is_next),
         asks: ask.into_iter().collect(),
         request: id.to_string(),
         reference,
     })
+}
+
+impl<S: Storage> App<S> {
+    async fn is_to_them(
+        &self,
+        here: &Here,
+        session: &Session,
+        asked: &Asked,
+        takes: TakesPeople,
+    ) -> Result<ToThem, Problem> {
+        let at = here.link(&asked.at("/sign-up"));
+        // The page without access says the same to every session that has no sign-in of its own.
+        if !session.has_own_sign_in() {
+            return Ok(ToThem::InTheirOwnWay { at });
+        }
+        let stands = self
+            .storage
+            .as_who_they_are(session.person, takes.app.id, takes.into);
+        Ok(match stands.await.map_err(Problem::stored::<S>)? {
+            AsWhoTheyAre::MaySignUp => ToThem::SignUp { at },
+            AsWhoTheyAre::GoesByOwner => ToThem::ByOwner {
+                title: takes.owner_title,
+            },
+            AsWhoTheyAre::BelongsThere => ToThem::BelongsThere {
+                title: takes.into_title,
+            },
+            AsWhoTheyAre::WasThere => ToThem::WasThere {
+                title: takes.into_title,
+            },
+        })
+    }
 }
 
 async fn yes_page<S: Storage>(

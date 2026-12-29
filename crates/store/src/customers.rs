@@ -603,12 +603,14 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let stands_no_more = matches!(done, Err(Error::NotAllowed(_)));
     walk.did("make_customer", done).await;
 
-    // Somebody of the other organization signs up to its app, which this one was made for.
-    let someone = &other.member;
-    let session = |ended: &str| {
-        let id = someone.session.as_uuid();
-        format!("UPDATE sessions SET revoked_at = {ended} WHERE id = '{id}'")
-    };
+    // Somebody who belongs to neither signs up to an app of the other one, which this one was made for.
+    let elsewhere = uuid::Uuid::from_u128(41);
+    let (person, session_id) = (
+        PersonId::from_uuid(elsewhere),
+        hallkeep_core::SessionId::from_uuid(elsewhere),
+    );
+    let session =
+        |ended: &str| format!("UPDATE sessions SET revoked_at = {ended} WHERE id = '{elsewhere}'");
     let made_for = format!(
         "SET session_replication_role = replica;
         INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title,
@@ -616,21 +618,32 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
         VALUES ('{0}', '{1}', '{2}', 'B', true) ON CONFLICT DO NOTHING;
         INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since)
         VALUES ('{0}', '{1}', '{2}', now()) ON CONFLICT (organization_id, app_id) DO UPDATE
-            SET into_organization_id = excluded.into_organization_id, on_since = now(); {3}",
+            SET into_organization_id = excluded.into_organization_id, on_since = now();
+        INSERT INTO people (id, name) VALUES ('{3}', 'elsewhere') ON CONFLICT DO NOTHING;
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES ('{3}', '{3}', 'elsewhere@example.com', now()) ON CONFLICT DO NOTHING;
+        INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
+        VALUES ('{3}', '{3}', 'login.example.com', decode(repeat('41', 32), 'hex'), '{{}}', 'laptop')
+            ON CONFLICT DO NOTHING;
+        INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+        VALUES ('{3}', '{3}', decode(repeat('41', 32), 'hex'), now() + interval '1 day') ON CONFLICT DO NOTHING;
+        INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+        VALUES ('{3}', '{3}', '{3}', 'passkey', now()) ON CONFLICT DO NOTHING; {4}",
         other.organization,
         other.app,
         side.organization,
+        elsewhere,
         session("NULL")
     );
     walk.prepare(made_for).await;
-    let full = tests::full(store, someone.person, someone.session).await;
+    let full = tests::full(store, person, session_id).await;
     if stands_no_more {
         let ended = session("now()");
         let quietly = format!("SET session_replication_role = replica; {ended}");
         walk.prepare(quietly).await;
     }
     let to = SignsUpTo::Customer(side.organization);
-    let done = tests::known(store, other.app, &to, &full, "member-b@example.com").await;
+    let done = tests::known(store, other.app, &to, &full, "elsewhere@example.com").await;
     let done = match done {
         Ok(SignedUp::Joined(_)) => Ok(()),
         Ok(SignedUp::Not(Accepted::SignedOut)) => Err(Error::NotAllowed(NotAllowed::Permission)),
@@ -649,7 +662,9 @@ pub(crate) mod tests {
         Opens, Organizations, Risk, Sessions, SignedInBy, Yes, decide_access, decide_for_customer,
         decide_fully_signed_in, decide_key,
     };
-    use hallkeep_core::{JobId, Letter, MailRoute, NewJob, SessionId, SignUps, Whose, Work};
+    use hallkeep_core::{
+        AsWhoTheyAre, JobId, Letter, MailRoute, NewJob, SessionId, SignUps, Whose, Work,
+    };
     use sqlx::{AssertSqlSafe, Executor};
     use tokio::task::JoinSet;
 
@@ -1257,7 +1272,8 @@ pub(crate) mod tests {
                 answered.unwrap();
             }
             let member = &a.member;
-            assert!(store.goes_by_owner(member.person, a.app).await.unwrap());
+            let stands = store.as_who_they_are(member.person, a.app, id).await;
+            assert_eq!(stands, Ok(AsWhoTheyAre::GoesByOwner), "{what}");
             let theirs = full(store, member.person, member.session).await;
             let address = format!(
                 "SELECT address FROM person_emails WHERE person_id = '{}' AND verified_at IS NOT NULL LIMIT 1",
@@ -1275,11 +1291,19 @@ pub(crate) mod tests {
                 assert_eq!(all(&fixture).await, now_there, "{what}");
             }
             // Whoever has a place elsewhere alone signs up.
-            assert!(!store.goes_by_owner(b.member.person, a.app).await.unwrap());
+            let stands = async || store.as_who_they_are(b.member.person, a.app, id).await;
+            assert_eq!(stands().await, Ok(AsWhoTheyAre::MaySignUp));
             let other = full(store, b.member.person, b.member.session).await;
             let to = SignsUpTo::Customer(id);
             let came = known(store, a.app, &to, &other, "member-b@example.com").await;
             assert_eq!(came, Ok(SignedUp::Joined(id)), "{what}");
+            assert_eq!(stands().await, Ok(AsWhoTheyAre::BelongsThere));
+            let ended = format!(
+                "UPDATE memberships SET ended_at = now() WHERE person_id = '{}' AND organization_id = '{id}'",
+                b.member.person.as_uuid()
+            );
+            run(&ended).await;
+            assert_eq!(stands().await, Ok(AsWhoTheyAre::WasThere));
         }
     }
 

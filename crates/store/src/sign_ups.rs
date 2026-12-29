@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Acting, AppId, CameTo, Event, InvitedThere, MaySignUp, Mention, NewCustomer, OrganizationId,
-    Permission, PersonId, Ref, ShownCode, SignUpSet, SignUps, TakesPeople,
+    Acting, AppId, AsWhoTheyAre, CameTo, Event, InvitedThere, MaySignUp, Mention, NewCustomer,
+    OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpSet, SignUps, TakesPeople,
 };
 use sqlx::Row;
 use time::{Duration, OffsetDateTime};
@@ -30,16 +30,29 @@ impl SignUps for Store {
             .await
     }
 
-    async fn goes_by_owner(&self, person: PersonId, app: AppId) -> Result<bool> {
+    async fn as_who_they_are(
+        &self,
+        person: PersonId,
+        app: AppId,
+        into: OrganizationId,
+    ) -> Result<AsWhoTheyAre> {
         self.system(System::FindApp, |mut tx| async move {
             let owner = "SELECT organization_id FROM apps WHERE id = $1";
             let owner = sqlx::query_scalar(owner).bind(app.as_uuid());
             let Some(owner) = owner.fetch_optional(tx.connection()).await? else {
-                return Ok((tx.anywhere(), false));
+                return Ok((tx.anywhere(), AsWhoTheyAre::MaySignUp));
             };
             let mut tx = tx.in_organization(OrganizationId::from_uuid(owner)).await?;
-            let is = tx.place_of(person).await?.is_some();
-            Ok((tx.anywhere(), is))
+            if tx.place_of(person).await?.is_some() {
+                return Ok((tx.anywhere(), AsWhoTheyAre::GoesByOwner));
+            }
+            let mut tx = tx.in_organization(into).await?;
+            let stands = match tx.place_of(person).await? {
+                Some((_, None)) => AsWhoTheyAre::BelongsThere,
+                Some((_, Some(_))) => AsWhoTheyAre::WasThere,
+                None => AsWhoTheyAre::MaySignUp,
+            };
+            Ok((tx.anywhere(), stands))
         })
         .await
     }

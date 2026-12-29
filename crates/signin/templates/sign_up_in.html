@@ -1,10 +1,10 @@
 {% extends "door.html" %}
 {% block script %}{% endblock %}
-{% block title %}{% if is_open %}You have {{ takes.app.title }} already{% else %}You belong there already{% endif %}{% endblock %}
-{% block question %}{% if is_open %}You have {{ takes.app.title }} already{% else %}You belong there already{% endif %}{% endblock %}
+{% block title %}You have {{ takes.app.title }} already{% endblock %}
+{% block question %}You have {{ takes.app.title }} already{% endblock %}
 {% block answer %}
-<p class="big">{% if is_open %}There is nothing to sign up for.{% else %}You belong to {{ takes.into_title }}, and {{ takes.app.title }} is not open to you there. Its admins can change that.{% endif %}</p>
+<p class="big">There is nothing to sign up for.</p>
 <div class="stack">
-<a class="b yes" href="{{ to }}">{% if is_open %}Open {{ takes.app.title }}{% else %}Ask for access{% endif %}</a>
+<a class="b yes" href="{{ to }}">Open {{ takes.app.title }}</a>
 </div>
 {% endblock %}

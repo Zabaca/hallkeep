@@ -7,8 +7,9 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Accepted, Decision, FullySignedIn, Keeps, NameParts, NewPasskey, OwnAddress, PersonId, Reason,
-    Session, SignedUp, SignsUp, SignsUpTo, TakesPeople, ToSignUp, Try, WhoSignsUp, decide_access,
+    Accepted, AsWhoTheyAre, Decision, FullySignedIn, Keeps, NameParts, NewPasskey, OwnAddress,
+    PersonId, Reason, Session, SignedUp, SignsUp, SignsUpTo, TakesPeople, ToSignUp, Try,
+    WhoSignsUp, decide_access,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -101,9 +102,7 @@ struct WithPage {
 struct InAlreadyPage {
     frame: Frame,
     takes: TakesPeople,
-    /// It is open to them. Otherwise they belong there, and somebody has to open it.
-    is_open: bool,
-    /// Where they open it, or ask for it.
+    /// Where they open it.
     to: String,
 }
 
@@ -174,10 +173,10 @@ impl<S: Storage> App<S> {
             Decision::Refused(refused) => matches!(refused.reason, Reason::ProofMissing(_)),
         };
         if is_open {
-            return self.in_already(here, asked, takes, true).await.map(Err);
+            return self.in_already(here, asked, takes).await.map(Err);
         }
-        let by_owner = self.storage.goes_by_owner(person, app).await;
-        if by_owner.map_err(Problem::stored::<S>)? {
+        let stands = self.storage.as_who_they_are(person, app, takes.into).await;
+        if stands.map_err(Problem::stored::<S>)? != AsWhoTheyAre::MaySignUp {
             return Ok(Err(no_access(here, asked)));
         }
         let full = match who_is_fresh(self, here).await? {
@@ -233,10 +232,9 @@ impl<S: Storage> App<S> {
                 address,
                 asks,
             })),
-            Err(SignedUp::Not(Accepted::MemberAlready)) => {
-                self.in_already(here, asked, takes, false).await.map(Err)
+            Err(SignedUp::GoesByOwner | SignedUp::Not(Accepted::MemberAlready)) => {
+                Ok(Err(no_access(here, asked)))
             }
-            Err(SignedUp::GoesByOwner) => Ok(Err(no_access(here, asked))),
             Err(why_not) => Err(refused(why_not)),
         }
     }
@@ -246,19 +244,13 @@ impl<S: Storage> App<S> {
         here: &Here,
         asked: &Asked,
         takes: TakesPeople,
-        is_open: bool,
     ) -> Result<Response, Problem> {
         let request = self.request(here, asked.request.as_deref()).await?;
         let (id, request) = request.ok_or(Problem::RequestOver)?;
-        let to = if is_open {
-            onward(&request.continue_at, id, None)
-        } else {
-            asked.at("/no-access")
-        };
+        let to = onward(&request.continue_at, id, None);
         show(&InAlreadyPage {
             frame: frame_for(here, &takes),
             takes,
-            is_open,
             to: here.link(&to),
         })
     }

@@ -186,4 +186,47 @@ test("somebody signed in signs up as who they are, from the page that turned the
   await expect(page.getByText("Hello Robin Vega, on the first page.")).toBeVisible();
   const [left] = await hallkeep.database`SELECT count(verified_at)::int AS shown FROM person_emails`;
   expect(left?.shown).toBe(2);
+
+  // Their access is taken, and later their place.
+  await hallkeep.database`DELETE FROM access`;
+  await page.goto(app.address);
+  await expect(page.getByText("You belong to Customers of Wiki")).toBeVisible();
+  await looksRight(page, "belongs-there");
+  await page.getByRole("button", { name: "Ask for access" }).press("Enter");
+  await expect(page.getByText("The answer will be here")).toBeVisible();
+  await hallkeep.database.unsafe(`SET session_replication_role = replica;
+    UPDATE memberships SET ended_at = now() WHERE organization_id =
+      (SELECT id FROM organizations WHERE title = 'Customers of Wiki');
+    SET session_replication_role = origin`);
+  await page.goto(app.address);
+  await expect(page.getByText("An admin of Customers of Wiki can invite you")).toBeVisible();
+  await looksRight(page, "was-there");
+});
+
+test("whoever came in by an outside login alone is led to a way of their own", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  await letPeopleSignUp(hallkeep, page);
+  await everybodyFromElsewhere(hallkeep);
+  await hallkeep.database.unsafe(`INSERT INTO outside_logins (id, organization_id)
+      VALUES (md5('bakery')::uuid, md5('bakery')::uuid);
+    SET session_replication_role = replica;
+    DELETE FROM session_proofs;
+    INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+        outside_login_id, outside_edition)
+      SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', md5('bakery')::uuid, now(),
+        e.login_id, e.edition FROM sessions s, outside_editions e;
+    SET session_replication_role = origin`);
+  await page.goto(app.address);
+  await expect(page.getByText("You came in by the login of an organization alone.")).toBeVisible();
+  await looksRight(page, "by-an-outside-login");
+  await page.getByRole("link", { name: "Sign in in a way of your own" }).press("Enter");
+  await expect(heading(page)).toHaveText("Sign in to open Wiki");
+  await page.getByRole("button", { name: "Use your passkey" }).press("Enter");
+  await expect(heading(page)).toHaveText("First show that an address is yours");
 });
