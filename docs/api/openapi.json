@@ -5116,13 +5116,13 @@
         "type": "object"
       },
       "MetadataToRead": {
-        "description": "The metadata of an app, itself or where it is.",
+        "description": "The metadata of an app or of a login server, itself or where it is.",
         "example": {
           "text": "<EntityDescriptor ..."
         },
         "properties": {
           "address": {
-            "description": "Where the app has it, in place of `text`.",
+            "description": "Where it is, in place of `text`.",
             "maxLength": 2000,
             "type": "string"
           },
@@ -5844,7 +5844,7 @@
             "type": "string"
           },
           "issuer": {
-            "description": "The other server by its own name for itself, letter for letter. Null for Google and GitHub.",
+            "description": "The other server by its own name for itself, letter for letter. Null for Google and GitHub, and with SAML until\nit is set.",
             "example": null,
             "type": [
               "string",
@@ -5887,6 +5887,17 @@
             "description": "What to enter at the other server before it gives out a client ID.",
             "example": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "type": "string"
+          },
+          "saml": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OutsideLoginSaml",
+                "description": "What only a login by SAML has. Null for the others."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title": {
             "description": "What it is called on the button.",
@@ -5931,11 +5942,51 @@
           "only_domain",
           "only_with",
           "lets_in",
+          "saml",
           "enabled",
           "who_could_come",
           "tried_at",
           "version",
           "notes"
+        ],
+        "type": "object"
+      },
+      "OutsideLoginCertificate": {
+        "description": "A certificate that the other server signs with.",
+        "properties": {
+          "added_at": {
+            "example": "2027-01-10T12:00:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ends_at": {
+            "example": "2032-01-09T12:00:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "SHA-256 over it, by which one is told from another.",
+            "example": "AB:CD:EF",
+            "type": "string"
+          },
+          "last_signed_at": {
+            "description": "When an answer was last taken by it. Null when none ever was.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "fingerprint",
+          "ends_at",
+          "added_at",
+          "last_signed_at"
         ],
         "type": "object"
       },
@@ -5969,7 +6020,8 @@
         "enum": [
           "google",
           "github",
-          "open_id"
+          "open_id",
+          "saml"
         ],
         "example": "google",
         "type": "string"
@@ -6055,6 +6107,39 @@
         "example": "here_or_invited",
         "type": "string"
       },
+      "OutsideLoginMetadata": {
+        "description": "What the metadata of another login server says that a login by SAML needs.",
+        "properties": {
+          "certificates": {
+            "description": "Those that it says it signs with.",
+            "items": {
+              "$ref": "#/components/schemas/SamlCertificate"
+            },
+            "type": "array"
+          },
+          "issuer": {
+            "description": "What it calls itself.",
+            "example": "https://sso.northwind.example/metadata",
+            "type": "string"
+          },
+          "sign_in_address": {
+            "example": "https://sso.northwind.example/sign-in",
+            "type": "string"
+          },
+          "sign_in_host": {
+            "description": "Look at this: is it your company's?",
+            "example": "sso.northwind.example",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "sign_in_address",
+          "sign_in_host",
+          "certificates"
+        ],
+        "type": "object"
+      },
       "OutsideLoginOnlyWith": {
         "description": "A claim that the other server has to have signed, with this text, or nobody comes in.",
         "properties": {
@@ -6123,21 +6208,131 @@
         ],
         "type": "object"
       },
+      "OutsideLoginSaml": {
+        "description": "What both sides of a login by SAML know of each other.",
+        "properties": {
+          "address_attribute": {
+            "description": "The attribute that holds the email address of whoever comes, by the name that the other server gives it.",
+            "example": "mail",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "certificates": {
+            "description": "What answers are taken by, the oldest first. Whoever has the key to one of them can come in as anybody who uses\nthis login.",
+            "items": {
+              "$ref": "#/components/schemas/OutsideLoginCertificate"
+            },
+            "type": "array"
+          },
+          "name_attribute": {
+            "description": "The one that holds their name.",
+            "example": "displayName",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "our_id": {
+            "description": "What Hallkeep is called at the other server, for this login alone. Our metadata is at the same address, and many\nservers read it from there. Where it asks for one thing at a time, `return_address` is where answers go.",
+            "example": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "type": "string"
+          },
+          "sign_in_address": {
+            "description": "Where people sign in at the other server. Null until it is set.",
+            "example": "https://sso.northwind.example/sign-in",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in_host": {
+            "description": "Its host alone, which says whose it is.",
+            "example": "sso.northwind.example",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in_set_at": {
+            "description": "When it was set.",
+            "example": "2027-01-10T12:00:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "our_id",
+          "sign_in_address",
+          "sign_in_host",
+          "sign_in_set_at",
+          "address_attribute",
+          "name_attribute",
+          "certificates"
+        ],
+        "type": "object"
+      },
+      "OutsideLoginSamlToSet": {
+        "description": "What Hallkeep has to know of a server that speaks SAML. `POST .../outside-logins/metadata` reads all but the two\nattributes from what that server says of itself.",
+        "properties": {
+          "address_attribute": {
+            "description": "The attribute that holds the email address of whoever comes. Null for none.",
+            "maxLength": 256,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "certificates": {
+            "description": "All that it signs with, and no others: each in PEM, or by its fingerprint when the login has it already. Take\nthem from the server's own settings, not from a message.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "name_attribute": {
+            "description": "The one that holds their name. Null for none.",
+            "maxLength": 256,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in_address": {
+            "description": "Where people sign in there, by redirect. It begins with https://.",
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "OutsideLoginSetUp": {
         "description": "How an outside login is set up. Its title is whatever somebody called it, and this is where it leads.",
         "properties": {
+          "certificates": {
+            "description": "Of `saml` alone: the fingerprints of the certificates that answers are taken by. Absent when there are none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "client_id": {
             "description": "Absent until the other server has given one out.",
             "example": "hallkeep",
             "type": "string"
           },
           "issuer": {
-            "description": "Of `open_id` alone: the other server by its own name for itself.",
+            "description": "Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.",
             "example": "https://login.northwind.example",
             "type": "string"
           },
           "kind": {
-            "description": "`google`, `github` or `open_id`.",
+            "description": "`google`, `github`, `open_id` or `saml`.",
             "example": "open_id",
             "type": "string"
           },
@@ -6153,6 +6348,11 @@
           "only": {
             "description": "The claim that it is narrowed by, with what it has to say. Absent when it is open to everybody there.",
             "example": "department: sales",
+            "type": "string"
+          },
+          "sign_in_address": {
+            "description": "Of `saml` alone: where people sign in at the other server.",
+            "example": "https://sso.northwind.example/sign-in",
             "type": "string"
           }
         },
@@ -6179,7 +6379,7 @@
             "type": "string"
           },
           "issuer": {
-            "description": "Needed for `open_id`, and for nothing else: what the other server calls itself, letter for letter.",
+            "description": "What the other server calls itself, letter for letter. Needed for `open_id`. With `saml` it can be given later,\nand once. No other kind has it.",
             "maxLength": 2048,
             "type": "string"
           },
@@ -6199,8 +6399,12 @@
             "$ref": "#/components/schemas/OutsideLoginOnlyWith",
             "description": "Another server only."
           },
+          "saml": {
+            "$ref": "#/components/schemas/OutsideLoginSamlToSet",
+            "description": "For `saml` alone."
+          },
           "title": {
-            "description": "What it is called on the button. Without it, the server's name.",
+            "description": "What it is called on the button. Without it, the server's name. Needed for `saml`.",
             "maxLength": 200,
             "type": "string"
           }
@@ -6226,6 +6430,11 @@
             "maxLength": 2048,
             "type": "string"
           },
+          "issuer": {
+            "description": "For `saml` alone, and once: what the other server calls itself, letter for letter.",
+            "maxLength": 2048,
+            "type": "string"
+          },
           "lets_in": {
             "$ref": "#/components/schemas/OutsideLoginLetsIn"
           },
@@ -6247,6 +6456,10 @@
                 "type": "null"
               }
             ]
+          },
+          "saml": {
+            "$ref": "#/components/schemas/OutsideLoginSamlToSet",
+            "description": "For `saml` alone."
           },
           "title": {
             "maxLength": 200,
@@ -23149,6 +23362,22 @@
                         "is": "sales"
                       },
                       "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "saml": {
+                        "address_attribute": "mail",
+                        "certificates": [
+                          {
+                            "added_at": "2027-01-10T12:00:00Z",
+                            "ends_at": "2032-01-09T12:00:00Z",
+                            "fingerprint": "AB:CD:EF",
+                            "last_signed_at": null
+                          }
+                        ],
+                        "name_attribute": "displayName",
+                        "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "sign_in_address": "https://sso.northwind.example/sign-in",
+                        "sign_in_host": "sso.northwind.example",
+                        "sign_in_set_at": "2027-01-10T12:00:00Z"
+                      },
                       "title": "Google",
                       "tried_at": "2027-01-10T12:00:00Z",
                       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23172,7 +23401,7 @@
         "summary": "Lists the organization's outside logins, and says of each kind what it brings before there is one."
       },
       "post": {
-        "description": "The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that. Needs the permission `change_organization`.",
+        "description": "The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. It is the same with SAML: give the other server `saml.our_id`, where our metadata is, and then set `issuer` and `saml` here. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that. Needs the permission `change_organization`.",
         "operationId": "add_outside_login",
         "parameters": [
           {
@@ -23234,6 +23463,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23292,6 +23537,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23390,6 +23651,133 @@
         "summary": "Adds an outside login, which is turned off."
       }
     },
+    "/api/v1/organizations/{organization}/outside-logins/metadata": {
+      "post": {
+        "description": "For a login by SAML. Nothing shows that it is your own server's, and whoever wrote it could come in as anybody who uses the login. So look at `sign_in_host` first, then set the login up with what is here. An address is asked once, by Hallkeep itself, over https and in public networks, unless whoever runs it allows others. Needs the permission `change_organization`.",
+        "operationId": "read_outside_login_metadata",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "text": "<EntityDescriptor ..."
+              },
+              "schema": {
+                "$ref": "#/components/schemas/MetadataToRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "certificates": [
+                    {
+                      "ends_at": "2032-01-09T12:00:00Z",
+                      "fingerprint": "AB:CD:EF",
+                      "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                    }
+                  ],
+                  "issuer": "https://sso.northwind.example/metadata",
+                  "sign_in_address": "https://sso.northwind.example/sign-in",
+                  "sign_in_host": "sso.northwind.example"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/OutsideLoginMetadata"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows what the metadata of another login server says, and saves nothing."
+      }
+    },
     "/api/v1/organizations/{organization}/outside-logins/{outside_login}": {
       "delete": {
         "description": "The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody is connected to it or an agent that it let in goes on: by it they are found. Needs the permission `change_organization`.",
@@ -23449,6 +23837,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23585,6 +23989,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23615,7 +24035,7 @@
         "summary": "Shows an outside login, without its secret."
       },
       "patch": {
-        "description": "Which server it is never changes, since another one has other people: add another login for it. While people sign in by it, only its title changes. Needs the permission `change_organization`.",
+        "description": "Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title changes. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are. Needs the permission `change_organization`.",
         "operationId": "change_outside_login",
         "parameters": [
           {
@@ -23686,6 +24106,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23957,6 +24393,22 @@
                     "is": "sales"
                   },
                   "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "saml": {
+                    "address_attribute": "mail",
+                    "certificates": [
+                      {
+                        "added_at": "2027-01-10T12:00:00Z",
+                        "ends_at": "2032-01-09T12:00:00Z",
+                        "fingerprint": "AB:CD:EF",
+                        "last_signed_at": null
+                      }
+                    ],
+                    "name_attribute": "displayName",
+                    "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_address": "https://sso.northwind.example/sign-in",
+                    "sign_in_host": "sso.northwind.example",
+                    "sign_in_set_at": "2027-01-10T12:00:00Z"
+                  },
                   "title": "Google",
                   "tried_at": "2027-01-10T12:00:00Z",
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

@@ -118,6 +118,27 @@ Built 2026-12-29: `Login::begin`, `outside::Ours` and `outside::Theirs` in `crat
 
 **Tried:** the public metadata of Entra ID, SSOCircle and MockSAML, read whole; they are not in the repository. The new target `saml_their_metadata` for nine minutes on a Mac, 11 million runs from those three and one of ours: nothing found. No server was asked to take our request or our metadata: that is 45f's.
 
+## Result of 45d, set up by the API
+
+Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, changed and removed by the API, and it stays off. Nobody can go there with it, not to try it either: the page of a try says so until 45e.
+
+| What 45e and 45g have to know | |
+|---|---|
+| Our side | `outside_saml_id` and `outside_saml_answers_at` in `core`. The metadata is at the id itself, without a sign-in and without a look into the database. It says the same of a login that does not exist |
+| Their side | `OutsideKind::Saml(TheirSaml)`. The issuer can come later, once, and is one login's in the organization. `POST .../outside-logins/metadata` reads a file or a link and saves nothing |
+| Certificates | A list of up to ten in `saml.certificates`, all that there are to be; one that is there is named by its fingerprint and stays as it was added. Each row has the hash of its public key (`key_hash`), and two with one key are a note on the login |
+| Who set what | Written with each certificate and with the address, by membership or agent, and when, by the database. The API shows when and not yet who: that is 45g's list |
+| The version | Goes up with every certificate that comes or goes, so a switch that names the version it was shown is refused when one did in between. The edition stays, so nobody is signed out |
+| 0078 has for the walk | `saml_seen`, and three kinds of row in `outside_begun`: `saml_try`, `saml_sign_in`, and `saml_answer`, one for each of the others. No `state` finds them. Nothing writes them yet |
+
+**Decided here**
+
+- **While the login is on, or somebody is connected by it, the certificates and the address are changed by nobody,** owners included. 45g opens that to an owner by means from just now.
+- **A change holds the login's row**, for every kind of outside login, as the switch does.
+- **A title is asked for.** The server has no name yet when our side is made, and "SAML" on a button tells nobody anything.
+- **The address where people sign in goes through the rule for links** (`link_address`), so a host that a browser reads in another way than it is written is refused. An address of numbers that says what it is stands, since a server inside a company can have one. Its host stands by itself in the answers of the API, in the log and in what somebody says yes to.
+- **The log keeps the address and the fingerprints** with each change, since they are all that is left of a login that was removed.
+
 ## On paper (2026-12-29), agreed
 
 Agreed in its parts, with the answers of section 10 and three conditions, which stand in sections 4, 7 and 8. By reading alone: nothing here is built, tried or measured. "Northwind" is the organization whose login it is, "theirs" is its own server. A SAML login is one more kind of outside login, and 44's words, pages and rules hold for it wherever this says nothing else.

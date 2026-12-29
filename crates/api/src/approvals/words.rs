@@ -1356,9 +1356,8 @@ fn will(event: &Event, known: &[Known]) -> String {
         ),
         // Whoever says yes says whose word is taken for who somebody is.
         Event::OutsideLoginAdded { login, set_up } if set_up.kind == "saml" => format!(
-            "Add the outside login {}, turned off, which leads to {} by SAML. {}",
+            "Add the outside login {} by SAML, turned off. {}",
             quoted(&login.name),
-            quoted(log::where_to(set_up)),
             by_saml(set_up)
         ),
         Event::OutsideLoginChanged {
@@ -2528,6 +2527,60 @@ mod tests {
             assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
             assert_eq!(will(&event, &[]), words);
         }
+    }
+
+    /// Whoever says yes sees whose word is taken: the issuer and the title are whatever somebody wrote.
+    #[test]
+    fn a_yes_to_a_login_by_saml_names_the_host_and_every_certificate() {
+        let login = || Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Northwind".to_owned(),
+        };
+        let set_up = |more: serde_json::Value| {
+            let mut all = serde_json::json!({
+                "kind": "saml", "issuer": "https://login.northwind.example", "lets_in": "here_or_invited",
+            });
+            all.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            serde_json::from_value::<OutsideLoginNoted>(all).unwrap()
+        };
+        let whole = serde_json::json!({
+            "sign_in_address": "https://sso.evil.example/login.northwind.example",
+            "certificates": ["AB:CD", "EF:01"],
+        });
+        let leads = "It sends people to \"sso.evil.example\" to sign in, to the address \"https://sso.evil.example/login.northwind.example\". Whoever has the key to one of these certificates could come in as anybody who uses it: AB:CD, EF:01.";
+        let added = Event::OutsideLoginAdded {
+            login: login(),
+            set_up: set_up(whole.clone()),
+        };
+        assert_eq!(
+            will(&added, &[]),
+            format!("Add the outside login \"Northwind\" by SAML, turned off. {leads}")
+        );
+        let changed = Event::OutsideLoginChanged {
+            login: login(),
+            changes: vec![Change {
+                field: "certificates".to_owned(),
+                from: "AB:CD".to_owned(),
+                to: "AB:CD, EF:01".to_owned(),
+            }],
+            set_up: set_up(whole),
+        };
+        assert_eq!(
+            will(&changed, &[]),
+            format!(
+                "Change the outside login \"Northwind\". The certificates that its answers are taken by: \"AB:CD, EF:01\". Before: \"AB:CD\". After that: {leads}"
+            )
+        );
+        let empty = Event::OutsideLoginAdded {
+            login: login(),
+            set_up: set_up(serde_json::json!({})),
+        };
+        assert_eq!(
+            will(&empty, &[]),
+            "Add the outside login \"Northwind\" by SAML, turned off. It sends nobody anywhere yet. It takes no answers yet."
+        );
     }
 
     /// Whoever says yes reads what the login let in, in counts, and beside it what becomes of the rules.

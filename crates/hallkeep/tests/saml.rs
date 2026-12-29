@@ -378,6 +378,27 @@ async fn an_app_signs_someone_in_by_saml() {
     assert_eq!((answer.name(), &answer.state), (first.name(), &None));
 }
 
+/// The other server's admin needs it before anything is set up here, and nobody learns from it whether there is such a
+/// login.
+#[tokio::test]
+async fn our_metadata_for_an_outside_login_says_the_same_of_any() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let id = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+    let at = format!("/outside/saml/{id}");
+    let said = server.browser().get(&at).await;
+    assert_eq!(said.status, 200);
+    assert_eq!(said.header("content-type"), "application/samlmetadata+xml");
+    let ours = format!("{ISSUER}{at}");
+    assert_eq!(attribute(&said.body, "entityID"), Some(&*ours));
+    let answers = format!("Location=\"{ours}/answer\"");
+    assert_eq!(said.body.matches(&answers).count(), 1, "{}", said.body);
+    assert_eq!(
+        server.browser().get("/outside/saml/northwind").await.status,
+        404
+    );
+}
+
 /// Refusal R61. Two apps that hold one certificate each. Each is answered with the key that it was given, by every
 /// way in, before, between and after, and nobody notices that the other one changed.
 #[tokio::test]
