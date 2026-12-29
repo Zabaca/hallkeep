@@ -514,3 +514,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The page for certificates: Home and the line in Settings say nothing of a theft that stopped after the signing; only the page itself shows it | Say it on both | 32g-5 |
 | The page for certificates: when the new key does not open, a theft is refused, and "goes on where it stopped" sends them to a button that is refused each time | Say what to do about the key first | 32g-5 |
 | The page for certificates: "Each app still uses the old one" stands above "All 2 apps are answered with the new certificate" when somebody else was quicker; and the tick for 2 apps stays when a third is added, though the button says 3 | Read the state again before the words; take the tick away | 32g-5 |
+| Leaving on a date: Home shows at most 100 dates and does not say that there are more | Say how many | PR 222 |
+| Leaving on a date: when somebody is ended, their report does not name the dates that they had set for others, which still come | A line in the report | PR 222 |
