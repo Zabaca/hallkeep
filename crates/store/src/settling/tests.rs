@@ -4,7 +4,8 @@ use hallkeep_core::provisioning::{
     Closing, ConnectionChange, Provisioning, SealedToken, Side as Settles, Stopped, Ways,
 };
 use hallkeep_core::{
-    Acting, Doing, Invitations, Jobs, Management, MemberChange, Met, Ref, Whose, Work,
+    Acting, Doing, Invitations, Jobs, Management, MemberChange, Met, Organizations, Ref, Whose,
+    Work,
 };
 use time::Duration;
 
@@ -313,6 +314,29 @@ async fn it_is_looked_at_each_hour() {
     let before = setup.value(done).await;
     setup.find(&job).await;
     assert_eq!(setup.value(done).await, before);
+}
+
+/// Nothing is looked at while the organization has ended. Once it is brought back it is, at once and each hour.
+#[tokio::test]
+async fn it_is_looked_at_again_in_one_that_is_brought_back() {
+    let setup = Setup::new().await;
+    setup.settle_all().await;
+    let waits = "SELECT count(*)::text FROM jobs WHERE kind = 'find_accounts' AND done_at IS NULL";
+    assert_eq!(setup.value(waits).await, "1");
+    let own = setup.a().organization;
+    let operator = Acting::operator(own);
+    let name = format!("SELECT name FROM organizations WHERE id = '{own}'");
+    let name = setup.value(&name).await;
+    let ended = setup.store().end_organization(&operator, &name);
+    ended.await.unwrap();
+    assert_eq!(setup.value(waits).await, "0");
+
+    let back = setup.store().bring_back(&operator).await.unwrap();
+    assert!(back.is_some());
+    let job = setup.take_one("find_accounts").await.unwrap();
+    setup.find(&job).await;
+    let hourly = format!("{waits} AND next_at > now() + interval '50 minutes'");
+    assert_eq!(setup.value(&hourly).await, "1");
 }
 
 /// Each change is followed, also one that comes while the job on the same person is under way.

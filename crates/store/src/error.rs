@@ -45,6 +45,11 @@ pub enum Error {
         "This names something that is not in this organization, or that something else still needs. Check the ids."
     )]
     Reference,
+    /// The organization has ended, and nobody gets into it (refusal R53).
+    #[error(
+        "This organization has ended, and nothing was changed. Whoever runs Hallkeep can bring it back for 30 days after its end, with `hallkeep end-organization NAME --take-back`."
+    )]
+    Ended,
     #[error(
         "A value is not allowed here ({rule}). Names use a to z, 0 and 9 and hyphens, up to 63 characters; titles have up to 200; an address looks like name@example.com."
     )]
@@ -135,6 +140,7 @@ impl Error {
             Self::NotAllowed(why) => why.code(),
             Self::Management(_) => "refused",
             Self::Reference => "not_in_organization",
+            Self::Ended => "organization_ended",
             Self::Invalid { .. } => "value_not_allowed",
             Self::Refused { .. } => "database_refused",
         }
@@ -190,6 +196,7 @@ fn from_database(error: &dyn DatabaseError) -> Error {
         "23503" => return Error::Reference,
         // It ran into the limit on a statement. Another try would take as long.
         "57014" => return Error::TooLong,
+        "23001" if constraint == "organization_ended" => return Error::Ended,
         // Whoever has left is not in the organization either, and what has ended is not there.
         "23001" if constraint.ends_with("_ended") => return Error::Reference,
         // Postgres keeps every character in a text but this one.
@@ -374,6 +381,7 @@ mod tests {
             Error::Busy,
             Error::Interrupted,
             Error::Reference,
+            Error::Ended,
             Error::Management(Failure::Gone),
             Error::Invalid {
                 rule: String::new(),

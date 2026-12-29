@@ -972,6 +972,12 @@ pub fn did(event: &Event) -> String {
             organization.title,
             app(one)
         ),
+        Event::OrganizationEnded { organization } => {
+            format!("ended the organization {}", organization.title)
+        }
+        Event::OrganizationBroughtBack { organization } => {
+            format!("brought the organization {} back", organization.title)
+        }
         // Whoever did it is who joined.
         Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
         Event::RecoveryLinkMade { owner } => {

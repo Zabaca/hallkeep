@@ -273,6 +273,17 @@ async fn keep_clean(store: &Store) {
         if let Err(error) = store.remove_expired().await {
             tracing::error!(code = error.code(), "{error}");
         }
+        match store.remove_ended().await {
+            Ok(gone) => {
+                for organization in gone {
+                    tracing::info!(%organization, "an organization that ended more than 30 days ago was removed, with all that it had");
+                }
+            }
+            Err(error) => tracing::error!(
+                code = error.code(),
+                "what an organization had that ended could not be removed: {error}"
+            ),
+        }
         if let Err(error) = store.read_logs_further().await {
             tracing::error!(code = error.code(), "{error}");
         }
