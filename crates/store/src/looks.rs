@@ -170,7 +170,7 @@ impl Tx<InOrganization> {
     }
 }
 
-/// Of an organization that has ended nothing is shown, until it is brought back.
+/// Of an organization that has ended no look is shown, until it is brought back.
 const NOT_ENDED: &str = "NOT EXISTS (SELECT FROM organization_ends e
     WHERE e.organization_id = o.id AND e.taken_back_at IS NULL)";
 
@@ -203,8 +203,8 @@ impl Store {
                 format!(
                     "SELECT o.id, o.title::text AS title, l.app_id, {COLUMNS}
                     FROM organizations o LEFT JOIN looks l ON l.organization_id = o.id
-                        AND (l.app_id IS NULL OR l.app_id = ANY('{{{apps}}}'))
-                    WHERE o.id = '{id}' AND {NOT_ENDED}"
+                        AND (l.app_id IS NULL OR l.app_id = ANY('{{{apps}}}')) AND {NOT_ENDED}
+                    WHERE o.id = '{id}'"
                 )
             };
             let organizations = of_one.keys().copied().collect();
