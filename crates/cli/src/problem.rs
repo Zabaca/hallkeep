@@ -624,6 +624,12 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("POST", ["saml", "keys", key, "sign"]) => format!("hallkeep saml sign-with {key} --app"),
         ("POST", ["apps", app, "saml", "people"]) => format!("hallkeep saml give-id {app}"),
+        ("GET", ["people", person, "outside-accounts"]) => {
+            format!("hallkeep outside-login accounts {person}")
+        }
+        ("DELETE", ["people", person, "outside-accounts", account]) => {
+            format!("hallkeep outside-login remove-account {person} {account}")
+        }
         ("GET", ["outside-logins"]) => "hallkeep outside-login list".to_owned(),
         ("GET", ["outside-logins", login]) => format!("hallkeep outside-login show {login}"),
         ("GET", ["outside-logins", login, "let-in"]) => {
