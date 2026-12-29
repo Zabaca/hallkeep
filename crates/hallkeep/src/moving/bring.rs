@@ -67,7 +67,7 @@ impl Named {
         let (says, mut fix) = match why {
             MoveRefused::OtherLogin => (
                 "That is not as the owner read it, so nothing was changed.".to_owned(),
-                "Have an owner read the list again: their yes puts it right, unless an app was told it."
+                "Have an owner read the list again: their yes puts it right, unless an app was told it, or can have been."
                     .to_owned(),
             ),
             why => Self::why_of(why),

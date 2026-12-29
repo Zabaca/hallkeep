@@ -1,0 +1,11 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Show your address once more{% endblock %}
+{% block question %}Do you still read the mail at this address?{% endblock %}
+{% block note %}You have not signed up yet.{% endblock %}
+{% block answer %}
+<p class="big">Only addresses at certain domains can sign up to {{ takes.app.title }}. So show once more that <b class="address">{{ address }}</b> is yours: six digits go there, and once you have typed them you come back here and read whether it is at one of them.</p>
+<form method="post" action="{{ frame.issuer }}/sign-up/as-i-am/show"><input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}<input type="hidden" name="with" value="{{ id }}">
+<div class="stack"><button class="b yes">Send me a code</button></div></form>
+<p class="other">Does another address of yours fit better? If it stands under <a href="{{ shows }}">how you sign in</a>, a code sent from there shows that it is yours, and brings you back here.</p>
+{% endblock %}

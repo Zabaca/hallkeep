@@ -12,7 +12,7 @@ mod domains;
 mod throwaway;
 
 pub use domains::{Shared, mailbox};
-pub use throwaway::{MOST_LINES, Throwaway, WrongList};
+pub use throwaway::{MOST_LINES, Throwaway, WrongList, domain};
 
 /// What an operator says of the domains of whoever signs up.
 #[derive(Clone, Debug, Default)]

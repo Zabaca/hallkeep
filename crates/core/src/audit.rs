@@ -219,9 +219,19 @@ pub enum Event {
     SignUpTurnedOn {
         app: Mention<AppId>,
         into: Mention<OrganizationId>,
+        /// What holds from then on. No domains means all of them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        domains: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     SignUpTurnedOff {
         app: Mention<AppId>,
+    },
+    /// Who can sign up is another one, or whether they wait, while it is on.
+    SignUpChanged {
+        app: Mention<AppId>,
+        changes: Vec<Change>,
     },
     /// Whoever manages an app wrote down its own id for a customer of it, or took it off.
     CustomerChanged {
@@ -1056,6 +1066,7 @@ impl Event {
             | Self::SignedUp { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::SignUpChanged { .. }
             | Self::CustomerChanged { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
@@ -1257,6 +1268,7 @@ impl Event {
         "outside_login_failed",
         // 41
         "sign_up_turned_on",
+        "sign_up_changed",
         "sign_up_turned_off",
         // 42
         "customer_changed",
@@ -2376,8 +2388,23 @@ mod tests {
                 Event::SignUpTurnedOn {
                     app: app.clone(),
                     into: organization(),
+                    domains: Vec::new(),
+                    waits: false,
                 },
                 json!({ "kind": "sign_up_turned_on", "app": wiki, "into": northwind }),
+            ),
+            (
+                Event::SignUpChanged {
+                    app: app.clone(),
+                    changes: vec![Change {
+                        field: "sign_up.waits".to_owned(),
+                        from: "false".to_owned(),
+                        to: "true".to_owned(),
+                    }],
+                },
+                json!({ "kind": "sign_up_changed", "app": wiki, "changes": [
+                    { "field": "sign_up.waits", "from": "false", "to": "true" },
+                ] }),
             ),
             (
                 Event::SignUpTurnedOff { app: app.clone() },
