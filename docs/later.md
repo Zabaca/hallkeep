@@ -532,3 +532,14 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The command says what is wrong with a line, but not the API's "the links have places of their own" | Say it there too | PR 226 |
 | The console's browser check on a Mac uses port 5199 and any server that runs there, so beside another worktree's 19 journeys once failed with "connection refused" (the likely cause, not proven) | A port for each worktree | PR 223 |
 | Front check behind nginx: an answer whose headers do not fit its buffer (4 or 8 KB) fails, and `docs/front-check/nginx` sets none; the longest title takes up to 1 KB, beside groups that stand there twice (reckoned, not tried) | Set the buffer in the example, and try it with many groups | PR 227 |
+| What an app calls somebody who left is kept as it is, so that nobody new comes into their account there | A keyed print of the name in place of the name would keep them out as well, and say nothing | 34e |
+| The library: several `refresh()` at one moment for one person, over several copies of an app, can still sign that person out when one question is late (8 of 10 with it 400 ms late on purpose; `session()` alone only at the five minutes) | A lock in the store that the app gives, or Hallkeep milder with a used token within the 30 seconds | PR 229 |
+| The library: when giving back the sign-in that is left hangs, whoever goes over to another customer waits 10 s | Give it back behind them | PR 229 |
+| Signing up: whoever has many /48s of IPv6 counts as many sites (26 use up the letters of one app, 83 those of all) | Count by the network's owner, if it is ever seen | PR 224 |
+| Signing in by SAML takes longer with the number of apps with SAML that the organization has or had: 2.7 ms with 100, 8 with 1,000, 23 with 5,000 | A column with the folded addresses and an index on it, if anybody has thousands | PR 218 |
+| The page for signing up by a link does not say whose customer somebody becomes | Say the app's organization on it, by 43b's line | PR 214 |
+| A customer's owner does not see an app that was opened to them: their console says "No apps yet" and `GET .../apps` lists only their own; access is given by the command or the API. **Before 46b-5** | A list of the apps that are open to an organization, for its owner | 46b-2 |
+| The console lets somebody in to an app without asking for a role, also where the app has roles | Offer the roles in the same step | 46b-2 |
+| Moving in: whoever is locked or turned off in an authentik stays behind and is named | 36d-4: bring them turned off until an admin says so; a mark on the membership that every place reads which asks who gets in | 36 |
+| Moving in: apps with SAML are left behind | A ticket of its own; 32 has what they need | 36 |
+| An outside account that was taken off somebody, and is another one's, cannot be connected by them, and an admin can do nothing about it. **With part 4 of 44** | Part 4: an admin gives it free | PR 221 |
