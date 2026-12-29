@@ -54,6 +54,9 @@ pub struct Taken {
     /// The account as it was right before. An address can have come into it since the step was worked out,
     /// and a report on somebody who left says that. None where there was none.
     pub before: Option<AppAccount>,
+    /// Whether the app says that it made the account just now, and it has what it was sent and nothing else. An app can
+    /// answer with one that was there before.
+    pub is_new: bool,
 }
 
 impl App {
@@ -80,6 +83,7 @@ impl App {
                     } if now == *by && is_as_seen(now, account, &is) => Ok(Taken {
                         account: Some(is),
                         before: Some(there),
+                        is_new: false,
                     }),
                     _ => Err(Fault::Different),
                 }
@@ -87,17 +91,23 @@ impl App {
             Step::Nothing => Ok(Taken {
                 account: None,
                 before: None,
+                is_new: false,
             }),
             Step::Unclear(Unclear::LeftOut | Unclear::NoLongerFits(_)) => Err(Fault::NotSure),
             Step::Unclear(_) => Err(Fault::Unclear),
-            Step::Make(profile) => Ok(Taken {
-                account: Some(self.make(sends, person, profile, now).await?),
-                before: None,
-            }),
+            Step::Make(profile) => {
+                let (account, is_new) = self.make(sends, person, profile, now).await?;
+                Ok(Taken {
+                    account: Some(account),
+                    before: None,
+                    is_new,
+                })
+            }
             Step::Change { account, .. } => self.change(sends, person, step, account, now).await,
             Step::Close { account, .. } => Ok(Taken {
                 account: None,
                 before: self.close(sends, person, step, account, now).await?,
+                is_new: false,
             }),
         }
     }
@@ -220,7 +230,7 @@ impl App {
         person: &Person,
         profile: &Profile,
         now: OffsetDateTime,
-    ) -> Result<AppAccount, Fault> {
+    ) -> Result<(AppAccount, bool), Fault> {
         if person.should != Should::Have(profile.clone()) {
             return Err(Fault::Different);
         }
@@ -230,7 +240,7 @@ impl App {
             Step::Matched { account, by, .. } | Step::Change { account, by, .. }
                 if by == By::ExternalId && account.is_open =>
             {
-                return Ok(account);
+                return Ok((account, false));
             }
             Step::Unclear(Unclear::LeftOut) => return Err(Fault::NotSure),
             _ => return Err(Fault::Different),
@@ -266,7 +276,8 @@ impl App {
                 let there = there.map_err(or_first)?.ok_or(Fault::NotSure)?.account;
                 let is_theirs = matching::whose(&named, &there, self.ways()) == Whose::Theirs(by);
                 if is_theirs && there.is_open {
-                    Ok(there)
+                    let is_as_sent = self.is_as_sent(&named, profile, &there);
+                    Ok((there, is_new && is_as_sent))
                 } else {
                     Err(Fault::NotSure)
                 }
@@ -275,6 +286,14 @@ impl App {
             // One with their address is there, and nothing says that it is the new one.
             _ => Err(Fault::Different),
         }
+    }
+
+    /// Whether an account has what was sent to have it made, and no other address.
+    fn is_as_sent(&self, named: &Person, profile: &Profile, there: &AppAccount) -> bool {
+        let ways = self.ways();
+        let own = compared(&profile.address);
+        matching::differences(named, profile, there, ways).is_empty()
+            && there.leads_from().into_iter().all(|one| Some(one) == own)
     }
 
     /// Whether an account that is there after one was made is the new one: it has our id. An app that keeps
@@ -309,6 +328,7 @@ impl App {
             Ok(Taken {
                 account: Some(account),
                 before: Some(before.clone()),
+                is_new: false,
             })
         };
         match self.step_now(person, &there.account) {

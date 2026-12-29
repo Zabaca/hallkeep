@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use hallkeep_core::provisioning::compared;
 use hallkeep_core::{
     AgainstTheApp, AppId, AppSessionId, AppSignIn, AskedAt, CameAs, CameFrom, ClaimsAsked,
     CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, EmailTold, EndedBy, Event,
@@ -298,6 +299,7 @@ impl Connections for Store {
                 tx.make_room_beside(app_session).await?;
                 let profile = tx.profile(owner, Some(app), Some(of.organization)).await?;
                 let sign_in = sign_in(&row, of, app_session, profile)?;
+                tx.id_token_told(&sign_in).await?;
                 CodeTaken::Taken(Box::new(code_row(&row, sign_in)?))
             } else if !tx.was_used(&hash).await? {
                 CodeTaken::Expired(of)
@@ -371,11 +373,13 @@ impl Connections for Store {
         let caller = Caller::SignedIn(app_session.as_uuid());
         let (store, turn) = self.for_person(person, caller).await?;
         let known = store.as_person(person, |mut tx| async move {
+            let profile = tx.profile(owner, Some(app), Some(through)).await?;
             let known = KnownSignIn {
                 person,
                 app_session,
                 session,
-                profile: tx.profile(owner, Some(app), Some(through)).await?,
+                untold: tx.untold(app, Some(through), &profile).await?,
+                profile,
                 asked_userinfo,
             };
             Ok((tx, known))
@@ -397,6 +401,23 @@ impl Connections for Store {
             .bind(app_session.as_uuid())
             .execute(tx.connection())
             .await?;
+            Ok((tx, ()))
+        });
+        let noted = noted.await;
+        turn.done();
+        noted
+    }
+
+    async fn addresses_told(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+        addresses: &[String],
+    ) -> Result<()> {
+        let caller = Caller::SignedIn(app_session.as_uuid());
+        let (store, turn) = self.for_person(person, caller).await?;
+        let noted = store.as_person(person, |mut tx| async move {
+            tx.addresses_told(app_session, addresses).await?;
             Ok((tx, ()))
         });
         let noted = noted.await;
@@ -694,6 +715,69 @@ impl Tx<AsPerson> {
             address: row.try_get("address")?,
             name_there: row.try_get("name_there")?,
         })
+    }
+
+    /// Which addresses of a profile the app is not known to have been told, through this organization.
+    pub(crate) async fn untold(
+        &mut self,
+        app: AppId,
+        through: Option<OrganizationId>,
+        profile: &Profile,
+    ) -> Result<Vec<String>> {
+        let mut all: Vec<_> = profile.addresses().map(|(_, one)| one.to_owned()).collect();
+        // A sign-in that is over tells nothing.
+        let Some(through) = through.filter(|_| !all.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let untold: Vec<String> = sqlx::query_scalar(
+            "SELECT one FROM unnest($4::text[]) one WHERE NOT EXISTS (SELECT FROM told_addresses
+                WHERE app_id = $1 AND address = told_address($1, one) AND person_id = $2 AND organization_id = $3)",
+        )
+        .bind(app.as_uuid())
+        .bind(self.person())
+        .bind(through.as_uuid())
+        .bind(all.iter().filter_map(|one| compared(one)).collect::<Vec<_>>())
+        .fetch_all(self.connection())
+        .await?;
+        all.retain(|one| compared(one).is_some_and(|one| untold.contains(&one)));
+        Ok(all)
+    }
+
+    /// Writes down that the app of this sign-in is told these addresses. What is no address is left out, and what it was
+    /// told before is there already. Whoever is not in the organization any more is told of to no app.
+    pub(crate) async fn addresses_told(
+        &mut self,
+        app_session: AppSessionId,
+        addresses: &[String],
+    ) -> Result<()> {
+        let addresses: Vec<_> = addresses.iter().filter_map(|one| compared(one)).collect();
+        if addresses.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+            SELECT s.organization_id, s.membership_id, s.person_id, s.app_id, told_address(s.app_id, one)
+            FROM app_sessions s, unnest($3::text[]) one WHERE s.person_id = $1 AND s.id = $2
+                AND s.membership_id IN (SELECT person_memberships())
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(self.person())
+        .bind(app_session.as_uuid())
+        .bind(addresses)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// The same of what an ID token says, which goes out with the tokens of this sign-in.
+    pub(crate) async fn id_token_told(&mut self, sign_in: &AppSignIn) -> Result<()> {
+        let claims = &sign_in.claims.id_token;
+        let told = sign_in.profile.addresses().filter(|(claim, _)| {
+            // It always has the id.
+            *claim == "sub" || claims.iter().any(|one| one == claim)
+        });
+        let told: Vec<_> = told.map(|(_, one)| one.to_owned()).collect();
+        self.addresses_told(sign_in.app_session, &told).await
     }
 
     /// What the log of an organization says of the address that [`Tx::profile`] tells an app through it.
@@ -1432,6 +1516,7 @@ pub(crate) mod tests {
             app_session: code.sign_in.app_session,
             session: Some(me.session),
             profile: code.sign_in.profile.clone(),
+            untold: Vec::new(),
             asked_userinfo: Some(false),
         };
         assert_eq!(session, Ok(Some(found)));
@@ -1444,6 +1529,27 @@ pub(crate) mod tests {
         };
         assert_eq!(asked(a.admin.person).await, Some(false));
         assert_eq!(asked(me.person).await, Some(true));
+        // An address is told of who is in the organization, and of nobody else.
+        let is_told = async |person| {
+            let told = ["Told@Example.com".to_owned(), "no address".to_owned()];
+            let told = store.addresses_told(person, code.sign_in.app_session, &told);
+            told.await.unwrap();
+            let found = "SELECT count(*) FROM told_addresses
+                WHERE address = told_address(app_id, 'told@example.com')";
+            fixture.database.value(found).await
+        };
+        let ended = |at: &str| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE memberships SET ended_at = {at} WHERE id = '{}'",
+                me.membership
+            )
+        };
+        assert_eq!(is_told(a.admin.person).await, "0");
+        fixture.database.run(ended("now()")).await;
+        assert_eq!(is_told(me.person).await, "0");
+        fixture.database.run(ended("NULL")).await;
+        assert_eq!(is_told(me.person).await, "1");
         // The walls keep it so: nobody takes it back.
         let back = "UPDATE app_sessions SET asked_userinfo = NULL";
         let mut superuser = fixture.database.superuser().await;

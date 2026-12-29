@@ -207,9 +207,27 @@ impl<S: Storage, P: Pages> App<S, P> {
         let issuer = self.issuer().await?;
         let keys = self.keys()?;
 
+        let (person, app_session) = (session.person, session.app_session);
+        let told = session.profile.addresses().filter(|(claim, one)| {
+            ["sub", "email"].contains(claim) && session.untold.iter().any(|untold| untold == one)
+        });
+        let told: Vec<_> = told.map(|(_, one)| one.to_owned()).collect();
+        if !told.is_empty()
+            && let Err(error) = self
+                .storage
+                .addresses_told(person, app_session, &told)
+                .await
+        {
+            // Nobody is kept out of an app for it. It is written down with the next request.
+            tracing::warn!(
+                code = "address_told_not_noted",
+                %error,
+                "it was not written down which address an app is told"
+            );
+        }
+
         // From here on nothing is read: see the crate's documentation.
         let now = OffsetDateTime::now_utc();
-        let (person, app_session) = (session.person, session.app_session);
         let decided = decide_while_there(&self.storage, person, app_session, now).await;
         match decided.map_err(Refusal::stored::<S>)? {
             Ok(StillThere { granted, last_seen }) if granted.app().id == guarded.app => {
