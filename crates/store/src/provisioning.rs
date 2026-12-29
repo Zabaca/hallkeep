@@ -1474,6 +1474,7 @@ mod tests {
         for refused in [
             one.and(other),
             connect(late, "https://WIKI.example.com:443/scim/").await,
+            connect(late, "https://wiki.example.com.//%73cim").await,
         ] {
             let Err(Error::Management(Failure::Provisioning(ProvisioningFailure::SamePlace(at)))) =
                 refused
