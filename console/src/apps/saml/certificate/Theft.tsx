@@ -15,12 +15,15 @@ export const Theft = ({
   old,
   trust,
   out,
+  stolen,
   isOther,
   done,
 }: {
   old: Key;
   trust: readonly App[];
   out: readonly string[];
+  /** The fingerprint of each key that this was pressed for on this visit, by its id. */
+  stolen: Map<string, string>;
   /** There is a new one already, and this is about the one from before. */
   isOther: boolean;
   done: Done;
@@ -34,6 +37,7 @@ export const Theft = ({
     if (out.length > 0 && !knows) {
       throw new ProblemError({ code: "value_missing", title: words.tickFirst, detail: "" });
     }
+    if (old.certificate !== null) stolen.set(old.id, old.certificate.fingerprint);
     for (const title of out) changed.current.add(title);
     const those = [...changed.current].sort((one, other) => one.localeCompare(other));
     return done(
@@ -41,6 +45,7 @@ export const Theft = ({
       words.outNow(
         trust.map((app) => app.title),
         those,
+        [...stolen.values()],
       ),
       { old },
     );

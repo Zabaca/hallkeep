@@ -114,10 +114,19 @@ export const words = {
   still: (apps: string) => `These still use the old one: ${apps}.`,
   otherKey:
     "This is about the old one. If somebody may have the key of the new one, end the old one first. Then this stands here for the one that is left.",
-  /** `all` trusted it, and `changed` are those that went over by this, which do not have the new one. */
-  outNow: (all: readonly string[], changed: readonly string[]) => {
+  /**
+   * `all` trusted it, and `changed` are those that went over by this, which do not have the new one. `stolen` are the
+   * fingerprints: two, when somebody pressed twice since they were not told that the first was ended.
+   */
+  outNow: (all: readonly string[], changed: readonly string[], stolen: readonly string[]) => {
     if (all.length === 0) return "The old key is ended. No app trusted it.";
-    const out = `The old key is ended here. Take its certificate out of ${all.length === 1 ? all[0] : `every app that may still have it: ${all.join(", ")}`}. Until then, whoever has the key can sign in there as anybody.`;
+    const which =
+      stolen.length === 0
+        ? "its certificate"
+        : stolen.length === 1
+          ? `the certificate with the fingerprint ${stolen[0]}`
+          : `the certificates with the fingerprints ${stolen.join(" and ")}`;
+    const out = `The old key is ended here. Take ${which} out of ${all.length === 1 ? all[0] : `every app that may still have it: ${all.join(", ")}`}. Until then, whoever has the key can sign in there as anybody.`;
     if (changed.length === 0) {
       return `${out} An app that does not have the new certificate, which stands below, lets nobody in.`;
     }

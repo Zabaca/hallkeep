@@ -65,6 +65,7 @@ const Whole = ({ login, apps }: { login: Login; apps: App[] }) => {
   const api = useApi();
   const [said, setSaid] = useState<Said>();
   const after = useRef<HTMLDivElement>(null);
+  const stolen = useRef(new Map<string, string>());
   // What was pressed is gone once it has done its work, so the focus goes to what it says.
   useEffect(() => {
     if (said !== undefined) moveFocus(after.current);
@@ -77,9 +78,14 @@ const Whole = ({ login, apps }: { login: Login; apps: App[] }) => {
     } catch (thrown) {
       const problem = toProblem(thrown);
       await readAgain().catch(() => {});
-      setSaid({ problem, old: of?.old });
+      setSaid({ problem, text, old: of?.old });
     }
   };
+
+  // Only the answer was lost: the key is gone, so what was pressed for is done, and is said like that.
+  const isDone =
+    said?.problem === undefined ||
+    (said.old !== undefined && !login.keys.some((key) => key.id === said.old?.id));
 
   const stage = stageOf(login);
   const [active, next, old] = [activeOf(login), newOf(login), oldOf(login)];
@@ -96,11 +102,11 @@ const Whole = ({ login, apps }: { login: Login; apps: App[] }) => {
     <>
       <div ref={after} tabIndex={-1} className="certificate-said stack-tight">
         <div role="status" className="certificate-said stack-tight">
-          {said?.text !== undefined && <p>{said.text}</p>}
+          {isDone && said?.text !== undefined && <p>{said.text}</p>}
           {said?.app !== undefined && <Open login={login} app={said.app} />}
         </div>
-        {said?.problem !== undefined && <ProblemView problem={said.problem} />}
-        {said?.old !== undefined && login.keys.some((key) => key.id === said.old?.id) && (
+        {!isDone && said?.problem !== undefined && <ProblemView problem={said.problem} />}
+        {!isDone && said?.old !== undefined && (
           <p>
             <b>{words.halfway}</b>
           </p>
@@ -184,7 +190,7 @@ const Whole = ({ login, apps }: { login: Login; apps: App[] }) => {
                 tone="main"
                 label={words.closedAll(all.length)}
                 busyLabel={words.changing}
-                action={() => done(leaveAtOnce(api, active), words.outNow(titles, titles))}
+                action={() => done(leaveAtOnce(api, active), words.outNow(titles, titles, []))}
               />
             </div>
           )}
@@ -195,6 +201,7 @@ const Whole = ({ login, apps }: { login: Login; apps: App[] }) => {
           old={isTwo ? old : active}
           trust={all}
           out={isTwo ? onOld : all}
+          stolen={stolen.current}
           isOther={isTwo}
           done={done}
         />
@@ -210,12 +217,14 @@ const Stolen = ({
   old,
   trust,
   out,
+  stolen,
   isOther,
   done,
 }: {
   old: Key | undefined;
   trust: App[];
   out: readonly { title: string }[];
+  stolen: Map<string, string>;
   isOther: boolean;
   done: Done;
 }) =>
@@ -226,6 +235,7 @@ const Stolen = ({
       old={old}
       trust={trust}
       out={out.map((app) => app.title)}
+      stolen={stolen}
       isOther={isOther}
       done={done}
     />

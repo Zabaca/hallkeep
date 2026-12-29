@@ -20,6 +20,9 @@
 .certificate-apps > li + li {
   border-block-start: 1px solid var(--rule);
 }
+.certificate-said p {
+  overflow-wrap: anywhere;
+}
 .certificate-said:not(:has(p)) {
   display: none;
 }
