@@ -283,10 +283,8 @@ impl Tx<InOrganization> {
         // What the log has is all there is to know, and all of it is read.
         let known_since = told.known_since;
         let is_all_opened = !on.unread.contains(&Part::AppsOpened) && known_since.is_none();
-        let log_since = match told.log_since {
-            Some(since) => Some(known_since.map_or(since, |known| since.max(known))),
-            None => None,
-        };
+        let log_since = told.log_since;
+        let log_since = log_since.map(|since| known_since.map_or(since, |known| since.max(known)));
         if !is_all_opened {
             on.unread.insert(Part::AppsOpened);
         }
@@ -456,7 +454,8 @@ impl Tx<InOrganization> {
     ) -> Result<Ending> {
         const PARTS: [Part; 3] = [Part::Keys, Part::Access, Part::SignIns];
         // From here on nothing that is told is missed: see `note_told`. It is asked before the half, in a
-        // statement of its own, so that what was told while it waited is seen.
+        // statement of its own, so that what was told while it waited is seen. When the half goes wrong the lock
+        // goes with it: then nothing is said of the sign-ins, and nothing of telling is written with the report.
         let lock = match done {
             Done::Ends => format!(
                 "SELECT pg_advisory_xact_lock(lock_of_telling('{}'))",
