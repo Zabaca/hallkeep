@@ -493,6 +493,34 @@ pub(crate) mod tests {
         }
     }
 
+    /// Refusal R60: turned off, changed or narrowed after the last page was opened, a login brings nobody in. The pages
+    /// look at it before that, so here the store is asked by itself.
+    #[tokio::test]
+    async fn a_login_that_was_changed_meanwhile_brings_nobody_in() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        for (n, (change, expected)) in [
+            ("disabled_at = now()", Err(StaysOut::Over)),
+            ("client_id = 'another'", Err(StaysOut::Over)),
+            ("only_is = 'another.example'", Err(StaysOut::Over)),
+            // It is still the same login.
+            ("title = 'People'", Ok(())),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let login = open(&fixture, &fixture.a).await;
+            let unknown = came(store, login).await;
+            let shown = shows(&fixture, &unknown, &format!("new-{n}@example.com")).await;
+            let id = login.id;
+            let change = format!("UPDATE outside_logins SET {change} WHERE id = '{id}'");
+            fixture.database.run(change.clone()).await;
+            let by = JoinsBy::Digits(shown);
+            let done = joins(store, &unknown, "kims", by).await;
+            assert_eq!(done, Ok(expected), "{change}");
+        }
+    }
+
     /// Refusal R60: digits are right for the account that they were asked for with, and are never kept without one.
     #[tokio::test]
     async fn digits_belong_to_one_account() {
