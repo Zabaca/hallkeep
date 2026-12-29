@@ -15,11 +15,12 @@ use crate::{App, Problem, Storage};
 const ALONE: &str = "default-src 'none'; sandbox";
 const RESOURCE_POLICY: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
 
-/// The answer that carries a picture, kept by a browser as `caching` says.
-pub(crate) fn answer(png: Vec<u8>, caching: &'static str) -> Response {
+/// The answer that carries a picture.
+fn answer(png: Vec<u8>) -> Response {
     let headers = [
         (header::CONTENT_TYPE, "image/png"),
-        (header::CACHE_CONTROL, caching),
+        // A name is of its bytes. A day, so that one that was taken away is gone soon.
+        (header::CACHE_CONTROL, "public, max-age=86400"),
         (header::CONTENT_SECURITY_POLICY, ALONE),
         (RESOURCE_POLICY, "same-origin"),
     ];
@@ -36,8 +37,7 @@ pub async fn send<S: Storage>(
     };
     let organization = OrganizationId::from_uuid(organization);
     match app.storage.picture(organization, hash).await {
-        // A name is of its bytes. A day, so that one that was taken away is gone soon.
-        Ok(Some(png)) => answer(png.to_vec(), "public, max-age=86400"),
+        Ok(Some(png)) => answer(png.to_vec()),
         Ok(None) => Problem::NotFound.into_response(),
         Err(error) => Problem::failed(error).into_response(),
     }

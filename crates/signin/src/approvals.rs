@@ -7,9 +7,12 @@
 use askama::Template;
 use axum::extract::State;
 use axum::extract::rejection::FormRejection;
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Router};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
     Acting, Actor, Approval, ApprovalFilter, ApprovalId, ApprovalState, Approves, CanAnswer, Event,
     Failure, LONGEST_REASON, MembershipId, Mention, Named, NotAllowed, NotDone, OrganizationId,
@@ -32,10 +35,6 @@ pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
             get(page::<S, A>).post(answer::<S, A>),
         )
         .route(
-            "/approvals/{organization}/{approval}/picture",
-            get(picture::<S, A>),
-        )
-        .route(
             "/approvals/{organization}/{approval}/sign-in",
             get(again::<S>),
         )
@@ -43,6 +42,10 @@ pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
 }
 
 const AT: &str = "/approvals";
+/// The policy of every page, but that the page of one approval holds a picture in itself.
+const POLICY: HeaderValue = HeaderValue::from_static(
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+);
 /// How many of one organization are listed. No more than these wait at once.
 const MOST: u16 = 100;
 
@@ -184,6 +187,8 @@ struct ApprovalPage {
     compared: Option<RulesCompared>,
     /// Of a change of a picture that waits.
     pictured: Option<Pictured>,
+    /// The picture that is asked for could not be drawn, so there is no yes.
+    unshown: bool,
     can: CanAnswer,
     own: bool,
     /// It is about them, and still theirs to answer: nobody else can.
@@ -405,7 +410,15 @@ impl<S: Storage> App<S> {
             notes: vec![not.fix],
         });
         let compared = approver.compared(&seen.by, &approval).await;
-        let pictured = pictured(&seen.by, &approval);
+        let mut pictured = pictured(&seen.by, &approval);
+        if let Some(pictured) = &mut pictured {
+            let png = approver.picture_asked(&seen.by, &approval).await;
+            pictured.then =
+                png.map(|png| format!("data:image/png;base64,{}", STANDARD.encode(png)));
+        }
+        // Nobody says yes to what they have not seen.
+        let unshown = matches!(approval.can, CanAnswer::Yes | CanAnswer::SignInAgain)
+            && pictured.as_ref().is_some_and(|one| one.then.is_none());
         let no_before = approval.said_no_before.as_deref().map(|no| {
             let who = match &no.by {
                 Some(by) if is_them(&by.id) => "You",
@@ -424,7 +437,7 @@ impl<S: Storage> App<S> {
             (said, no.reason.clone())
         });
         let path = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
-        show(&ApprovalPage {
+        let mut page = show(&ApprovalPage {
             frame: Frame::of(here),
             here: here.link(&path),
             console: here.link(&format!("/console/{}", seen.organization.name)),
@@ -434,13 +447,17 @@ impl<S: Storage> App<S> {
             told,
             compared,
             pictured,
+            unshown,
             own,
             about_them,
             trouble,
             typed,
             no_before,
             now,
-        })
+        })?;
+        let headers = page.headers_mut();
+        headers.insert(header::CONTENT_SECURITY_POLICY, POLICY);
+        Ok(page)
     }
 }
 
@@ -450,6 +467,9 @@ struct Pictured {
     dark: bool,
     /// Where the one that is there is given out, when there is one.
     now: Option<String>,
+    /// The one that is asked for, held by the page itself, so that a yes is offered only where it is.
+    /// None when it could not be drawn.
+    then: Option<String>,
 }
 
 /// None for all but a change that would set a picture, while it waits.
@@ -476,23 +496,8 @@ fn pictured(by: &Acting, approval: &Approval) -> Option<Pictured> {
     Some(Pictured {
         dark: one.field == "picture_dark",
         now,
+        then: None,
     })
-}
-
-/// The picture that waits, for whoever can read the change that would set it.
-async fn picture<S: Storage, A: Approves>(
-    State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-    Extension(approver): Extension<A>,
-    Part(names): Part<(String, String)>,
-) -> Result<Response, Problem> {
-    let seen = app.seen(&here, &names).await?.ok_or(Problem::NotFound)?;
-    let now = OffsetDateTime::now_utc();
-    let approval = app.storage.approval(&seen.by, seen.approval, now).await;
-    let approval = approval.map_err(|error| stored_or_missing::<S>(error))?;
-    let asked = approver.picture_asked(&seen.by, &approval).await;
-    let png = asked.ok_or(Problem::NotFound)?;
-    Ok(crate::picture::answer(png, "no-store"))
 }
 
 pub fn failed(error: Failure) -> Problem {

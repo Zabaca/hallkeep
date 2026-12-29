@@ -108,7 +108,7 @@ The pages are made by the server, so nobody sees a page before it knows its app.
 
 - **Colour:** `<link rel="stylesheet" href="/assets/{version}/look/1a7f64.css">`, after `tokens.css`. The sheet is a sum on the colour in its address (`accent_for`): no database, no walls, kept for ever.
 - **Pictures:** `<picture>` with a `prefers-color-scheme` source, from `/look/picture/{organization}/{hash}.png`, with `width` and `height` so that nothing jumps. `image/png`, `nosniff`, `default-src 'none'`. A browser may keep it for a day; after a change the page names another address. A picture that no look names any more is removed with that change, and its address says 404.
-- **Policy:** the sign-in pages gain `img-src 'self'`. Nothing inline, as before.
+- **Policy:** the sign-in pages gain `img-src 'self'`. Nothing inline, as before, but the picture that waits on the page of one approval, which alone also has `data:`.
 - **Cost:** nothing without a look. With one, a sheet of some 300 bytes and a picture of at most 200 KB, each fetched once. Measured in 43c and 43d.
 
 ### Setting it
@@ -205,7 +205,7 @@ Each can go to `main` alone. A second language is not in it.
 
 **With real files** (a turned photo, a wide logo, a transparent one, at 360 px): the photo stands upright. A photo at a phone's own size is refused, and so is one of 600 by 800 and 42 KB as a JPEG: drawn anew as a PNG it is over 200 KB. One of 300 by 400 is taken. The refusal says so, and to send a photo of some 300 by 400; the limits of a file are said only to one that may be over them. Making it smaller ourselves is not done.
 
-**A yes sees all of it.** Writing in the colour of a light ground is an empty strip there and is read on a dark screen. So the page where a person answers shows each picture that is not the one for dark screens on both grounds, and as large as anybody will see it, on a phone too. Zoomed in on a phone, the name goes under the picture where no room is left beside it.
+**A yes sees all of it.** Writing in the colour of a light ground is an empty strip there and is read on a dark screen. So the page where a person answers shows each picture that is not the one for dark screens on both grounds, and as large as anybody will see it, on a phone too. Zoomed in on a phone, the name goes under the picture where no room is left beside it. The page holds the picture that is asked for in itself, so it is drawn once for each load and no picture that failed to come is asked about: where it cannot be drawn, the page says so and offers no yes. There is no address of its own for a picture that waits.
 
 **Ended.** Nothing of the look of an organization that has ended is shown or given out, its pictures included, and a page of a sign-in that was begun before takes no other organization's look.
 

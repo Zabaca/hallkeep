@@ -506,6 +506,8 @@ async fn a_picture_is_on_the_question_side_and_is_given_out_drawn_anew() {
             "/look/picture/{organization}/{}",
             name.trim_end_matches(".png")
         ),
+        // A name with a quote in it gets no further than a name that nothing has.
+        format!("/look/picture/{organization}/{}%27.png", "0".repeat(63)),
     ] {
         let (status, headers, body) = fetch(&server, &address).await;
         assert_eq!(status, 404, "{address}");
@@ -641,23 +643,42 @@ async fn an_agent_sets_a_picture_only_with_a_persons_yes_who_sees_it() {
         "{}",
         page.body
     );
+    // The page holds the picture in itself, so that nobody is asked about one that did not come.
     assert!(
         page.body
-            .contains(&format!("src=\"{}{path}/picture\"", support::ISSUER)),
+            .contains("src=\"data:image/png;base64,iVBORw0KGgo"),
         "{}",
         page.body
     );
     assert!(page.body.contains("src=\"/look/picture/"), "{}", page.body);
+    let policy = page.header("content-security-policy");
+    assert!(policy.contains("img-src 'self' data:;"), "{policy}");
     // Who is not signed in sees neither the change nor its picture.
-    let strangers = server.browser().get(&format!("{path}/picture")).await;
-    assert_ne!(strangers.header("content-type"), "image/png");
-    let seen = owner.get(&format!("{path}/picture")).await;
-    assert_eq!(seen.header("content-type"), "image/png");
-    assert_eq!(seen.header("cache-control"), "no-store");
-    assert_eq!(
-        seen.header("content-security-policy"),
-        "default-src 'none'; sandbox"
+    let strangers = server.browser().get(&path).await;
+    assert!(!strangers.body.contains("base64"), "{}", strangers.body);
+
+    // A picture that cannot be drawn is not there to see, and there is no yes to it.
+    let kept = "SELECT request FROM approvals";
+    server
+        .database
+        .run(format!(
+            "CREATE TABLE kept AS {kept}; UPDATE approvals SET request = '\\x00'"
+        ))
+        .await;
+    let blind = owner.get(&path).await;
+    assert!(
+        blind.body.contains("you cannot say yes to it yet"),
+        "{}",
+        blind.body
     );
+    assert!(!blind.body.contains("value=\"yes\""), "{}", blind.body);
+    assert!(!blind.body.contains("base64"), "{}", blind.body);
+    assert!(blind.body.contains("value=\"no\""), "{}", blind.body);
+    server
+        .database
+        .run("UPDATE approvals SET request = kept.request FROM kept; DROP TABLE kept")
+        .await;
+    let page = owner.get(&path).await;
 
     let yes = format!(
         "form={}&seen={}&answer=yes",
@@ -674,8 +695,8 @@ async fn an_agent_sets_a_picture_only_with_a_persons_yes_who_sees_it() {
     assert!(log.body.contains("look_changed"), "{}", log.body);
     assert!(!carries(&log.body), "{}", log.body);
     // Once it is answered, what waited is not given out any more.
-    let gone = owner.get(&format!("{path}/picture")).await;
-    assert_eq!(gone.status, 404);
+    let gone = owner.get(&path).await;
+    assert!(!gone.body.contains("base64"), "{}", gone.body);
 }
 
 /// What an agent asks for an app waits as what it asks for the organization does.

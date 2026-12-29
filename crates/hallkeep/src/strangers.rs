@@ -275,10 +275,6 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.opens(&format!("/approvals/northwind/{}/sign-in", Uuid::now_v7()))]),
     ),
     (
-        "signin \"/approvals/{organization}/{approval}/picture\"",
-        Ok(&[|they| they.opens(&format!("/approvals/northwind/{}/picture", Uuid::now_v7()))]),
-    ),
-    (
         "signin \"/moves/{organization}/{move}\"",
         Ok(&[
             |they| they.opens(&format!("/moves/northwind/{}", Uuid::now_v7())),

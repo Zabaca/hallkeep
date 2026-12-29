@@ -23,7 +23,7 @@
 {% if let Some(pictured) = &pictured %}<p class="unseen">The picture{% if pictured.dark %} for dark screens{% endif %} as it is now, and as it would be</p>
 <dl class="pictured">
 <dt>Now</dt><dd>{% if let Some(now) = &pictured.now %}{% if !pictured.dark %}<span class="shown"><img class="look-picture" src="{{ now }}" alt="The picture that is shown now"></span>{% endif %}<span class="shown on-dark"><img class="look-picture" src="{{ now }}" alt="The picture that is shown now{% if !pictured.dark %}, on a dark background{% endif %}"></span>{% else %}None of its own{% endif %}</dd>
-<dt>Then</dt><dd>{% if !pictured.dark %}<span class="shown"><img class="look-picture" src="{{ here }}/picture" alt="The picture that would be shown"></span>{% endif %}<span class="shown on-dark"><img class="look-picture" src="{{ here }}/picture" alt="The picture that would be shown{% if !pictured.dark %}, on a dark background{% endif %}"></span></dd>
+<dt>Then</dt><dd>{% if let Some(then) = &pictured.then %}{% if !pictured.dark %}<span class="shown"><img class="look-picture" src="{{ then }}" alt="The picture that would be shown"></span>{% endif %}<span class="shown on-dark"><img class="look-picture" src="{{ then }}" alt="The picture that would be shown{% if !pictured.dark %}, on a dark background{% endif %}"></span>{% else %}It cannot be shown just now{% endif %}</dd>
 </dl>
 {% endif %}{% if let Some(compared) = &compared %}<table class="compared"><caption class="unseen">The rules as they are now, and as they would be</caption>
 <thead><tr><th scope="col">Now</th><th scope="col">Then</th></tr></thead>
@@ -38,7 +38,13 @@
 {% if let Some((detail, fix)) = trouble %}<div class="trouble" role="alert"><b>{{ detail }}</b>{{ fix }}</div>
 {% endif %}{% if let Some((said, why)) = &no_before %}<div class="trouble"><b>{{ said }}</b>{% if let Some(why) = why %} The reason then: <q>{{ why }}</q>{% endif %}</div>
 {% endif %}
-{% match can %}
+{% if unshown %}
+<p class="big">The picture that is asked for cannot be shown just now, so you cannot say yes to it yet. Load this page again.</p>
+<div class="stack">
+<a class="b yes" href="{{ here }}">Load this page again</a>
+{% include "approval_no.html" %}
+</div>
+{% else %}{% match can %}
 {% when CanAnswer::Yes %}
 <p class="big">{% if about_them %}This is about you. You are asked because nobody else here can answer it now. {% endif %}{% if own %}This agent works for you. {% endif %}Say yes only if you know why this is wanted. Once you do, it happens at once.</p>
 <div class="stack">
@@ -76,6 +82,6 @@
 <p class="big">{% match approval.state %}{% when ApprovalState::Approved %}{{ self.answered_by() }} said yes {{ self.answered() }}. It is done.{% when ApprovalState::Refused %}{{ self.answered_by() }} said no {{ self.answered() }}. Nothing was changed.{% if let Some(why) = &approval.no_reason %} In their words: <q>{{ why }}</q>{% endif %}{% when ApprovalState::Expired %}Nobody answered in time. Nothing was changed.{% when ApprovalState::Outdated %}{% if approval.done_already %}This is done already: {{ self.done_by() }} did it while this waited. There was nothing left to do, and nobody has to ask again.{% else %}This can no longer be done as it was asked for. Nothing was done. If it is still wanted, the agent has to ask again.{% endif %}{% when ApprovalState::AgentGone %}{% if let Some(who) = &approval.stopped_by %}"{{ who.name }}" ended the agent that asked for this. It was about "{{ who.name }}" themselves. Nothing was done. If it is still wanted, somebody else has to do it by hand.{% else %}The agent or its key has ended since. Nothing was changed.{% endif %}{% when ApprovalState::Waits %}It is being answered. Load this page again.{% endmatch %}</p>
 <div class="stack">{% if let Some(who) = &approval.stopped_by %}<a class="b yes" href="{{ self.by_hand(who) }}">Do it by hand</a>{% endif %}<a class="b" href="{{ frame.issuer }}/approvals">See what else waits</a>
 <a class="b" href="{{ console }}">Back to the console</a></div>
-{% endmatch %}
+{% endmatch %}{% endif %}
 {% if can != CanAnswer::Nothing %}<p class="hint">Without an answer nothing happens, and in {{ self.left() }} this is over.</p>{% endif %}
 {% endblock %}
