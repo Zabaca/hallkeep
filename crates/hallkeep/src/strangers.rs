@@ -904,6 +904,34 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         ]),
     ),
     (
+        "signin \"/outside/saml/{login}/answer\"",
+        Ok(&[
+            |they| {
+                they.fills_in(
+                    &format!("/outside/saml/{}/answer", Uuid::now_v7()),
+                    "SAMLResponse=YQ==",
+                )
+            },
+            |they| they.fills_in("/outside/saml/northwind/answer", "SAMLResponse=YQ=="),
+        ]),
+    ),
+    (
+        "signin \"/outside/saml/{login}/no\"",
+        Ok(&[|they| {
+            they.opens(&format!(
+                "/outside/saml/{}/no?why=not_signed",
+                Uuid::now_v7()
+            ))
+        }]),
+    ),
+    (
+        "signin \"/outside/answer/{value}\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/answer/{}", token(TokenKind::Code))),
+            |they| they.opens("/outside/answer/a"),
+        ]),
+    ),
+    (
         "saml-sign-in \"/outside/saml/{login}\"",
         Ok(&[
             |they| they.opens(&format!("/outside/saml/{}", Uuid::now_v7())),
