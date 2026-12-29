@@ -248,6 +248,7 @@ impl All {
             ring.clone(),
             post,
             Arc::new(saml),
+            Arc::new(crate::pages::Drawn),
             Arc::new(apps),
         );
         let others = hallkeep_signin::Others {

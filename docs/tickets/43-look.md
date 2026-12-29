@@ -98,7 +98,7 @@ At 360 px the question side stands above the answer side, so the last line is ri
 |---|---|
 | Sign in and its steps (passkey, password, code, second step, choose an organization), going on, no access, sign out asked by an app, the SAML answer, a test sign-in | The app's, field by field over its owner's. A customer's own look is never shown on a maker's app |
 | Sign in with no app | The only organization's. With several, none |
-| Invitation and join | The inviting organization's |
+| Invitation and join | The inviting organization's; from 43g the app's, when the invitation brings an app |
 | My apps | The person's organization's when they belong to one, else none |
 | How you sign in, "I cannot get in" and what follows, approvals, letting an agent in, setup, every error page | **None, ever.** They decide about Hallkeep itself, and an error is never framed by somebody's picture |
 
@@ -150,7 +150,8 @@ A picture that is broken, huge or another kind, SVG among them; a colour that ca
 | **43d** | Pictures: upload by API and command, the EXIF turn, the limits, serving, `img-src`, the pages, the approval page | 1,300 |
 | **43e** | The line of text; the file and its export; agents | 900 |
 | **43f** | Console: the form, "Advanced", a small view at phone width that follows the form (the colour at once, a picture once it is saved), and what is lost of a colour profile | 1,200 |
-| **43g** | Letters: the organization's name and colour, no picture; the six looks and their pictures | 500 |
+| **43g** | An invitation that brings an app takes the app's look. After 42c (PR 214) | 150 |
+| **43h** | Letters: the organization's name and colour, no picture; the six looks and their pictures | 500 |
 
 Each can go to `main` alone. A second language is not in it.
 
@@ -221,3 +222,22 @@ Each can go to `main` alone. A second language is not in it.
 
 **Looked at** at 360 x 740. Whose words they are is always said by name, cut to one line on the screen where the title is long: a page can have no other line that names anybody, as the one that asks about signing out. With ordinary titles, the longest line and three links the passkey button begins at about 550 of 740. With titles of 200 characters and the longest line of words at once it begins at about 720 to 740, and with a line all in capitals at about 790 to 810: one short scroll (`app.spec` holds the first two).
 
+## Result of 43f (2026-12-29): the look in the console
+
+**What works.** Under Settings, "Look of the sign-in pages", an admin sets the organization's picture and colour, and under "Advanced" the picture for dark screens, the line of text and the three addresses. An app's page says what is set for it and opens the same form for it beside the list, for whoever may change the app. A picture is sent as soon as it is chosen. Beside the form, or under it where there is no room, stands the sign-in page itself at the width of a phone: a colour shows in it before it is saved, and everything else once it is.
+
+**The view is the real page.** Two reads, `GET /look/preview` and `/apps/{app}/look/preview`, with `?colour=` for one that is not saved, answer with the page drawn by the sign-in page's own template, with nobody's form token or request, no script and no word to a browser without one. The console shows it in a frame that runs no script and sends no form, which the keyboard does not enter. No policy of any page changed: a sign-in page is still framed by nobody, and the frame holds a document that the console got from the API.
+
+**Built.** `signin::preview`, handed to the API as `DrawsPreview`, as SAML's keys are; `console/src/look`. An app's look is a thing of its own (`app-look.<id>`), so that an app's page keeps one "Advanced" and one "Save".
+
+**Looked at** at 360, 1100 and 1440 px, light and dark; `console-look.spec` holds both forms to WCAG AA and to no sideways scroll. The frame was tried in Chromium, Firefox and WebKit under the console's policy; the console's journeys run in Chromium.
+
+**Left.** The view shows the first step of a sign-in only. With several organizations no page without an app takes an organization's look, so its view is what its apps without a look of their own show, without an app's name on it. An invitation that brings an app takes the app's look from 43g.
+
+## 43g: an invitation that brings an app (on paper; after 42c, PR 214)
+
+**What somebody sees.** Where an invitation brings an app, its pages (the invitation, joining with a passkey or a password, and the page shown again when something is new) look as that app's sign-in does: each part that the app has set, over the look of the organization that owns it. Never the look of the organization that they are invited to, also when it is a customer made for that app and has set one. The line stands under the title of the app's owner, whose words they are, not under the organization that they join. The question and what `brings.html` says are as they are. An invitation that brings no app is as now.
+
+**How.** `brought_app` (42c) gives the app and its owner besides their titles, and the look is read as the sign-in page of an app reads it (`apps_shown`), only for an invitation that brings one; then `frame.looking(look, owner)`. It is one more read on a page that anybody with a link can ask for, so the reads that are asked at one moment stay one.
+
+**To hold.** The app's colour, picture and line on all these pages, the line under the owner's title; an app with nothing set shows its owner's look, and an owner with nothing set shows none; a customer's own look is on none of them; an app that is no longer open to the organization brings no look.

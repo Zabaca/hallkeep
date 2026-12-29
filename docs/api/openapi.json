@@ -4810,6 +4810,20 @@
         ],
         "type": "object"
       },
+      "LookPreview": {
+        "description": "The sign-in page as it looks.",
+        "properties": {
+          "page": {
+            "description": "A whole HTML document.",
+            "example": "<!doctype html>…",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "type": "object"
+      },
       "LookToChange": {
         "description": "What to change of a look. What is sent as null is set no more, and what is left out stays.",
         "example": {
@@ -14698,6 +14712,62 @@
         "summary": "Sets the picture that the sign-in pages of an app show on a dark screen."
       }
     },
+    "/api/v1/organizations/{organization}/apps/{app}/look/preview": {
+      "get": {
+        "description": "The page is a whole HTML document, drawn by the template of the sign-in page itself, with nobody's form and no script. Show it in a frame that runs no script and sends no form. Its styles and pictures are addresses on this server. Needs the permission `read`.",
+        "operationId": "preview_app_look",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A colour that is not saved, to see the page with it. Empty, to see the page without the colour that is set here.",
+            "example": "#1a7f64",
+            "in": "query",
+            "name": "colour",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "page": "<!doctype html>…"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/LookPreview"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Draws the sign-in page of an app as it looks."
+      }
+    },
     "/api/v1/organizations/{organization}/apps/{app}/offers": {
       "post": {
         "description": "Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim \"organization\", with its id and name. An organization that refuses one can be offered nothing more by this one for a day. Needs the permission `manage_apps`.",
@@ -21735,6 +21805,53 @@
           }
         },
         "summary": "Sets the picture that the organization's sign-in pages show on a dark screen."
+      }
+    },
+    "/api/v1/organizations/{organization}/look/preview": {
+      "get": {
+        "description": "The page is a whole HTML document, drawn by the template of the sign-in page itself, with nobody's form and no script. Show it in a frame that runs no script and sends no form. Its styles and pictures are addresses on this server. Needs the permission `read`.",
+        "operationId": "preview_look",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A colour that is not saved, to see the page with it. Empty, to see the page without the colour that is set here.",
+            "example": "#1a7f64",
+            "in": "query",
+            "name": "colour",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "page": "<!doctype html>…"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/LookPreview"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Draws the sign-in page as it looks with the organization's look, which apps take that have none of their own."
       }
     },
     "/api/v1/organizations/{organization}/mail": {

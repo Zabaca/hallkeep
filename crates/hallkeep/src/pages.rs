@@ -3,7 +3,7 @@
 
 use axum::http::HeaderMap;
 use axum::response::Response;
-use hallkeep_core::{Outage, SamlFault, SamlNameFrom, day_and_time};
+use hallkeep_core::{DrawsPreview, Outage, Preview, SamlFault, SamlNameFrom, day_and_time};
 use hallkeep_oidc::{PageProblem, Pages, SignedOut, Trial};
 use hallkeep_saml_sign_in::Posting;
 use hallkeep_signin::{
@@ -15,6 +15,12 @@ use time::Duration;
 
 #[derive(Clone, Copy)]
 pub struct Drawn;
+
+impl DrawsPreview for Drawn {
+    fn sign_in(&self, of: &Preview) -> Result<String, String> {
+        hallkeep_signin::preview(of).map_err(|failed| failed.to_string())
+    }
+}
 
 impl Pages for Drawn {
     fn problem(&self, problem: PageProblem, asked: &HeaderMap) -> Response {

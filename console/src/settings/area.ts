@@ -25,6 +25,7 @@ export const area: Area = {
     job(words.mail, words.mailWords, "mail"),
     job(words.log, words.logWords, "log"),
     job(words.name, words.nameWords, "name"),
+    job(words.look, words.lookWords, "look"),
   ],
   told: words.told,
   settings: words.changed,

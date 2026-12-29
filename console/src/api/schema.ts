@@ -513,6 +513,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/look/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Draws the sign-in page of an app as it looks.
+         * @description The page is a whole HTML document, drawn by the template of the sign-in page itself, with nobody's form and no script. Show it in a frame that runs no script and sends no form. Its styles and pictures are addresses on this server. Needs the permission `read`.
+         */
+        get: operations["preview_app_look"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/offers": {
         parameters: {
             query?: never;
@@ -1240,6 +1260,26 @@ export interface paths {
          * @description Needs the permission `change_organization`.
          */
         delete: operations["remove_look_picture_dark"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/look/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Draws the sign-in page as it looks with the organization's look, which apps take that have none of their own.
+         * @description The page is a whole HTML document, drawn by the template of the sign-in page itself, with nobody's form and no script. Show it in a frame that runs no script and sends no form. Its styles and pictures are addresses on this server. Needs the permission `read`.
+         */
+        get: operations["preview_look"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4272,6 +4312,14 @@ export interface components {
              * @example https://example.com/terms
              */
             terms_address: string | null;
+        };
+        /** @description The sign-in page as it looks. */
+        LookPreview: {
+            /**
+             * @description A whole HTML document.
+             * @example <!doctype html>…
+             */
+            page: string;
         };
         /**
          * @description What to change of a look. What is sent as null is set no more, and what is left out stays.
@@ -11492,6 +11540,43 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    preview_app_look: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A colour that is not saved, to see the page with it. Empty, to see the page without the colour that is set here.
+                 * @example #1a7f64
+                 */
+                colour?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "page": "<!doctype html>…"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LookPreview"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     offer_app: {
         parameters: {
             query?: never;
@@ -17176,6 +17261,41 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    preview_look: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A colour that is not saved, to see the page with it. Empty, to see the page without the colour that is set here.
+                 * @example #1a7f64
+                 */
+                colour?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "page": "<!doctype html>…"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LookPreview"];
                 };
             };
             default: components["responses"]["Problem"];
