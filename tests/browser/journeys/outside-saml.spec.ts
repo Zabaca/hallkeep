@@ -3,42 +3,19 @@
 // there, so it is held here and not by reading. What is refused in an answer is in crates/saml, and on these pages in
 // crates/hallkeep/src/outside_saml_try.rs and outside_saml_coming.rs.
 
-import { execFileSync } from "node:child_process";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, createPrivateKey, randomBytes, sign as signs } from "node:crypto";
-import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import http from "node:http";
-import https from "node:https";
-import { type AddressInfo, connect, type Server } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import type { Browser, BrowserContext, Page } from "@playwright/test";
-import { setUpAt } from "../device.ts";
-import { expect, Hallkeep, listen, test } from "../hallkeep.ts";
+import type { Browser, Page } from "@playwright/test";
+import { expect, test } from "../hallkeep.ts";
+import { Around, CONSOLE, follow, OURS, pair, press } from "./around.ts";
 
-const OURS = "login.example.com";
 const THEM = "https://sso.northwind.example/metadata";
 /** One of another site, as nearly every company's is, and one under our own domain, to which a browser gives more. */
 const THEIRS = ["sso.northwind.example", "sso.example.com"];
 const STRANGER = "elsewhere.example";
-/** Where an owner is once they are signed in. */
-const CONSOLE = `https://${OURS}/console/northwind-dental`;
 
-const press = (page: Page, name: string) => page.getByRole("button", { name }).press("Enter");
-const follow = (page: Page, name: string) => page.getByRole("link", { name }).press("Enter");
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
-
-/** A key and its certificate, for as long as this runs. */
-function pair(name: string) {
-  const folder = mkdtempSync(join(tmpdir(), "hallkeep-journey-"));
-  const [key, cert] = [join(folder, "key"), join(folder, "cert")];
-  const made = `req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 9 -subj /CN=${name}`;
-  execFileSync("openssl", [...made.split(" "), "-keyout", key, "-out", cert], { stdio: "ignore" });
-  const read = { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
-  rmSync(folder, { recursive: true });
-  return read;
-}
 
 /** What Northwind's server says of Robin in answer to a request: the page that posts it. */
 function answer(request: string, key: string, holds: boolean): string {
@@ -71,157 +48,34 @@ function answer(request: string, key: string, holds: boolean): string {
 const posts = (to: string, whole: string) =>
   `<form method="post" action="${to}"><input name="SAMLResponse" value="${Buffer.from(whole).toString("base64")}"></form><script>document.forms[0].submit()</script>`;
 
-/** What the browser sent to the pages of a login, and what it was given to keep. */
-type Seen = { asked: string; cookies: boolean; site: string; sets: boolean };
-
-/** Hallkeep behind https, Northwind's server and a stranger's page, which browsers reach by a proxy that knows them all. */
-class Around {
+/** Northwind's server, beside a stranger's page. */
+class Northwind {
   readonly key = pair("sso.northwind.example");
-  readonly seen: Seen[] = [];
-  /** Whether Northwind's server signs what it says. */
+  /** Whether it signs what it says. */
   holds = true;
-  private readonly servers: Server[] = [];
-  private readonly contexts: BrowserContext[] = [];
-  private proxy = "";
-  private apiKey = "";
 
-  private constructor(
-    readonly hallkeep: Hallkeep,
-    private readonly browser: Browser,
-    private readonly complaints: string[],
-  ) {}
-
-  static async open(browser: Browser, complaints: string[]): Promise<Around> {
-    const hallkeep = await Hallkeep.start({ HALLKEEP_PUBLIC_ADDRESS: `https://${OURS}` });
-    const around = new Around(hallkeep, browser, complaints);
-    try {
-      await around.listen();
-    } catch (error) {
-      await around.close();
-      throw error;
-    }
-    return around;
+  async walk(browser: Browser, complaints: string[], goes: (around: Around) => Promise<void>) {
+    const hosts = [...THEIRS, STRANGER];
+    await Around.walk(browser, complaints, { hosts, answer: (...asked) => this.answer(...asked) }, goes);
   }
 
-  private async listen() {
-    const web = pair("web");
-    const ours = https.createServer(web, (ask, tell) => this.passOn(ask, tell));
-    const theirs = https.createServer(web, (ask, tell) => {
-      const at = new URL(ask.url ?? "/", `https://${ask.headers.host}`);
-      const to = at.searchParams.get("to");
-      const request = at.searchParams.get("SAMLRequest");
-      tell.setHeader("content-type", "text/html");
-      if (at.hostname === STRANGER && to) tell.end(posts(to, "<a/>"));
-      else if (request) tell.end(answer(request, this.key.key, this.holds));
-      else tell.writeHead(404).end();
-    });
-    const proxy = http.createServer((_, tell) => tell.writeHead(502).end());
-    proxy.on("connect", (ask, from) => {
-      const host = (ask.url ?? "").split(":")[0] ?? "";
-      const to = host === OURS ? ours : [...THEIRS, STRANGER].includes(host) ? theirs : undefined;
-      from.on("error", () => from.destroy());
-      // What a browser asks its maker by itself stays on this machine.
-      if (!to) return void from.end("HTTP/1.1 502 nobody\r\n\r\n");
-      const on = connect((to.address() as AddressInfo).port, "127.0.0.1", () => {
-        from.write("HTTP/1.1 200 there\r\n\r\n");
-        from.pipe(on).pipe(from);
-      });
-      on.on("error", () => from.destroy());
-      from.on("close", () => on.destroy());
-    });
-    for (const server of [ours, theirs, proxy]) {
-      server.listen(0, "127.0.0.1");
-      await once(server, "listening");
-      this.servers.push(server);
-    }
-    this.proxy = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+  private answer(ask: IncomingMessage, tell: ServerResponse) {
+    const at = new URL(ask.url ?? "/", `https://${ask.headers.host}`);
+    const to = at.searchParams.get("to");
+    const request = at.searchParams.get("SAMLRequest");
+    tell.setHeader("content-type", "text/html");
+    if (at.hostname === STRANGER && to) tell.end(posts(to, "<a/>"));
+    else if (request) tell.end(answer(request, this.key.key, this.holds));
+    else tell.writeHead(404).end();
   }
 
-  private passOn(ask: http.IncomingMessage, tell: http.ServerResponse) {
-    const to = new URL(this.hallkeep.address);
-    const { method, headers } = ask;
-    const path = ask.url ?? "/";
-    const on = http.request({ host: "127.0.0.1", port: to.port, method, path, headers }, (said) => {
-      const page = /^\/outside\/(answer|saml\/[^/]+\/(?:answer|no))\b/.exec(path)?.[1];
-      if (page !== undefined) {
-        this.seen.push({
-          asked: `${method} ${page.replace(/saml\/[^/]+\//, "saml/")}`,
-          cookies: headers.cookie !== undefined,
-          site: `${headers["sec-fetch-site"]}`,
-          sets: said.headers["set-cookie"] !== undefined,
-        });
-      }
-      tell.writeHead(said.statusCode ?? 502, said.rawHeaders);
-      said.pipe(tell);
-    });
-    on.on("error", () => tell.destroy());
-    ask.pipe(on);
-  }
-
-  /** A browser that nobody has used, with a device that keeps passkeys. */
-  async somebody(): Promise<Page> {
-    const context = await this.browser.newContext({
-      proxy: { server: this.proxy },
-      ignoreHTTPSErrors: true,
-    });
-    this.contexts.push(context);
-    await context.credentials.install();
-    const page = await context.newPage();
-    listen(page, this.complaints);
-    return page;
-  }
-
-  private async api<T>(method: string, path: string, sent: object): Promise<T> {
-    const said = await fetch(`${this.hallkeep.address}/api/v1/organizations/${path}`, {
-      method,
-      headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify(sent),
-    });
-    const text = await said.text();
-    expect(said.ok, text).toBe(true);
-    return JSON.parse(text);
-  }
-
-  /** The owner, and Northwind's login, which is set up and off. */
-  async setUp(host: string): Promise<{ owner: Page; tried: string; answers: string; id: string }> {
-    const { hallkeep } = this;
-    const owner = await this.somebody();
-    await setUpAt(await hallkeep.setupLink(), owner);
-    await hallkeep.agentsWaitForNobody();
-    this.apiKey = JSON.parse(hallkeep.run("key", "create", "--owner", "--json")).secret;
-    const [organization] = await hallkeep.database`SELECT id FROM organizations`;
-    const logins = `${organization?.id}/outside-logins`;
-    const title = "Northwind";
-    const { id } = await this.api<{ id: string }>("POST", logins, { kind: "saml", title });
+  /** The owner, and this server's login, which is set up and off. */
+  async setUp(around: Around, host: string) {
+    const owner = await around.owner();
+    const { id } = await around.api("POST", "", { kind: "saml", title: "Northwind" });
     const saml = { sign_in_address: `https://${host}/sign-in`, certificates: [this.key.cert] };
-    const set = await this.api<{ try_address: string; return_address: string }>(
-      "PATCH",
-      `${logins}/${id}`,
-      { issuer: THEM, saml },
-    );
-    return { owner, tried: set.try_address, answers: set.return_address, id };
-  }
-
-  async close() {
-    for (const context of this.contexts) await context.close();
-    for (const server of this.servers) {
-      (server as http.Server).closeAllConnections();
-      server.close();
-    }
-    await this.hallkeep.stop();
-  }
-}
-
-async function walk(
-  browser: Browser,
-  complaints: string[],
-  goes: (around: Around) => Promise<void>,
-) {
-  const around = await Around.open(browser, complaints);
-  try {
-    await goes(around);
-  } finally {
-    await around.close();
+    const set = await around.api("PATCH", `/${id}`, { issuer: THEM, saml });
+    return { owner, id, tried: set.try_address, answers: set.return_address };
   }
 }
 
@@ -230,8 +84,9 @@ const cookies = async (page: Page) =>
 
 for (const host of THEIRS) {
   test(`an owner tries it and comes back from ${host}`, async ({ browser, complaints }) => {
-    await walk(browser, complaints, async (around) => {
-      const { owner, tried, answers } = await around.setUp(host);
+    const northwind = new Northwind();
+    await northwind.walk(browser, complaints, async (around) => {
+      const { owner, tried, answers } = await northwind.setUp(around, host);
       const goes = async () => {
         await owner.goto(tried);
         await press(owner, "Go on to Northwind");
@@ -249,7 +104,7 @@ for (const host of THEIRS) {
       expect(came).toMatchObject({ asked: "GET answer", cookies: true, sets: false });
 
       // One that says something else than was signed: whoever set off is told why.
-      around.holds = false;
+      northwind.holds = false;
       await goes();
       await expect(owner.getByText("You can mend this")).toBeVisible();
 
@@ -269,13 +124,10 @@ test("whoever connected their account signs in by it at a browser that knows not
   browser,
   complaints,
 }) => {
-  await walk(browser, complaints, async (around) => {
-    const { owner } = await around.setUp("sso.northwind.example");
-    const { database } = around.hallkeep;
-    const rules = JSON.stringify({ methods: ["passkey", "outside_login"], second_step: false });
-    await database`UPDATE organizations SET rules = ${rules}::text::jsonb`;
-    // Only SQL turns one on yet.
-    await database`UPDATE outside_logins SET disabled_at = NULL`;
+  const northwind = new Northwind();
+  await northwind.walk(browser, complaints, async (around) => {
+    const { owner, id } = await northwind.setUp(around, "sso.northwind.example");
+    await around.turnOn(id);
 
     const fresh = await around.somebody();
     const comes = async (page: Page) => {
@@ -287,11 +139,7 @@ test("whoever connected their account signs in by it at a browser that knows not
       "Northwind Dental does not know this Northwind account yet",
     );
 
-    // The sign-in page is not for somebody who is signed in, so they take the link that it has.
-    const [login] = await database`SELECT id FROM outside_logins`;
-    await owner.goto(`https://${OURS}/outside/go/${login?.id}`);
-    await press(owner, "Connect");
-    await expect(owner).toHaveURL(CONSOLE);
+    await around.connects(owner, id);
 
     around.seen.length = 0;
     await comes(fresh);
