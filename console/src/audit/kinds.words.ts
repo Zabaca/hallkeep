@@ -61,6 +61,18 @@ export const kinds: Record<string, Kind> = {
     "membership that ended",
     "memberships that ended",
   ),
+  departure_ticked: sought(
+    "Something left to do was ticked",
+    "ticks",
+    "line ticked as done",
+    "lines ticked as done",
+  ),
+  departure_unticked: sought(
+    "A tick was taken back",
+    "ticks taken back",
+    "tick that was taken back",
+    "ticks that were taken back",
+  ),
   leave_date_set: sought(
     "A date of leaving was set",
     "dates of leaving",

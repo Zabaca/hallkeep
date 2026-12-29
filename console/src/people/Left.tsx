@@ -27,6 +27,10 @@ import { until as afterUntil, moment } from "./moment.ts";
 import { NameOut } from "./NameOut.tsx";
 import { words as shared } from "./shared.words.ts";
 import "./people.css";
+import "./print.css";
+import { Done } from "./Done.tsx";
+import { makerOf } from "./maker.ts";
+import { useOpenedToPrint } from "./use-opened-to-print.ts";
 
 type Person = Answer<"get", "/people/{person}">;
 
@@ -152,13 +156,20 @@ const Written = ({ person }: { person: Person }) => {
       </Headline>
       {back?.is_here === false && <p>{words.ownStays}</p>}
       <Loaded of={departure.load} what={words.hand.title}>
-        {(report) => <Report report={report} />}
+        {(report) => <Report report={report} removed={person.name_removed_at !== null} />}
       </Loaded>
     </>
   );
 };
 
-const Report = ({ report }: { report: Departure }) => {
+const Report = ({
+  report,
+  removed = false,
+}: {
+  report: Departure;
+  /** Whether their name and address were taken out since. */
+  removed?: boolean;
+}) => {
   const organization = useOrganization();
   const { show } = useOpen();
   const until = Date.parse(report.tokens_until ?? "");
@@ -178,22 +189,22 @@ const Report = ({ report }: { report: Departure }) => {
   // Why an account is to be removed, where one is: not where they keep it as a customer.
   const removes = used.some((app) => app.account === "by_hand");
   const agents = agentsOf(report);
+  // The colour goes once each account that waits has been seen to.
+  const waits = used.some((app) => app.account !== "customer" && app.ticked === null);
+  // Who can have the old account: whoever is invited at their address next, and they themselves.
+  const theirs = apps.filter((app) => app.account !== "customer");
+  const open = theirs.filter((app) => app.anybody_may_sign_up).map((app) => app.title);
+  const page = useRef<HTMLDivElement>(null);
+  useOpenedToPrint(page);
   // Null only when the log could not be read at all, and then no app is said to be unused.
   const since = report.log_since === null ? "" : afterUntil(report.log_since);
   const unread = unreadOf(report);
   const files = report.files.length + report.files_unknown.length;
   const { by, at } = report;
-  const who =
-    by === null
-      ? undefined
-      : by.id === organization.caller.id
-        ? words.you
-        : by.kind === "operator"
-          ? words.operator
-          : (by.name ?? undefined);
+  const who = by === null ? undefined : makerOf(organization, by);
 
   return (
-    <>
+    <div className="stack report" ref={page}>
       <div className="stack-tight">
         {at !== null && <p className="soft">{words.ended(moment(at), who)}</p>}
         {report.due !== null && <p className="soft">{words.onDate(moment(report.due))}</p>}
@@ -206,7 +217,7 @@ const Report = ({ report }: { report: Departure }) => {
 
       <Section title={words.hand.title}>
         {used.length > 0 ? (
-          <div className="waiting ask">
+          <div className={waits ? "waiting ask" : "stack"}>
             {removes && <p>{words.hand.same}</p>}
             <Lines label={words.hand.title}>
               {used.map((app) => (
@@ -223,6 +234,7 @@ const Report = ({ report }: { report: Departure }) => {
                     <b>{todoFor(app)}</b> {noticeOf(app)}
                   </p>
                   <OpenApp app={app} />
+                  <Done report={report} of={app} what={words.done.app(app.title)} />
                 </li>
               ))}
             </Lines>
@@ -249,11 +261,20 @@ const Report = ({ report }: { report: Departure }) => {
         )}
         {(agents.length > 0 || report.invitations.length > 0 || files > 0) && (
           <Lines label={words.hand.title}>
-            {agents.length > 0 && (
-              <li className="outcome">
-                <p>{words.hand.keys(shared.list(agents))}</p>
-              </li>
-            )}
+            {report.keys.map((key) => {
+              const same = report.keys.filter((one) => one.agent.id === key.agent.id);
+              const at = same.indexOf(key) + 1;
+              return (
+                <li key={key.id} className="outcome">
+                  <p>{words.hand.key(key.agent.name, at, same.length)}</p>
+                  <Done
+                    report={report}
+                    of={key}
+                    what={words.done.key(key.agent.name, at, same.length)}
+                  />
+                </li>
+              );
+            })}
             {report.invitations.map((one) => (
               <li key={one.id} className="outcome">
                 <p>{words.hand.invitation(one.address)}</p>
@@ -264,15 +285,17 @@ const Report = ({ report }: { report: Departure }) => {
                 >
                   {words.hand.see}
                 </button>
+                <Done report={report} of={one} what={words.done.invitation(one.address)} />
               </li>
             ))}
-            {report.files.map(({ file, in_effect, planned_at }) => (
-              <li key={file} className="outcome">
+            {report.files.map((named) => (
+              <li key={named.file} className="outcome">
                 <p>
-                  {in_effect || planned_at === null
-                    ? words.hand.file(file)
-                    : words.hand.planned(file, moment(planned_at))}
+                  {named.in_effect || named.planned_at === null
+                    ? words.hand.file(named.file)
+                    : words.hand.planned(named.file, moment(named.planned_at))}
                 </p>
+                <Done report={report} of={named} what={words.done.file(named.file)} />
               </li>
             ))}
             {report.files_unknown.map((file) => (
@@ -282,6 +305,8 @@ const Report = ({ report }: { report: Departure }) => {
             ))}
           </Lines>
         )}
+        {theirs.length > 0 && !removed && <p>{words.hand.next(report.person.address)}</p>}
+        {open.length > 0 && <p>{words.hand.openToAll(shared.list(open))}</p>}
         {now < until && <p>{words.until(clockTime(new Date(until)))}</p>}
         <p className="soft small">
           {words.unseen} {!removes && (used.length === 0 || unused.length > 0) && words.ownPassword}{" "}
@@ -300,7 +325,10 @@ const Report = ({ report }: { report: Departure }) => {
           ))}
         </Lines>
       </details>
-    </>
+      <div className="buttons">
+        <Button onClick={() => window.print()}>{words.print}</Button>
+      </div>
+    </div>
   );
 };
 

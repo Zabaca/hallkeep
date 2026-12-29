@@ -270,10 +270,15 @@ fn sign_ins(app: &Value, is_before: bool) -> String {
     }
 }
 
+/// What the report has for the address of somebody whose name was taken out.
+const NO_ADDRESS: &str = "removed@invalid";
+
 /// What an app that knows people by their address can do with it, once anybody else has it.
 fn next_holder(report: &Value) -> Option<String> {
     let mut apps = items(report, "/apps").iter();
-    apps.any(|app| !is_customer(app)).then(|| {
+    // Where the address was taken out of what the organization keeps, there is none to name.
+    let known = text(report, "/person/address") != NO_ADDRESS;
+    (known && apps.any(|app| !is_customer(app))).then(|| {
         format!(
             "An app that knows people by their address may give whoever has {} next the old account. Close it there before that address is invited again.",
             text(report, "/person/address")
