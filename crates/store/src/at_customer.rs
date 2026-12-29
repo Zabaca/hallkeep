@@ -268,12 +268,15 @@ impl Tx<InOrganization> {
             .collect()
     }
 
-    /// Whether the key may not let them in: the organization took the app from them since it last gave it (migration
-    /// 0065), or they signed up there and nobody has let them into the app, so that they wait for a yes or had a no.
+    /// Whether the key may not let them in: the organization took the app from them, or said no to their asking for
+    /// it, since it last gave it (migration 0065); their asking for it is open; or they signed up there and nobody
+    /// has let them into the app.
     async fn was_taken(&mut self, app: AppId, member: MembershipId) -> Result<()> {
         let taken: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM app_access_taken
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3)
+            OR EXISTS (SELECT FROM access_requests WHERE organization_id = $1 AND app_id = $2
+                AND membership_id = $3 AND expires_at > now())
             OR EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1 AND m.id = $3 AND m.is_stranger
                 AND NOT EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = $2
                     AND (a.membership_id = $3 OR a.group_id IN (SELECT g.group_id FROM group_members g
@@ -568,7 +571,7 @@ mod tests {
     use crate::customers::ByAddress;
     use crate::customers::tests::{customer, full, key};
     use crate::invitations::tests::joins;
-    use crate::testing::{Fixture, patient, until};
+    use crate::testing::{Fixture, open, patient, until};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
@@ -619,6 +622,24 @@ mod tests {
     }
 
     impl There {
+        /// Robin asks for the app there, and an admin has not answered.
+        async fn asks(&self) -> AccessRequestId {
+            let a = &self.fixture.a;
+            let id = AccessRequestId::new();
+            let sql = format!(
+                "INSERT INTO access_requests
+                    (organization_id, id, app_id, membership_id, person_id, created_at, expires_at)
+                VALUES ('{}', '{}', '{}', '{}', '{}', now(), now() + interval '9 days')",
+                self.id,
+                id.as_uuid(),
+                a.app,
+                self.robin.as_uuid(),
+                a.member.person.as_uuid()
+            );
+            self.fixture.database.run(sql).await;
+            id
+        }
+
         async fn admin_gives(&self, to: Holder<MembershipId, Ref<GroupId>>) -> AccessId {
             let app = Ref::Id(self.fixture.a.app);
             let given = self
@@ -1331,6 +1352,125 @@ mod tests {
                 there.robin.as_uuid()
             );
             assert_eq!(there.fixture.database.value(has).await, "0", "{told_no}");
+        }
+    }
+
+    /// Refusal R58: a no at the customer is as good as a taking, and while somebody's asking is open there the key
+    /// does not answer it. That holds for a member as for whoever signed up from outside, also with another app.
+    #[tokio::test]
+    async fn the_key_gives_nobody_what_they_asked_for() {
+        for (stranger, told_no) in [(false, false), (false, true), (true, false), (true, true)] {
+            for invites in [false, true] {
+                let case = (stranger, told_no, invites);
+                let there = there().await;
+                let (store, app) = (&there.fixture.store, there.fixture.a.app);
+                let robin = there.robin.as_uuid();
+                let id = there.asks().await;
+                if stranger {
+                    let b = &there.fixture.b;
+                    let sql = format!(
+                        "UPDATE memberships SET is_stranger = true WHERE id = '{robin}';
+                        SET session_replication_role = replica;
+                        INSERT INTO app_organizations
+                            (organization_id, app_id, served_organization_id, owner_title, made_for_app)
+                        VALUES ('{}', '{}', '{}', 'B', false)",
+                        b.organization, b.app, there.id
+                    );
+                    there.fixture.database.run(sql).await;
+                    let to = Holder::Person(there.robin);
+                    let other = Ref::Id(b.app);
+                    let given = store.grant(&there.admin, &other, &to, None, None, now());
+                    drop(given.await.unwrap());
+                }
+                if told_no {
+                    let no = Answer::No { reason: None };
+                    let answered = store
+                        .answer_access_request(&there.admin, id, &no, now())
+                        .await;
+                    answered.unwrap();
+                }
+                let done = if invites {
+                    let new = there.invitation();
+                    let done = store.invite_to_app(&there.key, &new, now()).await;
+                    done.map(drop)
+                } else {
+                    let done = store.give_app(&there.key, there.robin, None).await;
+                    done.map(drop)
+                };
+                let decides = Err(Error::Management(Failure::TheirAdminDecides));
+                assert_eq!(done, decides, "{case:?}");
+                let has = format!(
+                    "SELECT format('%s %s %s',
+                    (SELECT count(*) FROM access WHERE membership_id = '{robin}' AND app_id = '{app}'),
+                    (SELECT count(*) FROM access_requests WHERE membership_id = '{robin}'),
+                    (SELECT count(*) FROM app_access_taken WHERE membership_id = '{robin}'))"
+                );
+                let is = there.fixture.database.value(has).await;
+                assert_eq!(is, if told_no { "0 0 1" } else { "0 1 0" }, "{case:?}");
+                // A person there gives the app, by name or by a group, and the key may again.
+                if invites {
+                    there.by_name().await;
+                } else {
+                    there.joins_the_group().await;
+                    there.to_the_group().await;
+                }
+                assert!(!there.is_kept().await, "{case:?}");
+                there.key_may_give().await;
+            }
+        }
+    }
+
+    /// Refusal R58: a no and a giving by the key at the same moment, from two copies of the program, in both
+    /// orders. Whichever is second waits for the first and sees it.
+    #[tokio::test]
+    async fn a_no_and_a_giving_at_the_same_moment_give_nothing() {
+        for no_first in [true, false] {
+            let there = there().await;
+            let id = there.asks().await;
+            let database = &there.fixture.database;
+            let mut holds = database.superuser().await;
+            let hold = format!(
+                "BEGIN; SELECT FROM organizations WHERE id = '{}' FOR NO KEY UPDATE",
+                there.id
+            );
+            holds.execute(AssertSqlSafe(hold)).await.unwrap();
+
+            let waiting = "SELECT count(*) FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            let says_no = {
+                let (store, admin) = (patient(&there.fixture.store), there.admin.clone());
+                async move {
+                    let no = Answer::No { reason: None };
+                    let done = store.answer_access_request(&admin, id, &no, now()).await;
+                    done.map(drop)
+                }
+            };
+            let gives = {
+                let other = patient(&open(&database.url()).await);
+                let (key, robin) = (there.key.clone(), there.robin);
+                async move { other.give_app(&key, robin, None).await.map(drop) }
+            };
+            let waits = async |many: &'static str| database.value(waiting).await == many;
+            let (says_no, gives) = if no_first {
+                let says_no = tokio::spawn(says_no);
+                until("the no waits", async || waits("1").await).await;
+                (says_no, tokio::spawn(gives))
+            } else {
+                let gives = tokio::spawn(gives);
+                until("the giving waits", async || waits("1").await).await;
+                (tokio::spawn(says_no), gives)
+            };
+            until("both wait", async || waits("2").await).await;
+            holds.execute("COMMIT").await.unwrap();
+
+            assert_eq!(says_no.await.unwrap(), Ok(()), "{no_first}");
+            let decides = Err(Error::Management(Failure::TheirAdminDecides));
+            assert_eq!(gives.await.unwrap(), decides, "{no_first}");
+            let has = format!(
+                "SELECT count(*) FROM access WHERE membership_id = '{}'",
+                there.robin.as_uuid()
+            );
+            assert_eq!(database.value(has).await, "0", "{no_first}");
         }
     }
 }
