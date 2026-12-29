@@ -365,9 +365,10 @@ impl Tx<InOrganization> {
     }
 
     /// The highest role of whoever was known to one of these and is nobody there with this change: another account
-    /// under the same id, as that was said just now; the app itself, under the id that it gives up; and one with
-    /// another id, at an address that the app gets. Nobody here reaches somebody who never belonged here, so for
-    /// them it is an owner's.
+    /// under the same id, as that was said just now; the app itself, when it gets another id; and one with another
+    /// id, at an address that the app gets. An app knows whoever it was told of, under whatever id it had then, as
+    /// [`Tx::known_by_name`] has it, and here those who have left are among them. Nobody here reaches somebody who
+    /// never belonged here, so for them it is an owner's.
     async fn role_to_set_aside(&mut self, shares: &SamlShares) -> Result<Role> {
         let is = &shares.is;
         let gets_id = shares.had_id() != Some(&*is.id);
@@ -382,14 +383,14 @@ impl Tx<InOrganization> {
             JOIN saml_names n ON n.organization_id = $1 AND n.app_id = k.app_id
                 AND n.entity_id = k.entity_id
             LEFT JOIN memberships m ON m.organization_id = $1 AND m.person_id = n.person_id
-            WHERE k.organization_id = $1 AND CASE WHEN k.entity_id = $3 THEN k.app_id = ANY ($4)
-                ELSE (k.app_id = $2 AND k.entity_id = $5) OR k.addresses && $6 END",
+            WHERE k.organization_id = $1 AND (k.app_id = ANY ($4) OR k.entity_id <> $3
+                AND ((k.app_id = $2 AND $5) OR k.addresses && $6))",
         )
         .bind(self.organization())
         .bind(shares.app.id.as_uuid())
         .bind(&is.id)
         .bind(each(&shares.apart, |one| one.as_uuid()))
-        .bind(shares.had_id())
+        .bind(gets_id)
         .bind(gets)
         .fetch_all(self.connection())
         .await?;
@@ -1629,6 +1630,8 @@ mod tests {
         SaidLater,
         SaidAsItMoves,
         AnotherId,
+        AnotherIdOnceMore,
+        BesideOneThatHadAnotherId,
         MadeAgainWithAnotherId,
         MovedThere,
     }
@@ -1646,6 +1649,8 @@ mod tests {
                 Aside::SaidLater,
                 Aside::SaidAsItMoves,
                 Aside::AnotherId,
+                Aside::AnotherIdOnceMore,
+                Aside::BesideOneThatHadAnotherId,
                 Aside::MadeAgainWithAnotherId,
                 Aside::MovedThere,
             ] {
@@ -1673,10 +1678,24 @@ mod tests {
                 if matches!(how, Aside::MovedThere) {
                     remove(store, &fixture.a, first).await;
                 }
-                if how == Aside::AnotherId {
+                let is_once_more = matches!(
+                    how,
+                    Aside::AnotherIdOnceMore | Aside::BesideOneThatHadAnotherId
+                );
+                if is_once_more || how == Aside::AnotherId {
                     // Nothing is said of anybody by hand, or its id were fixed.
                     let none = "DELETE FROM saml_person_ids";
                     fixture.database.run(none).await;
+                }
+                if is_once_more {
+                    // It knows them still, though nobody came since.
+                    let moved = SamlChange {
+                        id: Some(OTHER.to_owned()),
+                        ..answers_at("https://other.example.com/saml")
+                    };
+                    let app = Ref::Id(first);
+                    let moved = store.change_saml_app(&owner, &app, None, &moved).await;
+                    moved.unwrap();
                 }
                 let sets_aside = async |by: &Acting| {
                     let app = Ref::Id(second);
@@ -1702,6 +1721,12 @@ mod tests {
                             .await
                         }
                         Aside::AnotherId => changes(with_id(OTHER)).await,
+                        Aside::AnotherIdOnceMore => {
+                            changes(with_id("https://third.example.com")).await
+                        }
+                        Aside::BesideOneThatHadAnotherId => {
+                            adds(connection(OTHER, SECOND), true).await
+                        }
                         Aside::MadeAgainWithAnotherId => {
                             adds(connection(OTHER, ANSWERS), false).await
                         }
