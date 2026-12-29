@@ -627,8 +627,8 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 fn no_report(none: Reported) -> Problem {
     const BEFORE: &str = "For what would end if they left now, use \"GET /api/v1/organizations/{organization}/people/{person}/departure?before=true\".";
     let (code, detail, fix) = match none {
-        Reported::Of(_) => unreachable!("there is a report"),
-        Reported::NeverLeft => (
+        // No caller hands a report here: who has one reads it.
+        Reported::Of(_) | Reported::NeverLeft => (
             Code::DepartureNotFound,
             "There is no report on this person, because they have not left.".to_owned(),
             BEFORE,
