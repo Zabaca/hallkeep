@@ -66,7 +66,7 @@ impl There {
             app: a.app,
             title: "Lakeside Bakery".to_owned(),
             owner: "owner@example.com".to_owned(),
-            owner_mark: None,
+            owner_counted: None,
             link: NewLink {
                 hash: [7; 32],
                 letter: None,

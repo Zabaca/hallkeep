@@ -34,6 +34,9 @@ pub const MOST_LETTERS_IN_A_DAY: i64 = 100_000;
 
 /// The same to one address, which may belong to somebody who wants nothing of it.
 pub const LETTERS_TO_ONE_IN_A_DAY: i64 = 5;
+/// To one address about the customers of all apps of one organization. Each app has its five of them, or an
+/// organization with many apps could fill a stranger's mailbox.
+pub const LETTERS_TO_ONE_OVER_APPS_IN_A_DAY: i64 = 10;
 
 /// An invitation as its organization sees it. The link itself nobody can read again.
 #[derive(Clone, Debug, PartialEq, Eq)]

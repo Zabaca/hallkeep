@@ -241,10 +241,10 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &app).await.map_err(failed)?;
     let (of, title) = (by.customer(), seen.title);
     let link = letter_to_owner(&call, of, &title, &app.title, &address).await?;
-    let address_mark = counted_address(&call.ring, by.owner(), by.app(), &address);
+    let counted = counted_address(&call.ring, by.owner(), by.app(), &address);
     let new = InvitesToApp {
         address,
-        address_mark,
+        counted,
         role,
         link,
     };

@@ -356,9 +356,7 @@ impl Tx<InOrganization> {
         let customer = hallkeep_core::OrganizationId::from_uuid(tx.organization());
         let mut owner = tx.in_organization(by.owner()).await?;
         owner.may_write_for_app(letters_a_day, now).await?;
-        owner
-            .writes_to_for_a_customer(&new.address_mark, now)
-            .await?;
+        owner.writes_to_for_a_customer(&new.counted, now).await?;
         let title: Mention<hallkeep_core::OrganizationId> = owner.customer_named(by).await?;
         owner.word.key = Some(by.key());
         let invited = Event::CustomerInvited {
@@ -550,7 +548,7 @@ mod tests {
 
     use super::*;
     use crate::customers::ByAddress;
-    use crate::customers::tests::{customer, full, key};
+    use crate::customers::tests::{counted, customer, full, key};
     use crate::invitations::tests::joins;
     use crate::testing::{Fixture, patient, until};
 
@@ -656,7 +654,7 @@ mod tests {
         fn invitation(&self) -> InvitesToApp {
             InvitesToApp {
                 address: ADDRESS.to_owned(),
-                address_mark: [1; 32],
+                counted: counted([1; 32]),
                 role: None,
                 link: NewLink {
                     hash: *Uuid::now_v7().as_bytes().repeat(2).first_chunk().unwrap(),
@@ -850,7 +848,7 @@ mod tests {
         let few = store.with_letters_a_day(3);
         let to = |address: &str| InvitesToApp {
             address: address.to_owned(),
-            address_mark: [address.as_bytes()[0]; 32],
+            counted: counted([address.as_bytes()[0]; 32]),
             ..there.invitation()
         };
         for address in ["one@example.com", "two@example.com"] {

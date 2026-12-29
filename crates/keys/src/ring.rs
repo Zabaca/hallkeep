@@ -73,7 +73,7 @@ pub enum Purpose {
     /// outside login.
     OutsideBegun,
     /// Nothing sealed: the mark of an address that letters of an app went to, by which they are counted. Its owner
-    /// is the organization of the app, and its row the app.
+    /// is the organization of the app, and its row the app, or the organization again for all its apps together.
     LettersToAnAddress,
 }
 
@@ -92,6 +92,14 @@ impl Place {
             purpose: Purpose::LettersToAnAddress,
             owner: organization.as_uuid(),
             row: app.as_uuid(),
+        }
+    }
+
+    pub fn letters_over_apps(organization: OrganizationId) -> Self {
+        Self {
+            purpose: Purpose::LettersToAnAddress,
+            owner: organization.as_uuid(),
+            row: organization.as_uuid(),
         }
     }
 

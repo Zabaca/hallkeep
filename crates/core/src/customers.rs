@@ -227,6 +227,15 @@ impl Rules {
     }
 }
 
+/// An address as the letters about the customers of apps are counted: marks that only this server can make.
+#[derive(Clone, Copy)]
+pub struct CountedAddress {
+    /// Of the address and the app.
+    pub of_app: [u8; 32],
+    /// Of the address alone, the same for all apps of the organization.
+    pub over_all: [u8; 32],
+}
+
 /// An organization to make for an app, with a link for its first owner.
 #[derive(Clone)]
 pub struct NewCustomer {
@@ -235,9 +244,9 @@ pub struct NewCustomer {
     pub app: AppId,
     pub title: String,
     pub owner: String,
-    /// The owner's address as the letters of this app to it are counted: a mark that only this server can make.
+    /// The owner's address as letters to it are counted.
     /// None for the organization that people sign up into, which no key makes and which is not counted.
-    pub owner_mark: Option<[u8; 32]>,
+    pub owner_counted: Option<CountedAddress>,
     pub link: NewLink,
     /// The app's own id for it, one for each customer of the app.
     pub their_id: Option<String>,
@@ -419,8 +428,8 @@ pub struct AppPeople {
 #[derive(Clone)]
 pub struct InvitesToApp {
     pub address: String,
-    /// The address as the letters of this app to it are counted, as in [`NewCustomer::owner_mark`].
-    pub address_mark: [u8; 32],
+    /// The address as letters to it are counted.
+    pub counted: CountedAddress,
     /// The app's role, by its name or id.
     pub role: Option<Ref<RoleId>>,
     /// Used only for somebody who does not belong there yet.
