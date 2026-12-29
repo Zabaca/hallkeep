@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::provisioning::{Kind, Part};
+use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted, PlanId,
@@ -641,6 +641,18 @@ pub enum Event {
         /// How many there were of each kind that the yes covers.
         counts: BTreeMap<Kind, u32>,
     },
+    /// Somebody read whose an account in an app seems to be, and said that it is this person's.
+    AccountAnswered {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        answer: YesTo,
+        /// Whose it was here until then, or who has left and whose id was in it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<Named<MembershipId>>,
+        /// Others here who have one of the addresses that were in it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        beside: Vec<Named<MembershipId>>,
+    },
 
     // 44
     /// It is turned off, and brings in nobody.
@@ -934,6 +946,7 @@ impl Event {
             | Self::SamlIdShared { .. }
             // 33. They can open the app as before.
             | Self::AccountsAgreed { .. }
+            | Self::AccountAnswered { .. }
             // 44. Nobody came in by it yet.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
@@ -1042,6 +1055,7 @@ impl Event {
         "saml_answer_too_long",
         "saml_id_shared",
         "accounts_agreed",
+        "account_answered",
         // 40
         "signed_up",
         // 44
@@ -1921,6 +1935,31 @@ mod tests {
                 json!({
                     "kind": "accounts_agreed", "app": wiki, "preview": id, "part": "usual",
                     "counts": { "make": 40, "turn_off": 2 },
+                }),
+            ),
+            (
+                Event::AccountAnswered {
+                    app: app.clone(),
+                    member: member.clone(),
+                    answer: YesTo::TakeOver,
+                    had_by: None,
+                    beside: Vec::new(),
+                },
+                json!({
+                    "kind": "account_answered", "app": wiki, "member": robin, "answer": "take_over",
+                }),
+            ),
+            (
+                Event::AccountAnswered {
+                    app: app.clone(),
+                    member: member.clone(),
+                    answer: YesTo::HandOver,
+                    had_by: Some(member.clone()),
+                    beside: vec![member.clone()],
+                },
+                json!({
+                    "kind": "account_answered", "app": wiki, "member": robin, "answer": "hand_over",
+                    "had_by": robin, "beside": [robin],
                 }),
             ),
             // 40

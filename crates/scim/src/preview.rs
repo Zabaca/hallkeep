@@ -95,9 +95,12 @@ impl Step {
     /// The same, and the one that somebody has to look at first.
     pub fn asks_about(&self) -> Option<&AppAccount> {
         match self {
-            Self::Unclear(Unclear::AnotherId(account) | Unclear::NoLongerFits(account)) => {
-                Some(account)
-            }
+            Self::Unclear(
+                Unclear::AnotherId(account)
+                | Unclear::NoLongerFits(account)
+                | Unclear::SomebodyElses { account, .. },
+            ) => Some(account),
+            Self::Unclear(Unclear::SeveralPeople { account, .. }) => account.as_ref(),
             step => step.account(),
         }
     }
@@ -303,11 +306,15 @@ pub enum Unclear {
     /// else.
     SeveralAccounts(Vec<AccountId>),
     /// Others here have the same address, or the one account is just as much theirs: by its id, or because
-    /// one of its addresses is this person's and another one is theirs. They are named.
-    SeveralPeople(Vec<Who>),
+    /// one of its addresses is this person's and another one is theirs. They are named, and the account where there
+    /// is just one.
+    SeveralPeople {
+        who: Vec<Who>,
+        account: Option<AppAccount>,
+    },
     /// The account with their address, or the one that was theirs before, is known to be another person's
     /// here, or that of somebody who has left and whose account is still known.
-    SomebodyElses(Who),
+    SomebodyElses { who: Who, account: AppAccount },
     /// That account has an id from somewhere else: another system looks after it, or the app gave its own id
     /// out a second time. Its `external_id` says which. It is left alone until a person says yes to it for
     /// them, which is [`App::take_over`](crate::App), or takes that id out in the app.

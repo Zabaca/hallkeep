@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
-use hallkeep_core::provisioning::{Kind, Part};
+use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
@@ -374,6 +374,16 @@ pub struct Details {
     part: Option<String>,
     #[schema(nullable = false)]
     counts: Option<AgreedCounts>,
+    /// What a yes to somebody's account in an app was: `theirs`, `take_over`, `hand_over`, `turn_off` or `delete`.
+    #[schema(nullable = false, example = "theirs")]
+    answer: Option<String>,
+    /// Whose the account was here until then, and who has none in the app now. With `take_over` it is somebody who had
+    /// left, and whose id was in it.
+    #[schema(nullable = false)]
+    had_by: Option<Who>,
+    /// Others here who had one of the addresses that were in the account.
+    #[schema(nullable = false)]
+    beside: Option<Vec<Who>>,
     // 40
     /// The app that an organization was made for, as a customer of whoever has the app.
     #[schema(nullable = false)]
@@ -1212,6 +1222,34 @@ pub fn did(event: &Event) -> String {
                 format!("had accounts in {} deleted: {}", app(one), accounts(counts))
             }
         },
+        Event::AccountAnswered {
+            app: one,
+            member,
+            answer,
+            had_by,
+            ..
+        } => {
+            let (app, whose) = (app(one), member.name.as_str());
+            match answer {
+                YesTo::Theirs => format!("said which account in {app} is that of {whose}"),
+                YesTo::TakeOver if let Some(had) = had_by => format!(
+                    "gave {whose} an account in {app} that had the id of {}, who had left",
+                    had.name
+                ),
+                YesTo::TakeOver => format!(
+                    "gave {whose} an account in {app} that another system looked after, or that was somebody else's"
+                ),
+                YesTo::HandOver => match had_by {
+                    Some(had) => format!(
+                        "said that an account in {app} is that of {whose} now, and not of {} any more",
+                        had.name
+                    ),
+                    None => format!("gave {whose} an account in {app} that was somebody else's"),
+                },
+                YesTo::TurnOff => format!("had the account of {whose} in {app} closed"),
+                YesTo::Delete => format!("had the account of {whose} in {app} deleted"),
+            }
+        }
         // 10b
         Event::TriesRefused {
             what,
