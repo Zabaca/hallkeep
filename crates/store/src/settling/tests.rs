@@ -1702,7 +1702,22 @@ async fn whose_a_workspace_is_is_said_by_a_person_who_may() {
     let robin = inside(&setup.fixture.store, a, &a.member).await;
     let said = store.say_whose_workspace(&robin, &app, None, Some(0)).await;
     assert_eq!(said, Err(NotAllowed::Permission.into()));
-    assert!(!setup.is_said_whose().await);
+    // Whoever signed in long ago shows that it is them now.
+    for (minutes, said) in [
+        (16, Err(ApprovalFailure::SignInAgain.into())),
+        (1, Ok(true)),
+    ] {
+        let ago = format!(
+            "SET session_replication_role = replica;
+            UPDATE session_proofs SET proven_at = now() - interval '{minutes} minutes'"
+        );
+        setup.fixture.database.run(ago).await;
+        let is = store
+            .say_whose_workspace(&setup.by, &app, None, Some(0))
+            .await;
+        assert_eq!(is.map(|is| is.own_workspace), said, "{minutes}");
+        assert_eq!(setup.is_said_whose().await, minutes == 1);
+    }
 }
 
 /// Refusal R40. Many are asked about at once, and nobody gets the answer that another one's app or account gives.
