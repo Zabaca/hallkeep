@@ -617,6 +617,7 @@ pub fn has(address: &str, name: &str) -> Person {
         account: None,
         known_as: Vec::new(),
         other_id: None,
+        turned_off: None,
         should: Should::Have(Profile {
             address: address.to_owned(),
             name: name.to_owned(),

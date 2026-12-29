@@ -313,6 +313,8 @@ impl Event {
             | Self::OrganizationBroughtBack { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
+            // Only Hallkeep itself writes it.
+            | Self::AccountDeletionSent { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -525,6 +527,7 @@ impl Event {
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
+            | Self::AccountDeletionSent { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -663,6 +666,7 @@ impl Event {
             | Self::SamlIdShared { app, .. }
             | Self::AccountsAgreed { app, .. }
             | Self::AccountAnswered { app, .. }
+            | Self::AccountDeletionSent { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
