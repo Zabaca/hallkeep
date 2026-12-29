@@ -1529,7 +1529,7 @@ impl From<OrganizationFailure> for Problem {
             OrganizationFailure::NameRemovedByOwner => Self::new(
                 Code::NameRemovedByOwner,
                 "Only an owner of the organization takes out somebody's name, signed in, and no key. Nothing was changed.",
-                "Ask an owner of the organization to do it.",
+                "Ask an owner of the organization to do it. Whoever runs Hallkeep can too, with \"hallkeep remove-name\".",
             ),
             OrganizationFailure::NotLeftLongEnough => Self::new(
                 Code::NotLeftLongEnough,

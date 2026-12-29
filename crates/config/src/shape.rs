@@ -731,6 +731,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Only a letter shows whether a mail server, its login and its password work together, so they are set and tried by hand. An exported file says when there are such settings.",
     ),
     (
+        "remove_name",
+        "It cannot be taken back, and is about one person who has left. An owner does it by hand.",
+    ),
+    (
         "end_organization",
         "Nobody ends an organization because a line is missing in a file. An owner does it by hand.",
     ),

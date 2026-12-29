@@ -950,6 +950,7 @@ mod tests {
             groups: Vec::new(),
             created_at: OffsetDateTime::UNIX_EPOCH,
             ended_at: None,
+            name_removed_at: None,
             changed: None,
         };
         let same = MemberChange {

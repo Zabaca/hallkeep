@@ -1,6 +1,7 @@
 -- An owner takes out the name and the address of somebody who left long ago (ticket 34). Their ids stay, so
 -- that what one person did and got still hangs together. Where they changed something for others, their name
--- stays until the log lets it go: that is what the log is for.
+-- stays until the log lets it go: that is what the log is for. What apps call them stays as well: somebody new
+-- with the same name would else come into their account there.
 
 ALTER TABLE memberships ADD COLUMN name_removed_at timestamptz;
 
@@ -25,16 +26,6 @@ CREATE POLICY forgetting_changes ON audit_log FOR UPDATE
     USING (scope_purpose() = 'forgetting' AND organization_id = scope_organization());
 CREATE POLICY forgetting_changes ON departures FOR UPDATE
     USING (scope_purpose() = 'forgetting' AND organization_id = scope_organization());
-DO $$
-DECLARE one text;
-BEGIN
-    FOREACH one IN ARRAY ARRAY['saml_person_ids', 'app_person_ids', 'known_elsewhere'] LOOP
-        EXECUTE format('CREATE POLICY forgetting_removes ON hallkeep.%I FOR DELETE
-            USING (hallkeep.scope_purpose() = ''forgetting''
-                AND organization_id = hallkeep.scope_organization())', one);
-    END LOOP;
-END
-$$;
 
 -- What an entry or a report says, without what somebody is called: their name wherever it stands with one of
 -- their ids, and their address wherever it stands alone. What stands there for an address has to be one, as the
@@ -69,7 +60,7 @@ BEGIN
 END
 $$;
 
--- The one way to change the log and the reports, and it forgets what apps call them. It asks by itself whether the membership ended long enough
+-- The one way to change the log and the reports. It asks by itself whether the membership ended long enough
 -- ago, since it can run with the rights of a superuser whom no policy holds, and it takes out names and
 -- addresses and nothing else. It reads the address, so it runs before the membership loses it.
 CREATE FUNCTION forget_in_the_log(organization uuid, membership uuid) RETURNS void
@@ -141,10 +132,6 @@ BEGIN
     UPDATE audit_log e SET actor_name = b.actor_name, details = b.details FROM bare b
     WHERE e.organization_id = organization AND e.id = b.id
         AND (e.actor_name IS DISTINCT FROM b.actor_name OR e.details IS DISTINCT FROM b.details);
-
-    DELETE FROM saml_person_ids WHERE organization_id = organization AND membership_id = membership;
-    DELETE FROM app_person_ids WHERE organization_id = organization AND person_id = gone.person_id;
-    DELETE FROM known_elsewhere WHERE organization_id = organization AND membership_id = membership;
 
     UPDATE departures d SET report = without_their_name(d.report, ids, addresses)
     WHERE d.organization_id = organization

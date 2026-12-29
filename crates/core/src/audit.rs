@@ -1423,6 +1423,12 @@ mod tests {
                 json!({ "kind": "membership_ended", "member": robin, "roles": ["member"] }),
             ),
             (
+                Event::NameRemoved {
+                    member: member.clone(),
+                },
+                json!({ "kind": "name_removed", "member": robin }),
+            ),
+            (
                 Event::GroupAdded {
                     group: group.clone(),
                 },

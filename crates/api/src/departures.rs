@@ -50,6 +50,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             takes: Takes::Flag,
         }]),
         Route::inside(
+            Method::GET,
+            "/people/{person}/name",
+            "get_name_kept",
+            "Lists the apps that go on knowing a person by their name or address once these are taken out.",
+            Permission::ReadAuditLog,
+            Shape::of::<NameKeptShown>(),
+            name_kept,
+        )
+        .more("Read it before \"DELETE\", which keeps what apps call them, so that nobody new with the same name comes into their account there."),
+        Route::inside(
             Method::DELETE,
             "/people/{person}/name",
             "remove_name",
@@ -58,8 +68,28 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<Person>(),
             remove_name,
         )
-        .more("Only an owner who is there may, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, its invitations, the log and the reports then say \"somebody who left\" and no address, and what apps called them is forgotten, so an app may take them for somebody new if they come back. Their ids stay, and their name stays where they changed something for others, as an admin or a helper, until the log lets it go. What somebody typed, such as a reason, is not looked through. Accounts that apps keep by themselves are not reached. It cannot be taken back."),
+        .more("Only an owner who is there may, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, its invitations, the log and the reports then say \"somebody who left\", with \"removed@invalid\" where their address was. What apps call them stays, so that nobody new with the same name comes into their account there: \"GET\" lists the apps. Their ids stay, and their name stays where they changed something for others, as an admin or a helper, until the log lets it go. What somebody typed, such as a reason, is not looked through. Accounts that apps keep by themselves are not reached. It cannot be taken back."),
     ]
+}
+
+/// Who goes on knowing somebody by what they were called.
+#[derive(Serialize, ToSchema)]
+#[schema(as = NameKept)]
+pub struct NameKeptShown {
+    apps: Vec<Short>,
+    #[schema(example = false)]
+    /// The server that they were moved from called them something, which is kept as well.
+    elsewhere: bool,
+}
+
+async fn name_kept<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let kept = call.storage.name_kept(&call.by, id).await.map_err(failed)?;
+    let apps = kept.apps.into_iter();
+    Ok(Answer::of(&NameKeptShown {
+        apps: apps.map(|app| Short::of(app, AppId::as_uuid)).collect(),
+        elsewhere: kept.is_from_elsewhere,
+    }))
 }
 
 /// The report on somebody who left, or on what would end if they did.

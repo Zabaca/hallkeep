@@ -1,17 +1,21 @@
 //! An owner takes out the name and the address of somebody who left long ago, for good (ticket 34). The log
-//! and the reports on those who left are changed by one function of the database (migration 0073), which also
-//! forgets what apps call them. The rest is here: the membership, its invitations and its accounts in apps.
+//! and the reports on those who left are changed by one function of the database (migration 0073). The rest
+//! is here: the membership and its invitations.
+//!
+//! What apps call them stays (`saml_person_ids`, `app_person_ids`, `known_elsewhere`, `app_accounts`), else
+//! somebody new with the same name would come into their account there.
 //!
 //! Text that a person typed, such as a reason, is not looked through.
 
 use hallkeep_core::{
-    Acting, Event, InvitationFilter, InvitationKind, MembershipId, Named, OrganizationFailure,
-    Page, Permission, Role, Through,
+    Acting, AppId, Event, InvitationFilter, InvitationKind, MembershipId, Mention, NameKept, Named,
+    OrganizationFailure, Page, Permission, Role, Through,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
 
 use crate::Store;
+use crate::called::name_in;
 use crate::error::Result;
 
 /// What stands where their name stood, and their address. The function of the database writes the same.
@@ -19,14 +23,59 @@ pub(crate) const SOMEBODY: &str = "somebody who left";
 pub(crate) const NO_ADDRESS: &str = "removed@invalid";
 
 impl Store {
+    /// Who goes on knowing them by what they were called, once their name is taken out.
+    pub(crate) async fn keeps_names_of(&self, by: &Acting, id: MembershipId) -> Result<NameKept> {
+        self.read_one_moment(by, |mut tx| async move {
+            tx.person_here(id).await?;
+            let apps = sqlx::query(
+                "SELECT a.id, a.name::text, a.title::text AS title FROM apps a
+                WHERE a.organization_id = $1 AND a.id IN (
+                    SELECT app_id FROM saml_person_ids WHERE organization_id = $1 AND membership_id = $2
+                    UNION SELECT i.app_id FROM app_person_ids i
+                        JOIN memberships m ON m.organization_id = $1 AND m.id = $2 AND m.person_id = i.person_id
+                        WHERE i.organization_id = $1
+                    UNION SELECT app_id FROM app_accounts WHERE organization_id = $1 AND membership_id = $2
+                        AND (account_id IS NOT NULL OR known_as <> '{}'))
+                ORDER BY a.title, a.id",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .fetch_all(tx.connection())
+            .await?;
+            let apps = apps
+                .iter()
+                .map(|row| {
+                    Ok(Mention {
+                        id: AppId::from_uuid(row.try_get("id")?),
+                        name: row.try_get("name")?,
+                        title: name_in(row, "title")?,
+                    })
+                })
+                .collect::<sqlx::Result<_>>()?;
+            let is_from_elsewhere = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM known_elsewhere WHERE organization_id = $1 AND membership_id = $2)",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .fetch_one(tx.connection())
+            .await?;
+            let kept = NameKept {
+                apps,
+                is_from_elsewhere,
+            };
+            Ok((tx, kept))
+        })
+        .await
+    }
+
     pub(crate) async fn forget(&self, by: &Acting, id: MembershipId) -> Result<()> {
         self.change(by, Permission::ManagePeople, |mut tx, judged| async move {
+            tx.person_here(id).await?;
             // Only whoever is there in person: no key has this, whatever its role.
             let in_person = matches!(by.through(), Through::Session { .. } | Through::Machine);
             if !in_person || judged.role() != Role::Owner {
                 return Err(OrganizationFailure::NameRemovedByOwner.into());
             }
-            tx.person_here(id).await?;
             let is = sqlx::query(
                 "SELECT address::text,
                     ended_at IS NOT NULL AND last_ended_at < now() - interval '30 days' AS is_long_gone,
@@ -75,23 +124,12 @@ impl Store {
             if !tx.invitations(&open, &first, now).await?.items.is_empty() {
                 return Err(OrganizationFailure::InvitedAgain.into());
             }
-            // The log, the reports, and what apps call them, which is often their name or their address. It reads
-            // the address, so it comes before the membership loses it.
+            // The log and the reports. It reads the address, so it comes before the membership loses it.
             sqlx::query("SELECT forget_in_the_log($1, $2)")
                 .bind(tx.organization())
                 .bind(id.as_uuid())
                 .execute(tx.connection())
                 .await?;
-            // The app's own id of the account stays, so that it is nobody else's here.
-            sqlx::query(
-                "UPDATE app_accounts SET known_as = '{}', other_id = NULL, seen = CASE WHEN seen IS NOT NULL
-                    THEN jsonb_build_object('should', seen -> 'should', 'wanted', seen -> 'wanted') END
-                WHERE organization_id = $1 AND membership_id = $2",
-            )
-            .bind(tx.organization())
-            .bind(id.as_uuid())
-            .execute(tx.connection())
-            .await?;
             sqlx::query(
                 "UPDATE invitations SET address = $4, name = $3
                 WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")",
@@ -176,14 +214,39 @@ mod tests {
         changed.unwrap();
     }
 
-    /// Every row of the organization that still says what they were called, as text.
+    /// What apps call them.
+    const KEPT: [&str; 4] = [
+        "app_accounts",
+        "app_person_ids",
+        "known_elsewhere",
+        "saml_person_ids",
+    ];
+
+    /// All rows of these tables, as text.
+    async fn rows_of(fixture: &Fixture, table: &str, which: &str) -> String {
+        let sql = format!(
+            "SELECT coalesce(string_agg(r::text, chr(10) ORDER BY r::text), '') FROM hallkeep.{table} r
+            WHERE {which}"
+        );
+        fixture.database.value(&sql).await
+    }
+
+    async fn what_apps_call_them(fixture: &Fixture) -> Vec<String> {
+        let mut all = Vec::new();
+        for table in KEPT {
+            all.push(rows_of(fixture, table, "true").await);
+        }
+        all
+    }
+
+    /// Every other row of the organization that still says what they were called, as text.
     async fn still_say(fixture: &Fixture) -> Vec<String> {
         let tables =
             "SELECT string_agg(table_name, ' ' ORDER BY table_name) FROM information_schema.columns
             WHERE table_schema = 'hallkeep' AND column_name = 'organization_id'";
         let tables = fixture.database.value(tables).await;
         let mut found = Vec::new();
-        for table in tables.split(' ') {
+        for table in tables.split(' ').filter(|table| !KEPT.contains(table)) {
             for word in NAMES.iter().chain(&ADDRESSES) {
                 let sql = format!(
                     "SELECT coalesce(string_agg(r::text, chr(10)), '') FROM hallkeep.{table} r
@@ -249,8 +312,29 @@ mod tests {
             .run("DELETE FROM app_accounts; DELETE FROM jobs")
             .await;
         assert!(still_say(&fixture).await.len() > 5);
+        // Another organization has its own say about the same person.
+        let elsewhere = format!(
+            "INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_name, person_id, details)
+            VALUES (gen_random_uuid(), '{org}', now() - interval '40 days', 'passkey_added', 'person', '{name}',
+                '{person}', '{{\"address\": \"{address}\"}}')",
+            org = fixture.b.organization,
+            person = a.member.person.as_uuid(),
+            name = NAMES[1],
+            address = ADDRESSES[1],
+        );
+        fixture.database.run(elsewhere).await;
+        let other = format!("organization_id = '{}'", fixture.b.organization);
+        let there = rows_of(&fixture, "audit_log", &other).await;
+        let called = what_apps_call_them(&fixture).await;
+        assert!(called.iter().any(|rows| rows.contains(NAMES[1])));
+        let kept = store.name_kept(&by, who).await.unwrap();
+        assert!(kept.is_from_elsewhere);
+        let titles: Vec<_> = kept.apps.iter().map(|app| app.title.clone()).collect();
+        assert_eq!(titles, ["Wiki"]);
 
         store.remove_name(&by, who).await.unwrap();
+        assert_eq!(what_apps_call_them(&fixture).await, called);
+        assert_eq!(rows_of(&fixture, "audit_log", &other).await, there);
         let left = still_say(&fixture).await;
         // What they did for others says their name, and that alone.
         let kept: Vec<_> = left
@@ -288,6 +372,16 @@ mod tests {
             soon,
             Err(Error::from(OrganizationFailure::NotLeftLongEnough))
         );
+        gone_for(&fixture, who, 31).await;
+        // Somebody who is back, however long ago they once left.
+        let back = format!(
+            "SET session_replication_role = replica; UPDATE memberships SET ended_at = NULL WHERE id = '{who}'"
+        );
+        fixture.database.run(back).await;
+        let said = store.remove_name(&by, who).await;
+        assert_eq!(said, refused(OrganizationFailure::NotLeftLongEnough));
+        let asked = format!("SELECT forget_in_the_log('{}', '{who}')", a.organization);
+        assert!(as_the_program(&fixture, asked).await.is_err());
         gone_for(&fixture, who, 31).await;
         let admin = inside(store, a, &a.admin).await;
         let (key, _) = agent(store, a, "ops", [1; 32]).await;
@@ -350,6 +444,20 @@ mod tests {
             let mut db = fixture.database.superuser().await;
             let done = sqlx::raw_sql(AssertSqlSafe(owner)).execute(&mut db).await;
             assert!(done.is_err(), "{table}");
+        }
+        // Where it may, it changes the name and what was said, and no other field.
+        let forgetting = "SELECT set_config('hallkeep.system', 'forgetting', false)";
+        for field in [
+            "audit_log SET kind = 'x'",
+            "audit_log SET details = '{}', at = now()",
+            "audit_log SET actor_id = NULL",
+            "departures SET at = now()",
+        ] {
+            let mut db = fixture.database.superuser().await;
+            sqlx::raw_sql(forgetting).execute(&mut db).await.unwrap();
+            let sql = format!("UPDATE {field}");
+            let done = sqlx::raw_sql(AssertSqlSafe(sql)).execute(&mut db).await;
+            assert!(done.is_err(), "{field}");
         }
         for (organization, member) in [(a.organization, who), (fixture.b.organization, who)] {
             let sql = format!("SELECT forget_in_the_log('{organization}', '{member}')");

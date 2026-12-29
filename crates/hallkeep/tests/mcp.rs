@@ -1478,7 +1478,7 @@ fn about_a_person(
             .into_iter()
             .chain([(None, json!({ "name": "Another" }))])
             .collect(),
-        ("delete", "/people/{person}") => vec![(None, nothing)],
+        ("delete", "/people/{person}" | "/people/{person}/name") => vec![(None, nothing)],
         ("post", "/people/{person}/recovery") => vec![(None, nothing)],
         ("delete", "/people/{person}/recovery") => after(
             "/api/v1/organizations/{organization}/people/{person}/recovery",
