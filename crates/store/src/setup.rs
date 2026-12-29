@@ -1838,6 +1838,36 @@ mod tests {
         assert_eq!(database.value(format!("{told} NULL")).await, "young");
     }
 
+    /// Refusal: an id from before 0078 stays for everybody alike where the app is open to others, or was by the log.
+    #[tokio::test]
+    async fn the_ids_from_before_of_an_app_that_was_open_to_others_count_as_told() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(78, &url).await;
+        let rows = "SET search_path = hallkeep; SET session_replication_role = replica;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT md5('org')::uuid, md5(app)::uuid, md5(served)::uuid
+                FROM (VALUES ('own', 'org'), ('open', 'org'), ('open', 'other'), ('closed', 'org')) AS of (app, served);
+            INSERT INTO audit_log (id, organization_id, kind, actor, details)
+                SELECT gen_random_uuid(), md5('org')::uuid, kind, 'system',
+                    jsonb_build_object('app', jsonb_build_object('id', md5(app)::uuid))
+                FROM (VALUES ('closed', 'app_closed_to'), ('own', 'app_changed')) AS of (app, kind);
+            INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+                SELECT md5('org')::uuid, md5(app)::uuid, md5(name)::uuid, app || '-' || name
+                FROM unnest(ARRAY['own', 'open', 'closed']) AS app, unnest(ARRAY['kim', 'max']) AS name";
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let told =
+            "SELECT string_agg(called, ' ' ORDER BY called) FROM app_person_ids WHERE told_at IS ";
+        let expected = "closed-kim closed-max open-kim open-max";
+        assert_eq!(database.value(format!("{told} NOT NULL")).await, expected);
+        let expected = "own-kim own-max";
+        assert_eq!(database.value(format!("{told} NULL")).await, expected);
+        let walled = walled(&database).await;
+        assert_eq!(forced(&database).await.len(), walled);
+    }
+
     /// The log from before is read after the start, in parts, and until then it is said since when all is known.
     /// Whoever signs in meanwhile loses nothing by it, nor does one of two copies that read at once.
     #[tokio::test]
