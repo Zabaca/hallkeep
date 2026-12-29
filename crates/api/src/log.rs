@@ -13,7 +13,7 @@ use hallkeep_core::{
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
     PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_WAITS, SamlAccount, SamlIdHolder,
-    SecondStep, SignInRefusal, Thing, Through, ToldApp, day_and_time, decide_inside,
+    SecondStep, SignInRefusal, Thing, Through, ToldApp, day_and_time, decide_inside, host_in,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -456,10 +456,10 @@ pub struct Details {
 #[derive(ToSchema)]
 #[allow(dead_code, reason = "it describes what the log holds")]
 pub struct OutsideLoginSetUp {
-    /// `google`, `github` or `open_id`.
+    /// `google`, `github`, `open_id` or `saml`.
     #[schema(example = "open_id")]
     kind: String,
-    /// Of `open_id` alone: the other server by its own name for itself.
+    /// Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.
     #[schema(nullable = false, example = "https://login.northwind.example")]
     issuer: Option<String>,
     /// Absent until the other server has given one out.
@@ -471,6 +471,12 @@ pub struct OutsideLoginSetUp {
     /// `here_or_invited` or `everybody`.
     #[schema(example = "here_or_invited")]
     lets_in: String,
+    /// Of `saml` alone: where people sign in at the other server.
+    #[schema(nullable = false, example = "https://sso.northwind.example/sign-in")]
+    sign_in_address: Option<String>,
+    /// Of `saml` alone: the fingerprints of the certificates that answers are taken by. Absent when there are none.
+    #[schema(nullable = false)]
+    certificates: Option<Vec<String>>,
     /// True when people came in by it at that time. Absent when nobody could.
     #[schema(nullable = false)]
     on: Option<bool>,
@@ -807,6 +813,11 @@ fn leads_to(login: &Named<OutsideLoginId>, set_up: &OutsideLoginNoted) -> String
 
 pub(crate) fn where_to(set_up: &OutsideLoginNoted) -> &str {
     match (&set_up.issuer, set_up.kind.as_str()) {
+        // Whoever sets it up writes the issuer as they like, and people are sent to the address.
+        (_, "saml") => match &set_up.sign_in_address {
+            Some(address) => host_in(address),
+            None => "a server that is not named yet",
+        },
         (Some(issuer), _) => issuer,
         (None, "github") => "GitHub",
         (None, _) => "Google",

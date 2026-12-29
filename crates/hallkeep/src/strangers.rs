@@ -904,6 +904,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         ]),
     ),
     (
+        "saml-sign-in \"/outside/saml/{login}\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/saml/{}", Uuid::now_v7())),
+            |they| they.opens("/outside/saml/northwind"),
+        ]),
+    ),
+    (
         "saml-sign-in \"/saml/{organization}/sign-in\"",
         Ok(&[
             |they| they.sent_by_saml(WIKI, WIKI_AT, ""),

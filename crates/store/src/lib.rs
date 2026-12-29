@@ -55,6 +55,8 @@ mod organization;
 #[cfg(test)]
 mod outside_logins;
 mod outside_people;
+#[cfg(test)]
+mod outside_saml;
 mod outside_settings;
 mod outside_switch;
 mod people;
