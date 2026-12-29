@@ -25,6 +25,12 @@ export interface Moved {
   leaves: (page: Page) => Promise<void>;
   /** Whether it is there. */
   finds: (page: Page) => Promise<boolean>;
+  /** What has to be done in the app beside its settings. Until then it says `refuses` to whoever was in it before. */
+  besides?: {
+    refuses: string;
+    there: (from: Connection, to: Connection) => Promise<void>;
+    back: (from: Connection, to: Connection) => Promise<void>;
+  };
   /** Everybody whom the app knows, as it has them. */
   everybody: () => Promise<string[]> | string[];
 }

@@ -14,6 +14,7 @@ let moved: Moved;
 let owner: Person;
 let people: Somebody[];
 let there: Connection;
+let here: Connection;
 let everybody: string[];
 
 test.afterAll(async ({ browserName: _ }, info) => {
@@ -79,6 +80,16 @@ async function saysTheAddressIsTheirs(page: Page) {
   if (new URL(page.url()).origin === appUrl) return;
   console.log(`asked at Hallkeep: ${await page.locator("body").innerText()}`);
   await page.locator("button.yes").click();
+}
+
+/** Where more than the settings has to be changed, that is not said of an app that never needed it. */
+async function needs(what: "there" | "back", from: Connection, to: Connection, signsIn: (who: Somebody) => Promise<void>) {
+  if (!moved.besides) return;
+  const [kim] = people;
+  await comesIn(kim!, signsIn);
+  if (signsIn === signsInHere) await saysTheAddressIsTheirs(kim!.page);
+  expect(await moved.isIn(kim!.page)).toContain(moved.besides.refuses);
+  await moved.besides[what](from, to);
 }
 
 const passwordForADay = "a-long-one-for-a-day";
@@ -153,8 +164,9 @@ test("they come to Hallkeep by the guide, with their ids", async ({ browser }) =
 test("moved to Hallkeep, the app knows them again", async () => {
   test.setTimeout(10 * 60_000);
   const made = JSON.parse(hk("app", "new-secret", app, "--json"));
-  const here = await connection(owner.page, hallkeep, made.settings.client_id, made.settings.client_secret);
+  here = await connection(owner.page, hallkeep, made.settings.client_id, made.settings.client_secret);
   await moved.connect(here);
+  await needs("there", there, here, signsInHere);
   for (const who of people) {
     await comesIn(who, signsInHere);
     await saysTheAddressIsTheirs(who.page);
@@ -168,6 +180,7 @@ test("moved to Hallkeep, the app knows them again", async () => {
 test("and back with the three old values, it does so too", async () => {
   test.setTimeout(10 * 60_000);
   await moved.connect(there);
+  await needs("back", here, there, signsInThere);
   for (const who of people) {
     await comesIn(who, signsInThere);
     expect(await moved.isIn(who.page)).toBe("");

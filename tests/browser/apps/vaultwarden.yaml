@@ -18,6 +18,8 @@ services:
       SSO_SCOPES:
       SSO_PKCE:
       SSO_ONLY:
+      # For its admin page, which only the move needs.
+      ADMIN_TOKEN:
     volumes:
       - app:/data
       - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
