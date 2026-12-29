@@ -469,3 +469,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Outside logins: no test holds that GitHub's first answer is let go before the addresses are asked for | With 44's part 2 | PR 205 |
 | Outside logins: "Lie 20." in `crates/outside/tests/all/lies.rs` stands over the wrong test; it belongs to `an_answer_has_an_end` | With 44's part 2 | PR 205 |
 | Outside logins: when a login is removed while its server is being looked up, its secret still goes to that server once, the one that it was meant for | Borne | PR 205 |
+| The page for certificates: when the new key does not open while the old one does, it lets each app go back, but ending the new key takes the command | A button, if anybody meets it | 32g-5 |
+| A certificate: an app that stayed with a key is told as changed when the command brings all others back to that key | Words of the command | 32g-5 |
