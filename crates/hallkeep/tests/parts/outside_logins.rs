@@ -1,4 +1,4 @@
-//! What ticket 44 has in the API: outside logins that can be set up and tried.
+//! What ticket 44 has in the API: outside logins that can be set up and tried, and what the log says of them.
 
 use super::Part;
 
@@ -38,6 +38,14 @@ DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} chang
         (
             "outside_login_removed",
             r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+        ),
+        (
+            "outside_login_connected",
+            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+        ),
+        (
+            "outside_login_failed",
+            r#"{ "login": { "id": "{id}", "name": "Google" }, "why": "no_answer" }"#,
         ),
     ],
     ..Part::NONE

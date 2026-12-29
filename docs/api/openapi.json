@@ -2336,7 +2336,9 @@
               "outside_login_added",
               "outside_login_changed",
               "outside_login_tried",
-              "outside_login_removed"
+              "outside_login_removed",
+              "outside_login_connected",
+              "outside_login_failed"
             ],
             "examples": [
               "app_added"
@@ -13782,7 +13784,9 @@
                 "outside_login_added",
                 "outside_login_changed",
                 "outside_login_tried",
-                "outside_login_removed"
+                "outside_login_removed",
+                "outside_login_connected",
+                "outside_login_failed"
               ],
               "type": "string"
             }
@@ -14034,7 +14038,9 @@
                 "outside_login_added",
                 "outside_login_changed",
                 "outside_login_tried",
-                "outside_login_removed"
+                "outside_login_removed",
+                "outside_login_connected",
+                "outside_login_failed"
               ],
               "type": "string"
             }
