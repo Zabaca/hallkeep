@@ -316,6 +316,23 @@ mod tests {
         assert_eq!(store.saml_waits(of_a, now()).await, Ok(None));
     }
 
+    /// Their page was sent twice, and the later one waits until the first is kept.
+    #[tokio::test]
+    async fn many_answers_to_one_request_take_each_others_place() {
+        let fixture = Fixture::create().await;
+        let begun = begins(&fixture, &fixture.a, 1).await;
+        let mut all = tokio::task::JoinSet::new();
+        for value in 10..30 {
+            let (store, one) = (fixture.store.clone(), answer(begun.login, 1, value));
+            all.spawn(async move { store.keep_saml_answer(&one, now()).await });
+        }
+        for kept in all.join_all().await {
+            assert_eq!(kept, Ok(true));
+        }
+        let left = "SELECT count(*) FROM outside_begun WHERE what = 'saml_answer'";
+        assert_eq!(fixture.database.value(left).await, "1");
+    }
+
     /// Both have looked, and one of them is told that it counts.
     #[tokio::test]
     async fn of_many_that_take_one_answer_one_is_told_that_it_counts() {
