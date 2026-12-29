@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use crate::Storage;
 use crate::approvals::words;
+use crate::approvals::words::whose;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
@@ -213,6 +214,12 @@ pub struct Details {
     /// The organization that whoever signs up to the app becomes a member of.
     #[schema(nullable = false)]
     into: Option<Short>,
+    /// The organization that was made for the app, of which the app's own id changed.
+    #[schema(nullable = false)]
+    customer: Option<Short>,
+    /// The app's own id for that customer. Left out when it has none any more.
+    #[schema(nullable = false)]
+    their_id: Option<String>,
     /// Who was put in the group or taken out of it, whose membership ended, or who it is about.
     #[schema(nullable = false)]
     member: Option<Who>,
@@ -1062,15 +1069,26 @@ pub fn did(event: &Event) -> String {
         Event::OrganizationMade {
             organization,
             for_app: None,
+            ..
         } => format!("made the organization {}", organization.title),
         Event::OrganizationMade {
             organization,
             for_app: Some(one),
-        } => format!(
-            "made the organization {} as a customer of {}",
-            organization.title,
-            app(one)
-        ),
+            their_id,
+            had_by,
+        } => {
+            let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
+                let before = had_by.as_ref().map_or_else(String::new, |had| {
+                    format!(", as it called {} before", whose(had, str::to_owned))
+                });
+                format!(", which calls it {}{before}", quoted(theirs))
+            });
+            format!(
+                "made the organization {} as a customer of {}{theirs}",
+                organization.title,
+                app(one)
+            )
+        }
         Event::OrganizationEnded { organization } => {
             format!("ended the organization {}", organization.title)
         }
@@ -1542,6 +1560,36 @@ pub fn did(event: &Event) -> String {
         ),
         Event::SignUpTurnedOff { app: one } => {
             format!("let nobody new sign up to {}", app(one))
+        }
+        Event::CustomerChanged {
+            app: one,
+            customer,
+            their_id,
+            was,
+            had_by,
+        } => {
+            let was = was.as_ref().map(|was| quoted(was));
+            match their_id {
+                Some(theirs) => {
+                    let mut before =
+                        was.map_or_else(String::new, |was| format!(", in place of {was}"));
+                    if let Some(had) = had_by {
+                        before += &format!(", as it called {} before", whose(had, str::to_owned));
+                    }
+                    format!(
+                        "wrote down that {} calls the customer {} {}{before}",
+                        app(one),
+                        customer.title,
+                        quoted(theirs)
+                    )
+                }
+                None => format!(
+                    "took off the id {} that {} had for the customer {}",
+                    was.unwrap_or_default(),
+                    app(one),
+                    customer.title
+                ),
+            }
         }
         Event::AppOfferAnswered {
             app: one,

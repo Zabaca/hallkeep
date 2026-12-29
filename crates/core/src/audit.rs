@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
-    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLetIn, OutsideLoginId,
+    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
+    KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLetIn, OutsideLoginId,
     OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault,
     SamlGiven, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
 };
@@ -195,6 +195,12 @@ pub enum Event {
         /// The app that it was made for, as a customer. Written in the log of whoever owns the app as well.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_app: Option<Mention<AppId>>,
+        /// What the app calls it, when that was said with it. Only in the log of whoever owns the app.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        their_id: Option<String>,
+        /// Another customer that the app called so before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<HadBy>,
     },
     /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
     OrganizationEnded {
@@ -216,6 +222,20 @@ pub enum Event {
     },
     SignUpTurnedOff {
         app: Mention<AppId>,
+    },
+    /// Whoever manages an app wrote down its own id for a customer of it, or took it off.
+    CustomerChanged {
+        app: Mention<AppId>,
+        customer: Mention<OrganizationId>,
+        /// None when it has none any more.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        their_id: Option<String>,
+        /// The one that it had before. None when it had none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
+        /// Another customer that the app called by the new one before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<HadBy>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
@@ -1030,6 +1050,7 @@ impl Event {
             | Self::SignedUp { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::CustomerChanged { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -1231,6 +1252,8 @@ impl Event {
         // 41
         "sign_up_turned_on",
         "sign_up_turned_off",
+        // 42
+        "customer_changed",
     ];
 }
 
@@ -1395,6 +1418,8 @@ mod tests {
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: None,
+                    their_id: None,
+                    had_by: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind }),
             ),
@@ -1402,8 +1427,13 @@ mod tests {
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: Some(app.clone()),
+                    their_id: Some("shop-7".to_owned()),
+                    had_by: None,
                 },
-                json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki }),
+                json!({
+                    "kind": "organization_made", "organization": northwind, "for_app": wiki,
+                    "their_id": "shop-7",
+                }),
             ),
             (
                 Event::RecoveryLinkMade {
@@ -2337,6 +2367,20 @@ mod tests {
             (
                 Event::SignUpTurnedOff { app: app.clone() },
                 json!({ "kind": "sign_up_turned_off", "app": wiki }),
+            ),
+            // 42
+            (
+                Event::CustomerChanged {
+                    app: app.clone(),
+                    customer: organization(),
+                    their_id: Some("shop-7".to_owned()),
+                    was: Some("shop-3".to_owned()),
+                    had_by: None,
+                },
+                json!({
+                    "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",
+                    "was": "shop-3",
+                }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

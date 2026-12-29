@@ -11,7 +11,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
+    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
     Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
@@ -244,6 +244,13 @@ impl Event {
             }
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
             Self::OrganizationEnded { .. } => Some(Risk::EndsOrganization),
+            // The app finds its customer by the id that it has for it, and with it all that it keeps of them. So
+            // one that is changed or taken off, and one that another customer had, say who is who. A new
+            // customer under such an id is left to open the app, as any other does: it waits all the same.
+            Self::CustomerChanged { was: Some(_), .. }
+            | Self::CustomerChanged {
+                had_by: Some(_), ..
+            } => Some(Risk::ChangesWhoIsWho),
             Self::AppOffered { .. }
             | Self::OrganizationMade {
                 for_app: Some(_), ..
@@ -331,6 +338,11 @@ impl Event {
             | Self::AccountDeletionSent { .. }
             | Self::AccountStays { .. }
             | Self::SignUpTurnedOff { .. }
+            | Self::CustomerChanged {
+                was: None,
+                had_by: None,
+                ..
+            }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -452,6 +464,8 @@ impl Event {
     pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
+            Self::CustomerChanged { was, had_by, .. } => was.is_some() || had_by.is_some(),
+            Self::OrganizationMade { had_by, .. } => had_by.is_some(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
@@ -690,6 +704,16 @@ impl Event {
         }
     }
 
+    /// The customer that had an app's id before, so that whoever shows it can say what it is called.
+    pub fn had_by_mut(&mut self) -> Option<&mut HadBy> {
+        match self {
+            Self::OrganizationMade { had_by, .. } | Self::CustomerChanged { had_by, .. } => {
+                had_by.as_mut()
+            }
+            _ => None,
+        }
+    }
+
     /// The app that it is about, for a key that is good for named apps alone.
     pub fn app(&self) -> Option<AppId> {
         self.about_app().map(|app| app.id)
@@ -727,6 +751,7 @@ impl Event {
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
+            | Self::CustomerChanged { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
@@ -1842,6 +1867,28 @@ mod tests {
         };
         let kept = "audit_kept_days";
         let saml = crate::SamlKeyId::new();
+        let customer = |for_app| Event::OrganizationMade {
+            organization: other(),
+            for_app,
+            their_id: None,
+            had_by: None,
+        };
+        let had = |event: Event| {
+            let mut event = event;
+            if let Event::OrganizationMade { had_by, .. } | Event::CustomerChanged { had_by, .. } =
+                &mut event
+            {
+                *had_by = Some(HadBy::new(OrganizationId::new()));
+            }
+            event
+        };
+        let renamed = |was: Option<&str>| Event::CustomerChanged {
+            app: app(),
+            customer: other(),
+            their_id: Some("shop-8".to_owned()),
+            was: was.map(str::to_owned),
+            had_by: None,
+        };
         let at_google = || crate::OutsideLoginNoted {
             kind: "google".to_owned(),
             issuer: None,
@@ -1892,6 +1939,12 @@ mod tests {
             (key(Some(Role::Auditor), true), None, admin),
             (rules, Some(Risk::ChangesSignInRules), admin),
             (offered, Some(Risk::OpensToOthers), admin),
+            (customer(Some(app())), Some(Risk::OpensToOthers), admin),
+            (customer(None), None, admin),
+            (renamed(None), None, admin),
+            (renamed(Some("shop-7")), Some(Risk::ChangesWhoIsWho), admin),
+            (had(renamed(None)), Some(Risk::ChangesWhoIsWho), admin),
+            (had(customer(Some(app()))), Some(Risk::OpensToOthers), admin),
             (answered(true), Some(Risk::TakesInApp), admin),
             (answered(false), None, admin),
             (mail, Some(Risk::ChangesMail), admin),

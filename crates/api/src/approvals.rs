@@ -562,6 +562,9 @@ pub struct Request {
     pub asked_at: OffsetDateTime,
     /// The hash of the secret that was shown when it was asked for.
     pub secret: Option<[u8; 32]>,
+    /// The id of what it makes, where whoever is asked is shown it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_id: Option<Uuid>,
 }
 
 /// [`Once`] as it is kept.

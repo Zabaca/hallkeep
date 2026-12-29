@@ -22,9 +22,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::provisioning::{AppSetup, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Arrivals, Asking, Departures, Explains, FrontChecks,
-    Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management, Means,
-    Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, Explains,
+    FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management,
+    Means, Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions,
     SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
@@ -35,6 +35,7 @@ mod approvals;
 mod apps;
 mod asking;
 mod caller;
+mod customers;
 mod departures;
 mod description;
 mod explain;
@@ -89,6 +90,7 @@ pub trait Storage:
     + Mailing
     + Organizations
     + SignUps
+    + Customers
     + FrontChecks
     + Looks
     + Plans
@@ -120,6 +122,7 @@ impl<S> Storage for S where
         + Mailing
         + Organizations
         + SignUps
+        + Customers
         + FrontChecks
         + Looks
         + Plans
@@ -188,6 +191,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         mail::routes(),
         organization::routes(),
         sign_ups::routes(),
+        customers::routes(),
         front_check::routes(),
         looks::routes(),
         plans::routes(),
@@ -221,6 +225,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         asking::NAMES,
         log::NAMES,
         saml_keys::NAMES,
+        customers::NAMES,
         outside_logins::NAMES,
     ]
     .into_iter()

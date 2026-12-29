@@ -304,6 +304,8 @@ impl Store {
             let event = Event::OrganizationMade {
                 organization: organization.clone(),
                 for_app: None,
+                their_id: None,
+                had_by: None,
             };
             tx.record(by.actor(), &event).await?;
             let to = To {
@@ -311,6 +313,7 @@ impl Store {
                 name: None,
                 role: Role::Owner,
                 groups: &[],
+                with_app: None,
             };
             let id = InvitationId::new();
             tx.make_invitation(
