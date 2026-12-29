@@ -2117,7 +2117,7 @@ mod tests {
             WHERE schemaname = 'hallkeep' AND policyname LIKE 'ending%'";
         assert_eq!(
             fixture.database.value(policies).await,
-            "access SELECT, admissions ALL, app_organizations SELECT, app_person_ids SELECT, app_sessions SELECT, app_sessions UPDATE, \
+            "access SELECT, admissions ALL, app_organizations SELECT, app_organizations UPDATE, app_person_ids SELECT, app_sessions SELECT, app_sessions UPDATE, \
             apps SELECT, auth_codes SELECT, auth_codes UPDATE, departure_apps SELECT, departure_apps UPDATE, \
             departures SELECT, front_checks SELECT, group_members SELECT, jobs INSERT, last_opened INSERT, \
             last_opened SELECT, last_opened UPDATE, last_told INSERT, last_told SELECT, last_told UPDATE, \

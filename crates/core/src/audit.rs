@@ -177,6 +177,17 @@ pub enum Event {
         /// The app that it was made for, as a customer. Written in the log of whoever owns the app as well.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_app: Option<Mention<AppId>>,
+        /// What the app calls it, when that was said with it. Only in the log of whoever owns the app.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        their_id: Option<String>,
+    },
+    /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
+    OrganizationEnded {
+        organization: Mention<OrganizationId>,
+    },
+    /// Whoever runs Hallkeep took its end back.
+    OrganizationBroughtBack {
+        organization: Mention<OrganizationId>,
     },
     /// Somebody signed up to an app, and belongs here since.
     SignedUp {
@@ -198,6 +209,9 @@ pub enum Event {
         /// None when it has none any more.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         their_id: Option<String>,
+        /// The one that it had before. None when it had none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
     },
     /// In the log of the app's organization: its key invited somebody to a customer. Whom is in the customer's log
     /// alone, and the letters of a day are counted by these (ticket 42).
@@ -875,6 +889,8 @@ impl Event {
             // 32b. The one before signs no more.
             | Self::SamlKeyActivated { .. }
             | Self::SamlKeyEnded { .. }
+            // 40
+            | Self::OrganizationEnded { .. }
             // 12
             | Self::RecoveryStopped { .. }
             // 41
@@ -887,6 +903,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::CustomerChanged { .. }
@@ -1056,6 +1073,8 @@ impl Event {
         "account_answered",
         // 40
         "signed_up",
+        "organization_ended",
+        "organization_brought_back",
         // 41
         "sign_up_turned_on",
         "sign_up_turned_off",
@@ -1201,6 +1220,7 @@ mod tests {
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: None,
+                    their_id: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind }),
             ),
@@ -1208,8 +1228,12 @@ mod tests {
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: Some(app.clone()),
+                    their_id: Some("shop-7".to_owned()),
                 },
-                json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki }),
+                json!({
+                    "kind": "organization_made", "organization": northwind, "for_app": wiki,
+                    "their_id": "shop-7",
+                }),
             ),
             (
                 Event::RecoveryLinkMade {
@@ -1948,6 +1972,18 @@ mod tests {
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
             ),
             (
+                Event::OrganizationEnded {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_ended", "organization": northwind }),
+            ),
+            (
+                Event::OrganizationBroughtBack {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_brought_back", "organization": northwind }),
+            ),
+            (
                 Event::SignUpTurnedOn {
                     app: app.clone(),
                     into: organization(),
@@ -1964,9 +2000,11 @@ mod tests {
                     app: app.clone(),
                     customer: organization(),
                     their_id: Some("shop-7".to_owned()),
+                    was: Some("shop-3".to_owned()),
                 },
                 json!({
                     "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",
+                    "was": "shop-3",
                 }),
             ),
             (

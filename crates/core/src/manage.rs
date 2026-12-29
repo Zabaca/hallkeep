@@ -573,7 +573,9 @@ pub enum Failure {
     TheirAdminDecides,
     /// An app's key takes what was given by name, and nothing that comes through a group.
     AccessThroughGroup,
-    /// The app was turned off while its key was at work.
+    /// The customer's `their_id` is not the one that the change says it takes the place of.
+    TheirIdIsAnother,
+    /// The app is turned off, so nobody could open what would be made for it, or its key was at work.
     CustomerAppOff,
     AlreadyInGroup,
     AlreadyHasAccess,

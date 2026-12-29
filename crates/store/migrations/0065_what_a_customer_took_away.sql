@@ -127,3 +127,9 @@ BEGIN
 END
 $$;
 ALTER FUNCTION take_ways(text, uuid[], uuid[]) SET enable_seqscan = off SET jit = off;
+
+-- It goes with its organization. 0050 made these policies for the tables that were there before it.
+CREATE POLICY removal_reads ON app_access_taken FOR SELECT
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE POLICY removal_removes ON app_access_taken FOR DELETE
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));

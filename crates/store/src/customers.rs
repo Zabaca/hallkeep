@@ -3,9 +3,9 @@
 
 use hallkeep_core::{
     Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
-    Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Event, ForCustomer,
-    FullySignedIn, Holder, InvitationFailure, InvitationId, InvitesToApp, KeyId, Listed, Made,
-    MembershipId, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission,
+    Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Event, Failure, ForCustomer,
+    FullySignedIn, Holder, InvitationFailure, InvitationId, InvitedTo, InvitesToApp, KeyId, Listed,
+    Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission,
     PersonId, Ref, Role, RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing, Through,
     ToJoin, WhoSignsUp,
 };
@@ -18,7 +18,7 @@ use crate::Store;
 use crate::error::{Error, Result, Taken};
 use crate::invitations::{Brings, Holder as AddressOf, Settles, To, Used, WithApp};
 use crate::manage::{id_and_name, listed, mention, missing, rows_of};
-use crate::scope::{Anywhere, AsPerson, InOrganization, System, Tx};
+use crate::scope::{Anywhere, AsPerson, InOrganization, Maker, System, Tx};
 
 /// What an address that was shown brings in an organization.
 pub(crate) enum ByAddress {
@@ -135,6 +135,8 @@ impl Customers for Store {
                 FROM keys k
                 LEFT JOIN (app_organizations o JOIN apps a ON a.organization_id = $1 AND a.id = o.app_id)
                     ON o.organization_id = $1 AND o.app_id = $3 AND o.served_organization_id = $4
+                        AND NOT EXISTS (SELECT FROM organization_ends e
+                            WHERE e.organization_id = $4 AND e.taken_back_at IS NULL)
                 WHERE k.organization_id = $1 AND k.id = $2",
             )
             .bind(tx.organization())
@@ -168,10 +170,26 @@ impl Customers for Store {
             if let Some(id) = tx.once(by, once, new.id.as_uuid(), now).await? {
                 return Ok((tx, Made::Before(OrganizationId::from_uuid(id))));
             }
+            // Its owner would be invited to something that nobody can open.
+            let off: Option<bool> = sqlx::query_scalar(
+                "SELECT disabled_at IS NOT NULL FROM apps WHERE organization_id = $1 AND id = $2",
+            )
+            .bind(tx.organization())
+            .bind(new.app.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            if off == Some(true) {
+                return Err(Failure::CustomerAppOff.into());
+            }
             let (tx, _) = tx.makes_customer(by, new, self.letters_a_day, now).await?;
             Ok((tx, Made::Now(new.id)))
         })
         .await
+    }
+
+    async fn whose_customer(&self, by: &Acting) -> Result<Option<InvitedTo>> {
+        self.read(by, |tx| async move { tx.customer_of_what().await })
+            .await
     }
 
     async fn customers(
@@ -197,7 +215,7 @@ impl Customers for Store {
     ) -> Result<Customer> {
         self.read(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
-            let found = tx.customer_of(app, id).await?;
+            let found = tx.one_customer(app, id).await?;
             Ok((tx, found))
         })
         .await
@@ -209,31 +227,39 @@ impl Customers for Store {
         app: &Ref<AppId>,
         id: OrganizationId,
         their_id: Option<&str>,
+        in_place_of: Option<&str>,
     ) -> Result<Customer> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.own_app(app).await?;
             let of_app = app.id;
-            let was = tx.customer_of(of_app, id).await?;
+            let was = tx.one_customer(of_app, id).await?;
             if was.their_id.as_deref() == their_id {
                 return Ok((tx, was));
             }
-            sqlx::query(
+            // Asked in the statement itself, so that of two at once the second does not take the first's.
+            let changed = sqlx::query(
                 "UPDATE app_organizations SET their_id = $4
-                WHERE organization_id = $1 AND app_id = $2 AND served_organization_id = $3",
+                WHERE organization_id = $1 AND app_id = $2 AND served_organization_id = $3
+                    AND their_id IS NOT DISTINCT FROM $5",
             )
             .bind(tx.organization())
             .bind(of_app.as_uuid())
             .bind(id.as_uuid())
             .bind(their_id)
+            .bind(in_place_of)
             .execute(tx.connection())
             .await?;
+            if changed.rows_affected() == 0 {
+                return Err(Failure::TheirIdIsAnother.into());
+            }
             let event = Event::CustomerChanged {
                 app,
                 customer: was.organization.clone(),
                 their_id: their_id.map(str::to_owned),
+                was: was.their_id.clone(),
             };
             tx.record(by.actor(), &event).await?;
-            let now = tx.customer_of(of_app, id).await?;
+            let now = tx.one_customer(of_app, id).await?;
             Ok((tx, now))
         })
         .await
@@ -247,7 +273,7 @@ impl Customers for Store {
         address: &str,
     ) -> Result<std::result::Result<ToJoin, SignedUp>> {
         let person = by.person();
-        match to {
+        let asked = match to {
             SignsUpTo::Customer(id) => {
                 self.in_organization(*id, |mut tx| async move {
                     if tx.app_that_takes_people(app).await?.is_none() {
@@ -278,6 +304,11 @@ impl Customers for Store {
                 })
                 .await
             }
+        };
+        match asked {
+            // No other answer than for one that never was.
+            Err(Error::Ended) => Ok(Err(SignedUp::NotOpen)),
+            asked => asked,
         }
     }
 
@@ -316,6 +347,7 @@ impl Customers for Store {
                     let event = Event::OrganizationMade {
                         organization: customer,
                         for_app: Some(app.app),
+                        their_id: None,
                     };
                     tx.record(Actor::System, &event).await?;
                     Ok((tx.anywhere(), came))
@@ -326,12 +358,42 @@ impl Customers for Store {
         match done {
             // Somebody else has shown at the same moment that it is theirs.
             Err(Error::Taken(Taken::Address)) => Ok(SignedUp::Not(Accepted::IsKnown)),
+            Err(Error::Ended) => Ok(SignedUp::NotOpen),
             // They signed out meanwhile, or were disabled.
             Err(Error::NotAllowed(NotAllowed::Permission)) => {
                 Ok(SignedUp::Not(Accepted::SignedOut))
             }
             done => done,
         }
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Whose customer the organization is, when it was made as one: the app's title and that of its organization. It
+    /// stands when the app is closed to it, and is none once either is removed.
+    pub(crate) async fn customer_of_what(mut self) -> Result<(Self, Option<InvitedTo>)> {
+        let id = OrganizationId::from_uuid(self.organization());
+        let (maker, app): (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+            "SELECT customer_of_organization, customer_of_app FROM organizations WHERE id = $1",
+        )
+        .bind(id.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let Some((maker, app)) = maker.zip(app) else {
+            return Ok((self, None));
+        };
+        let maker = Maker(OrganizationId::from_uuid(maker), AppId::from_uuid(app));
+        let mut reading = self.enter(maker).await?;
+        let titles: Option<(String, String)> = sqlx::query_as(
+            "SELECT a.title::text, o.title::text FROM organizations o, apps a
+            WHERE o.id = $1 AND a.id = $2",
+        )
+        .bind(maker.0.as_uuid())
+        .bind(maker.1.as_uuid())
+        .fetch_optional(reading.connection())
+        .await?;
+        let of = titles.map(|(title, owner_title)| InvitedTo { title, owner_title });
+        Ok((reading.in_organization(id).await?, of))
     }
 }
 
@@ -351,13 +413,18 @@ impl<S> Tx<S> {
             name: short_name_of(id),
             title: title.to_owned(),
         };
-        sqlx::query("INSERT INTO organizations (id, name, title, rules) VALUES ($1, $2, $3, $4)")
-            .bind(id.as_uuid())
-            .bind(&customer.name)
-            .bind(&customer.title)
-            .bind(Json(Rules::of_new_customer()))
-            .execute(tx.connection())
-            .await?;
+        sqlx::query(
+            "INSERT INTO organizations (id, name, title, rules, customer_of_organization, customer_of_app)
+            VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id.as_uuid())
+        .bind(&customer.name)
+        .bind(&customer.title)
+        .bind(Json(Rules::of_new_customer()))
+        .bind(app.owner.as_uuid())
+        .bind(app.app.id.as_uuid())
+        .execute(tx.connection())
+        .await?;
         sqlx::query(
             "INSERT INTO app_organizations (organization_id, app_id, served_organization_id,
                 owner_title, served_name, served_title, made_for_app, their_id)
@@ -377,6 +444,7 @@ impl<S> Tx<S> {
         let event = Event::OrganizationMade {
             organization: customer.clone(),
             for_app: Some(app.app.clone()),
+            their_id: None,
         };
         tx.record(Actor::System, &event).await?;
         Ok((tx, customer, owner))
@@ -464,6 +532,7 @@ impl Tx<InOrganization> {
         let event = Event::OrganizationMade {
             organization: customer,
             for_app: Some(app.app),
+            their_id: new.their_id.clone(),
         };
         tx.record(by.actor(), &event).await?;
         // Whoever is asked is told who gets in there, and says yes to them alone.
@@ -543,7 +612,7 @@ impl Tx<InOrganization> {
         })
     }
 
-    async fn customer_of(&mut self, app: AppId, id: OrganizationId) -> Result<Customer> {
+    async fn one_customer(&mut self, app: AppId, id: OrganizationId) -> Result<Customer> {
         let page = Page {
             after: None,
             limit: 1,
@@ -797,7 +866,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let stands_no_more = matches!(done, Err(Error::NotAllowed(_)));
     walk.did("make_customer", done).await;
     let app = Ref::Id(side.app);
-    let done = store.set_their_id(walk.by, &app, new.id, Some("shop-70"));
+    let done = store.set_their_id(walk.by, &app, new.id, Some("shop-70"), None);
     walk.did("set_their_id", done.await).await;
 
     // Somebody of the other organization signs up to its app, which this one was made for.
@@ -904,11 +973,11 @@ async fn at_customer(walk: &mut crate::changes::Walk<'_>, ended: bool) {
 #[cfg(test)]
 pub(crate) mod tests {
     use hallkeep_core::{
-        ActingForApp, ApprovalFailure, Approvals, Decision, Departures, Failure, ForCustomer,
-        Invitations, Keeps, KeyRefused, Management, NameParts, NewGroup, NewInvitation, NewKey,
-        NewLink, NewMeans, NewPasskey, NewPerson, NotForCustomer, Opens, Organizations, Risk,
-        Sessions, SignedInBy, Yes, decide_access, decide_for_customer, decide_fully_signed_in,
-        decide_key,
+        ActingForApp, ApprovalFailure, Approvals, Decision, Departure, Departures, Failure,
+        ForCustomer, Invitations, Keeps, KeyRefused, Management, NameParts, NewGroup,
+        NewInvitation, NewKey, NewLink, NewMeans, NewPasskey, NewPerson, NotForCustomer, Opens,
+        Organizations, Reported, Risk, Sessions, SignedInBy, Yes, decide_access,
+        decide_for_customer, decide_fully_signed_in, decide_key,
     };
     use hallkeep_core::{JobId, Letter, MailRoute, NewJob, SessionId, Whose, Work};
     use sqlx::{AssertSqlSafe, Executor};
@@ -1008,7 +1077,7 @@ pub(crate) mod tests {
         let kept = sqlx::query(
             "INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, app_id, shown_until,
                 expires_at)
-            VALUES ($1, $2, $3, 'sign_up', 'sealed', $4, now() + interval '1 hour', now())",
+            VALUES ($1, $2, $3, 'sign_up', 'sealed', $4, now() + interval '1 hour', now() - interval '1 minute')",
         )
         .bind(code.id)
         .bind(code.browser.as_slice())
@@ -1173,6 +1242,61 @@ pub(crate) mod tests {
         assert_eq!(role, "owner");
     }
 
+    /// What the app and its organization are called is read by the customer and by whoever holds an invitation to
+    /// it, also once the app is closed to it, and is gone when the app is removed. The walls let no more be read.
+    #[tokio::test]
+    async fn a_customer_knows_whose_it_is_until_the_app_is_removed() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let new = customer(a.app, 1);
+        store.make_customer(&by, &new, None, now()).await.unwrap();
+        let there = Acting::operator(new.id);
+        let whose = store.whose_customer(&there).await.unwrap().unwrap();
+        assert_eq!(whose.owner_title, "Organization a");
+        let invited = async || {
+            let invited = store.invited(new.link.hash, now()).await;
+            invited.unwrap().unwrap().customer_of
+        };
+        assert_eq!(invited().await, Some(whose.clone()));
+        assert_eq!(store.whose_customer(&by).await.unwrap(), None);
+
+        let (maker, app) = (a.organization, a.app);
+        let seen = store.in_organization(new.id, |tx| async move {
+            let mut tx = tx.enter(Maker(maker, app)).await?;
+            let seen: String = sqlx::query_scalar(
+                "SELECT concat_ws(' ', (SELECT count(*) FROM organizations), (SELECT count(*) FROM apps),
+                    (SELECT count(*) FROM memberships), (SELECT count(*) FROM app_organizations),
+                    (SELECT count(*) FROM roles), (SELECT count(*) FROM audit_log))",
+            )
+            .fetch_one(tx.connection())
+            .await?;
+            Ok((tx, seen))
+        });
+        assert_eq!(seen.await.unwrap(), "1 1 0 0 0 0");
+
+        let app = Ref::Id(a.app);
+        store.close_app(&by, &app, new.id).await.unwrap();
+        assert_eq!(store.whose_customer(&there).await, Ok(Some(whose.clone())));
+        assert_eq!(invited().await, Some(whose));
+        // Nobody writes another one over it.
+        let (theirs, id) = (b.organization, new.id);
+        let another = format!(
+            "UPDATE organizations SET customer_of_organization = '{theirs}' WHERE id = '{id}'"
+        );
+        let mut db = fixture.database.superuser().await;
+        let written = sqlx::query(AssertSqlSafe(another)).execute(&mut db).await;
+        assert!(written.is_err(), "{written:?}");
+        drop(db);
+        fixture
+            .database
+            .run("DELETE FROM app_accounts; DELETE FROM app_person_ids; DELETE FROM saml_person_ids; DELETE FROM saml_connections")
+            .await;
+        store.remove_app(&by, &app, None).await.unwrap();
+        assert_eq!(store.whose_customer(&there).await, Ok(None));
+        assert_eq!(invited().await, None);
+    }
+
     #[tokio::test]
     async fn only_whoever_manages_the_app_makes_a_customer_of_it() {
         let fixture = Fixture::create().await;
@@ -1184,7 +1308,9 @@ pub(crate) mod tests {
             .await;
         let not_permitted = Err(Error::NotAllowed(NotAllowed::Permission));
         assert_eq!(done, not_permitted);
-        for role in [Role::Auditor, Role::Helper] {
+        let manages = |role: &Role| role.permissions().contains(&Permission::ManageApps);
+        assert_eq!(Role::ALL.iter().filter(|role| manages(role)).count(), 2);
+        for role in Role::ALL.into_iter().filter(|role| !manages(role)) {
             has_role(&fixture, a, role).await;
             let by = inside(store, a, &a.member).await;
             let before = all(&fixture).await;
@@ -1194,6 +1320,17 @@ pub(crate) mod tests {
             assert_eq!(done, not_permitted, "{role:?}");
             assert_eq!(all(&fixture).await, before, "{role:?}");
         }
+        // While the app is off, an owner would be invited to what nobody can open.
+        let by = inside(store, a, &a.admin).await;
+        let off = |at: &str| format!("UPDATE apps SET disabled_at = {at} WHERE id = '{}'", a.app);
+        fixture.database.run(off("now()")).await;
+        let turned_off = all(&fixture).await;
+        let done = store
+            .make_customer(&by, &customer(a.app, 1), None, now())
+            .await;
+        assert_eq!(done, Err(Error::Management(Failure::CustomerAppOff)));
+        assert_eq!(all(&fixture).await, turned_off);
+        fixture.database.run(off("NULL")).await;
         // An app of another organization is not there, whether this one has it open or not.
         let by = inside(store, a, &a.admin).await;
         fixture
@@ -1339,6 +1476,88 @@ pub(crate) mod tests {
         // Whoever signs up says nothing of it to anyone else.
         let elsewhere = "SELECT count(*) FROM audit_log WHERE kind = 'signed_up'";
         assert_eq!(value(elsewhere.to_owned()).await, "2");
+    }
+
+    /// Whoever leaves the organization whose app it is, and is a customer of the app too, keeps it as that. Of any
+    /// other organization of theirs nothing is said.
+    #[tokio::test]
+    async fn whoever_leaves_and_is_a_customer_of_an_app_is_not_said_to_be_without_it() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let id = made(store, &by, a.app, 1).await;
+        takes(&fixture, id).await;
+        let to = SignsUpTo::Customer(id);
+        let signed_in = full(store, a.shared.person, a.shared.session).await;
+        let done = known(store, a.app, &to, &signed_in, "shared@example.com").await;
+        assert_eq!(done, Ok(SignedUp::Joined(id)));
+        // Another app of the organization, which they reach also as a member of the other one that it was
+        // offered to and that was not made for it.
+        let offered = AppId::new();
+        let opened = format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{offered}', organization_id, issuer_id, 'offered', 'Offered' FROM apps WHERE id = '{app}';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{a}', '{offered}', '{a}'), ('{a}', '{offered}', '{b}');
+            INSERT INTO access (id, organization_id, app_id, membership_id) VALUES
+                (gen_random_uuid(), '{a}', '{offered}', '{here}'),
+                (gen_random_uuid(), '{b}', '{offered}', '{there}')",
+            app = a.app,
+            a = a.organization,
+            b = b.organization,
+            here = a.shared.membership,
+            there = b.shared.membership,
+        );
+        fixture.database.run(opened).await;
+
+        let whom = a.shared.membership;
+        let kept = |report: &Departure| {
+            let apps = report.apps.iter();
+            let kept = apps.filter(|app| app.is_customer).map(|app| app.app.id);
+            (report.apps.len(), kept.collect::<Vec<_>>())
+        };
+        let would = store.before_leaving(&by, whom, now()).await.unwrap();
+        assert_eq!(kept(&would), (2, vec![a.app]));
+        let ended = store.end_membership(&by, whom, now()).await.unwrap();
+        assert_eq!(kept(&ended), (2, vec![a.app]));
+        let later = async || match store.departure(&by, whom, now()).await.unwrap() {
+            Reported::Of(report) => kept(&report),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(later().await, (2, vec![a.app]));
+        // It is looked up each time.
+        let taken = format!("DELETE FROM access WHERE organization_id = '{id}'");
+        fixture.database.run(taken).await;
+        assert_eq!(later().await, (2, vec![]));
+    }
+
+    /// Another organization's app that is open here has customers of its own. Whoever is one of them is not said
+    /// to be one to the organization that the app is only open to.
+    #[tokio::test]
+    async fn that_somebody_is_a_customer_of_anothers_app_is_not_said_where_it_is_only_open() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let by_b = inside(store, b, &b.admin).await;
+        let theirs = made(store, &by_b, b.app, 1).await;
+        takes(&fixture, theirs).await;
+        let to = SignsUpTo::Customer(theirs);
+        let signed_in = full(store, a.shared.person, a.shared.session).await;
+        let done = known(store, b.app, &to, &signed_in, "shared@example.com").await;
+        assert_eq!(done, Ok(SignedUp::Joined(theirs)));
+        fixture
+            .open_app(b.app, b.organization, a.organization)
+            .await;
+        let given = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+            a.organization, b.app, a.shared.membership
+        );
+        fixture.database.run(given).await;
+        let report = store.end_membership(&by, a.shared.membership, now()).await;
+        let report = report.unwrap();
+        let app = report.apps.iter().find(|app| app.app.id == b.app);
+        assert_eq!(app.map(|app| app.is_customer), Some(false), "{report:?}");
     }
 
     #[tokio::test]
@@ -2240,13 +2459,27 @@ pub(crate) mod tests {
         assert_eq!(found(Some("acct-8")).await, []);
         assert_eq!(found(None).await, [first.id]);
 
+        // Whoever does not say which one it takes the place of takes none's.
+        let other = Error::Management(Failure::TheirIdIsAnother);
+        for in_place_of in [None, Some("shop-6")] {
+            for to in [Some("acct-8"), None] {
+                let done = store.set_their_id(&by, &app, first.id, to, in_place_of);
+                assert_eq!(done.await, Err(other.clone()), "{in_place_of:?}");
+            }
+        }
+        assert_eq!(found(Some("shop-7")).await, [first.id]);
         let one = store
-            .set_their_id(&by, &app, first.id, Some("acct-8"))
+            .set_their_id(&by, &app, first.id, Some("acct-8"), Some("shop-7"))
             .await;
         assert_eq!(one.unwrap().their_id.as_deref(), Some("acct-8"));
         assert_eq!(found(Some("acct-8")).await, [first.id]);
-        let one = store.set_their_id(&by, &app, first.id, None).await;
-        assert_eq!(one.unwrap().their_id, None);
+        // Sent again, it is there already.
+        let again = store
+            .set_their_id(&by, &app, first.id, Some("acct-8"), Some("shop-7"))
+            .await;
+        assert_eq!(again.unwrap().their_id.as_deref(), Some("acct-8"));
+        let one = store.set_their_id(&by, &app, first.id, None, Some("acct-8"));
+        assert_eq!(one.await.unwrap().their_id, None);
     }
 
     /// Refusal: only whoever manages the app's organization writes down what it calls a customer, and only of an
@@ -2286,17 +2519,25 @@ pub(crate) mod tests {
             of_b.id,
             OrganizationId::new(),
         ] {
-            let done = store.set_their_id(&by, &app, not_one, Some("x")).await;
+            let done = store
+                .set_their_id(&by, &app, not_one, Some("x"), None)
+                .await;
             assert_eq!(done, Err(missing(Thing::Customer)), "{not_one}");
         }
-        let done = store.set_their_id(&theirs, &app, of_a.id, Some("x")).await;
+        let done = store
+            .set_their_id(&theirs, &app, of_a.id, Some("x"), None)
+            .await;
         assert_eq!(done, Err(missing(Thing::App)));
-        let done = store.set_their_id(&member, &app, of_a.id, Some("x")).await;
+        let done = store
+            .set_their_id(&member, &app, of_a.id, Some("x"), None)
+            .await;
         assert!(matches!(done, Err(Error::NotAllowed(_))), "{done:?}");
         assert_eq!(all(&fixture).await, before);
 
         store.close_app(&by, &app, of_a.id).await.unwrap();
-        let done = store.set_their_id(&by, &app, of_a.id, Some("x")).await;
+        let done = store
+            .set_their_id(&by, &app, of_a.id, Some("x"), None)
+            .await;
         assert_eq!(done, Err(missing(Thing::Customer)));
         let found = store.customers(&by, &app, None, page).await.unwrap();
         assert_eq!(found.items, []);

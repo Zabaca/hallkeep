@@ -52,7 +52,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4, what is left of it | 27, 30 | merged 0738443 |
 | 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
-| 32 | SAML sign-in, checked by outside judges (32a to 32e, 32h and the first half of 32f are in, then trying and 32g) | 32a | doing |
+| 32 | SAML sign-in, checked by outside judges (32a to 32f, 32h and the first two parts of 32g are in, then its certificates) | 32a | doing |
 | 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | merged fe6ca66 |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31, 33a | doing |
 | 34 | Offboarding with its report | 33 | doing |
@@ -67,7 +67,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 40b | The wall on apps, written so that it reads only what is asked for | 40a | merged ff4ae82 |
 | 40c | The rest of what is slow in a large organization, or fails there | 40a | merged cb30be2 |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | merged 06019c3 |
-| 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), in three parts | 40b | doing |
+| 40 | [Contract for stage 5](tickets/40-contract-for-stage-5.md), in three parts | 40b | merged ed2920e |
 | 41a | Throwaway domains, ahead of 40 (a sum for the browser was measured and left out) | 11 | merged a215cc0 |
 | 43a | Pictures made harmless, and the shades of a colour, ahead of 40 | 25 | merged 263fc44 |
 | 45a | The decision on reading a customer's signed XML, by trying, ahead of 40 | 32a | merged 86ffc9e |

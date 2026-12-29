@@ -97,6 +97,7 @@ impl SignIns for Store {
             let event = Event::OrganizationMade {
                 organization,
                 for_app: None,
+                their_id: None,
             };
             tx.record(Actor::Operator, &event).await?;
 
@@ -356,7 +357,7 @@ impl Tx<AsPerson> {
             return Ok(self);
         };
         let person = self.person();
-        let mut there = self.in_organization(owner).await?;
+        let mut there = self.in_one_that_may_have_ended(owner).await?;
         there.record_for(None, reference, event).await?;
         there.as_person(PersonId::from_uuid(person)).await
     }
@@ -1522,7 +1523,9 @@ mod tests {
             R5 person app_refused f t, R5 person app_refused t f"
         );
         assert_eq!(store.is_set_up().await, Ok(true));
-        fixture.database.run("TRUNCATE issuers CASCADE").await;
+        // Also the log, which nothing empties while its rules hold.
+        let empties = "SET session_replication_role = replica; TRUNCATE issuers CASCADE";
+        fixture.database.run(empties).await;
         assert_eq!(store.is_set_up().await, Ok(false));
     }
 

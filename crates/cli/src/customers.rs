@@ -51,6 +51,9 @@ pub enum CustomerCommand {
         /// The app calls it nothing from now on
         #[arg(long)]
         no_their_id: bool,
+        /// What the app calls it until now, when it calls it something
+        #[arg(long, value_name = "ID")]
+        in_place_of: Option<String>,
     },
 }
 
@@ -109,9 +112,11 @@ pub(crate) async fn run(server: &Server, command: &CustomerCommand) -> Done {
             customer,
             their_id,
             no_their_id: _,
+            in_place_of,
         } => {
             let path = ["apps", named(app)?, "customers", named(customer)?];
-            let ask = Ask::patch(&path, json!({ "their_id": their_id }));
+            let body = json!({ "their_id": their_id, "in_place_of": in_place_of });
+            let ask = Ask::patch(&path, body);
             Ok(Said::new(server.ask(ask).await?, |customer| {
                 let theirs = customer.pointer("/their_id").and_then(Value::as_str);
                 match theirs {

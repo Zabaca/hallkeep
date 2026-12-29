@@ -31,6 +31,7 @@ mod changes;
 mod codes;
 mod customers;
 mod departures;
+mod ending;
 mod error;
 mod explain;
 mod front_check;
@@ -76,6 +77,7 @@ mod waiting;
 #[cfg(test)]
 mod walls;
 
+pub use ending::MaybeTwoPeople;
 pub use error::{Error, Result, Taken};
 pub use organization::LockedOut;
 pub use people::{Holder, NewOrganization, Vouched};
@@ -205,6 +207,8 @@ impl hallkeep_core::Storage for Store {
     fn outage(error: &Error) -> Option<Outage> {
         match error {
             Error::Unavailable | Error::Interrupted => Some(Outage::Away),
+            // It ended at this moment. Whoever comes again is told what everybody is told who finds nothing there.
+            Error::Ended => Some(Outage::Busy),
             Error::Busy | Error::TooLong => Some(Outage::Busy),
             _ => None,
         }

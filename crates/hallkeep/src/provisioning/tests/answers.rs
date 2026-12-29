@@ -570,6 +570,7 @@ async fn an_account_that_becomes_anothers_meanwhile_is_not_closed_for_robin() {
 async fn the_account_of_somebody_who_left_is_given_alone() {
     let peer = StandIn::new(STRICT);
     let world = World::before(&STRICT).await;
+    world.fixture.write_who_left().await;
     let left = world.fixture.a.ended.membership;
     let mut account = there(ROBIN);
     account["externalId"] = json!(left.as_uuid().to_string());
@@ -597,4 +598,51 @@ async fn the_account_of_somebody_who_left_is_given_alone() {
     let robin = world.robin().membership.as_uuid().to_string();
     assert_eq!(one(&peer, &id).await["externalId"], robin.as_str());
     assert_eq!(world.robins().await, None);
+}
+
+/// Refusal R40. Robin has left, and nothing in the account that is known as Robin's says so any more: it has the address of
+/// the admin. A yes to a whole preview leaves it alone, and one by name says whom it is taken from.
+#[tokio::test]
+async fn what_was_a_leavers_goes_to_nobody_by_a_yes_to_the_whole() {
+    let peer = StandIn::new(KEEPS_NO_ID);
+    let world = World::new(peer_ways(&KEEPS_NO_ID)).await;
+    world.wants().await;
+    world.hours(&peer).await;
+    let admins = "admin-a@example.com";
+    let id = id_of(&peer, ROBIN).await;
+    peer.removes(&id_of(&peer, admins).await);
+    let is_the_admins =
+        json!({ "userName": admins, "displayName": "admin", "emails": [{ "value": admins }] });
+    peer.alter(&id, is_the_admins).await;
+    let forget = "UPDATE app_accounts k SET account_id = NULL, known_as = '{}' FROM memberships m
+        WHERE m.id = k.membership_id AND m.name = 'admin'";
+    world.run(forget).await;
+    // Not from the app alone: whoever is still here is asked about by their address.
+    let robin = world.robin().membership;
+    let left = end_membership(world.store(), &world.by, robin);
+    left.await.unwrap();
+    world.hours(&peer).await;
+    let whose = async || {
+        let sql = format!(
+            "SELECT string_agg(m.name, ' ') FROM app_accounts k
+            JOIN memberships m ON m.id = k.membership_id WHERE k.account_id = '{id}'"
+        );
+        world.value(&sql).await
+    };
+
+    let preview = world.reads(&peer).await;
+    world.agrees(preview, Part::Usual).await;
+    world.works(&peer).await;
+    world.hours(&peer).await;
+    assert_eq!(whose().await, "member");
+    let asked = world.asked_of("admin").await;
+    assert_eq!(
+        (asked.answer, asked.is_alone),
+        (Some(YesTo::HandOver), true)
+    );
+    assert_eq!(asked.had_by.as_ref().unwrap().name, "member");
+    world.yes_to(&[&asked]).await.unwrap();
+    world.hours(&peer).await;
+    assert_eq!(whose().await, "admin");
+    assert!(is_open(&peer, &id).await);
 }

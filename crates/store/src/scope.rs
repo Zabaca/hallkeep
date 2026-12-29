@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+    Acting, Actor, AppId, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId,
+    Word,
 };
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::QueryScalar;
@@ -49,7 +50,7 @@ impl Limits {
     /// Where it is not known yet who asks. There are few connections for signing in, and a statement that
     /// goes wrong holds one for as long as this. Waiting for a lock counts in a statement's time, and
     /// only a lock that is given up is asked for again, so that comes first.
-    const STRANGER: Self = Self {
+    pub const STRANGER: Self = Self {
         lock: Duration::from_secs(1),
         statement: Duration::from_secs(2),
     };
@@ -97,7 +98,11 @@ pub(crate) const ROWS_AT_ONCE: usize = 1000;
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
-pub struct InOrganization(OrganizationId);
+pub struct InOrganization {
+    id: OrganizationId,
+    /// See [`Tx::in_one_that_may_have_ended`].
+    even_ended: bool,
+}
 
 /// One person, their memberships, and what hangs on those that have not ended.
 #[derive(Clone, Copy, Debug)]
@@ -130,6 +135,9 @@ pub enum System {
     FindKey,
     /// An invitation by its link.
     FindInvitation,
+    /// Whose customer an organization is: the titles of one organization and of one app, and nothing else. See
+    /// [`Maker`].
+    Maker,
     /// What a browser is in the middle of, before it is known who is there.
     SignIn,
     /// The issuer's signing keys, and the check values of the key ring.
@@ -140,6 +148,8 @@ pub enum System {
     Tries,
     /// Removing what has expired.
     Upkeep,
+    /// Removing all that an organization had which ended long ago (refusal R53).
+    Removal,
 }
 
 impl System {
@@ -154,11 +164,13 @@ impl System {
         Self::FindToken,
         Self::FindKey,
         Self::FindInvitation,
+        Self::Maker,
         Self::SignIn,
         Self::Signing,
         Self::Jobs,
         Self::Tries,
         Self::Upkeep,
+        Self::Removal,
     ];
 
     /// Whether somebody can cause it who has not shown who they are. The rest is for the machine itself
@@ -173,9 +185,10 @@ impl System {
             | Self::FindToken
             | Self::FindKey
             | Self::FindInvitation
+            | Self::Maker
             | Self::SignIn
             | Self::Tries => true,
-            Self::Operator | Self::Signing | Self::Jobs | Self::Upkeep => false,
+            Self::Operator | Self::Signing | Self::Jobs | Self::Upkeep | Self::Removal => false,
         }
     }
 
@@ -187,7 +200,8 @@ impl System {
             | Self::FindSession
             | Self::FindToken
             | Self::FindKey
-            | Self::FindInvitation => true,
+            | Self::FindInvitation
+            | Self::Maker => true,
             Self::Operator
             | Self::NewCustomer
             | Self::FindApp
@@ -196,7 +210,8 @@ impl System {
             | Self::Signing
             | Self::Jobs
             | Self::Tries
-            | Self::Upkeep => false,
+            | Self::Upkeep
+            | Self::Removal => false,
         }
     }
 
@@ -211,11 +226,13 @@ impl System {
             Self::FindToken => "find_token",
             Self::FindKey => "find_key",
             Self::FindInvitation => "find_invitation",
+            Self::Maker => "maker",
             Self::SignIn => "sign_in",
             Self::Signing => "signing",
             Self::Jobs => "jobs",
             Self::Tries => "tries",
             Self::Upkeep => "upkeep",
+            Self::Removal => "removal",
         }
     }
 }
@@ -244,6 +261,10 @@ pub(crate) struct Settings {
     pub organization: Option<Uuid>,
     pub person: Option<Uuid>,
     pub system: Option<System>,
+    /// The organization and the app that [`System::Maker`] reads.
+    pub maker: Option<(Uuid, Uuid)>,
+    /// Whether nobody gets into the organization once it has ended (refusal R53).
+    pub refuses_ended: bool,
 }
 
 impl Settings {
@@ -262,19 +283,47 @@ impl Settings {
             Some(System::Tries) => "; SET LOCAL synchronous_commit = off",
             _ => "",
         };
+        let (maker, made_for) = self.maker.unzip();
         format!(
-            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'{saved}",
+            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'; SET LOCAL hallkeep.maker = '{}'; SET LOCAL hallkeep.made_for = '{}'{saved}",
             uuid(self.organization),
             uuid(self.person),
             self.system.map(System::name).unwrap_or_default(),
+            uuid(maker),
+            uuid(made_for),
         )
+    }
+
+    /// The same, for whoever comes in by it: nobody comes into an organization that has ended.
+    fn enter_sql(self) -> String {
+        let sql = self.sql();
+        match self.organization.filter(|_| self.refuses_ended) {
+            Some(id) => format!("{sql}; SELECT hallkeep.refuse_ended_organization('{id}')"),
+            None => sql,
+        }
+    }
+}
+
+/// The organization and the app that another organization was made for, as its customer. Who may read that
+/// organization reads what these two are called, and nothing else of them.
+#[derive(Clone, Copy, Debug)]
+pub struct Maker(pub OrganizationId, pub AppId);
+
+impl From<Maker> for Settings {
+    fn from(scope: Maker) -> Self {
+        Self {
+            system: Some(System::Maker),
+            maker: Some((scope.0.as_uuid(), scope.1.as_uuid())),
+            ..Self::default()
+        }
     }
 }
 
 impl From<InOrganization> for Settings {
     fn from(scope: InOrganization) -> Self {
         Self {
-            organization: Some(scope.0.as_uuid()),
+            organization: Some(scope.id.as_uuid()),
+            refuses_ended: !scope.even_ended,
             ..Self::default()
         }
     }
@@ -295,6 +344,8 @@ impl From<Joining> for Settings {
             organization: Some(scope.0.as_uuid()),
             person: Some(scope.1.as_uuid()),
             system: None,
+            maker: None,
+            refuses_ended: true,
         }
     }
 }
@@ -381,7 +432,21 @@ impl<S> Tx<S> {
     /// Goes on in an organization, in the same transaction. Finding which one comes first for a key
     /// or an invitation, and a change and its audit entry have to be saved together.
     pub async fn in_organization(self, id: OrganizationId) -> Result<Tx<InOrganization>> {
-        self.enter(InOrganization(id)).await
+        self.enter(InOrganization::new(id)).await
+    }
+
+    /// The same also when the organization has ended. It is for what was still to be done when it did, such as
+    /// telling apps who was signed out, for what is written in its log about somebody who was refused, and for whoever
+    /// brings it back. Nothing that somebody asks for is done by this: a test holds the list of who uses it.
+    pub(crate) async fn in_one_that_may_have_ended(
+        self,
+        id: OrganizationId,
+    ) -> Result<Tx<InOrganization>> {
+        self.enter(InOrganization {
+            id,
+            even_ended: true,
+        })
+        .await
     }
 
     /// Goes on as a person, in the same transaction.
@@ -418,7 +483,7 @@ impl<S> Tx<S> {
 
     pub(crate) async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
         let settings: Settings = scope.into();
-        let mut sql = settings.sql();
+        let mut sql = settings.enter_sql();
         if let Some((found_in, until)) = self.unknown {
             if let Some(system) = settings.system {
                 self.unknown = Some((system, until));
@@ -498,7 +563,16 @@ impl<S> Tx<S> {
 #[cfg(test)]
 impl From<OrganizationId> for InOrganization {
     fn from(id: OrganizationId) -> Self {
-        Self(id)
+        Self::new(id)
+    }
+}
+
+impl InOrganization {
+    pub(crate) fn new(id: OrganizationId) -> Self {
+        Self {
+            id,
+            even_ended: false,
+        }
     }
 }
 
@@ -516,7 +590,7 @@ pub(crate) type Question<'q> = QueryScalar<'q, Postgres, bool, PgArguments>;
 
 impl Tx<InOrganization> {
     pub(crate) fn organization(&self) -> Uuid {
-        self.scope.0.as_uuid()
+        self.scope.id.as_uuid()
     }
 
     /// For plans in other copies of the program, which make room for this. They cannot see its turn.
@@ -671,7 +745,8 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<System> {
-    /// Asks the same in the scope of each organization, and comes back, all in one trip.
+    /// Asks the same in the scope of each organization, and comes back, all in one trip. One that has ended has no
+    /// answer. It is not refused as at the door, or all others in the same trip would have none either.
     pub(crate) async fn of_each_organization(
         &mut self,
         organizations: &BTreeSet<Uuid>,
@@ -679,9 +754,14 @@ impl Tx<System> {
     ) -> Result<Vec<PgRow>> {
         let mut asked = String::new();
         for id in organizations {
-            let there: Settings = InOrganization(OrganizationId::from_uuid(*id)).into();
+            let there: Settings = InOrganization::new(OrganizationId::from_uuid(*id)).into();
             // A UUID cannot hold a quote.
-            asked += &format!("{}; {}; ", there.sql(), question(*id));
+            asked += &format!(
+                "{}; SELECT asked.* FROM ({}) asked WHERE NOT EXISTS (SELECT FROM organization_ends
+                    WHERE organization_id = '{id}' AND taken_back_at IS NULL); ",
+                there.sql(),
+                question(*id)
+            );
         }
         let back: Settings = self.scope.into();
         asked += &back.sql();
@@ -727,7 +807,24 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(Mode::Changes, InOrganization(id), work).await
+        self.run(Mode::Changes, InOrganization::new(id), work).await
+    }
+
+    /// See [`Tx::in_one_that_may_have_ended`].
+    pub(crate) async fn in_one_that_may_have_ended<T, E, W, F>(
+        &self,
+        id: OrganizationId,
+        work: W,
+    ) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        let scope = InOrganization {
+            id,
+            even_ended: true,
+        };
+        self.run(Mode::Changes, scope, work).await
     }
 
     /// Only reads, and all of it as it was at one moment. For an answer that is put together from several
@@ -737,7 +834,8 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(Mode::OneMoment, InOrganization(id), work).await
+        self.run(Mode::OneMoment, InOrganization::new(id), work)
+            .await
     }
 
     pub async fn as_person<T, E, W, F>(&self, id: PersonId, work: W) -> Result<T>
@@ -792,7 +890,7 @@ impl Store {
         let deadline = now + self.patience;
         // What hangs does not begin again while someone waits who goes first.
         let goes_on = || end.is_some() || !turn.holds_up_an_end();
-        let scope = InOrganization(id);
+        let scope = InOrganization::new(id);
         let work = |mut tx: Tx<InOrganization>| {
             let work = &work;
             async move {
@@ -874,7 +972,13 @@ impl Store {
                 Ok(done)
             }
         };
-        let done = store.run_until(deadline, goes_on, Mode::Changes, InOrganization(id), work);
+        let done = store.run_until(
+            deadline,
+            goes_on,
+            Mode::Changes,
+            InOrganization::new(id),
+            work,
+        );
         let makes_room = async {
             let began = Instant::now();
             let mut looked = began;
@@ -1075,7 +1179,7 @@ impl Store {
             mode.begin(),
             self.role.set_local(),
             limits.sql(deadline),
-            settings.sql()
+            settings.enter_sql()
         );
         let since = Instant::now();
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
@@ -1160,7 +1264,7 @@ mod tests {
         fixture.database.run(fill).await;
         let mut tx = fixture
             .store
-            .begin(InOrganization::from(fixture.a.organization))
+            .begin(InOrganization::new(fixture.a.organization))
             .await
             .unwrap();
         // The second half is in no order in the table, so the index with all of it is the dearer one here. And sorting all of it is
@@ -1224,7 +1328,7 @@ mod tests {
         let clean = ["hallkeep_app", "", "", "", &backend].map(str::to_owned);
 
         for end in ["saved", "failed", "dropped", "cancelled", "session"] {
-            let mut tx = store.begin(InOrganization(a)).await.unwrap();
+            let mut tx = store.begin(InOrganization::new(a)).await.unwrap();
             let inside = state(tx.connection()).await;
             assert_eq!(inside[..2], ["hallkeep_app".to_owned(), a.to_string()]);
             match end {
@@ -1764,7 +1868,11 @@ mod tests {
                 Ok((tx, limits))
             });
             let expected = match system {
-                System::Operator | System::Signing | System::Jobs | System::Upkeep => "4s 15s",
+                System::Operator
+                | System::Signing
+                | System::Jobs
+                | System::Upkeep
+                | System::Removal => "4s 15s",
                 _ => "1s 2s",
             };
             assert_eq!(limits.await.as_deref(), Ok(expected), "{system:?}");
@@ -1790,7 +1898,11 @@ mod tests {
                 _ => "4s 15s",
             };
             let without = match system {
-                System::Operator | System::Signing | System::Jobs | System::Upkeep => "4s 15s",
+                System::Operator
+                | System::Signing
+                | System::Jobs
+                | System::Upkeep
+                | System::Removal => "4s 15s",
                 _ => "1s 2s",
             };
             for (person, expected) in [(a.member.person, short), (nobody, without)] {

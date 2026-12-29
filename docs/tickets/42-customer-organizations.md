@@ -13,7 +13,8 @@
 - **Their own admin pages,** in the console, with only what a customer's admin needs, in the app's look; a link into them that an app can put in its own settings.
 - **Signing in** with several organizations: choosing one, remembering it for the app, `organization` in the request and in the tokens, switching without signing in again when the rules allow it.
 - **A domain that was proven** (by a DNS record) lets new people with such an address join, if the organization says so. Proving one does not take over people who are here already, and says nothing about them.
-- Ending an organization: what goes, what is kept for how long, an export first.
+- **Whoever changes something at a customer asks the door again, inside its own transaction.** What `decide_for_customer` said was true at one moment. So the change enters the customer, waits for it as every change does, and then asks the same questions once more: is the key still good, does it name the app, was the opening made for the app, is the app on, has the customer not ended. Test: while the change waits, the key is ended, the app closed there, the app turned off, the customer ended. Each time it is refused and nothing is written, also not in the log.
+- **The page on which an owner ends their organization.** The rest is there (40-3, [ADR 0002](../adr/0002-everything-belongs-to-an-organization.md)): the route, 30 days in which the operator can bring it back, the removal. The page offers the export and the audit log first, says how many other organizations lose an app with it (`Store::who_loses_apps_with`), that its people stay and that accounts in apps are not closed, that somebody who belongs only here can begin elsewhere as somebody new meanwhile, with the same address and when they are not signed in, and is then here as two people, says until when it can come back and who can do that, and asks for the short name.
 - **An app's own server makes customers by itself** only after a person has said so once for that app: the switch in 41, built by whichever of the two builds the route.
 - **The page for a yes to a new customer** says that the customer is not made yet, and of which organization its owner can change everything: of the new one, and not of this one. The request keeps the id of the customer to be made, so that the yes makes what was shown.
 - **Whoever was ended at a customer stays out by every way that asks no admin there:** an invitation by the app's key is refused for an address that somebody left with (`Tx::who_left`), since the key speaks for no admin of the customer, and a domain that was proven brings none of them back. A test for each.
@@ -45,7 +46,7 @@ The routes are new ones, under the app. So no route that is there now changes wh
 
 **Every other route** answers `organization_not_found` (404) with the customer as its organization, as now. On these, in the words of 40-2: `key_not_of_app`, `customer_not_found` (not there, not made for this app, closed or ended, all alike), `customer_app_off`, `not_permitted`.
 
-**What the key is told of a person:** the membership, the name, the id that the app gets for them at sign-in when there is one, and the address by the rule of `Tx::profile` (R43), never the written one. It has to be what the customer read before it joined: the sentence "<the app's organization> sees who here uses <app>" stands on the first owner's invitation too, built with 42c and not later. A person at the app's organization reads none of this: the door takes a key.
+**What the key is told of a person:** the membership, the name, the id that the app gets for them at sign-in when there is one, and the address by the rule of `Tx::profile` (R43), never the written one. It has to be what the customer read before it joined: the sentence "<the app's organization> sees who here uses <app>" stands on the first owner's invitation too, built with 42c and not later. A person at the app's organization reads none of this: the door takes a key. But whoever may read the report on somebody who leaves the app's organization reads there which of its apps that person is a customer of as well, and nothing else (ticket 34).
 
 **An invitation by the key.** For somebody who belongs there already, it gives them the app and answers alike. For an address that somebody left with it is refused (`Tx::who_left`), since the key speaks for no admin there. The key reads that an admin there invites them, and not that they left: the maker need not learn who left a customer. A second address of the same person is not caught by this.
 
@@ -177,12 +178,15 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 - **The owner's invitation carries the app,** and its page says who sees that they use it. Accepted or taken by signing up, the app is given once, with the invitation's role. It is given only while the app is still open there (refusal R62), and sent again the invitation still carries it.
 - **It counts for whoever it is to,** also one who is or was at the app's own organization: an invitation is an admin's word, as their yes to a request for access is.
 - With no mail server the link is handed to a person and never to a key (`no_mail_server`).
+- **The app's id for a customer is what finds its data there** (refusal R63). The first one is written at once, as an app's server does after each sign-up. To change or take off one that is there, whoever does it says which it is (`in_place_of`, `--in-place-of`), so that of two at once the second takes nothing of the first, and an agent waits for a person. The page for a yes, the list of what waits and the log say the ids.
+- **A customer can call itself like any other organization,** so its invitations, by letter and on the page, say whose customer it is. The organization keeps which app and whose it was made for, also once the app is closed to it, and both empty when either is removed. The walls let what the two are called be read, and nothing else of them.
+- No customer is made for an app that is turned off (`customer_app_off`).
 
 **Not done, and weak.**
 
 - The list of invitations does not say which app one brings.
 - Only the owner's invitation carries an app. Nobody can yet write one with an app by hand or by a key: 42d.
-- A customer is changed without `If-Match`: one field, which the app's side alone writes, and the last word counts.
+- A first id that is written without a yes can be one that another customer had before, which closed the app or whose id was taken off with a yes.
 - A configuration file cannot make customers (left out with its reason in `crates/config/src/shape.rs`).
 
 ## Result: 42d (2026-12-28)

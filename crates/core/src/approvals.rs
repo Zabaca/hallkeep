@@ -78,6 +78,8 @@ pub enum Risk {
     ChangesMail,
     /// Agents need no approval any more, or need it again. It is never an agent's to change.
     ChangesApproval,
+    /// Nobody gets into the organization any more, and what it had is removed later. It is never an agent's either.
+    EndsOrganization,
 }
 
 impl Risk {
@@ -102,6 +104,7 @@ impl Risk {
             Self::ChangesWayIn => "changes_way_in",
             Self::ChangesMail => "changes_mail",
             Self::ChangesApproval => "changes_approval",
+            Self::EndsOrganization => "ends_organization",
         }
     }
 }
@@ -230,11 +233,14 @@ impl Event {
                 changes.then_some(Risk::MakesKey)
             }
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
+            Self::OrganizationEnded { .. } => Some(Risk::EndsOrganization),
             Self::AppOffered { .. }
             | Self::OrganizationMade {
                 for_app: Some(_), ..
             }
             | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
+            // The app finds its customer by the id that it has for it, and with it all that it keeps of them.
+            Self::CustomerChanged { was: Some(_), .. } => Some(Risk::ChangesWhoIsWho),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -296,10 +302,11 @@ impl Event {
             | Self::AppOpened { .. }
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
+            | Self::OrganizationBroughtBack { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOff { .. }
-            | Self::CustomerChanged { .. }
+            | Self::CustomerChanged { was: None, .. }
             | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -408,6 +415,7 @@ impl Event {
     pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
+            Self::CustomerChanged { was, .. } => was.is_some(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
@@ -581,6 +589,7 @@ impl Event {
             Self::KeyMade { role, .. } => role.is_none_or(|role| role == Role::Owner),
             Self::MembershipEnded { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
+            Self::OrganizationEnded { .. } => true,
             _ => false,
         };
         if owner { Role::Owner } else { Role::Admin }
@@ -1703,6 +1712,17 @@ mod tests {
         };
         let kept = "audit_kept_days";
         let saml = crate::SamlKeyId::new();
+        let customer = |for_app| Event::OrganizationMade {
+            organization: other(),
+            for_app,
+            their_id: None,
+        };
+        let renamed = |was: Option<&str>| Event::CustomerChanged {
+            app: app(),
+            customer: other(),
+            their_id: Some("shop-8".to_owned()),
+            was: was.map(str::to_owned),
+        };
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -1741,6 +1761,10 @@ mod tests {
             (key(Some(Role::Auditor), true), None, admin),
             (rules, Some(Risk::ChangesSignInRules), admin),
             (offered, Some(Risk::OpensToOthers), admin),
+            (customer(Some(app())), Some(Risk::OpensToOthers), admin),
+            (customer(None), None, admin),
+            (renamed(None), None, admin),
+            (renamed(Some("shop-7")), Some(Risk::ChangesWhoIsWho), admin),
             (answered(true), Some(Risk::TakesInApp), admin),
             (answered(false), None, admin),
             (mail, Some(Risk::ChangesMail), admin),

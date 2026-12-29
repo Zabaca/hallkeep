@@ -3,7 +3,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AppInvitation, AppPerson, CustomerSeen, ForCustomer, InvitesToApp, MembershipId, RoleId, Thing,
+    AppInvitation, AppPerson, CustomerSeen, ForCustomer, InvitesToApp, MembershipId, Ref, RoleId,
+    Thing,
 };
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -234,7 +235,10 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     }
     let by = call.at_customer()?;
     let seen = call.storage.seen_by_app(by).await.map_err(failed)?;
-    let link = letter_to_owner(&call, by.customer(), &seen.title, &address).await?;
+    let app = call.storage.app(&call.by, &Ref::Id(by.app()));
+    let app = app.await.map_err(failed)?;
+    let (of, title) = (by.customer(), seen.title);
+    let link = letter_to_owner(&call, of, &title, &app.title, &address).await?;
     let new = InvitesToApp {
         address,
         role,

@@ -157,7 +157,7 @@ async fn for_them<S: Storage>(
 ) -> Result<NewCustomer, Problem> {
     let id = OrganizationId::new();
     let title = customers_of(&set.app.title);
-    let link = letter_to_owner(call, id, &title, &owner).await?;
+    let link = letter_to_owner(call, id, &title, &set.app.title, &owner).await?;
     Ok(NewCustomer {
         id,
         app: set.app.id,

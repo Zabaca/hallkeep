@@ -11,10 +11,11 @@ pub const SCOPES: [&str; 6] = ["openid", "profile", "email", "groups", "roles", 
 pub const OFFLINE: &str = "offline_access";
 
 /// The claims about a person, with the scope that asks for each.
-const CLAIMS: [(&str, &str); 7] = [
+const CLAIMS: [(&str, &str); 8] = [
     ("name", "profile"),
     ("given_name", "profile"),
     ("family_name", "profile"),
+    ("preferred_username", "profile"),
     ("email", "email"),
     ("email_verified", "email"),
     ("groups", "groups"),
@@ -27,7 +28,7 @@ const CLAIMS: [(&str, &str); 7] = [
 const ORGANIZATION: &str = "organization";
 
 /// Every claim there is, for the discovery document.
-pub const ALL: [&str; 19] = [
+pub const ALL: [&str; 20] = [
     "iss",
     "sub",
     "aud",
@@ -42,6 +43,7 @@ pub const ALL: [&str; 19] = [
     "name",
     "given_name",
     "family_name",
+    "preferred_username",
     "email",
     "email_verified",
     "groups",
@@ -109,6 +111,9 @@ pub fn tell(names: &[String], tells: &SignInTells, profile: &Profile) -> Map<Str
         // Never an empty text: who has none has no such claim.
         "given_name" => profile.given_name.clone().map(Value::from),
         "family_name" => profile.family_name.clone().map(Value::from),
+        // Hallkeep has no user names, and one that it made up could be somebody else's in the app. This is the one
+        // by which this app was told of them before both came here, and no other app is told it.
+        "preferred_username" => profile.name_there.clone().map(Value::from),
         "email" => profile.address.clone().map(Value::from),
         "email_verified" => profile.address.as_ref().map(|_| true.into()),
         "groups" => tells.groups.as_ref().map(list),
@@ -215,6 +220,7 @@ mod tests {
                 "given_name",
                 "groups",
                 "name",
+                "preferred_username",
                 "roles"
             ])
         );
@@ -264,7 +270,7 @@ mod tests {
                 &[],
                 &["openid", "profile"],
                 PROFILE,
-                &["name", "given_name", "family_name"],
+                &["name", "given_name", "family_name", "preferred_username"],
             ),
             (
                 &["groups", "email"],
@@ -276,6 +282,7 @@ mod tests {
                     "name",
                     "given_name",
                     "family_name",
+                    "preferred_username",
                     "email_verified",
                 ],
             ),
@@ -320,6 +327,42 @@ mod tests {
             // Without the scope there is neither, whoever has both.
             let without = tell(&owned(&["email"]), &tells, &profile);
             assert!(!without.contains_key("given_name") && !without.contains_key("family_name"));
+        }
+    }
+
+    /// Refusal: no app is told a user name but the one that it was told before both came here. None is made up.
+    #[test]
+    fn a_user_name_is_told_only_where_the_app_was_told_it_before() {
+        let tells = SignInTells {
+            organization: Named {
+                id: OrganizationId::new(),
+                name: "a".to_owned(),
+            },
+            groups: None,
+            roles: BTreeSet::new(),
+            proofs: Vec::new(),
+            auth_time: OffsetDateTime::UNIX_EPOCH,
+        };
+        let by_name = json!({ "userinfo": { "preferred_username": null } });
+        for (scopes, claims, is_asked) in [
+            (&["openid", "profile"][..], &Value::Null, true),
+            (&["openid"], &by_name, true),
+            (&["openid", "email"], &Value::Null, false),
+        ] {
+            let names = asked(&owned(scopes), claims).userinfo;
+            for name_there in [None, Some("kim")] {
+                let profile = Profile {
+                    subject: None,
+                    name: "Kim Aziz".to_owned(),
+                    given_name: None,
+                    family_name: None,
+                    address: Some("kim.aziz@example.com".to_owned()),
+                    name_there: name_there.map(str::to_owned),
+                };
+                let told = tell(&names, &tells, &profile);
+                let told = told.get("preferred_username").and_then(Value::as_str);
+                assert_eq!(told, name_there.filter(|_| is_asked), "{scopes:?}");
+            }
         }
     }
 

@@ -10,10 +10,10 @@ use std::future::Future;
 use time::OffsetDateTime;
 
 use crate::{
-    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, Keeps, KeyId, KeyRefused,
-    KeyStorage, Listed, Made, MembershipId, Mention, Method, NameParts, NewLink, NewMeans,
-    NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules,
-    ShownCode, Through, ToJoin, decide_key,
+    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedTo, Keeps, KeyId,
+    KeyRefused, KeyStorage, Listed, Made, MembershipId, Mention, Method, NameParts, NewLink,
+    NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId,
+    Rules, ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -392,13 +392,21 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         id: OrganizationId,
     ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
 
-    /// Writes down the app's own id for a customer of it, or none.
+    /// The app that the caller's organization was made for, as a customer, and whose it is.
+    fn whose_customer(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<Option<InvitedTo>, Self::Error>> + Send;
+
+    /// Writes down the app's own id for a customer of it, or none. `in_place_of` is the one that it has now, and
+    /// none when it has none: otherwise nothing is changed.
     fn set_their_id(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         id: OrganizationId,
         their_id: Option<&str>,
+        in_place_of: Option<&str>,
     ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
 
     /// The app that this names, when this key of the organization is one for named apps and names it.

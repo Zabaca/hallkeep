@@ -148,9 +148,14 @@ codes! {
     TheirAdminDecides "their_admin_decides" CONFLICT "An admin there has to let them in",
     AccessThroughGroup "access_through_group" CONFLICT "The access comes through a group",
     TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
+    TheirIdIsAnother "their_id_is_another" CONFLICT "The app calls the customer something else by now",
+    CustomerAppOff "customer_app_off" FORBIDDEN "The app is turned off",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
     TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
+    EndedByOwner "ended_by_owner" FORBIDDEN "Only an owner ends an organization",
+    NotItsName "not_its_name" UNPROCESSABLE_ENTITY "This is not its short name",
+    OrganizationEnded "organization_ended" CONFLICT "The organization has ended",
     LogShortenedByOwner "log_shortened_by_owner" FORBIDDEN "Only an owner shortens the audit log",
     RulesNobodyMeets "rules_nobody_meets" UNPROCESSABLE_ENTITY "Nobody could sign in by these rules",
     RulesUnreadable "rules_unreadable" CONFLICT "The stored rules cannot be read",
@@ -620,8 +625,8 @@ impl From<NotAllowed> for Problem {
             }
             NotAllowed::AboveOwnRole => Self::new(
                 Code::RoleAboveOwn,
-                "Nobody can hand out, change or take away a role above their own.",
-                "Choose a role up to your own, or ask someone who has the higher one.",
+                "Nobody can hand out, change or take away a role above their own, nor decide over what is somebody's who has a higher role, or had one when they left.",
+                "Choose a role up to your own, or ask someone who has the higher one. Where somebody left so long ago that the log no longer says which role they had, ask an owner.",
             ),
             NotAllowed::LastOwner => Self::new(
                 Code::LastOwner,
@@ -732,6 +737,13 @@ impl From<Failure> for Problem {
                 "They have the app through a group of the customer, which an app's key does not change. Nothing was changed.",
                 "Ask an admin of the customer to take them out of the group, or to take the app from the group.",
             ),
+            Failure::TheirIdIsAnother => Fault::new(
+                "in_place_of",
+                Code::TheirIdIsAnother,
+                "The app calls this customer something else than \"in_place_of\" says. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/apps/{app}/customers\" shows what it is called now. See whether your change still fits, and send that as \"in_place_of\".",
+            )
+            .as_problem(),
             Failure::CustomerAppOff => Self::from(NotForCustomer::AppOff),
             Failure::AlreadyInGroup => Self::new(
                 Code::AlreadyInGroup,
