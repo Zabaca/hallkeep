@@ -340,12 +340,15 @@ const OpenApp = ({ app }: { app: LeftApp }) =>
   );
 
 const todoFor = (app: LeftApp): string => {
+  if (app.account === "customer") return words.hand.customer;
   if (app.account !== "by_hand") return words.hand.look;
   return app.last_opened_at === null ? words.hand.removeIf : words.hand.remove;
 };
 
 /** How this app learns that they are out. */
 const noticeOf = (app: LeftApp): string => {
+  // Their sign-ins as a member end as all do, and as a customer they sign in again.
+  if (app.account === "customer") return "";
   const gone =
     app.is_here === true
       ? ""

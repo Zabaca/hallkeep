@@ -453,6 +453,9 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
             "sign_ins": { "state": "not_told", "why": "It answered with 500." } }),
         json!({ "name": "old", "title": "old", "is_here": false, "last_opened_at": null,
             "sign_ins": { "state": "unknown", "why": null } }),
+        // They keep this one as a customer of it, so it is in neither list of what to remove.
+        json!({ "name": "notes", "title": "Notes", "is_here": true, "last_opened_at": "2027-01-08T09:30:00Z",
+            "account": "customer", "sign_ins": { "state": "told", "why": null } }),
     ];
     apps.extend(unused);
     let report = json!({
@@ -500,6 +503,10 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
                     "last_signed_in": "2027-01-08T09:30:00Z", "why": { THEIRS: "It answered with 500." } },
                 { "name": { THEIRS: "old" }, "sign_ins_there": "unknown", "is_here": false },
             ])
+        );
+        assert_eq!(
+            left["not_to_remove"]["apps"],
+            json!([{ "name": { THEIRS: "notes" }, "title": { THEIRS: "Notes" } }])
         );
         let unused = &left["could_open_and_no_sign_in_is_known"];
         assert_eq!(unused["count"], 30);

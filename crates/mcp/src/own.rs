@@ -169,6 +169,7 @@ const WORDS: &[&str] = &[
     "content_type_wrong",
     "count",
     "create",
+    "customer",
     "cut",
     "database_busy",
     "database_interrupted",

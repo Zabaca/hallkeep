@@ -225,6 +225,8 @@ pub enum AccountLeft {
     NotSure,
     /// Hallkeep looks after the accounts in this app, and knows of none of theirs.
     NoneKnown,
+    /// They are a customer of the app as well, and have it as that: leave the account that they have there.
+    Customer,
 }
 
 /// A configuration file that names them.
@@ -331,7 +333,11 @@ impl From<AppLeft> for AppLeftShown {
             last_opened_at: left.last_opened_at,
             sign_ins: left.sign_ins.into(),
             front_check: left.has_front_check,
-            account: AccountLeft::ByHand,
+            account: if left.is_customer {
+                AccountLeft::Customer
+            } else {
+                AccountLeft::ByHand
+            },
         }
     }
 }

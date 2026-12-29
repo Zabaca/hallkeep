@@ -14,6 +14,8 @@ const them = {
     noApps: "They can open no app.",
     appsUnread: "Hallkeep could not read what they can open.",
     signIns: "Their sign-ins to apps, with what renews them.",
+    customer: (apps: string) =>
+      `They are a customer of ${apps} as well. They keep that, and the account that they have there.`,
     roles: (roles: string) => `Their role ${roles} in Hallkeep.`,
     keys: (agents: string) => `Keys that they made stop working: those of ${agents}.`,
     requests: (n: number, agents: string) =>
@@ -58,6 +60,8 @@ const you: typeof them = {
     noApps: "You can open no app.",
     appsUnread: "Hallkeep could not read what you can open.",
     signIns: "Your sign-ins to apps, with what renews them.",
+    customer: (apps) =>
+      `You are a customer of ${apps} as well. You keep that, and the account that you have there.`,
     roles: (roles) => `Your role ${roles} in Hallkeep.`,
     keys: (agents) => `Keys that you made stop working: those of ${agents}.`,
     requests: (n, agents) => them.once.requests(n, agents),

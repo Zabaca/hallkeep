@@ -109,7 +109,7 @@ fn first(report: &Value) -> String {
     let left = format!("{who} left the organization at {at}. {by} ended it");
     if !flag(report, "/person/is_here") {
         return format!(
-            "{left}, and Hallkeep lets them into none of its apps any more. To have them back, invite them again."
+            "{left}. As a member of it, Hallkeep lets them into no app any more. To have them back, invite them again."
         );
     }
     let since = match time(report, "/person/back_since") {
@@ -168,8 +168,21 @@ fn apps(report: &Value) -> String {
     } else {
         format!("Sign-ins are known since {since}. That is as far as the log goes back.")
     };
+    let theirs: Vec<_> = apps
+        .iter()
+        .filter(|app| is_customer(app))
+        .map(|app| text(app, "/title"))
+        .collect();
+    let but = if theirs.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Not in {}: they are a customer there as well, and keep that.",
+            theirs.join(", nor in ")
+        )
+    };
     let mut said = format!(
-        "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. {known}\n\n{}",
+        "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there.{but} {known}\n\n{}",
         table(
             ["APP", "NAME", "LAST SIGNED IN", "ACCESS", "SIGN-INS"],
             rows.collect()
@@ -185,7 +198,14 @@ fn apps(report: &Value) -> String {
 /// Hallkeep they are not.
 fn can_keep_them(app: &Value) -> bool {
     let state = text(app, "/sign_ins/state");
-    matches!(state.as_str(), "ended" | "telling" | "not_told") && !flag(app, "/front_check")
+    matches!(state.as_str(), "ended" | "telling" | "not_told")
+        && !flag(app, "/front_check")
+        && !is_customer(app)
+}
+
+/// Whether they are a customer of the app as well, and have it as that.
+fn is_customer(app: &Value) -> bool {
+    text(app, "/account") == "customer"
 }
 
 /// When not all of it is known.
@@ -366,7 +386,7 @@ mod tests {
             "unread": ["keys", "files"],
             "kept_until": "2028-01-10T14:03:11Z",
         });
-        let expected = "Ana Duarte (ana@example.com) left the organization at 2027-01-10 14:03 UTC. Robin Vega ended it, and Hallkeep lets them into none of its apps any more. To have them back, invite them again.
+        let expected = "Ana Duarte (ana@example.com) left the organization at 2027-01-10 14:03 UTC. Robin Vega ended it. As a member of it, Hallkeep lets them into no app any more. To have them back, invite them again.
 
 Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. Sign-ins are known since 2026-01-10 00:00 UTC. That is as far as the log goes back.
 
@@ -423,6 +443,15 @@ This is not complete. Hallkeep does not know which keys they made, nor whom ever
             let can = ["ended", "telling", "not_told"].contains(&&*state) && name != "status";
             assert_eq!(is_said, can, "{name}");
         }
+        // One that they keep as a customer of it: nobody is to remove that account, or to sign them out.
+        let mut theirs = all[0].clone();
+        theirs["account"] = json!("customer");
+        report["apps"] = json!([theirs]);
+        let said = departure(&report);
+        let not_there =
+            "remove it there. Not in Books: they are a customer there as well, and keep that.";
+        assert!(said.contains(not_there), "{said}");
+        assert!(!said.contains("can keep them signed in"), "{said}");
         report["apps"] = all;
 
         // They are back, and the report was not kept.
@@ -432,7 +461,7 @@ This is not complete. Hallkeep does not know which keys they made, nor whom ever
         let back = departure(&report);
         assert!(back.contains("Robin Vega ended it. They belong to it again since 2027-02-01 08:00 UTC: this is about the time before"), "{back}");
         assert!(
-            !back.contains("invite them again") && !back.contains("none of its apps"),
+            !back.contains("invite them again") && !back.contains("no app any more"),
             "{back}"
         );
         assert!(back.contains("nobody can read it again"), "{back}");

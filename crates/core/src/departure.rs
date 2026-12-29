@@ -100,6 +100,10 @@ pub struct AppLeft {
     /// A proxy asks Hallkeep about each request to it, so it lets them in no more at once. None when that
     /// could not be read.
     pub has_front_check: Option<bool>,
+    /// Whether they are a customer of the app as well, by an organization that was made for it, and have it as
+    /// that: then the account inside it is theirs as a customer too. It is looked up each time.
+    #[serde(skip)]
+    pub is_customer: bool,
 }
 
 /// What became of their sign-ins to an app.

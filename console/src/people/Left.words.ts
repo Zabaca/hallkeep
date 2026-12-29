@@ -28,7 +28,7 @@ export const words = {
   ownStays: (organization: string) =>
     `Their sign-in to Hallkeep itself stays theirs, and nothing of ${organization} is behind it.`,
   noMore: (organization: string) =>
-    `They can no longer sign in with Hallkeep to anything at ${organization}.`,
+    `They can no longer sign in with Hallkeep to anything as a member of ${organization}.`,
   ended: (when: string, by: string | undefined) =>
     by === undefined ? `Ended ${when}.` : `Ended ${when} by ${by}.`,
   you: "you",
@@ -47,6 +47,7 @@ export const words = {
     signedUnread: "Hallkeep could not read whether they signed in to it.",
     remove: "Remove their account there.",
     removeIf: "Remove their account there, if it has one.",
+    customer: "They are a customer of it as well, and keep that. Leave their account there.",
     /** For a word about their account that this page does not know. */
     look: "Look there.",
     open: (app: string) => `Open ${app}`,

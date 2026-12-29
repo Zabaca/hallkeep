@@ -1742,8 +1742,9 @@ fn by_hand(report: &Value) -> Value {
         let state = text(app, "/sign_ins/state");
         !text(app, "/last_opened_at").is_empty() || !["none", ""].contains(&state)
     };
+    let is_customer = |app: &&Value| text(app, "/account") == "customer";
     let used: Vec<_> = items(report, "/apps")
-        .filter(was_opened)
+        .filter(|app| was_opened(app) && !is_customer(app))
         .map(|app| {
             let mut one = short(app);
             let last = text(app, "/last_opened_at");
@@ -1766,7 +1767,7 @@ fn by_hand(report: &Value) -> Value {
         })
         .collect();
     let unused: Vec<_> = items(report, "/apps")
-        .filter(|app| !was_opened(app))
+        .filter(|app| !was_opened(app) && !is_customer(app))
         .collect();
     let mut left = json!({
         "accounts_inside_apps": {
@@ -1783,6 +1784,17 @@ fn by_hand(report: &Value) -> Value {
             "some": named.map(|app| short(app)).collect::<Value>(),
         });
         put(&mut left, "could_open_and_no_sign_in_is_known", could);
+    }
+    let theirs_as_well: Value = items(report, "/apps")
+        .filter(is_customer)
+        .map(short)
+        .collect();
+    if theirs_as_well != json!([]) {
+        let said = json!({
+            "what": "They are a customer of these apps as well, and have them as that. Leave their accounts there.",
+            "apps": theirs_as_well,
+        });
+        put(&mut left, "not_to_remove", said);
     }
     let mut agents: Vec<_> = items(report, "/keys")
         .map(|key| text(key, "/agent/name"))

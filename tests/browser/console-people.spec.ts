@@ -117,7 +117,7 @@ for (const width of [1440, 360]) {
     const report = beside(page);
     await expect(report.getByRole("heading", { level: 1 })).toHaveText("Lena Ortiz is out");
     await expect(report).toContainText(
-      "They can no longer sign in with Hallkeep to anything at Northwind Dental.",
+      "They can no longer sign in with Hallkeep to anything as a member of Northwind Dental.",
     );
     await expect(report).toContainText(
       "Their sign-in to Hallkeep itself stays theirs, and nothing of Northwind Dental is behind it.",

@@ -1622,7 +1622,7 @@ export interface components {
          * @example by_hand
          * @enum {string}
          */
-        AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known";
+        AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known" | "customer";
         /** @description Who did something. */
         Actor: {
             /**
