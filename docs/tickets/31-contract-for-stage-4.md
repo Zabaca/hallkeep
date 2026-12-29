@@ -27,7 +27,7 @@ Nothing. What it was to make came with others: the tables of SAML with 32b and 3
 | `app_person_ids` | What an app called somebody before it came here. `app_calls` reads it for all that an app is told: tokens, userinfo, front check, a told sign-out, the test sign-in, and SAML where it names people by their permanent id |
 | `moves` | What would come, with its print, for a day. An owner says yes to it in person |
 | `passwords.unused_until` | When a brought password that nobody used is ended by upkeep, which comes every ten minutes. The first right use takes the day away, and so does whatever sets another password, also by an older copy |
-| `store::moving` | `ask_for_move`, `move_shown`, `agree_to_move`, `who_came`, `bring`, `keep_app_person_ids`. All but the owner's two are for the machine itself |
+| `store::moving` | `ask_for_move`, `move_shown`, `agree_to_move`, `who_came`, `bring`, `look_at_app_person_ids`, `keep_app_person_ids`. All but the owner's two are for the machine itself |
 | `account` in the report on leaving | Six words. All but `by_hand` wait for 33f |
 
 **Decided here**
