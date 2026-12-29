@@ -13,6 +13,8 @@ use super::support::helper::{Helper, Told};
 use super::support::{SESSION, run};
 use super::*;
 
+mod tried;
+
 const RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const RSA_SHA1: &str = "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
 const ROBIN: &str = "--person robin@example.com --app wiki";
@@ -57,6 +59,7 @@ struct World {
     server: Server,
     helper: Helper,
     browser: Browser,
+    passkey: Passkey,
     wiki: App,
     key: Key,
 }
@@ -68,7 +71,7 @@ impl World {
 
     async fn with(change: impl FnOnce(&mut SamlConnection)) -> Self {
         let server = Server::start().await;
-        let (browser, _) = server.set_up().await;
+        let (browser, passkey) = server.set_up().await;
         // What of it waits for a person is a test of approvals.
         let alone = "UPDATE organizations SET agents_need_approval = false";
         server.database.run(alone).await;
@@ -82,6 +85,7 @@ impl World {
             helper: Helper::owner(&server),
             server,
             browser,
+            passkey,
             wiki,
             key,
         }
@@ -139,11 +143,22 @@ impl World {
 
     /// Does what is wrong in this way.
     async fn does(&mut self, fault: SamlFault) -> Page {
+        let path = self.sends(fault).await;
+        if fault == SamlFault::SignedInside {
+            let (to, request) = path.split_once("?SAMLRequest=").unwrap();
+            let fields = [("SAMLRequest", request)];
+            return self.browser.send_form(to, &fields).await;
+        }
+        self.browser.get(&path).await
+    }
+
+    /// Where the app sends somebody with what is wrong in this way. One that is signed inside comes as a form.
+    async fn sends(&mut self, fault: SamlFault) -> String {
         let now = OffsetDateTime::now_utc();
         let hour = time::Duration::HOUR;
         let usual = "ID=\"_1\" Version=\"2.0\"";
         let wiki = &self.wiki;
-        let path = match fault {
+        match fault {
             SamlFault::NoApp => {
                 let usual = format!("{usual} IssueInstant=\"{}\"", at(now));
                 wiki.sends(&wiki.written(&usual, "https://evil.example.com", ""))
@@ -169,9 +184,7 @@ impl World {
                 self.checks(true).await;
                 let inside = r#"<d:Signature xmlns:d="http://www.w3.org/2000/09/xmldsig#"><d:SignedInfo><d:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><d:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><d:Reference URI="_1"><d:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><d:DigestValue>AAAA</d:DigestValue></d:Reference></d:SignedInfo><d:SignatureValue>AAAA</d:SignatureValue></d:Signature>"#;
                 let request = STANDARD.encode(self.wiki.request("_1", "", inside));
-                let to = format!("{}/sign-in", self.wiki.path());
-                let fields = [("SAMLRequest", request.as_str())];
-                return self.browser.send_form(&to, &fields).await;
+                format!("{}/sign-in?SAMLRequest={request}", self.wiki.path())
             }
             SamlFault::TooLong => format!(
                 "{}&RelayState={}",
@@ -221,8 +234,7 @@ impl World {
                 self.wiki.asking("IsPassive=\"true\"", &wants(&[SEVERAL]))
             }
             SamlFault::WayNotThere => wiki.asking("", &wants(&[KERBEROS])),
-        };
-        self.browser.get(&path).await
+        }
     }
 
     /// How the browser's sign-in was proven, and nothing beside.
@@ -240,6 +252,10 @@ impl World {
 
     async fn second_with_the_same_id(&self) {
         connect(&self.server, "Notes", |_| ()).await;
+        self.one_id_for_all().await;
+    }
+
+    async fn one_id_for_all(&self) {
         self.run(&format!(
             "SET session_replication_role = replica;
             UPDATE saml_connections SET entity_id = '{0}'; UPDATE saml_addresses SET entity_id = '{0}'",
@@ -877,20 +893,19 @@ async fn too_many_groups_are_explained() {
         }];
     })
     .await;
-    let many = format!(
-        "SET session_replication_role = replica;
-        WITH made AS (INSERT INTO groups (id, organization_id, name, title)
-            SELECT gen_random_uuid(), o.id, 'group-' || n || repeat('x', 40), 'Group ' || n
-            FROM organizations o, generate_series(1, 6000) n RETURNING id, organization_id),
-        opened AS (INSERT INTO access (id, organization_id, app_id, group_id)
-            SELECT gen_random_uuid(), organization_id, '{}', id FROM made)
-        INSERT INTO group_members (organization_id, group_id, membership_id)
-        SELECT g.organization_id, g.id, m.id FROM made g, memberships m",
-        world.wiki.saml.app.id
-    );
-    world.run(&many).await;
+    world.run(&world.in_groups(6000)).await;
     // As the database does by itself a moment later.
     world.run("ANALYZE").await;
+    // Whoever tries it reads that too, and what is measured for it is shown to nobody.
+    let tried = world.tries(&world.try_link("")).await;
+    for part in [
+        "Wiki does not open for you yet",
+        "longer than an app takes",
+        "hallkeep explain --person",
+        "group-6000",
+    ] {
+        assert!(tried.body.contains(part), "{part}");
+    }
     // Asked before anybody tried it, without a trace.
     let before = world.traces().await;
     let asked = world.helper.explain(ROBIN);

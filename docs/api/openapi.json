@@ -1541,6 +1541,17 @@
                 "example": false,
                 "type": "boolean"
               },
+              "same_saml_id": {
+                "description": "The other apps here with the same `saml.id`. Null for an app that uses OpenID Connect, and when they could\nnot be read.",
+                "example": null,
+                "items": {
+                  "$ref": "#/components/schemas/SameSamlId"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
               "set_by_file": {
                 "description": "The configuration file that sets this. Null when none does.",
                 "example": "hallkeep.toml",
@@ -1565,6 +1576,7 @@
               "sign_ins",
               "lacking_names",
               "lacking_names_not_looked_up",
+              "same_saml_id",
               "set_by_file",
               "for_good"
             ],
@@ -6714,6 +6726,27 @@
         ],
         "type": "object"
       },
+      "SameSamlId": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Short"
+          },
+          {
+            "properties": {
+              "another_account": {
+                "description": "Whether a person said that the two are two accounts at their service, each with people of its own.\nOtherwise they count as one: whoever has a name at one is the same person at the other.",
+                "example": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "another_account"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Another app here that calls itself the same."
+      },
       "Saml": {
         "description": "How an app is connected with SAML.",
         "properties": {
@@ -10942,6 +10975,7 @@
                     ],
                     "tell_sign_out_address": null
                   },
+                  "same_saml_id": null,
                   "saml": {
                     "addresses": [
                       {
@@ -11162,6 +11196,7 @@
                     ],
                     "tell_sign_out_address": null
                   },
+                  "same_saml_id": null,
                   "saml": {
                     "addresses": [
                       {
@@ -15154,7 +15189,7 @@
     },
     "/api/v1/organizations/{organization}/end": {
       "post": {
-        "description": "Only an owner who signed in within the last 15 minutes ends it, and never a key. From that moment nobody signs in through it or to an app of it, and every key and invitation of it stops. For 30 days whoever runs Hallkeep can bring it back. Then all that it had is removed for good, its audit log included. So take that out before, with \"GET /api/v1/organizations/{organization}/audit-log/export\" and \"hallkeep export\": nobody reads it here afterwards. Needs the permission `change_organization`.",
+        "description": "Only an owner who signed in within the last 15 minutes ends it, and never a key. From that moment nobody signs in through it or to an app of it, and every key and invitation of it stops. For 30 days whoever runs Hallkeep can bring it back. Then all that it had is removed for good, its audit log included. So take that out before, with \"GET /api/v1/organizations/{organization}/audit-log/export\" and \"hallkeep export\": nobody reads it here afterwards. Somebody who belongs only to this one can begin elsewhere as somebody new in those 30 days, when they sign up or accept an invitation with the same address and are not signed in to Hallkeep at that moment. They are then here as two people, and that address leads to the new one. Needs the permission `change_organization`.",
         "operationId": "end_organization",
         "parameters": [
           {
