@@ -823,7 +823,7 @@ impl From<InvitationFailure> for Problem {
                 retry_after: Some(60 * 60),
                 ..Self::new(
                     Code::TooManyLetters,
-                    "This address was written to as often as it may be within a day about customers of apps here. Nothing was changed.",
+                    format!("This address was written to {LETTERS_TO_ONE_IN_A_DAY} times within a day about customers of this app. Nothing was changed."),
                     "Go on tomorrow, and ask them to look where unwanted mail goes meanwhile.",
                 )
             },

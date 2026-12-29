@@ -3,13 +3,12 @@
 
 use hallkeep_core::{
     Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
-    Approval, CountedAddress, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen,
-    Customers, Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
-    InvitationId, InvitedThere, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY,
-    LETTERS_TO_ONE_OVER_APPS_IN_A_DAY, Listed, Made, MembershipId, Mention, Named, NewCustomer,
-    NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules,
-    ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp,
-    waits_for_most,
+    Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen, Customers,
+    Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
+    InvitationId, InvitedThere, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
+    Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page,
+    Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignUpRules, SignedUp, SignsUp,
+    SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, waits_for_most,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -735,8 +734,8 @@ impl Tx<InOrganization> {
         };
         if new.link.letter.is_some() {
             tx.may_write_to_more_customers(letters_a_day, now).await?;
-            if let Some(counted) = &new.owner_counted {
-                tx.writes_to_for_a_customer(counted, now).await?;
+            if let Some(mark) = &new.owner_mark {
+                tx.writes_to_for_a_customer(mark, now).await?;
             }
         }
         // What is done over there is not done to this organization: nobody becomes an owner here. That the app
@@ -849,7 +848,7 @@ impl Tx<InOrganization> {
     /// what goes there about any of them: to the owner of a new one, or to whoever a key of the app invites.
     pub(crate) async fn writes_to_for_a_customer(
         &mut self,
-        counted: &CountedAddress,
+        mark: &[u8; 32],
         now: OffsetDateTime,
     ) -> Result<()> {
         // One at a time, or many at once would each find room.
@@ -859,27 +858,23 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .execute(self.connection())
         .await?;
-        // One refusal for both limits, so that it does not say which app wrote.
-        let (of_app, over_apps): (i64, i64) = sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE address_mark = $3), count(*) FROM customer_letters
-            WHERE organization_id = $1 AND over_all_mark = $2 AND at > $4",
+        let sent: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM customer_letters WHERE organization_id = $1
+                AND address_mark = $2 AND at > $3",
         )
         .bind(self.organization())
-        .bind(&counted.over_all[..])
-        .bind(&counted.of_app[..])
+        .bind(&mark[..])
         .bind(now - Duration::DAY)
         .fetch_one(self.connection())
         .await?;
-        if of_app >= LETTERS_TO_ONE_IN_A_DAY || over_apps >= LETTERS_TO_ONE_OVER_APPS_IN_A_DAY {
+        if sent >= LETTERS_TO_ONE_IN_A_DAY {
             return Err(InvitationFailure::TooManyLettersToOneForApps.into());
         }
         sqlx::query(
-            "INSERT INTO customer_letters (organization_id, address_mark, over_all_mark, at)
-            VALUES ($1, $2, $3, $4)",
+            "INSERT INTO customer_letters (organization_id, address_mark, at) VALUES ($1, $2, $3)",
         )
         .bind(self.organization())
-        .bind(&counted.of_app[..])
-        .bind(&counted.over_all[..])
+        .bind(&mark[..])
         .bind(now)
         .execute(self.connection())
         .await?;
@@ -1385,7 +1380,7 @@ async fn at_customer(walk: &mut crate::changes::Walk<'_>, ended: bool) {
     }
     let invite = hallkeep_core::InvitesToApp {
         address: "walked@example.com".to_owned(),
-        counted: crate::customers::tests::counted([3; 32]),
+        address_mark: [3; 32],
         role: None,
         link: hallkeep_core::NewLink {
             hash: [72; 32],
@@ -1429,21 +1424,13 @@ pub(crate) mod tests {
         OffsetDateTime::now_utc()
     }
 
-    /// Stands for the marks of one address.
-    pub fn counted(mark: [u8; 32]) -> CountedAddress {
-        CountedAddress {
-            of_app: mark,
-            over_all: mark,
-        }
-    }
-
     pub fn customer(app: AppId, link: u8) -> NewCustomer {
         NewCustomer {
             id: OrganizationId::new(),
             app,
             title: "Lakeside Bakery".to_owned(),
             owner: format!("owner{link}@example.com"),
-            owner_counted: Some(counted([link; 32])),
+            owner_mark: Some([link; 32]),
             link: NewLink {
                 hash: [link; 32],
                 letter: None,
@@ -2576,8 +2563,8 @@ pub(crate) mod tests {
         // The upkeep goes by the database's time, so the row does too.
         let row = format!(
             "DELETE FROM customer_letters;
-            INSERT INTO customer_letters (organization_id, address_mark, over_all_mark, at)
-            VALUES ('{}', sha256('a'::bytea), sha256('a'::bytea), now() - interval '23 hours')",
+            INSERT INTO customer_letters (organization_id, address_mark, at)
+            VALUES ('{}', sha256('a'::bytea), now() - interval '23 hours')",
             a.organization.as_uuid()
         );
         fixture.database.run(&row).await;
@@ -2795,7 +2782,7 @@ pub(crate) mod tests {
         };
         let other = NewCustomer {
             owner: "other@example.com".to_owned(),
-            owner_counted: None,
+            owner_mark: None,
             ..new.clone()
         };
         let before = all(&fixture).await;

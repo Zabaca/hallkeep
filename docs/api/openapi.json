@@ -13331,7 +13331,7 @@
         "summary": "Lists the customers of an app: the organizations that were made for it and keep it open."
       },
       "post": {
-        "description": "The owner has a link that works once and for seven days, and by joining has the app. They can change everything in that organization, and this one can change nothing there. The link is sent by the mail server of whoever runs Hallkeep. Without one it is in the answer, to be passed on, and only a person is handed it: with it, one could join as the owner. An agent waits for a person's word on this where its organization has its agents wait. A key that names the app waits whatever its organization says, until a person has let the app do it (\"let_app_make_customers\"). As many are written to in a day as the organization can send letters, and one address five times a day about one app, and ten times about all apps of the organization. Needs the permission `manage_apps`.",
+        "description": "The owner has a link that works once and for seven days, and by joining has the app. They can change everything in that organization, and this one can change nothing there. The link is sent by the mail server of whoever runs Hallkeep. Without one it is in the answer, to be passed on, and only a person is handed it: with it, one could join as the owner. An agent waits for a person's word on this where its organization has its agents wait. A key that names the app waits whatever its organization says, until a person has let the app do it (\"let_app_make_customers\"). As many are written to in a day as the organization can send letters, and one address five times about one app. Needs the permission `manage_apps`.",
         "operationId": "make_customer",
         "parameters": [
           {

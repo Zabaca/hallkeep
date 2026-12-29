@@ -3577,31 +3577,8 @@ async fn one_address_is_written_to_five_times_a_day_about_an_apps_customers() {
     let notes = owner.post(&format!("{HERE}/apps"), &notes).await;
     assert_eq!(notes.status, 201, "{}", notes.body);
     let there = format!("{HERE}/apps/notes/customers");
-    for title in [
-        "Theirs",
-        "Theirs too",
-        "Theirs three",
-        "Theirs four",
-        "Theirs five",
-    ] {
-        let theirs = owner.post(&there, &new(title, SAM)).await;
-        assert_eq!(theirs.status, 201, "{title}: {}", theirs.body);
-    }
-    // Over all apps of the organization it is ten, and the refusal does not say which app wrote.
-    let blog = json!({
-        "name": "blog", "title": "Blog", "oidc": { "redirect_addresses": ["https://blog.example.com/callback"] },
-    });
-    let blog = owner.post(&format!("{HERE}/apps"), &blog).await;
-    assert_eq!(blog.status, 201, "{}", blog.body);
-    let third = format!("{HERE}/apps/blog/customers");
-    let over = owner.post(&third, &new("Eleventh", SAM)).await;
-    let own = owner.post(&customers, &new("Eleventh", SAM)).await;
-    for refused in [&over, &own] {
-        assert_eq!(refused.status, 429, "{}", refused.body);
-    }
-    for said in ["code", "detail", "fix"] {
-        assert_eq!(over.json()[said], own.json()[said], "{said}");
-    }
+    let theirs = owner.post(&there, &new("Theirs", SAM)).await;
+    assert_eq!(theirs.status, 201, "{}", theirs.body);
     // Nobody's key makes the organization that people sign up into, and it is not counted.
     let sign_up = format!("{HERE}/apps/wiki/sign-up");
     let on = owner.post(&sign_up, &json!({ "owner": SAM })).await;

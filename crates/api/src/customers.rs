@@ -3,8 +3,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Actor, AppId, CountedAddress, Customer, CustomerMaking, INVITATION_LASTS, Letter, Made,
-    MailRoute, NewCustomer, NewLink, OrganizationId, Permission, Ref, Thing, Whose,
+    Actor, AppId, Customer, CustomerMaking, INVITATION_LASTS, Letter, Made, MailRoute, NewCustomer,
+    NewLink, OrganizationId, Permission, Ref, Thing, Whose,
 };
 use hallkeep_keys::{KeyRing, Place, RandomToken, TokenKind, letter};
 use serde::Serialize;
@@ -58,7 +58,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<CustomerMade>(),
             make,
         )
-        .more("The owner has a link that works once and for seven days, and by joining has the app. They can change everything in that organization, and this one can change nothing there. The link is sent by the mail server of whoever runs Hallkeep. Without one it is in the answer, to be passed on, and only a person is handed it: with it, one could join as the owner. An agent waits for a person's word on this where its organization has its agents wait. A key that names the app waits whatever its organization says, until a person has let the app do it (\"let_app_make_customers\"). As many are written to in a day as the organization can send letters, and one address five times a day about one app, and ten times about all apps of the organization.")
+        .more("The owner has a link that works once and for seven days, and by joining has the app. They can change everything in that organization, and this one can change nothing there. The link is sent by the mail server of whoever runs Hallkeep. Without one it is in the answer, to be passed on, and only a person is handed it: with it, one could join as the owner. An agent waits for a person's word on this where its organization has its agents wait. A key that names the app waits whatever its organization says, until a person has let the app do it (\"let_app_make_customers\"). As many are written to in a day as the organization can send letters, and one address five times about one app.")
         .takes::<CustomerToMake>()
         .creates(),
         Route::inside(
@@ -254,21 +254,17 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&found))
 }
 
-/// An address as letters to it about the customers of apps are counted: marks that only this server can make, so
-/// that whoever reads the database cannot try addresses against them.
+/// An address as the letters of one app to it are counted: a mark that only this server can make, so that
+/// whoever reads the database cannot try addresses against it.
 pub(crate) fn counted_address(
     ring: &KeyRing,
     organization: OrganizationId,
     app: AppId,
     address: &str,
-) -> CountedAddress {
+) -> [u8; 32] {
+    let place = Place::letters_to(organization, app);
     // The same address however it is typed, as the database takes it elsewhere.
-    let address = address.to_ascii_lowercase();
-    let mark = |place| ring.mark(&place, address.as_bytes());
-    CountedAddress {
-        of_app: mark(Place::letters_to(organization, app)),
-        over_all: mark(Place::letters_over_apps(organization)),
-    }
+    ring.mark(&place, address.to_ascii_lowercase().as_bytes())
 }
 
 /// A letter with the link by which somebody owns an organization that is being made. It goes by the
@@ -332,13 +328,13 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         };
         (link, made.shown)
     };
-    let counted = counted_address(&call.ring, call.by.organization(), app, &owner);
+    let owner_mark = counted_address(&call.ring, call.by.organization(), app, &owner);
     let new = NewCustomer {
         id,
         app,
         title,
         owner,
-        owner_counted: Some(counted),
+        owner_mark: Some(owner_mark),
         link,
         their_id,
         had_by,
