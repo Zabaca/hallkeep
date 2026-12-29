@@ -2967,12 +2967,23 @@ pub(crate) mod tests {
                     database.run(has).await;
                 }
                 _ => {
-                    if telling == "through another" {
-                        let b = fixture.b.organization;
+                    let b = fixture.b.organization;
+                    let through = (telling == "through another").then_some(b);
+                    if through.is_some() {
                         fixture.open_app(a.app, a.organization, b).await;
+                        let access = format!(
+                            "INSERT INTO access (id, organization_id, app_id, membership_id)
+                            VALUES (gen_random_uuid(), '{b}', '{}', '{}')",
+                            a.app, who.membership
+                        );
+                        database.run(access).await;
                     }
-                    let opened = crate::oidc::tests::opened(store, a.app, who).await;
+                    let opened = crate::oidc::tests::opened(store, a.app, who, through).await;
                     assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
+                    let last = "SELECT organization_id FROM audit_log WHERE kind = 'app_opened'
+                        ORDER BY id DESC LIMIT 1";
+                    let of = through.unwrap_or(a.organization);
+                    assert_eq!(database.value(last).await, of.to_string(), "{telling}");
                     // Nothing else is left of it.
                     moving.nobody_opened_it().await;
                     database.run(served).await;
@@ -3017,7 +3028,7 @@ pub(crate) mod tests {
         moving.nobody_opened_it().await;
         database.run(forgotten).await;
         assert_eq!(moving.keep(&[("1", "1 there")], false).await, Ok(()));
-        let opened = crate::oidc::tests::opened(store, a.app, &a.member).await;
+        let opened = crate::oidc::tests::opened(store, a.app, &a.member, None).await;
         assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
         let told = BTreeMap::from([("1".to_owned(), MoveRefused::NameTold)]);
         assert_eq!(moving.put_right(&[("1", "robin")]).await, Ok(told));

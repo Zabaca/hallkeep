@@ -22,8 +22,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Arrivals, Asking, Departures, Explains, FrontChecks,
-    Installation, Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans,
-    Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    Installation, Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations,
+    OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps,
+    Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -44,10 +45,12 @@ mod json;
 mod keys;
 mod limits;
 mod log;
+mod looks;
 mod mail;
 mod me;
 mod not_come;
 mod organization;
+mod outside_logins;
 mod people;
 mod plans;
 mod problem;
@@ -84,6 +87,7 @@ pub trait Storage:
     + Organizations
     + SignUps
     + FrontChecks
+    + Looks
     + Plans
     + Approvals
     + Arrivals
@@ -91,6 +95,7 @@ pub trait Storage:
     + Answers
     + SamlApps
     + SamlLogins
+    + OutsideLogins
     + Clone
     + 'static
 {
@@ -111,6 +116,7 @@ impl<S> Storage for S where
         + Organizations
         + SignUps
         + FrontChecks
+        + Looks
         + Plans
         + Approvals
         + Arrivals
@@ -118,6 +124,7 @@ impl<S> Storage for S where
         + Answers
         + SamlApps
         + SamlLogins
+        + OutsideLogins
         + Clone
         + 'static
 {
@@ -173,6 +180,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         organization::routes(),
         sign_ups::routes(),
         front_check::routes(),
+        looks::routes(),
         plans::routes(),
         approvals::routes(),
         explain::routes(),
@@ -181,6 +189,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         asking::routes(),
         saml_keys::routes(),
         saml::routes(),
+        outside_logins::routes(),
     ]
     .into_iter()
     .flatten()
@@ -194,6 +203,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         mail::NAMES,
         organization::NAMES,
         front_check::NAMES,
+        looks::NAMES,
         plans::NAMES,
         templates::NAMES,
         approvals::NAMES,
@@ -201,6 +211,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         asking::NAMES,
         log::NAMES,
         saml_keys::NAMES,
+        outside_logins::NAMES,
     ]
     .into_iter()
     .flatten()

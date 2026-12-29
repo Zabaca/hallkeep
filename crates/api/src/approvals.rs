@@ -164,6 +164,8 @@ pub enum RiskShown {
     /// Someone gets another address, or a recovery is started for them.
     ChangesWayIn,
     ChangesMail,
+    /// What the pages of the way in show is set anew: they link to another address.
+    ChangesSignInPage,
     ChangesApproval,
     /// The organization ends. No key does that, whoever says yes to it.
     EndsOrganization,
@@ -190,6 +192,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesAppAccounts => Self::ChangesAppAccounts,
             Risk::ChangesWayIn => Self::ChangesWayIn,
             Risk::ChangesMail => Self::ChangesMail,
+            Risk::ChangesSignInPage => Self::ChangesSignInPage,
             Risk::ChangesApproval => Self::ChangesApproval,
             Risk::EndsOrganization => Self::EndsOrganization,
         }

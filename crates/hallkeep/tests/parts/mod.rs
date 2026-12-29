@@ -5,10 +5,12 @@ mod approvals;
 mod asking;
 mod explain;
 mod front_check;
+mod look;
 mod mail_and_invitations;
 mod not_come;
 mod of_nobody;
 mod organization;
+mod outside_logins;
 mod plans;
 mod saml_keys;
 
@@ -57,6 +59,7 @@ pub const PARTS: &[Part] = &[
     mail_and_invitations::PART,
     organization::PART,
     front_check::PART,
+    look::PART,
     plans::PART,
     approvals::PART,
     explain::PART,
@@ -64,4 +67,5 @@ pub const PARTS: &[Part] = &[
     of_nobody::PART,
     asking::PART,
     saml_keys::PART,
+    outside_logins::PART,
 ];

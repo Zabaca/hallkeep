@@ -271,9 +271,12 @@ impl Reading {
         let logins = self.moving.people.iter();
         let logins = logins.filter(|(id, person)| self.wrote_login(**id, person));
         let logins = logins.map(|(id, _)| id);
+        let wrote_logins = self.moving.people.keys();
+        let wrote_logins = wrote_logins.filter(|id| self.is_known_to_have_written(**id));
         ChangedThere {
             since: self.changed.since,
             logins: logins.filter_map(comes).collect(),
+            wrote_logins: wrote_logins.filter_map(comes).collect(),
             people: newest(&self.changed.last),
             signed_up: newest(&self.changed.signed_up),
             before: before.filter_map(|(id, _)| comes(id)).collect(),
@@ -291,9 +294,14 @@ impl Reading {
         self.changed.wrote.get(&id).copied().unwrap_or_default()
     }
 
+    /// Whether the log says that they wrote what they sign in as.
+    fn is_known_to_have_written(&self, id: TheirPerson) -> bool {
+        self.changed.signed_up.contains_key(&id) || self.wrote(id).login == ByLog::Changed
+    }
+
     /// Or may have, for all that the log tells.
     fn wrote_login(&self, id: TheirPerson, person: &Person) -> bool {
-        self.changed.signed_up.contains_key(&id)
+        self.is_known_to_have_written(id)
             || self.wrote(id).login != ByLog::Same
             || self.was_before(id, person)
     }

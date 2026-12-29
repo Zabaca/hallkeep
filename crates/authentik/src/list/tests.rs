@@ -436,6 +436,9 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
             (None, false) => "kept",
             other => panic!("{other:?}"),
         };
+        // Only of what the log says it is said that they did.
+        let is_known = signed_up || wrote.login == ByLog::Changed;
+        assert_eq!(list.changed.wrote_logins.contains(&one), is_known);
         (kept, list.changed.logins.contains(&one))
     };
     let wrote = |known_by, by_code, wrote| kept(known_by, by_code, wrote, false);

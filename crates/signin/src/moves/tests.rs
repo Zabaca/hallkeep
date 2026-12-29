@@ -518,6 +518,46 @@ fn an_id_that_somebody_may_have_written_is_shown_and_comes_before_the_yes() {
     );
 }
 
+/// Refusal: of whoever wrote their sign-in name themselves, by the log there, it is said as what is known, by name and
+/// before those of whom nobody can say. That holds for whoever is new, and for whoever gets another name by the yes.
+#[test]
+fn whoever_wrote_their_sign_in_name_is_named_as_known() {
+    let mut list = list(5);
+    list.changed.logins = [id(1), id(3)].into();
+    list.changed.wrote_logins = [id(3)].into();
+    let known = "wrote this sign-in name themselves";
+    let may = "may have written that themselves";
+    let says = "Person 3 wrote this sign-in name themselves. 1 person may have written it themselves, and nobody can say whether they did.";
+    let look = |list: &MoveList, key: &str| {
+        let read = read_with_mail(list);
+        let item = of(&read, key);
+        assert_eq!(item.mark, Some(Mark::BeforeYes));
+        assert_eq!(item.names[0].name, "Person 3", "{key}");
+        assert_eq!(item.names[0].more[1], known, "{key}");
+        assert_eq!(item.names[1].more[1], may, "{key}");
+        let said = item.names.iter().filter(|line| line.more.len() > 1);
+        assert_eq!(said.count(), 2, "{key}");
+        assert!(item.then.concat().contains(says), "{key}: {:?}", item.then);
+    };
+    list.apps[0].tells_login = true;
+    look(&list, "logins-0");
+    for number in [0, 1, 3] {
+        let login = "before".to_owned();
+        list.people.get_mut(&id(number)).unwrap().login_here =
+            Some(LoginHere { login, stays: None });
+    }
+    look(&list, "logins-right");
+    list.apps[0].tells_login = false;
+    list.apps[0].ids = IdsOf::Nobody(WhyNoIds::LoginNotTold);
+    look(&list, "logins-unsettled");
+    // Of several it stays one sentence.
+    list.changed.wrote_logins = [id(1), id(3)].into();
+    let read = read_with_mail(&list);
+    let item = of(&read, "logins-unsettled");
+    let says = "Person 1 and Person 3 wrote theirs themselves. Look";
+    assert!(item.then[1].starts_with(says), "{:?}", item.then);
+}
+
 /// Of whoever is named as unsure nobody says that they find their own.
 #[test]
 fn everybody_else_finds_their_own_only_where_nobody_is_in_doubt() {

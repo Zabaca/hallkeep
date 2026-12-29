@@ -612,12 +612,17 @@ The demand on 36e stands: where the two names differ after all this, `check APP`
 
 **Tried against a real authentik,** 2026.11 and 2026.8: two people of 200 have each other's sign-in names there by the second page. The next yes put both right, and all 1,970 ids are again what authentik tells the apps that day.
 
-**First round of the readers (hk-r12-1, on d5600041).** Four things that were said and not so:
+**First round of the readers (hk-r12-1 and hk-r13-1, on d5600041).** Four things that were said and not so:
 
 - *The page and the command said that an app knows everybody again by the ids alone*, while it was told somebody else's sign-in name of one of them. An app counts as right now only when nobody who is here has another name than there: whoever comes, stays behind, or is there no more. The command says `an id is kept of 4 of 4`, that the app is told another name, and not to switch it; `--json` has `told_another_sign_in_name` for each app.
 - *An app of which no id is kept because of that was "nobody who comes can open it".* It is not, as soon as one person can.
 - *Whoever was left out of the run, or of whom the owner did not read, and has another name here from an earlier one* was not named with it. The command goes by all who are here now.
 - *Nobody gets a name of which the owner read that it stays*, also when nothing is in its way any more. That was so and no test held it. One does now.
+
+And two more:
+
+- *Whoever wrote their sign-in name themselves, by authentik's log, is named with it as what is known,* first and apart from those of whom nobody can say, because they are older than the log or because it does not tell what was before. The page says it wherever it named both alike: at the apps that are told one, at the names that a yes puts right, and where it is not settled yet whether an app is told one. So it holds for whoever comes for the first time too. The command names them before an app is switched, and says of no such app that it knows everybody again. An owner may say yes to it all the same: whoever is really called that has to have a way.
+- *The test of somebody who opened the app through another organization* went in through the app's own. It goes through the other one now, holds that by the log, and is red when the trigger counts only its own.
 
 ## 36d-2c, before any code
 

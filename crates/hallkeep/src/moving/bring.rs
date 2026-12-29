@@ -4,7 +4,7 @@
 //! here says it.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use hallkeep_authentik::{DigitsKey, Password, Reading};
@@ -82,6 +82,15 @@ impl Named {
         Self::of(person, "came_with_another_login", why, fix)
     }
 
+    fn wrote_login(person: &PersonComes) -> Self {
+        Self::of(
+            person,
+            "wrote_sign_in_name",
+            format!("An app that is told one is told {}.", person.login),
+            "Look whether it is their own before you switch such an app. If it is somebody else's, have it changed in authentik, and have an owner read the list again.".to_owned(),
+        )
+    }
+
     fn who_came_before(one: &CameBefore) -> Self {
         let kept = &one.login_here;
         let (code, why, fix) = match &one.login {
@@ -132,6 +141,8 @@ struct Done {
     names_right: usize,
     left_out: Vec<Named>,
     need_a_letter: Vec<Named>,
+    /// Those who wrote the sign-in name themselves that they have there and here.
+    wrote_login: Vec<Named>,
     /// Those who have another sign-in name there by now than the one that was kept when they came.
     other_login: Vec<Named>,
 }
@@ -232,6 +243,7 @@ pub async fn bring(
         agreed: &agreed,
         now: &now,
         other_logins: done.other_login.len(),
+        wrote_logins: done.wrote_login.len(),
     };
     let mut kept = Vec::new();
     let apps = apps.keep(&mut kept).await.map_err(|problem| {
@@ -254,6 +266,7 @@ pub async fn bring(
             "sign_in_names_put_right": done.names_right,
             "not_brought": named(&done.left_out),
             "need_a_letter": named(&done.need_a_letter),
+            "wrote_sign_in_name_themselves": named(&done.wrote_login),
             "other_sign_in_name": named(&done.other_login),
             "not_read_of": named(&not_read_of),
             "folder": files.map(|files| files.folder.display().to_string()),
@@ -339,6 +352,7 @@ impl MoveIn<'_> {
         let mut done = Done::default();
         // Before anybody new comes, who can have a name that is let go of here.
         let tried = self.put_names_right(&mut done).await?;
+        let mut came = BTreeSet::new();
         for (id_there, person) in &self.agreed.people {
             let held = match self.agreed.held(self.now, id_there) {
                 Ok(held) => held,
@@ -377,6 +391,7 @@ impl MoveIn<'_> {
                     continue;
                 }
             }
+            came.insert(id_there);
             let now = self.now.people.get(id_there);
             let is_here =
                 now.is_some_and(|one| matches!(one.here, HereAlready::Member | HereAlready::Came));
@@ -399,6 +414,10 @@ impl MoveIn<'_> {
                     && let Some(why) = keeps_login(id_there, here, &tried)
                 {
                     done.other_login.push(Named::keeps_login(person, here, why));
+                } else if self.now.changed.wrote_logins.contains(id_there)
+                    && (came.contains(id_there) || person.here != HereAlready::No)
+                {
+                    done.wrote_login.push(Named::wrote_login(person));
                 }
             }
             done.other_login
@@ -407,6 +426,7 @@ impl MoveIn<'_> {
         for all in [
             &mut done.left_out,
             &mut done.need_a_letter,
+            &mut done.wrote_login,
             &mut done.other_login,
         ] {
             all.sort_by(Named::in_order);
@@ -656,6 +676,10 @@ fn words(done: &Done, agreed: &MoveList, to: &Mention<OrganizationId>) -> Vec<St
     if !done.need_a_letter.is_empty() {
         let title = "Came without a password. An admin has a link sent to each of them, from their page here:";
         said.push(list(title, &done.need_a_letter));
+    }
+    if !done.wrote_login.is_empty() {
+        let title = "Wrote the sign-in name themselves that they have in authentik:";
+        said.push(list(title, &done.wrote_login));
     }
     if !done.other_login.is_empty() {
         said.push(other_logins(done));
