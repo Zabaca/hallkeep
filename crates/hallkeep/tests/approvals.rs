@@ -2947,6 +2947,26 @@ async fn asking_again_does_not_spoil_the_yes() {
     assert_eq!(done.status, 303, "{}", done.body);
 }
 
+/// A key that names an app which lets its own key make customers does that without a yes, so the yes to the key
+/// says it.
+#[tokio::test]
+async fn a_yes_to_a_key_says_that_it_makes_customers_unasked() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let app = json!({ "name": "shop", "title": "Shop", "oidc": { "public": true } });
+    assert_eq!(place.post("/apps", app, &agent).await.status, 201);
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let said = "the server of &#34;Shop&#34; makes new organizations and invites whoever it names";
+    for (name, on) in [("shop-before", false), ("shop-after", true)] {
+        let switch = format!("UPDATE apps SET makes_customers = {on} WHERE name = 'shop'");
+        place.server.database.run(&switch).await;
+        let new = json!({ "agent": name, "role": "admin", "apps": ["shop"] });
+        let asked = place.post("/keys", new, &agent).await;
+        let page = admin.get(&asked.page()).await;
+        assert_eq!(page.body.contains(said), on, "{}", page.body);
+    }
+}
+
 /// What another version wrote down keeps nobody from the rest, and only a no can be said to it.
 #[tokio::test]
 async fn what_this_version_cannot_show_can_only_be_refused() {

@@ -11,8 +11,8 @@ use axum::http::{Method, StatusCode};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Approval,
     ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Event, Failure,
-    MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Over, Permission, PlanId, Risk,
-    RulesCompared, Thing, Through, ToAsk, Told, Yes, without_marks,
+    MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Over, Permission, PlanId, Ref,
+    Risk, RulesCompared, Thing, Through, ToAsk, Told, Yes, without_marks,
 };
 use hallkeep_keys::{Place, Purpose, Sealed, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -914,7 +914,11 @@ impl<S: Storage> Approver<S> {
         {
             (plan, notes) = plans::told(&self.app, by, id).await?;
         }
-        let (says, folds) = words::parts(&words::for_reader(asked, by), &approval.agent);
+        let read = words::for_reader(asked, by);
+        let (mut says, folds) = words::parts(&read, &approval.agent);
+        if approval.state == ApprovalState::Waits {
+            says.extend(self.makes_unasked(by, &read.events).await?);
+        }
         // A page has its own quotes, and nobody who reads it needs the marks.
         let each = |all: Vec<String>| all.iter().map(|one| without_marks(one)).collect();
         let folds = folds.into_iter();
@@ -927,6 +931,39 @@ impl<S: Storage> Approver<S> {
             plan: each(plan),
             notes: each(notes),
         })
+    }
+}
+
+impl<S: Storage> Approver<S> {
+    /// Of a key that these make for apps which let their own key make customers: that it does so unasked.
+    async fn makes_unasked(&self, by: &Acting, events: &[Event]) -> Result<Vec<String>, Problem> {
+        let mut says = Vec::new();
+        for event in events {
+            let Event::KeyMade {
+                role,
+                read_only: false,
+                apps: Some(named),
+                ..
+            } = event
+            else {
+                continue;
+            };
+            if !role.is_none_or(|role| role.may(Permission::ManageApps)) {
+                continue;
+            }
+            for app in named {
+                match self.app.storage.customer_making(by, &Ref::Id(app.id)).await {
+                    Ok(is) if is.on => says.push(words::makes_unasked(&app.title)),
+                    Ok(_) => {}
+                    // Removed since it was asked for, which the yes then says.
+                    Err(error) => match error.into() {
+                        Failure::NotFound(_) => {}
+                        other => return Err(failed(other)),
+                    },
+                }
+            }
+        }
+        Ok(says)
     }
 }
 
