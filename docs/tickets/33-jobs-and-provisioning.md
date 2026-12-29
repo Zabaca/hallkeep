@@ -557,7 +557,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **Where several accounts are in question it is not known whether somebody uses them** (`Waiting::used` is none), which is not the same as nobody.
 - **Each line of a preview that asks says why,** and says too when somebody still uses the account, whether it would be turned off, deleted or closed by hand.
 
-**Tried:** @@TRIED@@
+**Tried:** 13 guards of the rule about workspaces were taken out one at a time. 8 made a test fail, for four there is a test now, and one did nothing and is gone. Of the 19 of what else is here, 16 made a test fail; for two there is a test now, and one did nothing and is gone. With 50,000 accounts known, whoever has the app at another organization too is answered about as fast as whoever has not (6.7 and 6.8 ms, a debug build).
 
 **Known**
 
