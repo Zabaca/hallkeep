@@ -5551,11 +5551,35 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     let others = one["others"].as_array().unwrap();
     assert!(others.len() == 1 && others[0]["id"] != one["person"]["id"]);
     // That it can be somebody else's comes before all other reasons.
-    let unsure = "UPDATE provisioning_steps SET step = step || '{ \"can_be_anothers\": true }'";
+    let unsure = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"unsure\" }'";
     api.fixture.database.run(unsure).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "can_be_anothers");
+    let used = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"yes\" }'";
+    api.fixture.database.run(used).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "still_used");
+    let elsewhere = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"perhaps\" }'";
+    api.fixture.database.run(elsewhere).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "may_still_be_used");
+    // That is all that is said: neither that another organization has the app, nor where.
+    let said = "Hallkeep cannot see whether this account is still used.";
+    assert_eq!(why["detail"], said);
+    let is_told = |word: &str| why.to_string().contains(word);
+    assert!(
+        !["rganization", "ustomer", "elsewhere too"]
+            .into_iter()
+            .any(is_told),
+        "{why}"
+    );
+    // Nobody is asked without a reason.
+    let nothing = "UPDATE provisioning_steps SET step = '{ \"kind\": \"asks\", \"should\": \"have_none\", \"step\": \"nothing\" }'";
+    api.fixture.database.run(nothing).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "may_be_there");
     let told = api.get(&lines, &agent).await;
+    assert!(!told.text.contains("still_used"), "{}", told.text);
     assert!(!told.text.contains("can_be_anothers"), "{}", told.text);
     for theirs in ["office@example.com", "robin@example.com", "strange"] {
         assert!(!told.text.contains(theirs), "{}", told.text);
