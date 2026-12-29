@@ -569,6 +569,26 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
     assert_eq!(place.value(letters).await, "1");
 }
 
+/// Refusal: digits give back the letter that they came in, and no other, however often they are typed.
+#[tokio::test]
+async fn the_same_digits_give_back_one_letter() {
+    let place = Place::open().await;
+    let left = "SELECT extract(epoch FROM max(held_until))::bigint FROM tries
+        WHERE kind = 'sign_up_of_app' AND held_until > '-infinity'";
+    let left = async || place.value(left).await.parse::<i64>().unwrap();
+    let (mut kim, mut robin) = (place.server.browser(), place.server.browser());
+    place.asks(&mut robin, "robin.new@example.com").await;
+    let one = left().await;
+    let to = place.asks(&mut kim, KIM).await;
+    let both = left().await;
+    assert!(both > one, "{one} {both}");
+    let digits = place.digits(KIM, 0).await;
+    for n in 0..4 {
+        kim.fill_in(&to, &[("code", &digits)]).await.onward();
+        assert_eq!(left().await, one, "typed {} times", n + 1);
+    }
+}
+
 /// No letter went to them, so they are not told later that enough of them did, wherever they try from. Nor does it
 /// cost those who share their network.
 #[tokio::test]

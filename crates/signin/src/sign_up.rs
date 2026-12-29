@@ -404,21 +404,23 @@ async fn typed<S: Storage>(
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
-    // The letter came to somebody who wanted it. What the network has used stays used.
-    let mailbox = mailbox(&tried.address);
-    let to_them = here.attempt_of_nobody(Try::SignUpLetter, Some(mailbox.as_bytes()));
-    app.storage.it_worked(to_them).await;
-    if let Some(app_id) = tried.app {
-        let app_id = app_id.as_uuid();
-        let of_app = here.attempt_of_nobody(Try::SignUpOfApp, Some(app_id.as_bytes()));
-        app.storage.it_worked(of_app).await;
+    // The letter came to somebody who wanted it, which is told once. What the network has used stays used.
+    if came != (CameTo::SignUp { is_first: false }) {
+        let mailbox = mailbox(&tried.address);
+        let to_them = here.attempt_of_nobody(Try::SignUpLetter, Some(mailbox.as_bytes()));
+        app.storage.it_worked(to_them).await;
+        if let Some(app_id) = tried.app {
+            let app_id = app_id.as_uuid();
+            let of_app = here.attempt_of_nobody(Try::SignUpOfApp, Some(app_id.as_bytes()));
+            app.storage.it_worked(of_app).await;
+        }
     }
     match came {
         CameTo::SignIn(person, version) => {
             let by = JustShown::new(SignedInBy::EmailCode, version);
             app.first_shown(&here, person, by, &asked).await
         }
-        CameTo::SignUp => {
+        CameTo::SignUp { .. } => {
             let to = here.link(&asked.at(&format!("/sign-up/{id}/name")));
             Ok(Redirect::to(&to).into_response())
         }
