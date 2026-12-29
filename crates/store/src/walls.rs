@@ -26,6 +26,7 @@ table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
 access_lost       | si   |      |      |      |
 access_requests   | siud | s    |      |      |
+accounts_once_known | siud |      |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
@@ -80,8 +81,9 @@ oidc_connections  | siud |      |      |      | find_app s
 organization_ends |      |      |      |      | operator s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_begun     | i    |      |      |      | sign_in sd
-outside_editions  | sid  | s    |      |      |
+outside_editions  | sid  | s    |      |      | sign_in s
 outside_logins    | siud |      |      |      |
+outside_people    |      | siu  | s    |      | find_person s
 outside_secrets   | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
@@ -142,6 +144,13 @@ fn person(id: PersonId) -> Settings {
     Settings {
         person: Some(id.as_uuid()),
         ..Settings::default()
+    }
+}
+
+fn still_has(id: PersonId) -> Settings {
+    Settings {
+        system: Some(System::StillHas),
+        ..person(id)
     }
 }
 
@@ -259,6 +268,13 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                     column,
                     theirs,
                     own,
+                    "a person in B, asked whether they still have an app,",
+                    still_has(someone),
+                ),
+                (
+                    column,
+                    theirs,
+                    own,
                     "a person joining B",
                     joining(b.organization, someone),
                 ),
@@ -272,6 +288,13 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                 own,
                 "another member",
                 person(a.member.person),
+            ));
+            attacks.push((
+                column,
+                theirs,
+                own,
+                "another member, asked whether they still have an app,",
+                still_has(a.member.person),
             ));
             if table.organization.is_none() {
                 attacks.push((

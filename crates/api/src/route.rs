@@ -18,6 +18,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::marks::KEEPS_MARKS;
+use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
     Acting, Actor, ByName, DrawsPreview, Once, Page, Permission, Postbox, Ref, SamlSetup, Thing,
     Words, json_takes, without_marks,
@@ -404,6 +405,7 @@ impl<S: Storage> Route<S> {
             post: app.post.clone(),
             saml: app.saml.clone(),
             draws: app.draws.clone(),
+            provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -470,6 +472,7 @@ impl<S: Storage> Route<S> {
             post: app.post.clone(),
             saml: app.saml.clone(),
             draws: app.draws.clone(),
+            provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -709,6 +712,7 @@ pub struct Call<S> {
     pub post: Arc<dyn Postbox>,
     pub saml: Arc<dyn SamlSetup>,
     pub draws: Arc<dyn DrawsPreview>,
+    pub provisioning: Arc<dyn AppSetup>,
     pub tests: Arc<Tests>,
     pub by: Acting,
     pub exports: Arc<Exports>,

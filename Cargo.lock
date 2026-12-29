@@ -1717,6 +1717,7 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-rs",
+ "zeroize",
 ]
 
 [[package]]

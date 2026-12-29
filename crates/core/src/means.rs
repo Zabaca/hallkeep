@@ -8,9 +8,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AppId, Attempt, CameFrom, FullySignedIn, MeansVersion, MembershipId, Method, Missing,
-    NewJob, NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow,
-    SecondStep, SessionId, SessionRow, SignedInBy, Storage,
+    Acting, AppId, Attempt, CameFrom, ConnectedAccount, FullySignedIn, MeansVersion, MembershipId,
+    Method, Missing, NewJob, NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId,
+    Rules, RulesRow, SecondStep, SessionId, SessionRow, SignedInBy, Storage,
 };
 
 /// How long the state between the two steps of a sign-in is good for.
@@ -533,6 +533,8 @@ pub struct Recovering {
     /// owner, and no owner has anything that the rules take, as where only a code by email is taken and
     /// no mail is sent. Only a link from the machine itself does that.
     pub opens: Vec<String>,
+    /// The accounts at other servers that get somebody in as them. None are told while something is needed.
+    pub accounts: Vec<ConnectedAccount>,
 }
 
 impl Recovering {
@@ -710,6 +712,10 @@ pub enum MeansChange {
         hash: String,
     },
     RemovePassword,
+    /// An account at another server that they connected, or somebody else did in a session of theirs.
+    TakeAccountOff {
+        id: Uuid,
+    },
     /// The secret of an app, which counts for nothing until it was seen to work. It belongs to the
     /// session that it is shown in, and no other is shown it.
     BeginTotp {

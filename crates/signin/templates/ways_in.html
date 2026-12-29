@@ -46,7 +46,16 @@
 <form method="post" action="{{ frame.issuer }}/ways-in/second-step/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you remove it, whoever has your password or reads your email can sign in as you.</p>{% for asks in self.without_second_step() %}<p>{{ asks }}</p>{% endfor %}<button class="b">Remove my second step</button></form>
 </details>
 {% else %}<p>You have none. With one, a stolen password is not enough to be you. <a href="{{ frame.issuer }}/ways-in/second-step">Set up a second step</a></p>
-{% endif %}{% endif %}<h2>Email</h2>
+{% endif %}{% endif %}{% if !accounts.is_empty() %}<h2>Accounts elsewhere</h2>
+<p class="soft small">Whoever signs in with one of these is you, each at its one organization.</p>
+<ul>
+{% for account in accounts %}<li><strong class="address"><bdi>{{ account.called() }}</bdi></strong>
+<p class="soft small">Through {{ account.login.name }} at {{ account.place }}. Connected on {{ self::day(account.connected_at) }}, {% if let Some(at) = account.last_used_at %}last used on {{ self::day(at) }}{% else %}not used since{% endif %}.{% if !account.lets_in %} It gets nobody in now: that login is turned off, or you do not belong there any more.{% endif %}</p>
+<details><summary>Take it off<span class="unseen"> ({{ account.called() }} at {{ account.place }})</span></summary>
+<form method="post" action="{{ frame.issuer }}/ways-in/accounts/{{ account.id }}/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you take it off, it signs you in no more, and you are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.</p><button class="b">Take this account off</button></form>
+</details></li>
+{% endfor %}</ul>
+{% endif %}<h2>Email</h2>
 {% if sends_mail && means.takes(Method::EmailCode) %}{% if let Some(taken) = self.taken(Method::EmailCode) %}<p class="soft small">Codes by email to sign in with: {{ taken }}</p>
 {% endif %}{% endif %}<ul>
 {% for own in &means.addresses %}<li><strong class="address">{{ own.address }}</strong>

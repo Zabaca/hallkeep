@@ -12,6 +12,8 @@
 {# A frame that runs no script would show what is said to a browser without one. #}{% if !preview %}{% include "trouble.html" %}{% endif %}
 <button class="b yes key">{% include "key.html" %}<span>Use your passkey<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
+{% endif %}{% if !outside.is_empty() %}<div class="stack">{% for button in &outside %}<a class="b" href="{{ frame.issuer }}{{ asked.at(self.way_to(button).as_str()) }}"><span>Go on with {{ button.title }}<small>The login of {{ button.place }}</small></span></a>
+{% endfor %}</div>
 {% endif %}{% if self.is_for_a_passkey() %}<p class="other">Lost your passkey? <a href="{{ frame.issuer }}{{ asked.at("/recover") }}">I cannot get in</a></p>
 {% endif %}{% if takes_new %}{% if let Some(app) = app %}<p class="other">New to {{ app }}? <a href="{{ frame.issuer }}{{ asked.at("/sign-up") }}">Sign up</a></p>
 {% endif %}{% endif %}<details class="other">

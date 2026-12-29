@@ -943,7 +943,7 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
             Kind::Fits => ("stays as it is", "stay as they are"),
-            Kind::Asks | Kind::NotTold | Kind::OfOthers | Kind::OfNobody => {
+            Kind::Asks | Kind::NotTold | Kind::Stays | Kind::OfOthers | Kind::OfNobody => {
                 ("is left alone", "are left alone")
             }
         };
@@ -1220,6 +1220,28 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginRemoved { login, set_up } => {
             format!("removed the outside login {}", leads_to(login, set_up))
         }
+        Event::OutsideLoginConnected { login } => {
+            format!("connected an account of theirs at {}", login.name)
+        }
+        Event::OutsideLoginDisconnected { login } => {
+            format!("took off the account that they had at {}", login.name)
+        }
+        Event::OutsideLoginFailed {
+            login,
+            why,
+            brought_by_browser,
+        } => {
+            let fault = hallkeep_outside::Fault::named(why);
+            let why = fault.map_or(why.clone(), |fault| fault.to_string());
+            let login = &login.name;
+            if *brought_by_browser {
+                format!(
+                    "could not come in by the outside login {login}. Only the browser says why, and anybody can write that: try the login before you change anything. It says: {why}"
+                )
+            } else {
+                format!("could not come in by the outside login {login}. {why}")
+            }
+        }
         // 32c
         Event::SamlPersonIdChanged {
             app, member, was, ..
@@ -1350,6 +1372,11 @@ pub fn did(event: &Event) -> String {
                 member.name
             )
         }
+        Event::AccountStays { app: one, member } => format!(
+            "leaves the account of {} in {} as it is, because they still have this app",
+            member.name,
+            app(one)
+        ),
         Event::AccountAnswered {
             app: one,
             member,
