@@ -490,3 +490,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No fuzz target runs by itself at night, though ADR 0010 wants it for reading a customer's signed answer | A job beside the mutants, some hours a night over all targets, before that login can be switched on | 45b, 50 |
 | A customer's signed answer with XML inside any attribute is refused, such as Shibboleth's `eduPersonTargetedID`, since `samael` cannot read it; the refusal says what to leave out | Pass over such an attribute, when `samael` can or a customer asks | 45b |
 | The test `no_network_fills_the_line_of_those_who_sign_up` was red once at a load of 50: 102 answers of 503 where it allows 65. Green alone | Count what it is about, who comes through beside a full network, and not the 503s, if CI ever shows it | PR 210 |
+| In Chromium a look's picture that comes late moves the heading by 36 px (6 px on a phone); the passkey button does not move | `width: auto; height: auto` undoes the attributes that keep the room | PR 220 |
+| A look's picture that never comes leaves an empty frame in Firefox, and one with a question mark in WebKit | Nothing in its place | PR 220 |
+| A GIF, SVG, HEIC or AVIF sent to the API under its own type reads "The body has to be JSON" | Name PNG, JPEG and WebP; the command does | PR 220 |
+| A black logo cannot be seen on a dark screen, nor a white one on a light one, and nobody who sets one is told | Say it in the answer when a picture is nearly all of one shade | PR 220 |
