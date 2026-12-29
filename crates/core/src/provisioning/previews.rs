@@ -121,6 +121,9 @@ pub struct Line {
     /// JSON of the crate `scim`'s, which the store does not look into: the step, or the account and who here has to
     /// do with it.
     pub step: Option<String>,
+    /// Whether the account can be somebody else's who still uses it ([`StillUsed::Unsure`](super::StillUsed::Unsure)), so
+    /// that a person is asked first.
+    pub can_be_anothers: bool,
 }
 
 /// All that was worked out from one reading of an app's list.
@@ -176,6 +179,8 @@ pub struct ShownLine {
     pub kind: Kind,
     /// Everybody else here whom it names.
     pub others: Vec<Named<MembershipId>>,
+    /// As in [`Line::can_be_anothers`].
+    pub can_be_anothers: bool,
     /// The same JSON. None for an agent, which gets no address out of an app that nobody here wrote.
     pub step: Option<String>,
 }

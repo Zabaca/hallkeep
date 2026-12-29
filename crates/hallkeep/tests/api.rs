@@ -5351,7 +5351,13 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     // Whoever it is about is nobody else.
     let others = one["others"].as_array().unwrap();
     assert!(others.len() == 1 && others[0]["id"] != one["person"]["id"]);
+    // That it can be somebody else's comes before all other reasons.
+    let unsure = "UPDATE provisioning_steps SET step = step || '{ \"can_be_anothers\": true }'";
+    api.fixture.database.run(unsure).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "can_be_anothers");
     let told = api.get(&lines, &agent).await;
+    assert!(!told.text.contains("can_be_anothers"), "{}", told.text);
     for theirs in ["office@example.com", "robin@example.com", "strange"] {
         assert!(!told.text.contains(theirs), "{}", told.text);
     }

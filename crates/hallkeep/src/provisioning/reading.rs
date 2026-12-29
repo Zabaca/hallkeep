@@ -123,6 +123,7 @@ fn worked_out(
             member: one.map(|one| (*id, one.side)),
             kind,
             step: Some(serde_json::to_string(step).map_err(NotDone::silence)?),
+            can_be_anothers: false,
         });
     }
     for one in people.iter().filter(|one| told(one).is_none()) {
@@ -130,6 +131,7 @@ fn worked_out(
             member: Some((one.known.member, one.side)),
             kind: Kind::NotTold,
             step: None,
+            can_be_anothers: false,
         });
     }
     for account in &preview.not_known {
@@ -142,6 +144,7 @@ fn worked_out(
                 Kind::OfOthers
             },
             step: Some(json!({ "account": account, "of": of }).to_string()),
+            can_be_anothers: false,
         });
     }
     let left_out = preview.left_out.iter();
@@ -230,9 +233,32 @@ impl<S: Sends> Accounts<'_, S> {
         let still_have = self.store.who_still_has(self.owner, self.app, &out).await;
         let still_have = still_have.map_err(NotDone::silence)?;
         for line in &mut new.lines {
-            if is_out(line).is_some_and(|(id, _)| still_have.contains(&id)) {
+            let Some((id, _)) = is_out(line) else {
+                continue;
+            };
+            if still_have.contains(&id) {
                 line.kind = Kind::Stays;
+            } else if line.kind != Kind::Asks {
+                self.mark_as_unsure(id, line).await?;
             }
+        }
+        Ok(())
+    }
+
+    /// An account that can be somebody else's is not closed before a person has said so, and not deleted.
+    async fn mark_as_unsure(&self, id: MembershipId, line: &mut Line) -> Result<(), NotDone> {
+        let step = line.step.as_deref().map(serde_json::from_str::<Step>);
+        let Some(step) = step.transpose().map_err(NotDone::silence)? else {
+            return Ok(());
+        };
+        let (now, is_unsure) = self.or_turned_off(id, step.clone()).await?;
+        if now != step {
+            line.step = Some(serde_json::to_string(&now).map_err(NotDone::silence)?);
+            line.kind = now.kind();
+        }
+        if is_unsure {
+            line.kind = Kind::Asks;
+            line.can_be_anothers = true;
         }
         Ok(())
     }

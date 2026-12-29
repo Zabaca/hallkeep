@@ -158,9 +158,10 @@ impl Tx<InOrganization> {
             sqlx::query(
                 "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step)
                 SELECT $1, $2, ($3 + n - 1)::integer, member,
-                    jsonb_build_object('kind', kind, 'should', should, 'step', step::jsonb)
-                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[]) WITH ORDINALITY
-                    AS each (member, kind, should, step, n)",
+                    jsonb_build_object('kind', kind, 'should', should, 'step', step::jsonb,
+                        'can_be_anothers', can_be_anothers)
+                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::boolean[]) WITH ORDINALITY
+                    AS each (member, kind, should, step, can_be_anothers, n)",
             )
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -169,6 +170,7 @@ impl Tx<InOrganization> {
             .bind(each(some, |line| line.kind.as_str()))
             .bind(each(some, |line| line.member.map(|(_, side)| side.as_str())))
             .bind(each(some, |line| line.step.as_deref()))
+            .bind(each(some, |line| line.can_be_anothers))
             .execute(self.connection())
             .await?;
         }
@@ -350,6 +352,7 @@ impl Previews for Store {
                 "SELECT s.place, s.membership_id, m.name::text AS name, m.address::text AS address, s.step ->> 'kind' AS kind, ",
                 named_in!("s.step, '$.**.member'"),
                 " AS others,
+                    coalesce((s.step -> 'can_be_anothers')::boolean, false) AS can_be_anothers,
                     CASE WHEN NOT $6 THEN nullif(s.step -> 'step', 'null')::text END AS step
                 FROM provisioning_steps s
                 JOIN provisioning_previews v ON v.organization_id = s.organization_id AND v.id = s.preview_id
@@ -384,6 +387,7 @@ impl Previews for Store {
                     others,
                     // A later version has others. Whoever does not know what it is has to look.
                     kind: kind.unwrap_or(Kind::Asks),
+                    can_be_anothers: row.try_get("can_be_anothers")?,
                     step: row.try_get("step")?,
                 })
             };

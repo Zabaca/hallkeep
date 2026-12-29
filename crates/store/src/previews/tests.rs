@@ -28,11 +28,13 @@ async fn keep(store: &Store, side: &Of, kinds: &[(MembershipId, Kind)]) -> Previ
         member: Some((one.known.member, one.side)),
         kind: kind(one.known.member),
         step: Some("{\"is\": \"a step\"}".to_owned()),
+        can_be_anothers: false,
     };
     let nobodys = Line {
         member: None,
         kind: Kind::OfNobody,
         step: Some("{\"account\": \"kim@example.org\"}".to_owned()),
+        can_be_anothers: false,
     };
     let new = NewPreview {
         print: [7; 32],
@@ -394,6 +396,7 @@ async fn a_yes_for_twenty_thousand_is_in_time() {
         member,
         kind: member.map_or(Kind::OfNobody, |_| Kind::Match),
         step: Some("{}".to_owned()),
+        can_be_anothers: false,
     };
     let theirs = there
         .iter()
