@@ -572,6 +572,30 @@ mod tests {
             CROSS JOIN jsonb_array_elements(details -> 'was') WITH ORDINALITY AS w (w, n)";
         let logged = fixture.database.value(logged.to_owned()).await;
         assert_eq!(logged, format!("{} {}", both[0], both[1]));
+
+        // An owner who has left was one, for whoever would be them at the app.
+        set(&runs_it, three, None, &[]).await.unwrap();
+        let another = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{}', '{}', '{}')",
+            a.organization, three.membership, a.roles.owner
+        );
+        fixture.database.run(another).await;
+        crate::testing::end_membership(store, &runs_it, one.membership)
+            .await
+            .unwrap();
+        let none = format!(
+            "DELETE FROM membership_roles WHERE role_id = '{}'",
+            a.roles.owner
+        );
+        fixture.database.run(none).await;
+        let all = [one.membership, two.membership, three.membership];
+        for by in [&by, &robot] {
+            assert_eq!(set(by, two, Some("boss"), &all).await, above);
+            // What they are called there is not taken from them either.
+            assert_eq!(set(by, one, None, &[]).await, above);
+        }
+        set(&runs_it, two, Some("boss"), &all).await.unwrap();
     }
 
     /// Refusal R44. Over two copies, and nobody had the name yet.
@@ -764,6 +788,7 @@ mod tests {
             UPDATE memberships SET ended_at = now() WHERE id = '{sam}'"
         );
         fixture.database.run(gone).await;
+        fixture.write_who_left().await;
         assert_eq!(fixture.database.value(count.to_owned()).await, before);
         // Whoever has it at the other one keeps it there.
         let kept = SamlChange {

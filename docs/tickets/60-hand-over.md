@@ -81,6 +81,8 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Somebody who is to leave on a date is not told so by Hallkeep. Whoever has a role inside Hallkeep can see the date, also the leaver, if they have one; the page says that before the date is set | A leaver who is an admin may read it before anybody has spoken with them | 34c |
 | When somebody who left wants their data gone, an owner can blank their name in the organization's records after 30 days; where they changed something for others, their name stays in the log until the log lets it go (365 days unless said otherwise). No lawyer has looked at it | Somebody may ask for more than Hallkeep does by itself | 34e |
 | Somebody who left the maker's company can still use the maker's app through a customer whose admin invites them or says yes to them. They cannot sign up for it by themselves | A maker who wants somebody out everywhere closes the app to that customer, or asks its admin | 41, 42 |
+| Whoever belongs only to an organization that has ended, and signs up elsewhere with the same address in its 30 days, is somebody new there. If the organization comes back, the command names them and says what to do | One of their two accounts is then without its address | 40 |
+| Somebody who leaves keeps their account in an app as long as they still have that app another way, through another organization or as its customer. The admin reads that it stays because they still have the app, and nothing more | An admin learns that there is another way. Whoever wants the account gone removes it in the app itself | 33, 34 |
 
 ## Done when
 

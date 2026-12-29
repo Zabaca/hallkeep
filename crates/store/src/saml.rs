@@ -9,7 +9,7 @@ use hallkeep_core::{
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom,
     SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSetUp, SamlSignIn, SamlSigned,
-    SamlSource, SamlStop, SamlWouldTell, SessionId, Thing, highest,
+    SamlSource, SamlStop, SamlWouldTell, SessionId, Thing,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -297,6 +297,33 @@ impl SamlApps for Store {
         .await
     }
 
+    async fn saml_same_id(&self, by: &Acting, app: AppId) -> Result<Vec<(Mention<AppId>, bool)>> {
+        self.read(by, |mut tx| async move {
+            let rows = sqlx::query(
+                "SELECT a.id, a.name::text, a.title::text, EXISTS (SELECT FROM saml_other_accounts o
+                    WHERE o.organization_id = $1 AND o.entity_id = c.entity_id
+                        AND ((o.app_id = $2 AND o.other_app_id = a.id)
+                            OR (o.app_id = a.id AND o.other_app_id = $2))) AS another_account
+                FROM saml_connections this
+                JOIN saml_connections c ON c.organization_id = $1 AND c.entity_id = this.entity_id
+                    AND c.app_id <> $2
+                JOIN apps a ON a.organization_id = $1 AND a.id = c.app_id
+                WHERE this.organization_id = $1 AND this.app_id = $2 ORDER BY a.id",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_all(tx.connection())
+            .await?;
+            let read = |row: &PgRow| {
+                let app = mention(row, ["id", "name", "title"], AppId::from_uuid)?;
+                Ok((app, row.try_get("another_account")?))
+            };
+            let same = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, same))
+        })
+        .await
+    }
+
     async fn saml_person_ids(
         &self,
         by: &Acting,
@@ -349,7 +376,7 @@ impl SamlApps for Store {
             if whom.ended_at.is_some() && id.is_some() {
                 return Err(missing(Thing::Person));
             }
-            if !own.reaches(highest(&whom.roles)) {
+            if !own.reaches(tx.highest_of(&[member]).await?) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
             let from = tx.replace_saml_person_id(app.id, member, id).await?;
@@ -363,12 +390,10 @@ impl SamlApps for Store {
             // What they have can be somebody else's by now, at another app with the same id. Then to give it
             // to them again is no less than to give it.
             if from.as_deref() != id || !had.is_empty() {
-                for one in &had {
-                    // The member is this person at the app, so it takes whoever may change them.
-                    let one = tx.person_here(one.id).await?;
-                    if !own.reaches(highest(&one.roles)) {
-                        return Err(NotAllowed::AboveOwnRole.into());
-                    }
+                // The member is each of these people at the app, so it takes whoever may change them.
+                let all: Vec<_> = had.iter().map(|one| one.id).collect();
+                if !own.reaches(tx.highest_of(&all).await?) {
+                    return Err(NotAllowed::AboveOwnRole.into());
                 }
                 if had.iter().any(|one| !was.contains(&one.id)) {
                     let was = SamlIdWas {
@@ -1120,6 +1145,7 @@ pub(crate) mod tests {
             WHERE e.person_id = m.person_id;
             DELETE FROM saml_person_ids";
         fixture.database.run(show).await;
+        fixture.write_who_left().await;
         fixture
     }
 
@@ -1505,6 +1531,7 @@ pub(crate) mod tests {
         assert_eq!(ids, BTreeSet::from([(member, one), (other, two)]));
 
         // Whoever left is still who they were there, until somebody says otherwise.
+        fixture.write_who_left().await;
         let (ended, left) = (a.ended.membership, "left before");
         assert_eq!(set(ended, Some(left)).await, Err(missing(Thing::Person)));
         let kept = format!(
@@ -1615,6 +1642,7 @@ pub(crate) mod tests {
         let forget = "DELETE FROM saml_person_ids; DELETE FROM saml_names;
             UPDATE organizations SET agents_need_approval = false";
         fixture.database.run(forget).await;
+        fixture.write_who_left().await;
         let robot = agent(store, a, "caller", [5; 32]).await.0;
         let app = Ref::Id(a.app);
         let (new, had) = (a.member.membership, a.ended.membership);

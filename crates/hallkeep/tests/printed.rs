@@ -60,6 +60,10 @@ console/src/apps/as-text.ts: --role ${role}
 console/src/apps/as-text.ts: hallkeep access grant --app ${app.name} ${who}${as}
 console/src/apps/as-text.ts: hallkeep app change ${app.name}
 console/src/apps/Connect.tsx: hallkeep app add ${app.name}
+console/src/apps/explaining.ts: --was ${one}
+console/src/apps/explaining.ts: hallkeep saml give-id ${app} --person ${person} --id-there ID${had}
+console/src/apps/saml/CalledBefore.tsx: hallkeep saml give-id ${app.name}
+console/src/apps/saml/Change.tsx: hallkeep saml change {app} {by}
 console/src/audit/Entry.tsx: hallkeep audit --reference ${reference}
 console/src/groups/groups.words.ts: hallkeep group show ${name}
 console/src/people/Person.words.ts: hallkeep person show ${id}

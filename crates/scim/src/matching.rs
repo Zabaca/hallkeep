@@ -36,8 +36,10 @@ pub fn whose(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
     let was_theirs = person.account.as_ref() == Some(&account.id);
     let is_led_to = was_theirs || has_their_address(person, account, ways);
     let says = account.external_id.as_ref();
-    // Somebody read an id that stays in there for good, and said that the account is theirs all the same.
-    let is_agreed = ways.external_ids == ExternalIds::KeptAsMade && was_theirs;
+    // Somebody read an id that stays in there for good, or that ours has not replaced yet when they leave, and said that
+    // the account is theirs all the same.
+    let stays = ways.external_ids == ExternalIds::KeptAsMade || person.should == Should::HaveNone;
+    let is_agreed = stays && was_theirs;
     let is_known = |id: &String| is_agreed && person.other_id.as_ref() == Some(id);
     let says = says.filter(|id| ways.external_ids != ExternalIds::NotKept && !is_known(id));
     match says {
@@ -312,15 +314,25 @@ pub fn steps(
     };
     let mut with_address: HashMap<String, Vec<Who>> = HashMap::new();
     let mut owners: HashMap<usize, Vec<Who>> = HashMap::new();
+    // Whom somebody has given an account that another id stays in for good. It says nothing more of whoever's it is.
+    let mut given: HashMap<usize, Who> = HashMap::new();
+    // Those who had it and whom nothing in it leads to any more. It is not theirs, and still known as theirs.
+    let mut had: HashMap<usize, Vec<Who>> = HashMap::new();
     // Those whom nothing but an address leads to it.
     let mut others_there: HashMap<usize, Vec<Who>> = HashMap::new();
     let mut look = |who: Who, person: &Person| {
         let address = address(person);
         let found = accounts.of_person(person, ways);
         for one in &found {
+            let has_the_other = person.other_id.is_some()
+                && person.other_id == one.account.external_id
+                && ways.external_ids == ExternalIds::KeptAsMade;
+            if one.is_owner && has_the_other {
+                given.insert(one.at, who);
+            }
             let all = match one.whose {
                 _ if one.is_owner => &mut owners,
-                Whose::NoLongerFits => continue,
+                Whose::NoLongerFits => &mut had,
                 _ => &mut others_there,
             };
             all.entry(one.at).or_default().push(who);
@@ -351,8 +363,12 @@ pub fn steps(
         all.into_iter().collect()
     };
     let steps = asked.into_iter().map(|(person, address, mut found)| {
-        // For somebody who should have none, one that is closed already asks for nothing.
-        found.retain(|one| person.should != Should::HaveNone || one.account.is_open);
+        // For somebody who should have none, one that is closed already asks for nothing, nor does one that somebody has
+        // said is another's.
+        let is_anothers = |at: &usize| given.get(at).is_some_and(|who| *who != person.id.into());
+        found.retain(|one| {
+            person.should != Should::HaveNone || one.account.is_open && !is_anothers(&one.at)
+        });
         let same = address.and_then(|own| with_address.get(&own));
         let mut same = others(same, person);
         let mut somebody_elses = None;
@@ -366,11 +382,21 @@ pub fn steps(
         };
         for one in found.iter().filter(is_of_interest) {
             let owners = others(owners.get(&one.at), person);
-            if one.is_owner {
+            if one.is_owner
+                && let Some(who) = given.get(&one.at)
+            {
+                if *who != person.id.into() {
+                    somebody_elses = somebody_elses.or(Some((*who, one.account)));
+                }
+            } else if one.is_owner {
                 same.extend(owners);
             } else if let Some(owner) = owners.first() {
-                somebody_elses = somebody_elses.or(Some(*owner));
-            } else if one.whose != Whose::NoLongerFits {
+                somebody_elses = somebody_elses.or(Some((*owner, one.account)));
+            } else if one.whose == Whose::NoLongerFits {
+                // They had it themselves.
+            } else if let Some(who) = others(had.get(&one.at), person).first() {
+                somebody_elses = somebody_elses.or(Some((*who, one.account)));
+            } else {
                 // One address of it is this person's, and another one somebody else's.
                 same.extend(others(others_there.get(&one.at), person));
             }
@@ -386,9 +412,15 @@ pub fn steps(
         let changed_hands = found.iter().find(|one| one.whose == Whose::NoLongerFits);
         let theirs: Vec<_> = theirs.collect();
         let step = if !same.is_empty() {
-            Step::Unclear(Unclear::SeveralPeople(same))
-        } else if let Some(other) = somebody_elses {
-            Step::Unclear(Unclear::SomebodyElses(other))
+            let mut there = found.iter().filter(is_of_interest);
+            let account = match (there.next(), there.next()) {
+                (Some(only), None) => Some(only.account.clone()),
+                _ => None,
+            };
+            Step::Unclear(Unclear::SeveralPeople { who: same, account })
+        } else if let Some((who, account)) = somebody_elses {
+            let account = account.clone();
+            Step::Unclear(Unclear::SomebodyElses { who, account })
         } else if let Some(another) = another {
             // Whoever has one with our id already gets no second one by taking this over.
             let ours = found
