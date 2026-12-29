@@ -385,6 +385,13 @@ pub struct Details {
     /// The apps that let nobody in from then on without the certificate of the key that signs.
     #[schema(nullable = false)]
     given: Option<AppsGiven>,
+    // 34c
+    /// The date on which the member is to leave, was to, or did.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    at: Option<OffsetDateTime>,
+    /// The date on which they were to leave, when Hallkeep ended their membership by it.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    on_date: Option<OffsetDateTime>,
 }
 
 /// Apps that somebody has, or ever had.

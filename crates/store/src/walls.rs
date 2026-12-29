@@ -425,11 +425,13 @@ async fn may(store: &Store, scope: Settings, table: &Table, rows: &[String]) -> 
 }
 
 /// Everybody typed their password too in each session, which is all that they may take out of one. Each password
-/// was brought here and its day is over, or upkeep would find none.
+/// was brought here and its day is over, or upkeep would find none. Each date of leaving has come, or the program
+/// would find none.
 async fn show_passwords(fixture: &Fixture) {
     let typed = "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
         SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions;
-        UPDATE passwords SET unused_until = now() - interval '1 day'";
+        UPDATE passwords SET unused_until = now() - interval '1 day';
+        UPDATE leaving_dates SET leaves_at = now()";
     fixture.database.run(typed).await;
 }
 

@@ -15,6 +15,7 @@ use hallkeep_store::testing::{Fixture, Side};
 use reqwest::Method;
 use serde_json::{Value, json};
 use support::{Browser, Page, Passkey, SESSION, Server, field};
+use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
 struct Place {
@@ -56,7 +57,7 @@ impl Place {
         } = Fixture::create().await;
         // What the fixture has for the walls is none of these tests'.
         database
-            .run("DELETE FROM approvals; DELETE FROM access_lost; DELETE FROM key_ring_checks")
+            .run("DELETE FROM approvals; DELETE FROM access_lost; DELETE FROM key_ring_checks; DELETE FROM leaving_dates")
             .await;
         Self {
             server: Server::over(database, store.clone()),
@@ -3328,5 +3329,94 @@ async fn an_app_added_by_hand_meanwhile_is_not_what_a_file_was_to_make_of_a_temp
             "{template}: {}",
             page.body
         );
+    }
+}
+
+fn in_a_day() -> Value {
+    let at = OffsetDateTime::now_utc() + Duration::days(1);
+    json!({ "at": at.format(&Rfc3339).unwrap() })
+}
+
+/// A date takes nothing on the day on which it is set, so no other rule would stop an agent that sets a
+/// hundred of them (34c).
+#[tokio::test]
+async fn a_date_set_or_taken_back_by_an_agent_waits_where_nothing_else_does() {
+    let place = Place::new().await;
+    let alone = "UPDATE organizations SET agents_need_approval = false";
+    place.server.database.run(alone).await;
+    let agent = place.agent(Role::Admin).await;
+    let member = place.a.member.membership.as_uuid();
+    let (person, date) = (
+        format!("/people/{member}"),
+        format!("/people/{member}/leaving"),
+    );
+    let asked = place
+        .ask(Method::PUT, &date, Some(in_a_day()), &agent)
+        .await;
+    let page = asked.page();
+    assert_eq!(asked.body["approval"]["risks"], json!(["changes_leaving"]));
+    assert_eq!(place.get(&person, &agent).await["leaving"], Value::Null);
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    assert_eq!(answers(&mut admin, &page, "yes").await.status, 303);
+    let set = place.get(&person, &agent).await["leaving"].clone();
+    assert_eq!(set["by"]["kind"], "agent", "{set}");
+
+    let back = place.ask(Method::DELETE, &date, None, &agent).await;
+    back.page();
+    assert_eq!(place.get(&person, &agent).await["leaving"], set);
+}
+
+/// As their end: a person who sets a date for an admin has signed in a moment ago, and for a member need not.
+#[tokio::test]
+async fn a_date_of_an_admin_takes_a_sign_in_from_the_last_minutes() {
+    let place = Place::new().await;
+    place.make_admin(place.a.shared.membership.as_uuid()).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    place.signed_in_before(16).await;
+    for (member, expected) in [
+        (place.a.member.membership, "\"held\":false"),
+        (place.a.shared.membership, "sign_in_again"),
+    ] {
+        let member = member.as_uuid();
+        let path = format!("/api/v1/organizations/org-a/people/{member}/leaving");
+        let said = admin.put(&path, &in_a_day()).await.body;
+        assert!(said.contains(expected), "{member}: {said}");
+    }
+}
+
+/// While Hallkeep runs it looks every second, and as it starts it ends who is due before it answers anybody.
+#[tokio::test]
+async fn whoever_is_due_is_ended_while_it_runs_and_before_it_answers_after_a_stop() {
+    let mut place = Place::new().await;
+    let key = place.agent(Role::Admin).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let come = "UPDATE leaving_dates SET leaves_at = now() - interval '1 hour'";
+    for (member, is_off) in [
+        (place.a.member.membership, false),
+        (place.a.shared.membership, true),
+    ] {
+        let member = member.as_uuid();
+        let path = format!("/api/v1/organizations/org-a/people/{member}/leaving");
+        assert_eq!(admin.put(&path, &in_a_day()).await.status, 200);
+        if is_off {
+            place.server.stop();
+        }
+        place.server.database.run(come).await;
+        let person = format!("/people/{member}");
+        if is_off {
+            place.server.start_again();
+        } else {
+            let since = std::time::Instant::now();
+            while place.get(&person, &key).await["ended_at"].is_null() {
+                assert!(since.elapsed().as_secs() < 30, "never ended");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+        let shown = place.get(&person, &key).await;
+        assert!(shown["ended_at"].is_string(), "{shown}");
+        assert_eq!(shown["leaving"], Value::Null);
+        let report = place.get(&format!("{person}/departure"), &key).await;
+        assert!(report["due"].is_string(), "{report}");
+        assert_eq!(report["by"]["id"], json!(place.a.admin.membership.as_uuid()));
     }
 }

@@ -706,6 +706,14 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Nobody is put out of the organization because a line is missing in a file.",
     ),
     (
+        "set_leave_date.at",
+        "A file says how things are to be. A date is one act on one person, and is over when it has come.",
+    ),
+    (
+        "take_back_leave_date",
+        "Nobody stays because a line is missing in a file.",
+    ),
+    (
         "change_mail",
         "Only a letter shows whether a mail server, its login and its password work together, so they are set and tried by hand. An exported file says when there are such settings.",
     ),

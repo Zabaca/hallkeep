@@ -511,6 +511,10 @@ impl Browser {
         self.send_json(reqwest::Method::POST, path, body).await
     }
 
+    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PUT, path, body).await
+    }
+
     pub async fn patch(&mut self, path: &str, body: &Value) -> Page {
         self.send_json(reqwest::Method::PATCH, path, body).await
     }
