@@ -21,7 +21,7 @@ export const words = {
   pictureHelp:
     "It is on the sign-in pages as soon as you choose it, without Save. A still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side; of a photo, one of some 300 by 400. Its colour profile is dropped, so a picture in a wide range of colours may look a little duller.",
   pictureDarkHelp:
-    "For where the screen is dark. Without one, the other picture is shown there too.",
+    "It too is on the sign-in pages as soon as you choose it, without Save. It is for where the screen is dark. Without one, the other picture is shown there too.",
   none: "No picture.",
   theirs: "No picture of its own. The organization's is shown.",
   asNow: "As it is now",

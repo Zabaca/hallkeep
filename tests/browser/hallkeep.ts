@@ -291,7 +291,9 @@ export function listen(page: Page, complaints: string[]) {
     // and the view of a sign-in page runs none. That the view has no script of its own is held by the
     // journey of the look.
     const traced =
-      process.env.CI !== undefined && said.startsWith("Blocked script execution in 'about:srcdoc'");
+      process.env.CI !== undefined &&
+      said ===
+        "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.";
     const fault = !refusal && !tabPicture && !left && !picture && !traced;
     if (message.type() === "error" && fault) complaints.push(said);
   });
