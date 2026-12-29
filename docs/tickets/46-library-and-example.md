@@ -38,3 +38,64 @@ The library, over what 11 has. The React part, the example app, the pages for de
 - Problems of the settings are shown to the visitor and logged nowhere; it should be the other way round.
 - In the README somebody had to guess: that the command needs a server and a key, what stands for `Bun.escapeHTML` and `Bun.serve` on Node, whose `clientId` an API gives, how secrets reach a Worker.
 - Not tried: Cloudflare itself, real Safari, Windows, a change of keys, two real processes.
+
+## 46b on paper (2026-12-28), agreed
+
+By reading main at 9967b5ab; nothing is built or tried. Where this differs from "Build" above, this is newer.
+
+**One idea carries it:** a sign-in is somebody *at one customer*. So the organization and the roles stand on the session and not on the person, and an app can ask for a session at the customer that its page is about.
+
+### The cut
+
+Lines are guesses, without tests.
+
+| | What | Lines | Waits for |
+|---|---|---|---|
+| **46b-1** | **The library:** `session.organization` and `session.roles`, `hasRole`, the session at a named customer, switching, signing up (`prompt=create`), who a token is for in an API, and the five things that the reading of 46a left (above). The README says `organization` (`later.md`, PR 186). Good by itself, for any app that is open to several | 700 | nothing |
+| **46b-2** | **The example app,** `examples/app`, up with one command that builds on `scripts/demo`, and its browser tests in `scripts/test-js`. Its two organizations are made with `hallkeep organization create` and an offer | 800 | 1. Once 42c is on main they are made as customers, a small change |
+| **46b-3** | **React:** a provider, `useSession`, buttons to sign in, out and switch, and one page of the example that uses them | 350 | 1, 2 |
+| **46b-4** | **The page for developers and the one for their agents,** and the trial with a fresh agent, which the lead starts | 500 | 1, 2 |
+| **46b-5** | **Customers without the maker:** inviting a colleague from the example, the link into their own admin pages, signing up as a customer of one's own | 400 | 42d for the invitation, 42f for the link, 41's part 4 for the last. Each goes in when its own is there |
+
+42e and 44 hold nothing up: the app's own server makes customers in no part of this, and how somebody signs in is not the app's to know.
+
+### What an app can do wrong, and what makes it hard
+
+| Wrong | What the library does | What it cannot do |
+|---|---|---|
+| **Data kept by the person alone.** `sub` is the same at every customer of a maker, so Ana's notes at Lakeside Bakery would show at Harbor Books | `session.organization` is always there; an answer without it is refused. It is taken off `person`, whose comment says today to keep `sub` "and nothing else" | See the app's queries. The example's store takes the organization first in every function, and 46b-4's trial looks for this |
+| **Signed in for another organization than the app asked for** | The one asked for is sealed with `state` and held against the ID token. At each refresh the ID token and userinfo have to name the one that the sign-in began with, or it ends | |
+| **Two tabs, two customers.** There is one sign-in in a browser: switching in one tab makes the other tab's form write into the wrong customer | `session(request, { organization })` answers only at that one, and otherwise throws `organization` (409), whose page offers to switch | Notice it when the app's address or form names no customer. In the example every address does: `/o/<id>/...` |
+| **A link that switches somebody without a word** | Switching is a `POST` from the app's own page, held as signing out is. A link to sign in at another customer than the present one shows a page with that button | |
+| **A sign-in left behind after switching** | The earlier one is given back to Hallkeep (`/oauth/revoke` ends it), not only forgotten | |
+| **A role that was taken away since** | Roles come from userinfo at each refresh, so none is older than five minutes; when Hallkeep does not answer it is 503, never the old roles. `refresh(request)` asks now, for what cannot be undone. Who loses the app altogether is out as soon as Hallkeep's letter comes | Know of a role that the app wrote down for itself |
+| **A role that means nothing, or another's** | The app names its roles once, and any other is an error, in the types and when it runs. No role is none: there is no usual one. Groups are not given, since a customer names its own groups and could name one `admins` | |
+| **A token meant for another app, or for another customer** | `check` refuses the first already (R50) and gives no organization, since the token has none. `who(request, { organization })` asks userinfo after `check` and gives organization and roles as they are now | Stop an API that believes a header beside the token. The page for agents says so |
+| **Tokens or another's page in the browser** | The access token is left out when a session is spread or written as JSON, and the provider takes only `forBrowser(session)`. On coming back to a tab the provider asks who is there and covers a page of another customer. Roles there are for what is shown, never for what is allowed | Keep a cache in front of the app from giving one customer's page to another |
+
+Each row of the middle column gets a test that goes red without it, and the refusals among them go into R50.
+
+### What the example shows
+
+**Notes,** from Northwind Dental, whose owner is Robin Vega. Two customers: Lakeside Bakery and Harbor Books. Ana Duarte is at both, `editor` at the first and `reader` at the second; one more person is at each. Roles: `editor` writes and removes notes, `reader` reads.
+
+Signing in and being asked which customer; the notes of one and never the other's; Ana without the button at Harbor Books, and refused when she sends the form all the same; switching, with the old tab turned away; a role taken away and gone after a refresh; an API of its own; signing out in Hallkeep and being out of Notes. It is written without React, so that it shows what a server needs; one page has it with 46b-3.
+
+### Missing in the API, named and not built
+
+1. **An app is told the short name of an organization and not its title.** That of a customer is `customer-` and twelve digits, which nobody can be shown. 42d's `GET .../{customer}` gives the title, with a key; a `title` in the claim would do for every app. Until then the example keeps titles of its own.
+2. **An access token names no organization,** and the answer about a token (introspection) does not either. So an API with several customers asks userinfo at each request. The id in the access token would save that, though not for roles.
+3. **No app is told when a role changes and the access stays,** so it is up to five minutes late unless the app asks.
+
+**Left out:** Hallkeep's API in the library (the example sends its one request itself), several sign-ins at once in one browser, apps without a secret, React for apps without a server.
+
+**Not known:** how much asking userinfo at each request of an API costs; whether 409 for the other tab is understood by whoever builds an app, which the trial will show.
+
+**Decided by the lead (2026-12-29):** the cut stands, and 46b-1 is read by two. Of what is missing in the API, 1 and 2 are built first, by themselves (below). 3 stays: a row in `later.md`, and a sentence in the page for developers. That page also says that a title is shown as text, and that nobody and nothing is known by it.
+
+## Result: what an app and an API are told of the organization (2026-12-29)
+
+- **The claim `organization` has the `title`** beside the id and the short name: in the ID token, at userinfo, and in the token that a front check gives. A front check has no header for it.
+- **An access token and the answer about a token (introspection) have `"organization": { "id": "..." }`,** and neither the roles nor what the organization is called, which can change (ADR 0007). So `check` in the library can give the organization, and `who` is for roles.
+- **A token from before has none.** Hallkeep itself never reads it there, so such a token goes on working, at a copy of either version. The answer about it names the organization all the same, since that comes from the decision.
+- **The OpenID Foundation's suite** finds nothing new: 84 modules, all as `conformance/expected.json` says, which did not change. It looks at which claims the ID token and userinfo have, and not into the access token.

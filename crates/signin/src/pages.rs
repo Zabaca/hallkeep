@@ -35,7 +35,7 @@ pub struct Line {
 impl Line {
     /// The line and the look of a page on the way to `app`, of which `of` says whose it is.
     pub fn and_look(issuer: &str, app: &str, of: Option<OfApp>) -> (Self, Look) {
-        let Way { by, look } = Way::to(app, of);
+        let Way { by, look, .. } = Way::to(app, of);
         (
             Self {
                 by,
@@ -67,6 +67,8 @@ pub struct Way {
     /// The app that asked for the sign-in, when one did.
     pub by: Option<AskedBy>,
     pub look: Look,
+    /// The title of the organization whose look it is, under which its line of text is said.
+    pub owner: String,
 }
 
 impl Way {
@@ -77,8 +79,12 @@ impl Way {
         };
         let app = app.to_owned();
         Self {
-            by: Some(AskedBy { app, owner }),
+            by: Some(AskedBy {
+                app,
+                owner: owner.clone(),
+            }),
             look,
+            owner,
         }
     }
 }
@@ -99,6 +105,8 @@ pub struct Frame {
     /// None of it on a page that decides about Hallkeep itself, and none on a page that says what went
     /// wrong.
     pub look: Look,
+    /// The title of the organization whose look it is.
+    pub owner: String,
 }
 
 impl Frame {
@@ -111,6 +119,7 @@ impl Frame {
             script_lost: false,
             line: Line::at(&here.site.issuer),
             look: Look::default(),
+            owner: String::new(),
         }
     }
 
@@ -120,15 +129,18 @@ impl Frame {
         self
     }
 
-    /// The same page with a look and no app: an invitation shows that of whoever invites.
-    pub fn looking(mut self, look: &Look) -> Self {
+    /// The same page with a look and no app: an invitation shows that of whoever invites, which is
+    /// `owner`.
+    pub fn looking(mut self, look: &Look, owner: &str) -> Self {
         self.look = look.clone();
+        owner.clone_into(&mut self.owner);
         self
     }
 
     pub fn set_way(&mut self, way: Way) {
         self.line.by = way.by;
         self.look = way.look;
+        self.owner = way.owner;
     }
 
     /// For the page that answers a [`Posted`](crate::steps::Posted) form whose button needed it.
@@ -864,6 +876,7 @@ mod tests {
             script_lost: false,
             line: Line::at(""),
             look: Look::default(),
+            owner: String::new(),
         }
     }
 

@@ -12,17 +12,17 @@ use super::{
     KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, Outlasting, OwnApp, People,
     PlanEntry, PlanFailure, PlanFault, Planned, SamlPlanned, SamlSaid, Setup, Spot, Step, Tells,
     TemplateLeft, There, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
-    WantedGroup, WantedOpenedApp, WantedOrganization, WantedPerson, WantedRole, WantedRules,
-    WantedSaml, Who,
+    WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization, WantedPerson, WantedRole,
+    WantedRules, WantedSaml, Who,
 };
 use crate::manage::Setter;
 use crate::{
     AccessId, App, AppChange, AppConnection, AppId, AppRole, AppRoleChange, AppRow, Change,
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered,
     MOST_APP_ROLES, MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck,
-    NewGroup, NewSamlApp, OidcConnection, OrganizationFailure, OrganizationId, Role, RoleId,
-    RulesFault, SamlChange, SamlConnection, SamlDoes, Settings, SettingsChange, back_address,
-    highest, saml, within_makers,
+    NewGroup, NewPicture, NewSamlApp, OidcConnection, OrganizationFailure, OrganizationId,
+    PictureOf, Role, RoleId, RulesFault, SamlChange, SamlConnection, SamlDoes, Settings,
+    SettingsChange, back_address, highest, saml, within_makers,
 };
 
 /// How many names a fault gives to choose from.
@@ -529,9 +529,10 @@ impl Work<'_> {
         let at = "organization";
         let was = &self.was.settings;
         // Every file can say which organization it is for, and sets nothing with that.
-        if wanted.title.is_some() || wanted.audit_kept_days.is_some() {
+        if wanted.title.is_some() || wanted.audit_kept_days.is_some() || wanted.look.is_some() {
             self.mark(Mark::Organization, wanted.spot, at);
-            let is = Some(format!("{was:?}"));
+            let look = wanted.look.as_ref().map(|_| &self.was.look);
+            let is = Some(format!("{was:?} {look:?}"));
             self.looked_at(at.to_owned(), is, Some(Mark::Organization));
         } else {
             let is = Some(was.organization.name.clone());
@@ -547,6 +548,17 @@ impl Work<'_> {
                 Misfit::OtherOrganization(is),
             );
             return;
+        }
+        if let Some(look) = &wanted.look {
+            let of = &self.was.settings.organization;
+            let entry = entry(
+                Does::Change,
+                Kind::Organization,
+                format!("{at}.look"),
+                &of.name,
+                &of.title,
+            );
+            self.look(None, look, entry);
         }
         let about = |changes, is: &Settings| PlanEntry {
             changes,
@@ -967,6 +979,7 @@ impl Work<'_> {
             // One that is new is open to nobody else yet. A role that is new was given to nobody, and
             // whoever has one that gets another name keeps it.
             Step::AddApp(..)
+            | Step::ChangeLook(..)
             | Step::AddSamlApp(..)
             | Step::AddAppRole(..)
             | Step::ChangeAppRole(..)
@@ -1147,6 +1160,45 @@ impl Work<'_> {
         if let Some(access) = &wanted.access {
             self.access(id, access, &format!("{at}.access"));
         }
+        if let Some(look) = &wanted.look
+            && let Some(there) = self.is.apps.get(&id)
+        {
+            let row = &there.row.name;
+            let at = format!("{at}.look");
+            let entry = entry(Does::Change, Kind::App, at, &row.name, &row.title);
+            self.look(Some(id), look, entry);
+        }
+    }
+
+    /// What a file says of the organization's look or of an app's, as far as it differs from what is
+    /// there. `entry` is what tells of it.
+    fn look(&mut self, app: Option<AppId>, wanted: &WantedLook, entry: PlanEntry) {
+        let change = wanted.change();
+        let organization = self.was.settings.organization.id;
+        let there = match app {
+            None => &mut self.is.look,
+            Some(id) => {
+                let own = self.is.apps.get_mut(&id).and_then(|app| app.own.as_mut());
+                let Some(own) = own else {
+                    return;
+                };
+                &mut own.look
+            }
+        };
+        // A file holds no pictures, so none is ever kept here.
+        let kept = |picture: &NewPicture| PictureOf {
+            organization,
+            hash: String::new(),
+            width: picture.width,
+            height: picture.height,
+        };
+        let (becomes, changes) = there.changed(&change, kept);
+        if changes.is_empty() {
+            return;
+        }
+        **there = becomes;
+        let entry = PlanEntry { changes, ..entry };
+        self.tell(Step::ChangeLook(app, Box::new(change)), entry);
     }
 
     /// One that cannot be added as it is goes on all the same, so that what else is wrong with it is told
@@ -2442,6 +2494,7 @@ fn there(app: App, secret: Option<[u8; 32]>, here: OrganizationId) -> AppThere {
             serves: BTreeSet::from([here]),
         },
         own: Some(OwnApp {
+            look: Box::default(),
             app,
             secret,
             front_check: None,

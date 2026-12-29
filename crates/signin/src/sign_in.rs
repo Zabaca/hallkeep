@@ -325,8 +325,8 @@ impl<S: Storage> App<S> {
     pub async fn signing_in_to(&self, app: Option<&Mention<AppId>>) -> Result<Way, Problem> {
         let mut way = self.named(app).await?;
         if app.is_none() {
-            let look = self.storage.only_look().await;
-            way.look = look.map_err(Problem::stored::<S>)?;
+            let only = self.storage.only_look().await;
+            (way.owner, way.look) = only.map_err(Problem::stored::<S>)?;
         }
         Ok(way)
     }

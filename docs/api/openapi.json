@@ -4309,6 +4309,14 @@
               "null"
             ]
           },
+          "line": {
+            "description": "One line of their own words, shown under the name of whoever says it.",
+            "example": "Welcome back. Lost? Ask the front desk.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "picture": {
             "oneOf": [
               {
@@ -4350,6 +4358,7 @@
         },
         "required": [
           "colour",
+          "line",
           "help_address",
           "terms_address",
           "privacy_address",
@@ -4376,6 +4385,14 @@
           "help_address": {
             "description": "Each address begins with https:// and has no name or password in it.",
             "maxLength": 2000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "description": "One line of plain words, with nothing in it that could be read as a link, an email address or a\nnumber to call. It waits for a person when an agent sends it.",
+            "maxLength": 120,
             "type": [
               "string",
               "null"
@@ -12316,6 +12333,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12332,6 +12350,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12430,6 +12449,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12446,6 +12466,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12600,6 +12621,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12616,6 +12638,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12799,6 +12822,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12815,6 +12839,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12969,6 +12994,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -12985,6 +13011,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -13168,6 +13195,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -13184,6 +13212,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -18732,6 +18761,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -18748,6 +18778,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -18837,6 +18868,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -18853,6 +18885,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -18998,6 +19031,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -19014,6 +19048,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -19188,6 +19223,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -19204,6 +19240,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -19349,6 +19386,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -19365,6 +19403,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -19539,6 +19578,7 @@
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,
@@ -19555,6 +19595,7 @@
                   "shown": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
+                    "line": "Welcome back. Lost? Ask the front desk.",
                     "picture": {
                       "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                       "height": 72,

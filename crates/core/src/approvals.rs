@@ -292,12 +292,12 @@ impl Event {
                 });
                 shortens.then_some(Risk::ShortensLog)
             }
-            // A colour cannot say anything, and what is taken away leads and says nothing. A picture can
-            // say anything.
+            // A colour cannot say anything, and what is taken away leads and says nothing. A picture and
+            // a line can say anything.
             Self::LookChanged { changes, .. } => {
                 let says = |change: &Change| {
-                    (change.field.ends_with("_address") || change.field.starts_with("picture"))
-                        && !change.to.is_empty()
+                    let speaks = change.field == "line" || change.field.starts_with("picture");
+                    (speaks || change.field.ends_with("_address")) && !change.to.is_empty()
                 };
                 changes.iter().any(says).then_some(Risk::ChangesSignInPage)
             }

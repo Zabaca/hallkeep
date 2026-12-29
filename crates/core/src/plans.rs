@@ -16,10 +16,11 @@ use uuid::Uuid;
 use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
-    MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole, NewFrontCheck, NewGroup,
-    NewSamlApp, NewSamlKey, OrganizationId, Permission, PlanId, Role, RoleId, Rules, RulesChange,
-    RulesFault, SamlAddress, SamlAttribute, SamlCertificate, SamlChange, SamlConnection, SamlDoes,
-    SamlNamingChange, SamlSigned, Settings, SettingsChange, Storage,
+    Look, LookChange, MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole,
+    NewFrontCheck, NewGroup, NewSamlApp, NewSamlKey, OrganizationId, Permission, PlanId, Role,
+    RoleId, Rules, RulesChange, RulesFault, SamlAddress, SamlAttribute, SamlCertificate,
+    SamlChange, SamlConnection, SamlDoes, SamlNamingChange, SamlSigned, Settings, SettingsChange,
+    Storage,
 };
 
 mod effort;
@@ -140,6 +141,37 @@ pub struct WantedOrganization {
     pub name: Option<At<String>>,
     pub title: Option<String>,
     pub audit_kept_days: Option<u16>,
+    #[serde(default)]
+    pub look: Option<Box<WantedLook>>,
+}
+
+/// What a file says of a look: what is None stays as it is, and empty text takes the part away. A file
+/// holds no pictures.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedLook {
+    pub spot: Spot,
+    pub colour: Option<String>,
+    pub line: Option<String>,
+    pub help_address: Option<String>,
+    pub terms_address: Option<String>,
+    pub privacy_address: Option<String>,
+}
+
+impl WantedLook {
+    pub fn change(&self) -> LookChange {
+        let part = |said: &Option<String>| {
+            let said = said.as_ref();
+            said.map(|said| Some(said.clone()).filter(|said| !said.is_empty()))
+        };
+        LookChange {
+            colour: part(&self.colour),
+            line: part(&self.line),
+            help_address: part(&self.help_address),
+            terms_address: part(&self.terms_address),
+            privacy_address: part(&self.privacy_address),
+            ..LookChange::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +224,9 @@ pub struct WantedApp {
     pub roles: Option<Vec<WantedAppRole>>,
     pub access: Option<Vec<WantedAccess>>,
     pub front_check: Option<WantedFrontCheck>,
+    /// How its sign-in pages look.
+    #[serde(default)]
+    pub look: Option<Box<WantedLook>>,
     /// It uses SAML, and nothing of OpenID Connect is said beside this.
     #[serde(default)]
     pub saml: Option<Box<WantedSaml>>,
@@ -382,6 +417,8 @@ pub struct Setup {
     pub apps: BTreeMap<AppId, AppThere>,
     /// What nobody can make again if they are removed, of the apps that a file sets.
     pub for_good: BTreeMap<AppId, ForGood>,
+    /// How the organization's sign-in pages look.
+    pub look: Box<Look>,
     /// Which file sets what.
     pub marks: BTreeMap<Mark, String>,
     /// The keys that work and go back to a person.
@@ -435,6 +472,8 @@ pub struct OwnApp {
     /// The hash of its secret.
     pub secret: Option<[u8; 32]>,
     pub front_check: Option<FrontCheckThere>,
+    /// What is set for its own sign-in pages.
+    pub look: Box<Look>,
     pub said: SamlSaid,
     /// The other organizations that it is open to, as this one knows them. Who has access there is
     /// theirs to know.
@@ -522,6 +561,8 @@ impl Mark {
 #[derive(Clone, Debug)]
 pub enum Step {
     ChangeSettings(SettingsChange),
+    /// The organization's look where there is no app.
+    ChangeLook(Option<AppId>, Box<LookChange>),
     /// Keeps the audit log for fewer days, so that what is older goes for good.
     ShortenLog(u16),
     /// Takes the outside ids of these groups away, which another group is about to get.
@@ -560,9 +601,10 @@ impl Step {
     /// The permission that the same change takes by itself.
     pub fn needs(&self) -> Permission {
         match self {
-            Self::ChangeSettings(_) | Self::ShortenLog(_) | Self::ChangeRules(_) => {
-                Permission::ChangeOrganization
-            }
+            Self::ChangeSettings(_)
+            | Self::ShortenLog(_)
+            | Self::ChangeRules(_)
+            | Self::ChangeLook(None, _) => Permission::ChangeOrganization,
             Self::FreeOutsideIds(_)
             | Self::AddGroup(..)
             | Self::ChangeGroup(..)
@@ -574,6 +616,7 @@ impl Step {
             | Self::AddApp(..)
             | Self::AddSamlApp(..)
             | Self::ChangeApp(..)
+            | Self::ChangeLook(Some(_), _)
             | Self::ChangeSaml(..)
             | Self::NewSecret(..)
             | Self::AddAppRole(..)
@@ -610,6 +653,7 @@ impl Step {
             | Self::TakeRole(..)
             | Self::ChangeRules(_) => true,
             Self::ChangeSettings(_)
+            | Self::ChangeLook(..)
             | Self::FreeOutsideIds(_)
             | Self::AddGroup(..)
             | Self::ChangeGroup(..)
@@ -650,25 +694,27 @@ impl Step {
             Self::AddApp(..) => 6,
             Self::AddSamlApp(..) => 7,
             Self::ChangeApp(..) => 8,
-            Self::ChangeSaml(..) => 9,
-            Self::NewSecret(..) => 10,
-            Self::AddAppRole(..) => 11,
-            Self::ChangeAppRole(..) => 12,
-            Self::ChangeFrontCheck(..) => 13,
-            Self::AddFrontCheck(..) => 14,
-            Self::NewProxyKey(..) => 15,
-            Self::AddMembers(..) => 16,
-            Self::GiveAccess(..) => 17,
-            Self::GiveRole(..) => 18,
+            // Once the app that it may be of is there.
+            Self::ChangeLook(..) => 9,
+            Self::ChangeSaml(..) => 10,
+            Self::NewSecret(..) => 11,
+            Self::AddAppRole(..) => 12,
+            Self::ChangeAppRole(..) => 13,
+            Self::ChangeFrontCheck(..) => 14,
+            Self::AddFrontCheck(..) => 15,
+            Self::NewProxyKey(..) => 16,
+            Self::AddMembers(..) => 17,
+            Self::GiveAccess(..) => 18,
+            Self::GiveRole(..) => 19,
             // In the order in which a sign-in that begins looks at them (`let_in` in the migrations), or
             // the two could wait for each other.
-            Self::TakeAccess(..) => 19,
-            Self::RemoveAppRole(..) => 20,
-            Self::RemoveGroup(_) => 21,
-            Self::TakeMembers(..) => 22,
-            Self::ChangeRules(_) => 23,
-            Self::TakeRole(..) => 24,
-            Self::ChangePerson(..) => 25,
+            Self::TakeAccess(..) => 20,
+            Self::RemoveAppRole(..) => 21,
+            Self::RemoveGroup(_) => 22,
+            Self::TakeMembers(..) => 23,
+            Self::ChangeRules(_) => 24,
+            Self::TakeRole(..) => 25,
+            Self::ChangePerson(..) => 26,
         }
     }
 }

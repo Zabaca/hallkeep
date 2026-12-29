@@ -369,7 +369,8 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     for name in names {
         assert!(listed("claims_supported", &name), "{name}");
     }
-    let through = "SELECT json_build_object('id', id, 'name', name) FROM organizations";
+    let through = "SELECT json_build_object('id', id, 'name', name, 'title', title)
+        FROM organizations";
     let through = server.database.value(through).await;
     let through: Value = serde_json::from_str(&through).unwrap();
     assert_eq!(id["organization"], through);
@@ -378,6 +379,9 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     assert_eq!((&access["sub"], &access["sid"]), (&id["sub"], &id["sid"]));
     assert_eq!(number(&access, "exp") - number(&access, "iat"), 300);
     assert_eq!(access["client_id"], app.client_id.as_str());
+    // For an API that asks nobody: which organization, and nothing of it that can change.
+    assert_eq!(access["organization"], json!({ "id": through["id"] }));
+    assert!(access.get("roles").is_none() && access.get("groups").is_none());
 
     let told = userinfo(&server, &tokens["access_token"]).await;
     assert_eq!(told.status, 200, "{}", told.body);

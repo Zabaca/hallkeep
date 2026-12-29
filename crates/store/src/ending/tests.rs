@@ -1110,7 +1110,8 @@ async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
     let before = fixture.store.of_app(a.app).await.unwrap().unwrap();
     assert!(before.look.colour.is_some(), "{before:?}");
     // With two organizations, a sign-in for no app looks as neither.
-    assert_eq!(fixture.store.only_look().await.unwrap(), Look::default());
+    let neither = fixture.store.only_look().await.unwrap();
+    assert_eq!(neither, (String::new(), Look::default()));
     end(&fixture, a).await;
     assert_eq!(fixture.store.of_app(a.app).await.unwrap(), None);
     // Its picture is not given out, to whoever knows its name too.
@@ -1120,7 +1121,8 @@ async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
     let asked = asked.unwrap();
     assert_eq!(asked.keys().collect::<Vec<_>>(), [&b.app], "{asked:?}");
     // With one left, the look of no app is that one's.
-    let only = fixture.store.only_look().await.unwrap();
+    let (owner, only) = fixture.store.only_look().await.unwrap();
+    assert_eq!(owner, asked[&b.app].owner);
     assert_eq!(only.colour, asked[&b.app].look.colour, "{only:?}");
     assert!(only.colour.is_some(), "{only:?}");
 }

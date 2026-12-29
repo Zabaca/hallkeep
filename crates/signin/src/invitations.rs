@@ -430,7 +430,7 @@ async fn page_again<S: Storage>(
     }
     if joins.opens.is_empty() || !parts.faults().is_empty() {
         let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
-        let frame = frame.looking(&page.invited.look);
+        let frame = frame.looking(&page.invited.look, &page.invited.to);
         return show(&JoinPage {
             frame,
             typed: parts,
@@ -446,11 +446,12 @@ async fn page_again<S: Storage>(
 fn by_link(link: &str, invited: Invited) -> Joins {
     Joins {
         at: format!("/invitation/{link}"),
-        to: invited.to,
         way: Way {
             by: None,
             look: invited.look,
+            owner: invited.to.clone(),
         },
+        to: invited.to,
         fields: Vec::new(),
     }
 }
@@ -498,7 +499,7 @@ async fn shown<S: Storage>(
             None => (invited.name.clone().unwrap_or_default(), Typed::default()),
         };
         return show(&InvitationPage {
-            frame: frame.looking(&invited.look),
+            frame: frame.looking(&invited.look, &invited.to),
             link,
             name,
             typed,
@@ -571,7 +572,7 @@ async fn join_page<S: Storage>(
 ) -> Result<JoinPage, Problem> {
     let home = app.storage.home(session).await;
     Ok(JoinPage {
-        frame: Frame::of(here).looking(&invited.look),
+        frame: Frame::of(here).looking(&invited.look, &invited.to),
         link,
         invited,
         name: home.map_err(Problem::stored::<S>)?.name,
@@ -914,7 +915,7 @@ async fn password_page<S: Storage>(
 ) -> Result<Response, Problem> {
     let (_, invited) = with_password(&app, &here, &link).await?;
     show(&JoinPasswordPage {
-        frame: Frame::of(&here).looking(&invited.look),
+        frame: Frame::of(&here).looking(&invited.look, &invited.to),
         link,
         name: invited.name.clone().unwrap_or_default(),
         address: invited.address.clone(),
@@ -950,7 +951,7 @@ async fn password<S: Storage>(
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let again = |wrong_name, wrong| {
         let page = JoinPasswordPage {
-            frame: Frame::of(&here).looking(&invited.look),
+            frame: Frame::of(&here).looking(&invited.look, &invited.to),
             link: link.clone(),
             name: typed.name.trim().to_owned(),
             address: invited.address.clone(),

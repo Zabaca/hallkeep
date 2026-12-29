@@ -340,7 +340,7 @@ fn tell(
         ("roles".to_owned(), json!(granted.roles())),
         (
             "organization".to_owned(),
-            json!({ "id": through.id, "name": through.name }),
+            json!({ "id": through.id, "name": through.name, "title": through.title }),
         ),
     ]);
     if let Some(address) = &profile.address {
