@@ -778,6 +778,24 @@ pub enum Event {
         login: Named<OutsideLoginId>,
         set_up: OutsideLoginNoted,
     },
+    /// Whoever did this signs in by it from now on, with the account there that they came with.
+    OutsideLoginConnected {
+        login: Named<OutsideLoginId>,
+    },
+    /// An account there does not sign this person in any more: they took it off, came back by a recovery, or joined
+    /// another organization and did not say that it is theirs.
+    OutsideLoginDisconnected {
+        login: Named<OutsideLoginId>,
+    },
+    /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
+    OutsideLoginFailed {
+        login: Named<OutsideLoginId>,
+        /// The name of the fault in the crate for outside logins.
+        why: String,
+        /// A browser brought it in the address, where anybody can write it. The other server did not tell Hallkeep.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        brought_by_browser: bool,
+    },
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -1064,10 +1082,13 @@ impl Event {
             | Self::AccountAnswered { .. }
             | Self::AccountDeletionSent { .. }
             | Self::AccountStays { .. }
-            // 44. Nobody came in by it yet.
+            // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
-            | Self::OutsideLoginTried { .. } => false,
+            | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginDisconnected { .. }
+            | Self::OutsideLoginFailed { .. } => false,
         }
     }
 
@@ -1191,6 +1212,9 @@ impl Event {
         "outside_login_changed",
         "outside_login_tried",
         "outside_login_removed",
+        "outside_login_connected",
+        "outside_login_disconnected",
+        "outside_login_failed",
         // 41
         "sign_up_turned_on",
         "sign_up_turned_off",
@@ -2234,10 +2258,43 @@ mod tests {
             ),
             (
                 Event::OutsideLoginRemoved {
-                    login: google,
+                    login: google.clone(),
                     set_up: whole,
                 },
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
+            ),
+            (
+                Event::OutsideLoginConnected {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_connected", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginDisconnected {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_disconnected", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginFailed {
+                    login: google.clone(),
+                    why: "client_refused".to_owned(),
+                    brought_by_browser: false,
+                },
+                json!({
+                    "kind": "outside_login_failed", "login": named_google, "why": "client_refused",
+                }),
+            ),
+            (
+                Event::OutsideLoginFailed {
+                    login: google,
+                    why: "client_refused".to_owned(),
+                    brought_by_browser: true,
+                },
+                json!({
+                    "kind": "outside_login_failed", "login": named_google, "why": "client_refused",
+                    "brought_by_browser": true,
+                }),
             ),
             (
                 Event::SignUpTurnedOn {

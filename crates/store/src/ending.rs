@@ -88,6 +88,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("subjects", ITS_OWN),
     ("outside_begun", ITS_OWN),
     ("outside_secrets", ITS_OWN),
+    ("outside_people", ITS_OWN),
     ("outside_editions", ITS_OWN),
     ("outside_logins", ITS_OWN),
     ("groups", ITS_OWN),
