@@ -18,10 +18,11 @@ use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
     AccessStorage, Approvals, Approves, Asks, Customers, Invitations, LetsAgentsIn, Means, Moves,
-    OutsideLogins, Sessions, SignIns, SignUps, Tries, Waiting,
+    OutsideLogins, OutsidePeople, Sessions, SignIns, SignUps, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_outside::Sends;
+use hallkeep_sign_up::Domains;
 use tokio::sync::Notify;
 
 mod address;
@@ -29,6 +30,7 @@ mod answer_page;
 mod approvals;
 mod asking;
 mod assets;
+mod coming;
 mod connect;
 mod hashing;
 mod home;
@@ -53,7 +55,7 @@ mod when;
 
 pub use address::{BadAddress, PublicAddress};
 pub use answer_page::AnswerPage;
-pub use pages::ChoosePage;
+pub use pages::{ChoosePage, preview};
 pub use problem::Problem;
 pub use sign_out::SignedOutPage;
 pub use trial::{ByRequest, InAnswer, KeptOut, NotAsked, Told as TrialTold, TrialFault, TrialPage};
@@ -81,6 +83,7 @@ pub trait Storage:
     + Moves
     + Asks
     + OutsideLogins
+    + OutsidePeople
     + Clone
     + 'static
 {
@@ -100,6 +103,7 @@ impl<S> Storage for S where
         + Moves
         + Asks
         + OutsideLogins
+        + OutsidePeople
         + Clone
         + 'static
 {
@@ -116,12 +120,16 @@ struct App<S> {
     ring: Arc<KeyRing>,
     /// Whether the installation has a mail server. Without one, nothing is offered that needs a letter.
     sends_mail: bool,
+    /// What the operator says of the addresses of whoever signs up.
+    domains: Arc<Domains>,
     hashing: Hashing,
     new_passkeys: NewPasskeys,
 }
 
 /// What the rest of the program does for the pages.
 pub struct Others<A, L, O> {
+    /// What the operator says of the addresses of whoever signs up.
+    pub domains: Domains,
     /// Makes the changes of agents that a person allows.
     pub approves: A,
     /// Lets in the programs that they say yes to.
@@ -148,6 +156,7 @@ pub fn routes<S: Storage>(
         keys,
         ring,
         sends_mail,
+        domains: Arc::new(others.domains),
         hashing: Hashing::new(),
         new_passkeys: NewPasskeys::default(),
     };
@@ -202,6 +211,7 @@ pub fn routes<S: Storage>(
         .merge(moves::routes())
         .merge(connect::routes(others.lets_in))
         .merge(outside::routes(others.sends))
+        .merge(coming::routes())
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))

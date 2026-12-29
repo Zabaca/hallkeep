@@ -134,7 +134,7 @@ pub enum RiskShown {
     HandsLink,
     /// An agent gets a key that changes something.
     MakesKey,
-    /// Everybody signs in by other rules. Or an app that uses SAML lets people in who did not sign in as it asks.
+    /// Everybody signs in by other rules, or nobody by an outside login any more. Or an app that uses SAML lets people in who did not sign in as it asks.
     ChangesSignInRules,
     /// An app is opened to another organization.
     OpensToOthers,
@@ -334,7 +334,7 @@ pub struct SaidNoShown {
 }
 
 impl ApprovalShown {
-    fn of(approval: Approval, issuer: &str, organization: &str) -> Self {
+    fn of(approval: Approval, by: &Acting, issuer: &str, organization: &str) -> Self {
         let of_person = |one| Who::of(one, MembershipId::as_uuid);
         Self {
             id: approval.id.as_uuid(),
@@ -346,7 +346,7 @@ impl ApprovalShown {
                 .copied()
                 .map(Into::into)
                 .collect(),
-            says: words::says(&approval.asked, &approval.agent),
+            says: words::says(&words::for_reader(&approval.asked, by), &approval.agent),
             needs_role: approval.asked.needs.into(),
             page: format!("{issuer}/approvals/{organization}/{}", approval.id),
             agent: Who::of(approval.agent, AgentId::as_uuid),
@@ -419,7 +419,7 @@ pub struct AgentShown {
 }
 
 impl AgentShown {
-    fn of(agent: Agent, now: OffsetDateTime) -> Self {
+    pub(crate) fn of(agent: Agent, now: OffsetDateTime) -> Self {
         Self {
             says: words::ends(&agent),
             id: agent.agent.id.as_uuid(),
@@ -517,7 +517,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     };
     let found = call.storage.approvals(&call.by, filter, page, call.now);
     let found = found.await.map_err(failed)?;
-    let shown = |one| ApprovalShown::of(one, &call.issuer, call.organization());
+    let shown = |one| ApprovalShown::of(one, &call.by, &call.issuer, call.organization());
     Ok(Answer::of(&List::of(found, |one| one.id.as_uuid(), shown)))
 }
 
@@ -525,7 +525,7 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("approval", ApprovalId::from_uuid, Thing::Approval)?;
     let found = call.storage.approval(&call.by, id, call.now).await;
     let found = found.map_err(failed)?;
-    let shown = ApprovalShown::of(found, &call.issuer, call.organization());
+    let shown = ApprovalShown::of(found, &call.by, &call.issuer, call.organization());
     Ok(Answer::of(&shown))
 }
 
@@ -562,6 +562,9 @@ pub struct Request {
     pub asked_at: OffsetDateTime,
     /// The hash of the secret that was shown when it was asked for.
     pub secret: Option<[u8; 32]>,
+    /// The id of what it makes, where whoever is asked is shown it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_id: Option<Uuid>,
 }
 
 /// [`Once`] as it is kept.
@@ -675,7 +678,7 @@ pub async fn keep<S: Storage>(
     let organization = request.names.get("organization");
     let organization = organization.map_or("", String::as_str);
     let who = words::whoever(approval.asked.needs);
-    let shown = ApprovalShown::of(approval, issuer, organization);
+    let shown = ApprovalShown::of(approval, by, issuer, organization);
     let lost = if made.is_some() && !first {
         " The secret was in the first answer. If it is lost, have a person say no to this, and ask again."
     } else {
@@ -907,7 +910,7 @@ impl<S: Storage> Approver<S> {
         {
             (plan, notes) = plans::told(&self.app, by, id).await?;
         }
-        let (says, folds) = words::parts(asked, &approval.agent);
+        let (says, folds) = words::parts(&words::for_reader(asked, by), &approval.agent);
         // A page has its own quotes, and nobody who reads it needs the marks.
         let each = |all: Vec<String>| all.iter().map(|one| without_marks(one)).collect();
         let folds = folds.into_iter();

@@ -32,7 +32,8 @@ fn number(count: i64) -> u32 {
 }
 
 impl Tx<InOrganization> {
-    /// Everybody who can open the app, and whoever is known to have an account there, all at once. Whether an address
+    /// Everybody who can open the app, and whoever is known to have an account there or to have had one when the app was
+    /// connected before, all at once. Whether an address
     /// is still theirs is not in reach of the organization alone. Before somebody's account is made that is read as
     /// they see it.
     async fn whom_to_read(&mut self, app: AppId) -> Result<Vec<ToRead>> {
@@ -49,13 +50,16 @@ impl Tx<InOrganization> {
                 m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
                 k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
-                k.waits::text AS waits
+                k.waits::text AS waits, coalesce(h.ids, '{}') AS had
             FROM memberships m
             LEFT JOIN may ON may.id = m.id
             LEFT JOIN app_accounts k
                 ON k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = m.id
+            LEFT JOIN (SELECT membership_id, array_agg(account_id ORDER BY account_id) AS ids
+                FROM accounts_once_known WHERE organization_id = $1 AND app_id = $2 GROUP BY membership_id) h
+                ON h.membership_id = m.id
             WHERE m.organization_id = $1
-                AND (may.id IS NOT NULL AND m.ended_at IS NULL OR k.membership_id IS NOT NULL)
+                AND (may.id IS NOT NULL AND m.ended_at IS NULL OR k.membership_id IS NOT NULL OR h.ids IS NOT NULL)
             ORDER BY m.id",
         )
         .bind(self.organization())
@@ -70,6 +74,7 @@ impl Tx<InOrganization> {
             };
             Ok(ToRead {
                 known: known_account(row, MembershipId::from_uuid(row.try_get("id")?))?,
+                had: row.try_get("had")?,
                 side,
                 name: name_in(row, "name")?,
                 given_name: name_part_in(row, "given_name")?,

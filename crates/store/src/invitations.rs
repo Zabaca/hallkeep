@@ -4,15 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, Acting, Actor, ApprovalId, ApprovalState, ByName, Event, FailedLetter, Failure,
-    FullySignedIn, GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
-    InvitationId, InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId,
-    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
-    NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed,
-    NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, OfLink, Once, Opens,
-    OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, Rules, SENT_AGAIN_AFTER,
-    Sending, SessionId, Sorted, Thing, Through, ToJoin, highest, may_invite, still_invites,
-    within_makers,
+    Accepted, AccessId, Acting, Actor, AppId, ApprovalId, ApprovalState, ByName, Event,
+    FailedLetter, Failure, FullySignedIn, GroupId, Holder as GivenTo, INVITATION_LASTS, Invitation,
+    InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
+    InvitedAs, InvitedTo, JobId, Keeps, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
+    Member, MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation, NewLink,
+    NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
+    OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
+    ProofRow, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through,
+    ToJoin, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -25,7 +25,7 @@ use crate::access::role;
 use crate::called::{Called, if_name_in};
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
-use crate::manage::{Judged, before, listed, missing, role_in, rows_of, sorted};
+use crate::manage::{Judged, before, listed, mention, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
 use crate::scope::{AsPerson, InOrganization, Joining, Mode, System, Tx};
 use crate::sessions::hold;
@@ -119,6 +119,7 @@ impl Invitations for Store {
                 name: new.name.as_deref(),
                 role: new.role,
                 groups: &groups,
+                with_app: None,
             };
             tx.make_invitation(
                 id,
@@ -145,6 +146,7 @@ impl Invitations for Store {
         self.take_away(by, Permission::ManagePeople, |mut tx, own| async move {
             let was = tx.invitation(id, now).await?;
             may_invite(own.role(), was.role)?;
+            let with_app = tx.with_app(id).await?;
             tx.end_one(by.actor(), &was, now).await?;
             let groups: Vec<_> = was.groups.iter().map(|group| group.id).collect();
             let to = To {
@@ -152,6 +154,7 @@ impl Invitations for Store {
                 name: was.name.as_deref(),
                 role: was.role,
                 groups: &groups,
+                with_app,
             };
             let id = InvitationId::new();
             tx.make_invitation(
@@ -411,6 +414,14 @@ pub(crate) struct To<'a> {
     pub name: Option<&'a str>,
     pub role: Role,
     pub groups: &'a [GroupId],
+    pub with_app: Option<WithApp>,
+}
+
+/// The app that who joins by an invitation has at once, and a role in it if it brings one (ticket 42).
+#[derive(Clone, Copy)]
+pub(crate) struct WithApp {
+    pub app: AppId,
+    pub role: Option<RoleId>,
 }
 
 /// An invitation that somebody accepts.
@@ -601,8 +612,9 @@ impl Store {
     /// What the links that were not used or ended say, and which of the others wait for a yes.
     async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], OfLink>> {
         let links: &Vec<&[u8]> = &links.iter().map(|link| &link[..]).collect();
+        let store = self.clone();
         // At one moment: a yes is either saved for all that is asked here, or for none of it.
-        self.run(
+        let found = self.run(
             Mode::OneMoment,
             System::FindInvitation,
             |mut tx| async move {
@@ -624,6 +636,8 @@ impl Store {
                 .fetch_all(tx.connection())
                 .await?;
                 let (mut tx, mut found) = (tx.anywhere(), HashMap::new());
+                // The app that each of these brings, of those that bring one.
+                let mut brought = Vec::new();
                 for (organization, link) in there {
                     let organization = OrganizationId::from_uuid(organization);
                     let inside = tx.in_organization(organization).await?;
@@ -636,6 +650,8 @@ impl Store {
                     let rules = inside.rules(None).await?.rules;
                     let look = inside.look_set(None).await?;
                     let was_here = inside.who_left(&used.address).await?.is_some();
+                    let app = inside.brought_app(&link).await?;
+                    let (inside, customer_of) = inside.customer_of_what().await?;
                     let mut finding = inside.enter(System::FindPerson).await?;
                     let mut holder = Holder::Nobody;
                     if used.by_mail {
@@ -643,7 +659,7 @@ impl Store {
                     }
                     let invited = Invited {
                         organization,
-                        to,
+                        to: to.clone(),
                         address: used.address,
                         name: used.name,
                         is_known: holder == Holder::Stays,
@@ -651,8 +667,13 @@ impl Store {
                         was_here,
                         by_mail: used.by_mail,
                         takes: rules.methods,
-                        look,
+                        shown: OfApp { owner: to, look },
                         expires_at,
+                        app: app.map(|(id, to)| {
+                            brought.push((link, id));
+                            to
+                        }),
+                        customer_of,
                     };
                     found.insert(link, OfLink::Says(Box::new(invited)));
                     tx = finding.anywhere();
@@ -668,10 +689,22 @@ impl Store {
                     }
                     tx = inside.anywhere();
                 }
-                Ok((tx, found))
+                Ok((tx, (found, brought)))
             },
-        )
-        .await
+        );
+        let (mut found, brought) = found.await?;
+        // One that brings an app looks as that app's sign-in does, and never as the organization that is
+        // joined: in the app's look, over its owner's. It is read as for that sign-in, once for all of these.
+        if !brought.is_empty() {
+            let apps = brought.iter().map(|(_, app)| *app).collect();
+            let shown = store.apps_shown(apps).await?;
+            for (link, app) in brought {
+                if let Some(OfLink::Says(invited)) = found.get_mut(&link) {
+                    invited.shown = shown.get(&app).cloned().unwrap_or_default();
+                }
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -901,9 +934,9 @@ impl Tx<InOrganization> {
         let made = sqlx::query(
             "INSERT INTO invitations (organization_id, id, address, name, role_id, token_hash,
                 expires_at, by_mail, letter_id, made_by_membership, made_by_agent, made_with,
-                counted, created_at)
+                counted, created_at, gives_app, gives_role)
             SELECT organization_id, $2, $3, $4, id, $6, $7, $8, $9, $10, $11, $12, $13,
-                clock_timestamp()
+                clock_timestamp(), $14, $15
             FROM roles WHERE organization_id = $1 AND app_id IS NULL AND key = $5",
         )
         .bind(self.organization())
@@ -919,6 +952,8 @@ impl Tx<InOrganization> {
         .bind(agent)
         .bind(with)
         .bind(counted)
+        .bind(to.with_app.map(|with| with.app.as_uuid()))
+        .bind(to.with_app.and_then(|with| with.role).map(RoleId::as_uuid))
         .execute(self.connection())
         .await?;
         if made.rows_affected() == 0 {
@@ -1059,7 +1094,11 @@ impl Tx<InOrganization> {
     /// because the mail server did not say whether it took it. Those count as long as the last of them
     /// does, so there are never more than this says. A recovery that an admin started counts as one to the
     /// address that is shown of the person. It is looked up in the audit log, which is kept for longer.
-    async fn letters_sent(&mut self, address: &str, now: OffsetDateTime) -> Result<(i64, i64)> {
+    pub(crate) async fn letters_sent(
+        &mut self,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<(i64, i64)> {
         let most = i32::try_from(SENT_AGAIN_AFTER.len()).unwrap_or(i32::MAX);
         let sent = sqlx::query_as(
             "SELECT coalesce(sum(letters), 0)::bigint,
@@ -1114,7 +1153,7 @@ impl Tx<InOrganization> {
     }
 
     /// No other change is made in the organization until this one is saved.
-    async fn hold_still(&mut self) -> Result<()> {
+    pub(crate) async fn hold_still(&mut self) -> Result<()> {
         sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
             .bind(self.organization())
             .execute(self.connection())
@@ -1212,6 +1251,28 @@ impl Tx<InOrganization> {
         Ok((self, found))
     }
 
+    /// What the link says of the app that it brings.
+    async fn brought_app(&mut self, link: &[u8]) -> Result<Option<(AppId, InvitedTo)>> {
+        let row: Option<(Uuid, String, Option<String>)> = sqlx::query_as(
+            "SELECT a.id, a.title::text, o.owner_title::text FROM invitations i
+            JOIN app_organizations o ON o.app_id = i.gives_app
+                AND o.served_organization_id = i.organization_id
+            JOIN apps a ON a.id = o.app_id
+            WHERE i.organization_id = $1 AND i.token_hash = $2",
+        )
+        .bind(self.organization())
+        .bind(link)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(row.and_then(|(app, title, owner)| {
+            let to = InvitedTo {
+                title,
+                owner_title: owner?,
+            };
+            Some((AppId::from_uuid(app), to))
+        }))
+    }
+
     /// The one that is open for this address, judged in the same way. Only for whoever has shown that it is theirs.
     pub(crate) async fn invited_at(
         mut self,
@@ -1250,26 +1311,46 @@ impl Tx<InOrganization> {
         Ok((tx, found.map(|(used, _)| used)))
     }
 
-    /// Gives a member who has just joined what the invitation promised, and uses it up.
+    /// The app that this one brings, while the app is open here.
+    async fn with_app(&mut self, id: InvitationId) -> Result<Option<WithApp>> {
+        let row: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+            "SELECT gives_app, gives_role FROM invitations WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(row.and_then(|(app, role)| {
+            Some(WithApp {
+                app: AppId::from_uuid(app?),
+                role: role.map(RoleId::from_uuid),
+            })
+        }))
+    }
+
+    /// Gives a member who has just joined what the invitation promised, and uses it up. Says which app it
+    /// brought, so that whoever gives that app too leaves it at once.
     pub(crate) async fn use_up(
         &mut self,
         used: &Used,
         member: Named<MembershipId>,
         now: OffsetDateTime,
-    ) -> Result<()> {
-        let done = sqlx::query(
+    ) -> Result<Option<AppId>> {
+        // Read as it is used up: whoever closes the app at this moment takes it off the row first, or waits.
+        let done: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
             "UPDATE invitations SET used_at = $3
-            WHERE organization_id = $1 AND id = $2 AND used_at IS NULL AND revoked_at IS NULL",
+            WHERE organization_id = $1 AND id = $2 AND used_at IS NULL AND revoked_at IS NULL
+            RETURNING gives_app, gives_role",
         )
         .bind(self.organization())
         .bind(used.id.as_uuid())
         .bind(now)
-        .execute(self.connection())
+        .fetch_optional(self.connection())
         .await?;
         // The lock on the organization keeps this from happening.
-        if done.rows_affected() != 1 {
+        let Some((app, app_role)) = done else {
             return Err(Error::Unavailable);
-        }
+        };
         // Everyone is a member without a row that says so.
         if used.role != Role::Member {
             sqlx::query(
@@ -1297,9 +1378,51 @@ impl Tx<InOrganization> {
         let actor = Actor::Person(member.id);
         let event = Event::InvitationAccepted {
             invitation: used.id,
-            member,
+            member: member.clone(),
         };
-        self.record(actor, &event).await
+        self.record(actor, &event).await?;
+        let Some(app) = app.map(AppId::from_uuid) else {
+            return Ok(None);
+        };
+        self.give_with_invitation(app, app_role, member).await?;
+        Ok(Some(app))
+    }
+
+    async fn give_with_invitation(
+        &mut self,
+        app: AppId,
+        role: Option<Uuid>,
+        member: Named<MembershipId>,
+    ) -> Result<()> {
+        let given = sqlx::query(
+            "INSERT INTO access (organization_id, id, app_id, membership_id, role_id)
+            VALUES ($1, $2, $3, $4, $5) ON CONFLICT ON CONSTRAINT access_once_key DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(AccessId::new().as_uuid())
+        .bind(app.as_uuid())
+        .bind(member.id.as_uuid())
+        .bind(role)
+        .execute(self.connection())
+        .await?;
+        if given.rows_affected() == 0 {
+            return Ok(());
+        }
+        let row = sqlx::query(
+            "SELECT a.id, a.name::text, a.title::text,
+                (SELECT r.key::text FROM roles r WHERE r.app_id = a.id AND r.id = $2) AS role
+            FROM apps a WHERE a.id = $1",
+        )
+        .bind(app.as_uuid())
+        .bind(role)
+        .fetch_one(self.connection())
+        .await?;
+        let event = Event::AccessGiven {
+            app: mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
+            to: GivenTo::Person(member),
+            role: row.try_get("role")?,
+        };
+        self.record(Actor::System, &event).await
     }
 
     /// Makes somebody new, who belongs here from then on. None when somebody signs in already with the address
@@ -1973,7 +2096,7 @@ pub(crate) mod tests {
     }
 
     /// Joins and keeps all that is theirs.
-    async fn joins(
+    pub(crate) async fn joins(
         store: &Store,
         link: [u8; 32],
         by: &FullySignedIn,
@@ -3669,6 +3792,7 @@ pub(crate) mod tests {
         run("DELETE FROM passwords WHERE person_id = $1;
             DELETE FROM second_steps WHERE person_id = $1;
             DELETE FROM person_emails WHERE person_id = $1;
+            UPDATE outside_people SET login_id = NULL WHERE person_id = $1;
             UPDATE passkeys SET credential_id = 'theirs' WHERE person_id = $1")
         .await;
         let shown = JustShown::with(SignedInBy::Passkey, MeansVersion::default(), b"theirs");
@@ -3700,6 +3824,9 @@ pub(crate) mod tests {
         let show_address = "INSERT INTO person_emails (id, person_id, address, verified_at, given)
             VALUES (uuidv7(), $1, 'late@example.com', now(), true)";
         let change_password = "UPDATE passwords SET changed_at = now() WHERE person_id = $1";
+        let connect_account = "UPDATE outside_people p SET connected_at = now(), login_id = (
+                SELECT id FROM outside_logins l WHERE l.organization_id = p.organization_id LIMIT 1)
+            WHERE person_id = $1";
         for (happens, asks) in [
             (add_passkey, "passkey"),
             (set_password, "passkey password"),
@@ -3707,6 +3834,9 @@ pub(crate) mod tests {
             (set_up_step, "passkey password step"),
             (change_codes, "passkey password step"),
             (show_address, "passkey password step address"),
+            (connect_account, "passkey password step address account"),
+            // Taken off and connected again it is another one.
+            (connect_account, "passkey password step address account"),
         ] {
             run(happens).await;
             let keeps = ticks(&seen, |_| true);
@@ -3735,22 +3865,47 @@ pub(crate) mod tests {
                 (SELECT count(*) FROM passwords WHERE person_id = $1),
                 (SELECT count(*) FROM second_steps WHERE person_id = $1),
                 (SELECT count(verified_at) FROM person_emails WHERE person_id = $1),
+                (SELECT count(login_id) FROM outside_people WHERE person_id = $1),
                 (SELECT string_agg(id::text, ',') FROM sessions
                     WHERE person_id = $1 AND revoked_at IS NULL))";
         let left = left.replace("$1", &format!("'{id}'"));
         let left = fixture.database.value(left).await;
         assert!(
-            left.ends_with(&format!(" 0 0 0 {}", session.as_uuid())),
+            left.ends_with(&format!(" 0 0 0 0 {}", session.as_uuid())),
             "{left}"
         );
         assert!(!left.contains("another"), "{left}");
         let log = "SELECT string_agg(kind, ' ' ORDER BY kind)
             FROM (SELECT DISTINCT kind FROM audit_log
-                WHERE kind LIKE '%removed' OR kind = 'address_given_up') l";
+                WHERE kind LIKE '%removed' OR kind IN ('address_given_up', 'outside_login_disconnected')) l";
         assert_eq!(
             fixture.database.value(log).await,
-            "address_given_up passkey_removed password_removed recovery_codes_removed second_step_removed"
+            "address_given_up outside_login_disconnected passkey_removed password_removed recovery_codes_removed second_step_removed"
         );
+    }
+
+    /// Refusal R60: what they did not say is theirs is gone, also for whoever is on their way back with it.
+    #[tokio::test]
+    async fn nobody_comes_in_by_an_account_that_they_did_not_say_is_theirs() {
+        use crate::outside_people::tests::{comes_as_it_goes, connects};
+
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture.database.run("DELETE FROM outside_people").await;
+        let done = connects(store, &a.member, a.outside, "0042").await;
+        assert_eq!(done, hallkeep_core::Connected::Done);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let member = decide_fully_signed_in(store, a.member.person, a.member.session, now()).await;
+        let member = member.unwrap().unwrap();
+        let joins = asked(store, hash(1), &member).await;
+        let keeps = ticks(&joins, |one| !matches!(one, Opens::Account(_)));
+        comes_as_it_goes(&fixture, a.outside, "0042", async {
+            let parts = NameParts::default();
+            let joined = store.join(hash(1), &member, &keeps, None, &parts, now());
+            assert_eq!(joined.await, Ok(Accepted::Joined));
+        })
+        .await;
     }
 
     /// And what is theirs stays, each by itself.
@@ -4139,7 +4294,10 @@ pub(crate) mod tests {
             whose: Whose::Nobody,
             app: None,
             key: id.to_string(),
-            work: Work::SendCode { code: id },
+            work: Work::SendCode {
+                code: id,
+                signs_up: false,
+            },
             sealed: None,
         };
         store.keep_code(&code, &job, None, now()).await.unwrap();

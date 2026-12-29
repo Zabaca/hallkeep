@@ -50,6 +50,7 @@ impl Tx<InOrganization> {
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
         self.watched.saw(event);
         self.follow(event).await?;
+        let event = &*event.as_logged();
         if self.word.plan.is_some() {
             self.entries.push((actor, event.clone()));
             return Ok(());

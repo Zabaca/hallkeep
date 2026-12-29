@@ -44,6 +44,12 @@ impl Heard {
         self.out
     }
 
+    /// An answer on standard output that is no yes.
+    fn not_yet(self) -> String {
+        assert_eq!((self.exit, self.err.as_str()), (11, ""), "{}", self.out);
+        self.out
+    }
+
     fn json(self) -> Value {
         serde_json::from_str(&self.good()).unwrap()
     }
@@ -2467,6 +2473,9 @@ async fn an_app_comes_from_an_authentik_with_the_command_alone() {
     let check = format!("import authentik check {authentik}");
     let said = owner.types(&check).good();
     assert!(said.contains("Not here yet, or under another short name: wiki."));
+    // Whoever names it asks whether to switch it.
+    let said = owner.types(&format!("{check} wiki")).not_yet();
+    assert!(said.contains("Not here yet, or under another short name: wiki."));
     for file in ["groups.toml", "app-wiki.toml"] {
         let text = std::fs::read_to_string(format!("{folder}/{file}")).unwrap();
         assert!(!text.contains("its-secret-there") && !text.contains("open-sesame"));
@@ -2478,8 +2487,10 @@ async fn an_app_comes_from_an_authentik_with_the_command_alone() {
     // It says that a file sets this app, and that file changes nothing of the secret.
     let heard = owner.types("app new-secret wiki");
     assert!(heard.exit == 0 && heard.out.contains("hk_app_"));
-    let said = owner.types(&check).good();
-    assert!(said.contains("wiki: 1 person can open it in both.") && said.contains("no difference"));
+    // Everybody can open it here as there, and nobody's id is kept.
+    let said = owner.types(&check).not_yet();
+    assert!(said.contains("wiki: 1 person can open it in both."));
+    assert!(said.contains("Do not switch this app.") && said.contains("None is kept"));
     // Read again they are the same, so nothing is there to change.
     for file in ["groups.toml", "app-wiki.toml"] {
         let plan = owner.types(&format!("plan {folder}/{file} --json")).json();
@@ -2488,14 +2499,15 @@ async fn an_app_comes_from_an_authentik_with_the_command_alone() {
 
     // Robin leaves there, and Sam comes.
     *people.lock().unwrap() = json!([person(7, "robin", false), person(8, "sam", true)]);
-    let answer = owner.types(&format!("{check} wiki --json")).json();
+    let answer = owner.types(&format!("{check} wiki --json")).not_yet();
+    let answer: Value = serde_json::from_str(&answer).unwrap();
     assert_eq!(answer["same"], false);
     assert_eq!(answer["disabled_there"], json!(["robin@example.com"]));
     let app = &answer["apps"][0];
     let robin = json!([{ "address": "robin@example.com", "why": "disabled_there" }]);
     assert_eq!(app["only_here"], robin);
     assert_eq!(app["not_members_yet"], json!(["sam@example.com"]));
-    let said = owner.types(&check).good();
+    let said = owner.types(&check).not_yet();
     assert!(said.contains("hallkeep person end robin@example.com"));
     assert!(said.contains("hallkeep person invite sam@example.com"));
     owner
@@ -2594,6 +2606,43 @@ async fn a_printed_command_has_only_plain_words_in_it() {
     let said = export("whole.toml");
     assert!(said.contains("The file staff & co.toml sets"), "{said}");
     assert!(said.contains("with --takes-over NAME."), "{said}");
+}
+
+#[tokio::test]
+async fn an_apps_customers_are_made_found_and_named_with_the_command() {
+    let mut server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let add = "app add wiki --title Wiki --redirect https://wiki.example.com/callback";
+    owner.types(add).good();
+    let list = "app customers list wiki";
+    let said = owner.types(list).good();
+    assert!(said.contains("No organization that was made for the app"));
+    // With no mail server the link would have to be handed to the key, which could then be the owner.
+    let make = "app customers add wiki --title Lakeside --owner sam@example.com --their-id shop-7";
+    owner.types(make).bad(6, "no_mail_server");
+    // Nothing listens there, so the letter waits.
+    server.mail = Some(9);
+    server.start_again();
+    let owner = Someone::with(&server.base, &owner.set[1].1);
+    let said = owner.types(make).good();
+    assert!(said.contains("Lakeside is made, with the id "), "{said}");
+    assert!(!said.contains("/invitation/"), "{said}");
+    owner.types(make).bad(6, "their_id_taken");
+    let found = owner.types("app customers list wiki --their-id shop-7 --json");
+    let found = found.json();
+    let id = found["items"][0]["id"].as_str().unwrap().to_owned();
+    let change = format!("app customers change wiki {id}");
+    // What is there is moved only by whoever says which it is, and with a key only once a person says yes.
+    let moved = format!("{change} --their-id shop-8");
+    owner.types(&moved).bad(6, "their_id_is_another");
+    for one in [moved, format!("{change} --no-their-id")] {
+        let waits = owner.types(&format!("{one} --in-place-of shop-7"));
+        assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    }
+    let said = owner.types("app customers list wiki --their-id shop-7");
+    assert!(said.good().contains(&id));
+    assert!(owner.types(list).good().contains(&id));
 }
 
 #[tokio::test]

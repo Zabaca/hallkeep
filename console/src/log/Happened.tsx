@@ -6,9 +6,9 @@ import { words } from "./Happened.words.ts";
 import { type AuditEntry, Sentence } from "./Sentence.tsx";
 
 /** Gets the next of a list, at its end. */
-export const More = ({ of }: { of: ReadList<unknown> }) =>
+export const More = ({ of, label = words.more }: { of: ReadList<unknown>; label?: string }) =>
   of.more === undefined ? null : (
-    <ActionButton label={words.more} busyLabel={words.getting} action={of.more} />
+    <ActionButton label={label} busyLabel={words.getting} action={of.more} />
   );
 
 const lines = (load: Load<AuditEntry[]>) =>

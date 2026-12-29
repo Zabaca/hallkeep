@@ -91,14 +91,14 @@ pub fn open_digits(ring: &KeyRing, code: Uuid, sealed: Vec<u8>) -> Result<Opened
 }
 
 /// Asks for the code with this id to be sent.
-pub fn code_asked(code: Uuid) -> NewJob {
+pub fn code_asked(code: Uuid, signs_up: bool) -> NewJob {
     let id = JobId::new();
     NewJob {
         id,
         whose: Whose::Nobody,
         app: None,
         key: id.to_string(),
-        work: Work::SendCode { code },
+        work: Work::SendCode { code, signs_up },
         sealed: None,
     }
 }
@@ -204,6 +204,7 @@ mod tests {
         let started = StartedBy {
             organization: OrganizationId::new(),
             membership: MembershipId::new(),
+            unless_come: false,
         };
         let (one, two) = (recovery_started(started), recovery_started(started));
         assert_eq!(one.key, two.key);

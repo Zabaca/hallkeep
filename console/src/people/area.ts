@@ -15,6 +15,7 @@ export const area: Area = {
     person: { title: words.person, needs: "read", part: () => import("./Person.tsx") },
     "new-person": { title: words.adding, needs: "manage_people", part: () => import("./Add.tsx") },
     invitation: { title: words.invitation, needs: "read", part: () => import("./Invitation.tsx") },
+    "not-come": { title: words.notCome, needs: "read", part: () => import("./NotCome.tsx") },
     leaving: { title: words.leaving, needs: "manage_people", part: () => import("./Leaving.tsx") },
   },
   jobs: [

@@ -855,7 +855,7 @@ mod tests {
         let app = fixture.database.value(&app).await.parse().unwrap();
         let app = Ref::Id(AppId::from_uuid(app));
         store
-            .set_saml_person_id(&by, &app, who, None, &[])
+            .set_saml_person_id(&by, &app, who, None, &[], None)
             .await
             .unwrap();
         assert_eq!(still_say(&fixture).await, Vec::<String>::new());

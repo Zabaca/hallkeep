@@ -1,6 +1,8 @@
 //! A yes to the account of somebody by name.
 
-use hallkeep_core::provisioning::{Closing as Closes, Part, ProvisioningFailure, Waiting, YesTo};
+use hallkeep_core::provisioning::{
+    Closing as Closes, ExternalIds, Part, ProvisioningFailure, Waiting, YesTo,
+};
 
 use hallkeep_scim::Unclear;
 
@@ -645,4 +647,161 @@ async fn what_was_a_leavers_goes_to_nobody_by_a_yes_to_the_whole() {
     world.hours(&peer).await;
     assert_eq!(whose().await, "admin");
     assert!(is_open(&peer, &id).await);
+}
+
+/// Refusal R40. The owner has left, and nothing is known here of an account of theirs. One in the app has their id from
+/// here and the address of the admin. Whoever is asked about it is told whose it was, and the admin alone cannot say yes,
+/// also where the app is said to keep no ids.
+#[tokio::test]
+async fn an_id_in_an_account_names_whoever_has_left() {
+    for external_ids in [ExternalIds::Kept, ExternalIds::NotKept] {
+        let peer = StandIn::new(STRICT);
+        let world = World::before(&STRICT).await;
+        let a = &world.fixture.a;
+        let robin = world.robin().membership;
+        let owns = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT organization_id, id, '{}' FROM memberships WHERE id IN ('{robin}', '{}')",
+            a.roles.owner, a.shared.membership
+        );
+        world.run(&owns).await;
+        let operator = Acting::operator(a.organization);
+        let left = end_membership(world.store(), &operator, robin);
+        left.await.unwrap();
+        let mut account = there("admin-a@example.com");
+        account["externalId"] = json!(robin.as_uuid().to_string().to_uppercase());
+        let id = peer.put_there(account).await;
+        let ways = Ways {
+            external_ids,
+            ..peer_ways(&STRICT)
+        };
+        let change = ConnectionChange {
+            ways: Some(ways),
+            ..ConnectionChange::default()
+        };
+        world.connect(change).await;
+
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        world.works(&peer).await;
+        world.hours(&peer).await;
+        let asked = world.asked_of("admin").await;
+        assert_eq!(asked.had_by.as_ref().unwrap().name, "member");
+        let refused = hallkeep_core::NotAllowed::AboveOwnRole;
+        let said = world.yes_to(&[&asked]).await;
+        assert_eq!(said, Err(refused.into()), "{external_ids:?}");
+        let (app, whom) = (world.app(), [(asked.member.id, asked.read)]);
+        let said = world
+            .store()
+            .agree_to_accounts(&operator, &app, &whom, now());
+        said.await.unwrap();
+        world.hours(&peer).await;
+        let has = "SELECT string_agg(m.name || ' ' || k.account_id, ', ') FROM app_accounts k
+            JOIN memberships m ON m.id = k.membership_id WHERE m.name IN ('member', 'admin')";
+        assert_eq!(world.value(has).await, format!("admin {id}"));
+        // It is over with that.
+        world.wants().await;
+        world.hours(&peer).await;
+        let waits = "SELECT count(*) FROM app_accounts WHERE waits IS NOT NULL";
+        assert_eq!(world.value(waits).await, "0", "{external_ids:?}");
+        assert!(is_open(&peer, &id).await);
+    }
+}
+
+/// How the admin has an app forget what is known of its accounts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Anew {
+    Disconnected,
+    AtAnotherHost,
+}
+
+/// Refusal R40. The owner has left, and their account looks like the admin's by now. The admin connects the app anew, by
+/// which nothing is known of any account. Whose this one was is known all the same, so it takes an owner's word.
+#[tokio::test]
+async fn whose_an_account_was_outlives_the_connection() {
+    for (quirks, how) in [
+        (KEEPS_NO_ID, Anew::Disconnected),
+        (STRICT, Anew::Disconnected),
+        (KEEPS_NO_ID, Anew::AtAnotherHost),
+    ] {
+        let what = format!("{:?} {how:?}", quirks.external_ids);
+        let peer = StandIn::new(quirks);
+        let world = World::new(peer_ways(&quirks)).await;
+        let a = &world.fixture.a;
+        let robin = world.robin().membership;
+        let owns = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT organization_id, id, '{}' FROM memberships WHERE id IN ('{robin}', '{}')",
+            a.roles.owner, a.shared.membership
+        );
+        world.run(&owns).await;
+        world.wants().await;
+        world.hours(&peer).await;
+        let admins = "admin-a@example.com";
+        let id = id_of(&peer, ROBIN).await;
+        peer.removes(&id_of(&peer, admins).await);
+        let is_the_admins = json!({ "userName": admins, "displayName": "admin",
+            "externalId": null, "emails": [{ "value": admins }] });
+        peer.alter(&id, is_the_admins).await;
+        let operator = Acting::operator(a.organization);
+        let left = end_membership(world.store(), &operator, robin);
+        left.await.unwrap();
+        world.run("DELETE FROM jobs").await;
+
+        let anew = async || {
+            let (app, store) = (world.app(), world.store());
+            if how == Anew::Disconnected {
+                let gone = store.remove_provisioning(&world.by, &app, None).await;
+                gone.unwrap();
+            } else {
+                let other = "https://other.example.com/scim/v2".to_owned();
+                let to_another = ConnectionChange {
+                    address: Some(other),
+                    ..world.token()
+                };
+                world.connect(to_another).await;
+            }
+            let back = ConnectionChange {
+                address: Some(peer.address()),
+                ways: Some(peer_ways(&quirks)),
+                ..world.token()
+            };
+            world.connect(back).await;
+            let known = "SELECT count(*) FROM app_accounts";
+            assert_eq!(world.value(known).await, "0", "{what}");
+            let preview = world.reads(&peer).await;
+            world.agrees(preview, Part::Usual).await;
+            world.works(&peer).await;
+            world.hours(&peer).await;
+        };
+        anew().await;
+        let (asked, leavers): (Vec<_>, Vec<_>) = world
+            .asked()
+            .await
+            .into_iter()
+            .partition(|one| one.member.name == "admin");
+        assert_eq!(asked.len(), 1, "{what} {asked:?}");
+        // That it is open is said of whoever left as well, with the admin's name where a yes would close it.
+        for one in &leavers {
+            assert_eq!(one.member.name, "member", "{what}");
+            let names_the_admin = one.beside.iter().any(|one| one.name == "admin");
+            assert!(one.answer.is_none() || names_the_admin, "{what} {one:?}");
+        }
+        assert_eq!(asked[0].had_by.as_ref().unwrap().name, "member", "{what}");
+        let refused = hallkeep_core::NotAllowed::AboveOwnRole;
+        assert_eq!(world.yes_to(&[&asked[0]]).await, Err(refused.into()));
+        let (app, whom) = (world.app(), [(asked[0].member.id, asked[0].read)]);
+        let said = world
+            .store()
+            .agree_to_accounts(&operator, &app, &whom, now());
+        said.await.unwrap();
+        world.hours(&peer).await;
+        let has = "SELECT string_agg(m.name || ' ' || k.account_id, ', ') FROM app_accounts k
+            JOIN memberships m ON m.id = k.membership_id WHERE m.name IN ('member', 'admin')";
+        assert_eq!(world.value(has).await, format!("admin {id}"), "{what}");
+        // By that yes it was never Robin's again, whatever is forgotten after it.
+        anew().await;
+        assert_eq!(world.asked().await, [], "{what}");
+        assert_eq!(world.value(has).await, format!("admin {id}"), "{what}");
+    }
 }

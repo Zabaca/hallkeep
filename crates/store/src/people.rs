@@ -307,6 +307,8 @@ impl Store {
             let event = Event::OrganizationMade {
                 organization: organization.clone(),
                 for_app: None,
+                their_id: None,
+                had_by: None,
             };
             tx.record(by.actor(), &event).await?;
             let to = To {
@@ -314,6 +316,7 @@ impl Store {
                 name: None,
                 role: Role::Owner,
                 groups: &[],
+                with_app: None,
             };
             let id = InvitationId::new();
             tx.make_invitation(
@@ -567,10 +570,12 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
+    /// `among` leaves in only these, whom the caller has looked up.
     pub(crate) async fn people(
         &mut self,
         filter: &MemberFilter,
         page: &Page<ByName>,
+        among: Option<&[Uuid]>,
     ) -> Result<Sorted<Member>> {
         let looked = Looked::for_words(filter.search.as_ref());
         let group = filter.group.map(GroupId::as_uuid);
@@ -578,7 +583,8 @@ impl Tx<InOrganization> {
         // which reads everybody to find one address.
         let total = sqlx::query_scalar(concat!(
             "SELECT count(*) FROM memberships m WHERE m.organization_id = $1 AND ",
-            members_like!()
+            members_like!(),
+            " AND ($8::uuid[] IS NULL OR m.id = ANY ($8))"
         ))
         .bind(self.organization())
         .bind(&filter.address)
@@ -587,6 +593,7 @@ impl Tx<InOrganization> {
         .bind(looked.typed)
         .bind(&looked.plain)
         .bind(&filter.called)
+        .bind(among)
         .persistent(false)
         .fetch_one(self.connection())
         .await?;
@@ -597,6 +604,7 @@ impl Tx<InOrganization> {
             "AND ",
             members_like!(),
             " AND ($8::text IS NULL OR (m.name_key, m.address_key, m.id) > ($8, $9, $10))
+            AND ($12::uuid[] IS NULL OR m.id = ANY ($12))
             ORDER BY m.name_key, m.address_key, m.id LIMIT $11"
         ))
         .bind(self.organization())
@@ -610,6 +618,7 @@ impl Tx<InOrganization> {
         .bind(after.map(|after| &after.address))
         .bind(after.map(|after| after.id))
         .bind(rows_of(page))
+        .bind(among)
         .persistent(false)
         .fetch_all(self.connection())
         .await?;

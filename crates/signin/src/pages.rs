@@ -7,8 +7,9 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, CodeFor, Has, Home, Look, Method, Next, OfApp, OwnAddress, OwnKey, OwnMeans,
-    OwnSession, OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
+    AskedState, CodeFor, ConnectedAccount, Has, Home, Look, Method, Next, OfApp, OutsideButton,
+    OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId,
+    SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -250,6 +251,12 @@ impl KeysShown {
     }
 }
 
+/// An account at another server, in one line.
+pub fn said_of(account: &ConnectedAccount) -> String {
+    let (login, place) = (&account.login.name, &account.place);
+    format!("{} through {login} at {place}", account.called())
+}
+
 #[derive(Template)]
 #[template(path = "recover.html")]
 pub struct RecoverPage {
@@ -258,12 +265,15 @@ pub struct RecoverPage {
     pub name: String,
     /// What has to be shown beside the link before anything is set up.
     pub needs: Option<RecoveryNeeds>,
+    /// Whether they had nothing to sign in with, so that nothing is asked of it.
+    pub is_new: bool,
     pub keys: KeysShown,
     /// What they chose, on a page that lost its script.
     pub old: Option<bool>,
     pub takes_password: bool,
     /// The organizations that will take a passkey too.
     pub opens: Vec<String>,
+    pub accounts: Vec<String>,
     pub wrong: Option<Wrong>,
 }
 
@@ -278,7 +288,10 @@ pub struct RecoverPasswordPage {
     pub loses_step: bool,
     /// Whether they have a password, which this one takes the place of.
     pub had_password: bool,
+    /// See [`RecoverPage::is_new`].
+    pub is_new: bool,
     pub keys: KeysShown,
+    pub accounts: Vec<String>,
     /// Whether what they had is to go on working, as far as they have said.
     pub old: Option<bool>,
     pub wrong: Option<&'static str>,
@@ -302,16 +315,85 @@ pub struct SignInPage {
     pub has_password: bool,
     /// Where they make a passkey, when they have none and it would do as well as what is asked for.
     pub new_passkey: Option<String>,
+    pub outside: Vec<OutsideButton>,
     pub takes_password: bool,
     pub takes_code: bool,
     /// The app takes people whom nobody invited.
     pub takes_new: bool,
+    /// It is drawn for whoever changes the look, and nobody signs in on it.
+    pub preview: bool,
+}
+
+/// The first page of a sign-in as it would look, by the template of the page itself: with no form token, no
+/// request and no script, so that nothing on it is anybody's, and every link and form leading nowhere.
+pub fn preview(of: &Preview) -> Result<String, askama::Error> {
+    let by = of.app.clone().map(|app| AskedBy {
+        app,
+        owner: of.owner.clone(),
+    });
+    let frame = Frame {
+        assets: assets::version(),
+        issuer: of.issuer.clone(),
+        place: of.place.clone(),
+        form: String::new(),
+        script_lost: false,
+        line: Line::at(&of.issuer),
+        look: Look::default(),
+        owner: String::new(),
+    };
+    SignInPage {
+        frame: frame.on(Way {
+            by,
+            look: of.look.clone(),
+            owner: of.owner.clone(),
+        }),
+        app: of.app.clone(),
+        asked: Asked::default(),
+        signed_out: false,
+        name: None,
+        instead: None,
+        has_passkey: true,
+        has_password: false,
+        new_passkey: None,
+        takes_password: false,
+        takes_code: false,
+        takes_new: false,
+        outside: Vec::new(),
+        preview: true,
+    }
+    .render()
+    .map(|page| leading_nowhere(&page))
+}
+
+/// Where each link and form of the preview leads. A link without an address would not look like one.
+const NOWHERE: &str = "about:invalid";
+
+/// The page with the address of every link and form put to [`NOWHERE`]. What anybody wrote stands escaped in a
+/// page, so no tag in it is theirs.
+fn leading_nowhere(page: &str) -> String {
+    let parts = page.split('<').map(|part| {
+        let name = match part.split_whitespace().next() {
+            Some("a") => " href=\"",
+            Some("form") => " action=\"",
+            _ => return part.to_owned(),
+        };
+        let Some((before, rest)) = part.split_once(name) else {
+            return part.to_owned();
+        };
+        let after = rest.split_once('"').map_or("", |(_, after)| after);
+        format!("{before}{name}{NOWHERE}\"{after}")
+    });
+    parts.collect::<Vec<_>>().join("<")
 }
 
 const BY_PASSWORD: &str = "Use your password";
 const BY_CODE: &str = "Get a code by email";
 
 impl SignInPage {
+    fn way_to(&self, button: &OutsideButton) -> String {
+        crate::coming::way_to(button.login)
+    }
+
     /// Whether nothing but a passkey helps somebody who may have lost it, so that the way back stands in the
     /// open.
     fn is_for_a_passkey(&self) -> bool {
@@ -456,6 +538,7 @@ pub struct WaysInPage {
     pub takes_step: bool,
     pub sends_mail: bool,
     pub means: OwnMeans,
+    pub accounts: Vec<ConnectedAccount>,
     pub signed_in: OwnSessions,
     /// Whether the console has something for them.
     pub has_console: bool,
@@ -559,7 +642,8 @@ impl WaysInPage {
     fn title(&self) -> String {
         let has = &self.means.has;
         let password = has.password_since.is_some() && has.address;
-        match has.passkeys + usize::from(password) {
+        let accounts = self.accounts.iter().filter(|one| one.lets_in).count();
+        match has.passkeys + usize::from(password) + accounts {
             0 => "How you sign in".to_owned(),
             1 => "You have one way to sign in".to_owned(),
             count => format!(
@@ -1033,6 +1117,7 @@ mod tests {
                 codes_made_at: None,
                 recovered_at: None,
             },
+            accounts: vec![],
             signed_in: OwnSessions::default(),
             has_console: false,
             current: SessionId::new(),

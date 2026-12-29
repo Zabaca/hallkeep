@@ -115,6 +115,10 @@ pub enum SamlCommand {
         /// Somebody who had this id before, by their id or email address here. Repeat it for each
         #[arg(long, value_name = "PERSON")]
         was: Vec<String>,
+        /// What becomes of the id where somebody else has it at another account of the service: kept, and both have
+        /// it, each at their own, or given_up, and it is theirs no more. Without it the answer says who has it there
+        #[arg(long, value_name = "WHAT", value_parser = ["kept", "given_up"])]
+        at_other_accounts: Option<String>,
     },
     /// Take somebody's own id at an app away. The app can take them for somebody new then.
     TakeId {
@@ -303,6 +307,7 @@ pub async fn run(server: &Server, command: &Saml) -> Done {
             person,
             id_there,
             was,
+            at_other_accounts,
         } => {
             let app = named(app)?;
             let person = person_id(server, person).await?;
@@ -310,7 +315,10 @@ pub async fn run(server: &Server, command: &Saml) -> Done {
             for one in was {
                 had.push(person_among(server, one, true).await?);
             }
-            let body = json!({ "person": person, "id_there": id_there, "was": had });
+            let mut body = json!({ "person": person, "id_there": id_there, "was": had });
+            if let Some(what) = at_other_accounts {
+                put(&mut body, "at_other_accounts", json!(what));
+            }
             let given = server.ask(Ask::post(&["apps", app, "saml", "people"], body));
             return Ok(Said::new(given.await?, |given| {
                 format!(

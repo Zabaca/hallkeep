@@ -3,8 +3,10 @@
 //!
 //! # From a posted answer to a person
 //!
-//! 1. A [`Login`] is what an admin set up, judged: their id, the certificates that they sign with, our id and
-//!    our address for this login.
+//! 1. A [`Login`] is what an admin set up, judged: their id, where people sign in there, the certificates that they
+//!    sign with, our id and our address for this login. [`Theirs`] reads the first three out of what that server
+//!    says of itself, and [`Ours`] writes what it has to know of us, which may be before anything of theirs is
+//!    known.
 //! 2. [`Returned::read`] takes what the browser posted. Signature, times, issuer, audience and address are
 //!    checked by then, and the name is fit to know somebody by. It gives out one thing, the request that the
 //!    signed part says it answers ([`Returned::asked`]), to look for the sign-in that waits.
@@ -13,7 +15,7 @@
 //!
 //! ```text
 //! Login::new(SetUp { .. })                       what an admin typed
-//! login.begin()                                  a sign-in to keep, and to send the browser off with
+//! login.begin(now, false)                        a sign-in to keep, and the address to send the browser to
 //! Returned::read(posted, &login, now)            a stranger's rubbish ends here, before the database is asked
 //! returned.asked()                               finds the sign-in that this login began and that still waits
 //! returned.of(&begun)                            who it is
@@ -29,6 +31,8 @@
 //!
 //! - **Each assertion counts once.** Nothing is remembered here: the same answer is taken twice. The login and
 //!   [`Said::assertion`] are kept until [`Said::remember_until`], written in the transaction of the sign-in.
+//! - **Whoever sets a login up decides who comes in by it.** Nothing shows that a file of metadata is that server's
+//!   own, and it is read once: whoever could change it later would come in as anybody.
 //! - **Which browser it is, is not known here.** The post comes without our cookie. What was posted is kept for a
 //!   few minutes under a random value, the browser is sent on with 303, and there [`Said::asked`] is compared with
 //!   the request that its cookie names. A missing cookie refuses. To keep the posted text and to read it again is
@@ -46,6 +50,7 @@ mod begun;
 mod fault;
 mod login;
 mod look;
+mod metadata;
 mod returned;
 mod said;
 #[cfg(test)]
@@ -54,5 +59,6 @@ mod tests;
 pub use begun::Begun;
 pub use fault::{Fault, Whose};
 pub use login::{Login, SetUp};
+pub use metadata::{NotRead, Ours, Theirs};
 pub use returned::{LONGEST_POSTED, Returned};
 pub use said::{Claimed, Claims, LONGEST_CLAIM, Outsider, Said};
