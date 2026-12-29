@@ -741,6 +741,7 @@ impl<S: Sends> Accounts<'_, S> {
             stopped: OnceLock::new(),
         };
         let mut question = None;
+        let mut is_new = false;
         let taken = if turns_off {
             let asks = Box::pin(self.turn_off(&app, &sends, &person, &step, &among)).await;
             asks.map(|asks| {
@@ -750,7 +751,10 @@ impl<S: Sends> Accounts<'_, S> {
         } else {
             match Box::pin(app.take(&sends, &person, &step, now())).await {
                 Err(Fault::Different) if is_agreed => Err(Stop::NotAsAgreed),
-                taken => taken.map(|taken| taken.account).map_err(Stop::from),
+                taken => taken.map_err(Stop::from).map(|taken| {
+                    is_new = taken.is_new;
+                    taken.account
+                }),
             }
         };
         if let Some(stopped) = sends.stopped.into_inner() {
@@ -771,7 +775,7 @@ impl<S: Sends> Accounts<'_, S> {
             .filter(|_| is_agreed || leaving::is_said(&step, said.as_ref()));
         let names = seen.map(|seen| person.after_a_yes_to(seen).known_as);
         let found = match (&step, &taken) {
-            (Step::Make(_), Some(account)) => Some(Found::Made(account.id.as_str())),
+            (Step::Make(_), Some(account)) if is_new => Some(Found::Made(account.id.as_str())),
             (_, Some(account)) if let Some(names) = &names => {
                 Some(Found::Agreed(account.id.as_str(), names))
             }
@@ -842,7 +846,6 @@ impl<S: Sends> Accounts<'_, S> {
         let of = (self.owner, self.app);
         let account = AccountThere {
             id: Some(touched.id.as_str()),
-            has_id_of_ours: touched.has_id_of_ours,
             addresses: &touched.addresses,
         };
         let is_used = self
@@ -1009,8 +1012,6 @@ struct Touched {
     /// Whose it is until now, and others here whose address is in it.
     others: Vec<MembershipId>,
     id: AccountId,
-    /// Whether our id for `own` is in it.
-    has_id_of_ours: bool,
     /// All that is in it, by which it can be somebody's who is not here.
     addresses: Vec<String>,
 }
@@ -1018,12 +1019,10 @@ struct Touched {
 impl Touched {
     fn new(own: MembershipId, account: &AppAccount, others: Vec<MembershipId>) -> Self {
         let addresses = account.addresses.iter().chain([&account.user_name]);
-        let id = account.external_id.as_deref();
         Self {
             own,
             others,
             id: account.id.clone(),
-            has_id_of_ours: id.is_some_and(|id| Uuid::try_parse(id) == Ok(own.as_uuid())),
             addresses: addresses.cloned().collect(),
         }
     }

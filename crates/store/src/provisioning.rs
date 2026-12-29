@@ -279,6 +279,8 @@ impl Provisioning for Store {
                 VALUES ($1, $2, $3, $4, last_names($5), $6, 1, '{}', clock_timestamp())
                 ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                     account_id = excluded.account_id, other_id = excluded.other_id,
+                    made_id = CASE WHEN k.made_id = excluded.account_id THEN k.made_id END,
+                    made_at = CASE WHEN k.made_id = excluded.account_id THEN k.made_at END,
                     known_as = last_names(k.known_as || excluded.known_as),
                     wanted = k.wanted + 1, seen = excluded.seen, seen_at = excluded.seen_at",
             )

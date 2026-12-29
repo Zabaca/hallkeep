@@ -548,7 +548,7 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
 }
 
 /// Refusal R40. An account that can be somebody else's, who had the address before, is turned off by a yes and not
-/// deleted. Our id for the person says that it is theirs.
+/// deleted, also with our id for the person in it, which a yes writes there. One that was made for them is deleted.
 #[tokio::test]
 async fn an_account_that_can_be_an_earlier_persons_is_deleted_by_no_yes() {
     let fixture = Fixture::create().await;
@@ -574,19 +574,29 @@ async fn an_account_that_can_be_an_earlier_persons_is_deleted_by_no_yes() {
     fixture.database.run(was_kims).await;
     let by = Acting::operator(a.organization);
     let is_ours = robin.membership.to_string();
-    for (how, external_id, may) in [
-        ("delete", None, false),
-        ("delete", Some("another"), false),
-        ("deactivate", None, true),
-        ("delete", Some(is_ours.as_str()), true),
+    for (how, external_id, was_made, may) in [
+        ("delete", None, false, false),
+        ("delete", Some("another"), false, false),
+        ("delete", Some(is_ours.as_str()), false, false),
+        ("deactivate", None, false, true),
+        ("delete", Some(is_ours.as_str()), true, true),
     ] {
         let account = json!({
             "id": "7", "name": null, "external_id": external_id, "user_name": "robin", "addresses": ["robin@example.com"],
         });
         let close = json!({ "account": account, "by": "known", "strange": [], "how": how });
         let waits = json!({ "step": { "close": close } });
-        let asked = waits_with(&fixture, a, &waits).await;
+        waits_with(&fixture, a, &waits).await;
+        if was_made {
+            let made = "UPDATE app_accounts SET made_id = '7', made_at = clock_timestamp()";
+            fixture.database.run(made).await;
+        }
+        let of_app = Ref::Id(app);
+        let all = fixture.store.accounts_that_wait(&by, &of_app, None, 10);
+        let all = all.await.unwrap();
+        let asked = &all[0];
         assert_eq!(asked.is_still_used, !may, "{waits}");
+        assert_eq!(asked.can_be_anothers, !was_made, "{waits}");
         let whom = [(robin.membership, asked.read)];
         let said = fixture
             .store

@@ -950,7 +950,6 @@ async fn an_account_is_used_by_who_the_app_was_told_an_address_of() {
         let store = setup.store();
         let account = AccountThere {
             id: None,
-            has_id_of_ours: false,
             addresses: &account,
         };
         let is = store.still_used(a.organization, a.app, own, others, &account);
@@ -1058,8 +1057,8 @@ async fn an_account_is_used_by_who_the_app_was_told_an_address_of() {
 }
 
 /// Refusal R40. An address goes from one person to the next, and the app was told it of both. The account is the later one's
-/// where Hallkeep had it made for them or our id says so. Else nobody can tell whose it is. Any other address that the app
-/// was told of the earlier one still says that it is theirs.
+/// where Hallkeep had it made for them, and the address was theirs from before that on without a break. Else nobody can tell
+/// whose it is. Any other address that the app was told of the earlier one still says that it is theirs.
 #[tokio::test]
 async fn an_address_that_somebody_else_had_before_leaves_it_open_whose_an_account_is() {
     use StillUsed::{No, Unsure, Yes};
@@ -1083,11 +1082,10 @@ async fn an_address_that_somebody_else_had_before_leaves_it_open_whose_an_accoun
         )
     };
     let was_robins = "member-a@example.com";
-    let is_used = async |id: Option<&str>, has_id_of_ours: bool, addresses: &[&str]| {
+    let is_used = async |id: Option<&str>, addresses: &[&str]| {
         let addresses: Vec<_> = addresses.iter().map(|one| (*one).to_owned()).collect();
         let account = AccountThere {
             id,
-            has_id_of_ours,
             addresses: &addresses,
         };
         let store = setup.store();
@@ -1095,19 +1093,17 @@ async fn an_address_that_somebody_else_had_before_leaves_it_open_whose_an_accoun
         is.await.unwrap()
     };
     run(told("kim@example.com") + &told(was_robins)).await;
-    assert_eq!(is_used(Some("7"), false, &[was_robins]).await, No);
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, No);
     run(format!(
         "INSERT INTO access (id, organization_id, app_id, membership_id)
         VALUES (gen_random_uuid(), '{}', '{}', '{}')",
         b.organization, a.app, kim.membership
     ))
     .await;
-    assert_eq!(is_used(Some("7"), false, &[was_robins]).await, Unsure);
-    assert_eq!(is_used(None, false, &[was_robins]).await, Unsure);
-    assert_eq!(is_used(Some("7"), true, &[was_robins]).await, No);
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+    assert_eq!(is_used(None, &[was_robins]).await, Unsure);
     let both = [was_robins, "kim@example.com"];
-    assert_eq!(is_used(Some("7"), false, &both).await, Yes);
-    assert_eq!(is_used(Some("7"), true, &both).await, Yes);
+    assert_eq!(is_used(Some("7"), &both).await, Yes);
 
     // One that was made for them, for as long as it is that one.
     run(format!(
@@ -1120,22 +1116,59 @@ async fn an_address_that_somebody_else_had_before_leaves_it_open_whose_an_accoun
         assert!(setup.keep(&was, found).await);
     };
     keep(Found::Made("7")).await;
-    assert_eq!(is_used(Some("7"), false, &[was_robins]).await, No);
-    assert_eq!(is_used(Some("8"), false, &[was_robins]).await, Unsure);
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, No);
+    assert_eq!(is_used(Some("8"), &[was_robins]).await, Unsure);
     keep(Found::There("7")).await;
-    assert_eq!(is_used(Some("7"), false, &[was_robins]).await, No);
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, No);
     keep(Found::Gone).await;
-    assert_eq!(is_used(Some("7"), false, &[was_robins]).await, Unsure);
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
     keep(Found::There("7")).await;
-    assert_eq!(is_used(Some("7"), false, &[was_robins]).await, Unsure);
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
 
-    // Nobody has shown that it is Robin's by now.
+    // Not while it was somebody else's in between, or became Robin's after it was made.
+    keep(Found::Made("7")).await;
+    let shown = async |at: &str| {
+        run(format!(
+            "UPDATE person_emails SET verified_at = {at} WHERE person_id = '{}'",
+            robin.person.as_uuid()
+        ))
+        .await;
+    };
+    shown("NULL").await;
+    shown("clock_timestamp()").await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+    keep(Found::Made("7")).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, No);
+    // Nor when it was somebody else's here in between, or another one was theirs.
+    let kims = a.shared.membership;
     run(format!(
-        "UPDATE person_emails SET verified_at = NULL WHERE person_id = '{}'",
-        robin.person.as_uuid()
+        "INSERT INTO app_accounts (organization_id, app_id, membership_id) VALUES ('{}', '{}', '{kims}')",
+        a.organization, a.app
     ))
     .await;
-    assert_eq!(is_used(Some("7"), false, &[was_robins]).await, Yes);
+    let taken = async |by, from| {
+        let was = setup.read(by).await;
+        let found = Found::HandedOver("7", &[], None, from);
+        assert!(setup.keep(&was, found).await);
+    };
+    run(format!("DELETE FROM access WHERE app_id = '{}'", a.app)).await;
+    taken(kims, robin.membership).await;
+    taken(robin.membership, kims).await;
+    run(format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+        b.organization, a.app, kim.membership
+    ))
+    .await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+    keep(Found::Made("7")).await;
+    keep(Found::There("8")).await;
+    keep(Found::There("7")).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+
+    // Nobody has shown that it is Robin's by now.
+    shown("NULL").await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Yes);
 }
 
 /// Refusal R40. Two apps that are connected to one place lead to one account there. Whoever loses the first and has the
@@ -1177,7 +1210,6 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
         let store = setup.store();
         let account = AccountThere {
             id: None,
-            has_id_of_ours: false,
             addresses: &address,
         };
         let is = store.still_used(a.organization, a.app, robin, &[], &account);
