@@ -539,6 +539,23 @@ async fn whoever_has_a_place_where_the_app_is_from_reads_who_opens_it() {
         assert!(own.starts_with("/no-access?"), "{own}");
         assert_eq!(place.value(THERE).await, "");
     }
+    // One that has ended is named no more, as anywhere else.
+    place
+        .run(
+            "INSERT INTO organization_ends (organization_id, ended_at) VALUES (md5('bakery')::uuid, now())",
+        )
+        .await;
+    let page = place
+        .owner
+        .get(&to.replace("/sign-up?", "/no-access?"))
+        .await;
+    assert!(
+        page.body
+            .contains("You cannot sign up to Notes by yourself"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Lakeside Bakery"), "{}", page.body);
 }
 
 /// Refusal: the page without access says the same to every session that has no sign-in of its own, and what it

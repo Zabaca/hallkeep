@@ -248,7 +248,7 @@ async fn one_that_has_ended_is_as_one_that_never_was_for_whoever_names_it() {
         let full = decide_fully_signed_in(store, a.admin.person, a.admin.session, now());
         let full = full.await.unwrap().unwrap();
         let to = SignsUpTo::Customer(to);
-        let asked = store.asked_at_sign_up(&full, a.app, &to, "admin-a@example.com");
+        let asked = store.asked_at_sign_up(&full, a.app, &to, "admin-a@example.com", now());
         assert!(matches!(
             asked.await,
             Ok(Err(hallkeep_core::SignedUp::NotOpen))
