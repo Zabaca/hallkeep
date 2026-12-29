@@ -326,6 +326,31 @@ async fn whoever_adds_an_app_with_the_id_of_others_is_told() {
         }
     }
 
+    // Asked before one is added, it is each that has the very id, and of this organization alone.
+    let called = async |id: &str, by: &As| -> Vec<String> {
+        let found = api.get(&format!("{APPS}?saml_id={id}"), by).await.good();
+        let apps = found["items"].as_array().unwrap().iter();
+        let names = apps.map(|app| app["name"].as_str().unwrap().to_owned());
+        names.collect()
+    };
+    let all = called("https://notes.example.com", &admin).await;
+    assert_eq!(all, ["notes-1", "notes-2", "notes-5", "notes-7", "notes-6"]);
+    for near in [
+        "https://Notes.example.com",
+        "https://notes.example.com/",
+        "%25",
+    ] {
+        assert_eq!(called(near, &admin).await, [""; 0]);
+    }
+    let theirs = api.console(api.fixture.b.admin.person).await;
+    let found = "/api/v1/organizations/org-b/apps?saml_id=https://notes.example.com";
+    assert_eq!(api.get(found, &theirs).await.good()["items"], json!([]));
+    let both = format!("{APPS}?saml_id=https://notes.example.com&search=7&limit=1");
+    assert_eq!(
+        api.get(&both, &admin).await.good()["items"][0]["name"],
+        "notes-7"
+    );
+
     // So is whoever gives an app such an id later, and nobody for a change of something else.
     let mut other = notes();
     other["name"] = json!("other");

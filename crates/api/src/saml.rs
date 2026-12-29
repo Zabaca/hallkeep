@@ -29,6 +29,8 @@ use crate::{Storage, rules};
 /// So many of each are read. `saml-sign-in` says how many an app can have.
 const MOST: usize = 100;
 const LONGEST_METADATA_BODY: usize = 512 * 1024;
+/// As long as the id of an app can be.
+const LONGEST_ID: usize = 1024;
 pub const AS_THE_APP_SAYS: &str =
     "Take it from the app's own settings page or its metadata, as it stands there.";
 
@@ -573,6 +575,18 @@ pub async fn add<S: Storage>(
         about_same_id(&others_called(call, &app, &new.connection.id).await)
     };
     Ok((app, before, note))
+}
+
+/// What an app calls itself, to look for.
+pub fn id_to_find(value: &Value) -> Read<String> {
+    let id = text(value)?;
+    if id.is_empty() || id.contains('\0') || id.chars().count() > LONGEST_ID {
+        return wrong(
+            "No app calls itself this.",
+            "Give it as the app has it: its entity id.",
+        );
+    }
+    Ok(id.to_owned())
 }
 
 /// The titles of the other apps with this id. The app is there already, so it is no failure when they cannot

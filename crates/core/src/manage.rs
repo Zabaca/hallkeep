@@ -713,11 +713,12 @@ pub trait Management: Storage<Error: Into<Failure>> {
         person: MembershipId,
     ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
 
-    /// The apps that belong to the organization.
+    /// The apps that belong to the organization, or those of them that call themselves this with SAML.
     fn apps(
         &self,
         by: &Acting,
         search: Option<&Words>,
+        saml_id: Option<&str>,
         page: Page<AppId>,
     ) -> impl Future<Output = Result<Listed<App>, Self::Error>> + Send;
 

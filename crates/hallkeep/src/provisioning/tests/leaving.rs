@@ -11,13 +11,13 @@ const ROBIN: &str = "member-a@example.com";
 
 /// How somebody loses an app.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Loses {
+pub enum Loses {
     Group,
     Organization,
 }
 
 impl World {
-    async fn loses(&self, how: Loses) {
+    pub async fn loses(&self, how: Loses) {
         if how == Loses::Group {
             self.leaves(self.robin()).await;
         } else {
@@ -26,7 +26,7 @@ impl World {
         }
     }
 
-    async fn closing(&self, closing: Closes) {
+    pub async fn closing(&self, closing: Closes) {
         let change = ConnectionChange {
             closing: Some(closing),
             ..ConnectionChange::default()
@@ -35,7 +35,7 @@ impl World {
     }
 
     /// Whatever can be done now is done, some hours long.
-    async fn hours(&self, sends: &impl Sends) {
+    pub async fn hours(&self, sends: &impl Sends) {
         for _ in 0..2 {
             // Nobody waits for those who are to be out, whose jobs come first.
             self.looks().await;
@@ -45,7 +45,7 @@ impl World {
         }
     }
 
-    async fn robins(&self) -> Option<Waits> {
+    pub async fn robins(&self) -> Option<Waits> {
         self.waits_with("member").await
     }
 
@@ -78,7 +78,7 @@ impl World {
     }
 }
 
-async fn is_open(peer: &StandIn, id: &str) -> bool {
+pub async fn is_open(peer: &StandIn, id: &str) -> bool {
     let all = peer.all().await;
     let one = all.iter().find(|one| one["id"] == id);
     one.is_some_and(|one| one["active"] != json!(false))
@@ -136,10 +136,10 @@ async fn whoever_leaves_after_a_yes_is_out() {
 }
 
 /// The app does what this request asks, and nobody hears of it.
-struct Unheard<'a> {
-    peer: &'a StandIn,
-    at: usize,
-    asked: AtomicUsize,
+pub struct Unheard<'a> {
+    pub peer: &'a StandIn,
+    pub at: usize,
+    pub asked: AtomicUsize,
 }
 
 impl Sends for Unheard<'_> {
@@ -204,12 +204,17 @@ enum Asked {
     Several,
     /// It was handed on after the yes.
     HandedOn,
+    /// It is just as much somebody else's here.
+    Peoples,
 }
 
 async fn asks(world: &World, peer: &StandIn, quirks: Quirks, asked: Asked) -> Vec<String> {
     let mut account = there(ROBIN);
     if asked == Asked::Strange {
         account["emails"] = json!([{ "value": ROBIN }, { "value": "office@example.com" }]);
+    }
+    if asked == Asked::Peoples {
+        account["emails"] = json!([{ "value": ROBIN }, { "value": "admin-a@example.com" }]);
     }
     if asked == Asked::AnotherId {
         account["externalId"] = json!("elsewhere-7");
@@ -258,7 +263,9 @@ async fn asks(world: &World, peer: &StandIn, quirks: Quirks, asked: Asked) -> Ve
                 "emails": [{ "value": "office@example.com" }] });
             peer.alter(id, kims).await;
         }
-        Asked::Strange | Asked::AnotherId | Asked::Several => world.works(peer).await,
+        Asked::Strange | Asked::AnotherId | Asked::Several | Asked::Peoples => {
+            world.works(peer).await;
+        }
     }
     ids
 }
@@ -283,6 +290,8 @@ async fn whoever_leaves_with_a_question_is_named_until_it_is_closed() {
         (KEEPS_NO_ID, Asked::TakenBack),
         (KEEPS_NO_ID, Asked::HandedOn),
         (TWICE, Asked::Several),
+        (STRICT, Asked::Peoples),
+        (KEEPS_NO_ID, Asked::Peoples),
     ] {
         for closing in [Closes::Deactivate, Closes::Delete] {
             let what = format!("{:?} {asked:?} {closing:?}", quirks.external_ids);
@@ -626,4 +635,55 @@ async fn a_new_token_before_anybody_is_known_takes_another_yes() {
     world.agrees(preview, Part::Usual).await;
     world.hours(&peer).await;
     assert_eq!(peer.all().await.len(), 3);
+}
+
+/// Refusal R40. A yes to an account came to nothing, and Robin, who is still here, has another address by now. The preview
+/// asks about that account, as Robin's turn does, and does not say that another one is made. When Robin leaves it is
+/// still known. That is so where the app's list leaves the account out, too.
+#[tokio::test]
+async fn whoever_is_here_with_a_question_is_shown_with_it() {
+    for quirks in [STRICT, LIKE_SLACK, KEEPS_NO_ID] {
+        let what = format!("{:?}", quirks.external_ids);
+        let peer = StandIn::new(quirks);
+        let world = World::before(&quirks).await;
+        let id = peer.put_there(there(ROBIN)).await;
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        let robin = world.robin().membership;
+        world
+            .run(&format!(
+                "UPDATE app_accounts SET waits = jsonb_set(waits, '{{agreed,until}}', '1')
+                    WHERE waits ? 'agreed';
+                SET session_replication_role = replica;
+                UPDATE person_emails SET address = 'robin@example.com' WHERE address = '{ROBIN}';
+                UPDATE memberships SET address = 'robin@example.com' WHERE id = '{robin}'"
+            ))
+            .await;
+        world.works(&peer).await;
+        let many = peer.all().await.len();
+        let asked = world.robins().await.unwrap();
+        assert_eq!(asked.account().unwrap().id.as_str(), id, "{what}");
+
+        let hides = Hides {
+            peer: &peer,
+            id: &id,
+            denies: false,
+            lists: false,
+        };
+        let (_, kind, step) = world.shown(&hides).await;
+        assert_eq!((kind, step.as_ref()), (Kind::Asks, asked.step()), "{what}");
+        let (preview, kind, step) = world.shown(&peer).await;
+        assert_eq!((kind, step.as_ref()), (Kind::Asks, asked.step()), "{what}");
+        let lines = world.lines(preview).await;
+        let nobodys = lines.iter().filter(|line| line.member.is_none());
+        assert_eq!(nobodys.count(), 0, "{what}");
+        world.agrees(preview, Part::Usual).await;
+        world.hours(&peer).await;
+        assert_eq!(peer.all().await.len(), many, "{what}");
+        assert!(world.robins().await.is_some(), "{what}");
+        world.loses(Loses::Organization).await;
+        world.hours(&peer).await;
+        let left = world.robins().await.unwrap();
+        assert_eq!(named(&left), [id.as_str()], "{what}");
+    }
 }
