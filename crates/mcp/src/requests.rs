@@ -202,8 +202,19 @@ fn known(request: &str) -> Option<String> {
         ("PUT", ["people", _, "leaving"]) => "person_leaves with on".to_owned(),
         ("DELETE", ["people", _, "leaving"]) => "person_leaves with stays".to_owned(),
         ("GET", ["leaving"]) => shows("people"),
-        // Its command comes with the rest of ticket 44.
-        (_, ["outside-logins", ..]) => NO_TOOL.to_owned(),
+        ("GET", ["outside-logins"]) => "hallkeep outside-login list".to_owned(),
+        ("GET", ["outside-logins", login]) => format!("hallkeep outside-login show {login}"),
+        ("GET", ["outside-logins", login, "let-in"]) => {
+            format!("hallkeep outside-login let-in {login}")
+        }
+        ("POST", ["outside-logins"]) => "hallkeep outside-login add".to_owned(),
+        ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
+        ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
+        ("POST", ["outside-logins", login, "turn-off"]) => {
+            format!("hallkeep outside-login turn-off {login}")
+        }
+        // A login by SAML is set up with ticket 45.
+        ("POST", ["outside-logins", "metadata"]) => NO_TOOL.to_owned(),
         // What a person has to do by hand, or no file can say.
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("POST", ["keys"]) => "hallkeep key create".to_owned(),

@@ -447,3 +447,24 @@ From the last reading of 40-1 (hk-r16-1, the same day):
 
 - **What was let in is listed by agent, each with all its keys,** as soon as any key it has or had names the login, ended ones too. A key that another admin renews, or makes for that agent, names no login: a list that goes by keys would show the old one, somebody would end it, and the agent would go on with the new one.
 - The page says that this is not all that was done meanwhile: whoever came by the login can have invited somebody, or made them an admin, and those sign in with means of their own. It leads to the log for that time.
+
+## Part 4a, the console and the command: the pages, written before the code
+
+Cut in two. **4a:** the command; in the console the list, one login, setting up, trying, off and removing. It turns none on: that comes once part 2b-3 is in. **4b:** one's own ways in, an account that is somebody else's taken off by an admin, removing a login that has people.
+
+| Page | What it says first |
+|---|---|
+| A line in Settings, "Outside logins" | "None", "Google is on", or how many are set up and off |
+| The list, beside | The state: "Nobody comes in by another login" or "People can come in with Google". Then each by name with On, Off or Not set up, then Add Google, Add GitHub, and under More "Any OpenID Connect" |
+| Adding one | What that server learns, whose accounts could come, and that whoever runs it can come in as anybody who uses it. Google asks here for the company's domain or "everybody"; OpenID Connect for its address. Button: "Add it and get the return address" |
+| One that has no client yet | The return address, to copy, with where it goes there. Then two fields: client ID and secret |
+| One that was not tried since its last change | "Try it", in a tab of its own, with an account of yours |
+| One that is off | That nobody can sign in with it, in the server's words, for as long as that is so |
+| One that is on | "Turn off", which works at once. Beside it who is connected, who has nothing else, and the agents that it let in, each with a tick to end it |
+| One by SAML | Its name, and that nothing here sets it up yet. Nothing to press (45i) |
+
+On every one of OpenID Connect and the two made ready: what it is called and the claim that everybody must have are under Advanced, and a value that was set over the API is shown there and sent only when somebody changes it. Another client ID says before it is saved that nobody new comes in unless "everybody who comes" is said again.
+
+**The command:** `hallkeep outside-login` `list`, `show`, `add`, `set`, `turn-off`, `let-in`, `remove`. The secret is read from a file or from standard input, never from the command line.
+
+**What another admin saved meanwhile** (after the first reading): the claim and what it has to say are one field, and so are the domain at Google and "everybody", so that a change to either is shown as theirs beside mine. "Keep letting in everybody" goes along only while what is there still says so. The shared way of saving hands its `send` what the changes are held against, for whatever goes beside them.
