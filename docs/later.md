@@ -506,7 +506,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | "Of a photo, send one of some 300 by 400" is not true of every photo: of 11, cut to that, five were over 200 KB. "Some 240 by 320" would do by reckoning, not tried | Try it, and change the words; goes away when we make it smaller ourselves | PR 220 |
 | The command says of a look's picture over 512 KB only that limit, not the 1024 pixels nor the size for a photo | Words | PR 220 |
 | A customer that had closed the app before migration 0057 has no maker written down, so its invitations do not say whose it was | Nothing: no such customer is anywhere but in trials | PR 214 |
-| The test `what_a_browser_brings_back_is_written_down_nowhere` was red once under a change that does not touch it: the line that it looks for was missing from the log that it catches. Cause not looked for | Look at how it catches the log when it comes again | PR 221 |
 | Leaving on a date, the console: where an hour is there twice (the clocks go back), a date in its second half that is opened and saved again moves an hour earlier; one in the hour that is left out becomes an hour later, unsaid | Keep the offset; say which hour | PR 222 |
 | Leaving on a date: an owner who was held as the last one stays held when another owner comes, and Home goes on saying so | Look again when an owner comes | PR 222 |
 | Outside logins: whoever connects their account by a second login at the same server is known by the first no longer, also when the second is removed. So an admin who tries a second one out and removes it sends its people back to Connect | Say so where a login is removed, or let an account hold for every login of the organization at the same issuer | PR 221 |
@@ -516,3 +515,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The page for certificates: "Each app still uses the old one" stands above "All 2 apps are answered with the new certificate" when somebody else was quicker; and the tick for 2 apps stays when a third is added, though the button says 3 | Read the state again before the words; take the tick away | 32g-5 |
 | Leaving on a date: Home shows at most 100 dates and does not say that there are more | Say how many | PR 222 |
 | Leaving on a date: when somebody is ended, their report does not name the dates that they had set for others, which still come | A line in the report | PR 222 |
+| Outside logins: an id of one space, without name or address, leaves the page blank where the account is named | Say "an account without a name" | PR 221 |
+| Outside logins: the page "Many are signing in" has no "Try again" and no other way in | Both | PR 221 |
+| Outside logins: what stands in `request`, `through` and `then` of a sign-in begun is kept unread, up to 29 KB a row and 3,000 rows a network | A limit on the length | PR 221 |
