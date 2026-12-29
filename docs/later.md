@@ -531,3 +531,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A title with many marks that stack draws over the line above and below it, and on some browsers makes a phone's page scroll sideways | Refuse more than a few marks on one letter, in titles too | PR 226 |
 | The command says what is wrong with a line, but not the API's "the links have places of their own" | Say it there too | PR 226 |
 | The console's browser check on a Mac uses port 5199 and any server that runs there, so beside another worktree's 19 journeys once failed with "connection refused" (the likely cause, not proven) | A port for each worktree | PR 223 |
+| Front check behind nginx: an answer whose headers do not fit its buffer (4 or 8 KB) fails, and `docs/front-check/nginx` sets none; the longest title takes up to 1 KB, beside groups that stand there twice (reckoned, not tried) | Set the buffer in the example, and try it with many groups | PR 227 |
