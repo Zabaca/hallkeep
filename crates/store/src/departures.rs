@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use hallkeep_core::{
     Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId, InvitationId,
-    InvitationLeft, Left, Maker, MembershipId, Mention, Named, Part, Permission, Reported,
-    RoleChange, SignInsLeft, Through,
+    InvitationLeft, Left, Maker, MembershipId, Mention, Named, OrganizationId, Part, Permission,
+    PersonId, Reported, RoleChange, SignInsLeft, Through,
 };
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -51,8 +51,11 @@ impl Departures for Store {
     ) -> Result<Departure> {
         self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
             tx.person_now(id).await?;
+            let (tx, customer) = tx.customer_of(id).await?;
             // One who may not is refused by this.
-            tx.end_membership(&taking, by, id, now).await
+            let (tx, mut departure, ended) = tx.end_membership(&taking, by, id, now).await?;
+            keeps(&mut departure, &customer);
+            Ok((tx, departure, ended))
         })
         .await
     }
@@ -66,7 +69,9 @@ impl Departures for Store {
         self.read_one_moment(by, |mut tx| async move {
             tx.person_now(id).await?;
             let whom = tx.judge_change(by.role(), by, id, RoleChange::End).await?;
-            let has = tx.what_ends(by.through(), &whom, Done::Would).await?;
+            let (mut tx, customer) = tx.customer_of(id).await?;
+            let mut has = tx.what_ends(by.through(), &whom, Done::Would).await?;
+            keeps(&mut has.departure, &customer);
             Ok((tx, has.departure))
         })
         .await
@@ -80,10 +85,21 @@ impl Departures for Store {
     ) -> Result<Reported> {
         self.read_one_moment(by, |mut tx| async move {
             tx.person_here(id).await?;
-            let reported = tx.departure_now(id).await?;
+            let (mut tx, customer) = tx.customer_of(id).await?;
+            let mut reported = tx.departure_now(id).await?;
+            if let Reported::Of(report) = &mut reported {
+                keeps(report, &customer);
+            }
             Ok((tx, reported))
         })
         .await
+    }
+}
+
+/// Says of each app whether they keep it as a customer of it.
+fn keeps(departure: &mut Departure, customer: &BTreeSet<AppId>) {
+    for app in &mut departure.apps {
+        app.is_customer = customer.contains(&app.app.id);
     }
 }
 
@@ -112,6 +128,43 @@ struct Reading {
 }
 
 impl Tx<InOrganization> {
+    /// Which apps of this organization the member has as a customer of the app as well, by an organization that
+    /// was made for it. It is read as the person, who sees all that they belong to, and no more than this is
+    /// taken from it: whoever has an app may see who uses it at its customers, and nobody is told of any other
+    /// organization of somebody (ADR 0002).
+    async fn customer_of(mut self, id: MembershipId) -> Result<(Self, BTreeSet<AppId>)> {
+        let here = self.organization();
+        let person: Uuid = sqlx::query_scalar(
+            "SELECT person_id FROM memberships WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(here)
+        .bind(id.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let mut theirs = self
+            .anywhere()
+            .as_person(PersonId::from_uuid(person))
+            .await?;
+        let apps: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT o.app_id FROM memberships m
+            JOIN app_organizations o ON o.served_organization_id = m.organization_id
+            WHERE m.person_id = $1 AND m.ended_at IS NULL AND o.organization_id = $2 AND o.made_for_app
+                AND EXISTS (SELECT FROM access a
+                    WHERE a.organization_id = m.organization_id AND a.app_id = o.app_id
+                        AND (a.membership_id = m.id OR a.group_id IN (SELECT g.group_id FROM group_members g
+                            WHERE g.organization_id = m.organization_id AND g.membership_id = m.id)))",
+        )
+        .bind(theirs.person())
+        .bind(here)
+        .fetch_all(theirs.connection())
+        .await?;
+        let back = theirs
+            .anywhere()
+            .in_organization(OrganizationId::from_uuid(here))
+            .await?;
+        Ok((back, apps.into_iter().map(AppId::from_uuid).collect()))
+    }
+
     async fn begin_reading(&mut self) -> Result<Reading> {
         let limit =
             sqlx::query_scalar("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'");
@@ -912,6 +965,7 @@ fn unknown(app: Mention<AppId>) -> AppLeft {
         last_opened_at: None,
         sign_ins: SignInsLeft::Unknown,
         has_front_check: None,
+        is_customer: false,
     }
 }
 

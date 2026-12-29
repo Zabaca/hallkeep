@@ -1173,7 +1173,7 @@ export interface paths {
         post?: never;
         /**
          * Ends a person's place in the organization, and answers with the report on it.
-         * @description They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with "GET .../departure", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.
+         * @description As a member of it they are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with "GET .../departure", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.
          */
         delete: operations["end_membership"];
         options?: never;
@@ -1682,11 +1682,14 @@ export interface components {
         };
         /**
          * @description What became of their account inside the app. More of these will come. Take one that you do not know for a
-         *     reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" for each.
+         *     reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" or "customer".
+         *     "by_hand": if they have one, somebody has to remove it there, and Hallkeep cannot see it. If they have the app
+         *     through another organization too, it is the same account: ask them before you remove it. "customer": they are
+         *     a customer of the app as well, and have it as that, so leave the account that they have there.
          * @example by_hand
          * @enum {string}
          */
-        AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known";
+        AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known" | "customer";
         /** @description Who did something. */
         Actor: {
             /**
@@ -1996,8 +1999,8 @@ export interface components {
             /** @description What becomes of their account inside the app. */
             account: components["schemas"]["AccountLeft"];
             /**
-             * @description Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,
-             *     whatever `sign_ins` says. Null when `unread` has `sign_ins`.
+             * @description Whether a proxy asks Hallkeep about each request to the app. Then it turns away the sign-ins that ended at
+             *     the next request, whatever `sign_ins` says. Null when `unread` has `sign_ins`.
              * @example false
              */
             front_check: boolean | null;
@@ -2342,6 +2345,12 @@ export interface components {
              * @example false
              */
             lacking_names_not_looked_up: boolean;
+            /**
+             * @description The other apps here with the same `saml.id`. Null for an app that uses OpenID Connect, and when they could
+             *     not be read.
+             * @example null
+             */
+            same_saml_id: components["schemas"]["SameSamlId"][] | null;
             /**
              * @description The configuration file that sets this. Null when none does.
              * @example hallkeep.toml
@@ -4815,6 +4824,15 @@ export interface components {
              * @example 1
              */
             times: number;
+        };
+        /** @description Another app here that calls itself the same. */
+        SameSamlId: components["schemas"]["Short"] & {
+            /**
+             * @description Whether a person said that the two are two accounts at their service, each with people of its own.
+             *     Otherwise they count as one: whoever has a name at one is the same person at the other.
+             * @example false
+             */
+            another_account: boolean;
         };
         /** @description How an app is connected with SAML. */
         Saml: {
@@ -7957,6 +7975,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "same_saml_id": null,
                      *       "saml": {
                      *         "addresses": [
                      *           {
@@ -8313,6 +8332,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "same_saml_id": null,
                      *       "saml": {
                      *         "addresses": [
                      *           {

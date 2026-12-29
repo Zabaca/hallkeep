@@ -31,7 +31,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DepartureShown>(),
             end_membership,
         )
-        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
+        .more("As a member of it they are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
         Route::inside(
             Method::GET,
             "/people/{person}/departure",
@@ -149,8 +149,8 @@ pub struct AppLeftShown {
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-08T09:30:00Z")]
     last_opened_at: Option<OffsetDateTime>,
     sign_ins: SignInsShown,
-    /// Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,
-    /// whatever `sign_ins` says. Null when `unread` has `sign_ins`.
+    /// Whether a proxy asks Hallkeep about each request to the app. Then it turns away the sign-ins that ended at
+    /// the next request, whatever `sign_ins` says. Null when `unread` has `sign_ins`.
     #[schema(required = true, example = false)]
     front_check: Option<bool>,
     /// What becomes of their account inside the app.
@@ -211,13 +211,17 @@ impl From<SignInsLeft> for SignInsShown {
 }
 
 /// What became of their account inside the app. More of these will come. Take one that you do not know for a
-/// reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" for each.
+/// reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" or "customer".
+/// "by_hand": if they have one, somebody has to remove it there, and Hallkeep cannot see it. If they have the app
+/// through another organization too, it is the same account: ask them before you remove it. "customer": they are
+/// a customer of the app as well, and have it as that, so leave the account that they have there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(example = "by_hand")]
 #[allow(dead_code, reason = "33f says the others")]
 pub enum AccountLeft {
-    /// If they have one, somebody has to remove it there. Hallkeep cannot see it.
+    /// If they have one, somebody has to remove it there. Hallkeep cannot see it. If they have the app through
+    /// another organization too, it is the same account: ask them before you remove it.
     ByHand,
     /// Hallkeep closed it, and then read in the app that it is closed.
     Closed,
@@ -229,6 +233,8 @@ pub enum AccountLeft {
     NotSure,
     /// Hallkeep looks after the accounts in this app, and knows of none of theirs.
     NoneKnown,
+    /// They are a customer of the app as well, and have it as that: leave the account that they have there.
+    Customer,
 }
 
 /// A configuration file that names them.
@@ -335,7 +341,11 @@ impl From<AppLeft> for AppLeftShown {
             last_opened_at: left.last_opened_at,
             sign_ins: left.sign_ins.into(),
             front_check: left.has_front_check,
-            account: AccountLeft::ByHand,
+            account: if left.is_customer {
+                AccountLeft::Customer
+            } else {
+                AccountLeft::ByHand
+            },
         }
     }
 }

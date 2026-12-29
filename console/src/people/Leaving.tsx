@@ -124,6 +124,10 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
     report.apps.filter((app) => app.access.length > 0),
     (app) => app.title,
   ).map((app) => app.title);
+  const theirs = byName(
+    report.apps.filter((app) => app.account === "customer"),
+    (app) => app.title,
+  ).map((app) => app.title);
   const groups = report.groups.map((group) => group.title);
   const roles = report.roles.filter((role) => role !== "member").map((role) => shared.roles[role]);
   const agents = agentsOf(report);
@@ -141,6 +145,7 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
         ? text.noApps
         : text.apps(apps.length, shared.list(apps)),
     text.signIns,
+    ...(theirs.length === 0 ? [] : [text.customer(shared.list(theirs))]),
     ...(roles.length === 0 ? [] : [text.roles(shared.list(roles))]),
     ...(agents.length === 0 ? [] : [text.keys(shared.list(agents))]),
     ...(asked === 0 ? [] : [text.requests(asked, shared.list(askersOf(report)))]),

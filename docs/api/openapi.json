@@ -296,14 +296,15 @@
         "type": "object"
       },
       "AccountLeft": {
-        "description": "What became of their account inside the app. More of these will come. Take one that you do not know for a\nreason to look in the app. Until Hallkeep looks after accounts in apps, it is \"by_hand\" for each.",
+        "description": "What became of their account inside the app. More of these will come. Take one that you do not know for a\nreason to look in the app. Until Hallkeep looks after accounts in apps, it is \"by_hand\" or \"customer\".\n\"by_hand\": if they have one, somebody has to remove it there, and Hallkeep cannot see it. If they have the app\nthrough another organization too, it is the same account: ask them before you remove it. \"customer\": they are\na customer of the app as well, and have it as that, so leave the account that they have there.",
         "enum": [
           "by_hand",
           "closed",
           "being_closed",
           "waits_for_person",
           "not_sure",
-          "none_known"
+          "none_known",
+          "customer"
         ],
         "example": "by_hand",
         "type": "string"
@@ -900,7 +901,7 @@
                 "description": "What becomes of their account inside the app."
               },
               "front_check": {
-                "description": "Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,\nwhatever `sign_ins` says. Null when `unread` has `sign_ins`.",
+                "description": "Whether a proxy asks Hallkeep about each request to the app. Then it turns away the sign-ins that ended at\nthe next request, whatever `sign_ins` says. Null when `unread` has `sign_ins`.",
                 "example": false,
                 "type": [
                   "boolean",
@@ -1540,6 +1541,17 @@
                 "example": false,
                 "type": "boolean"
               },
+              "same_saml_id": {
+                "description": "The other apps here with the same `saml.id`. Null for an app that uses OpenID Connect, and when they could\nnot be read.",
+                "example": null,
+                "items": {
+                  "$ref": "#/components/schemas/SameSamlId"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
               "set_by_file": {
                 "description": "The configuration file that sets this. Null when none does.",
                 "example": "hallkeep.toml",
@@ -1564,6 +1576,7 @@
               "sign_ins",
               "lacking_names",
               "lacking_names_not_looked_up",
+              "same_saml_id",
               "set_by_file",
               "for_good"
             ],
@@ -6343,6 +6356,27 @@
         ],
         "type": "object"
       },
+      "SameSamlId": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Short"
+          },
+          {
+            "properties": {
+              "another_account": {
+                "description": "Whether a person said that the two are two accounts at their service, each with people of its own.\nOtherwise they count as one: whoever has a name at one is the same person at the other.",
+                "example": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "another_account"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Another app here that calls itself the same."
+      },
       "Saml": {
         "description": "How an app is connected with SAML.",
         "properties": {
@@ -10571,6 +10605,7 @@
                     ],
                     "tell_sign_out_address": null
                   },
+                  "same_saml_id": null,
                   "saml": {
                     "addresses": [
                       {
@@ -10791,6 +10826,7 @@
                     ],
                     "tell_sign_out_address": null
                   },
+                  "same_saml_id": null,
                   "saml": {
                     "addresses": [
                       {
@@ -18249,7 +18285,7 @@
     },
     "/api/v1/organizations/{organization}/people/{person}": {
       "delete": {
-        "description": "They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.",
+        "description": "As a member of it they are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.",
         "operationId": "end_membership",
         "parameters": [
           {
