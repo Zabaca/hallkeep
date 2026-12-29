@@ -1,2 +1,3 @@
-{#- What an organization says in its own words, under its name, so that nobody takes it for Hallkeep's. -#}
-{% if let Some(words) = &look.line %}<figure class="says"><figcaption><bdi>{{ owner }}</bdi> says</figcaption><blockquote dir="auto">{{ words }}</blockquote></figure>{% endif %}
+{#- What an organization says in its own words, under its name, so that nobody takes it for Hallkeep's.
+    A long title is not said again here: the last line has both whole. -#}
+{% if let Some(words) = &look.line %}<figure class="says small"><figcaption>{% if owner.chars().count() > 40 %}The organization{% else %}<bdi>{{ owner }}</bdi>{% endif %} says</figcaption><blockquote dir="auto">{{ words }}</blockquote></figure>{% endif %}

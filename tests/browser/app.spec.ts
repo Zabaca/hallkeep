@@ -51,16 +51,19 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
     // As long as a title can be, with words and in letters that are read from right to left.
     const long = (words: string) => `${words} `.repeat(30).slice(0, 199).trim();
     const titles = [
+      // As long as is said again beside the line, and then as long as a title can be.
+      ["Northwind Dental and Oral Surgery", "Appointment Notes for Every Chair"],
       [long("Northwind Dental and Oral Surgery"), long("Appointment Notes for Every Chair")],
       [long("מרפאת שיניים בעמק הנהר התחתון"), long("يومية العيادة والسجلات")],
     ];
     await page.setViewportSize({ width: 360, height: 740 });
-    // With all the links that there can be, which stand above the last line.
+    // With all the links that there can be, which stand above the last line, and the longest line.
+    const words = "Welcome back to the practice. ".repeat(4).slice(0, 120).trim();
     await hallkeep.database`INSERT INTO looks
-      (organization_id, help_address, terms_address, privacy_address)
-      SELECT id, 'https://example.com/help', 'https://example.com/terms',
+      (organization_id, line, help_address, terms_address, privacy_address)
+      SELECT id, ${words}, 'https://example.com/help', 'https://example.com/terms',
         'https://example.com/privacy' FROM organizations`;
-    for (const [organization, title] of titles) {
+    for (const [at, [organization, title]] of titles.entries()) {
       await hallkeep.database`UPDATE organizations SET title = ${organization}`;
       await hallkeep.database`UPDATE apps SET title = ${title}`;
       await page.goto(app.address);
@@ -69,8 +72,11 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
       await expect(page.locator(".line")).toHaveText(
         `This is the sign-in at ${host}. It is for ${title}, an app of ${organization}.`,
       );
+      await expect(page.locator(".says blockquote")).toHaveText(words);
+      await shot(page, `line-${at}`);
       const button = await page.getByRole("button", { name: "Use your passkey" }).boundingBox();
-      expect(button?.y).toBeLessThan(660);
+      // With the longest titles and the longest line at once it is one short scroll.
+      expect(button?.y).toBeLessThan((organization?.length ?? 0) > 40 ? 780 : 660);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     }

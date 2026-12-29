@@ -265,16 +265,13 @@ code {
 /* An organization's own line of text: quoted, under its name. */
 .says {
   max-width: 34rem;
-  margin: var(--space-4) 0 0;
+  margin: var(--space-3) 0 0;
   padding-inline-start: var(--space-3);
   border-inline-start: 0.1875rem solid var(--edge);
   overflow-wrap: anywhere;
 }
-.says figcaption {
-  font-size: var(--text-small);
-}
 .says blockquote {
-  margin: var(--space-1) 0 0;
+  margin: 0;
 }
 /* What somebody else wrote never looks like the words around it, or a title could say them itself.
    Letters alone will not do it, since some are drawn thin whatever weight is asked for: each title
