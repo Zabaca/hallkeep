@@ -27,6 +27,15 @@ const server = app.listen(0, "127.0.0.1", () => console.log((server.address() as
 `,
 ];
 
+/** The port that it says it listens on. One that does not start says why. */
+async function portOf(node: Bun.Subprocess<"ignore", "pipe", "pipe">): Promise<number> {
+  const { value } = await node.stdout.getReader().read();
+  const said = new TextDecoder().decode(value).trim();
+  if (/^[1-9]\d*$/.test(said)) return Number(said);
+  node.kill();
+  throw new Error(`The program did not start. It wrote: ${said}${await new Response(node.stderr).text()}`);
+}
+
 let program: string;
 beforeAll(async () => {
   const readme = await Bun.file(`${library}/README.md`).text();
@@ -48,8 +57,7 @@ for (const version of ["express", "express4"]) {
     await Bun.write(`${made}/${version}.mjs`, source.replace(/from "express"/, `from "${version}"`));
     const node = Bun.spawn(["node", `${made}/${version}.mjs`], { cwd: library, stdout: "pipe", stderr: "pipe" });
     try {
-      const first = await node.stdout.getReader().read();
-      const port = Number(new TextDecoder().decode(first.value));
+      const port = await portOf(node);
       const ask = async (path: string) => {
         const answer = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(3000) });
         return [answer.status, answer.headers.get("cache-control"), await answer.text()];
