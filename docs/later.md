@@ -575,3 +575,20 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The preview of a look, in CI: the journey lets one sentence of Chromium through on every page (Playwright's own script brings it), so another frame without scripts would go unheard; and the dark picture has no journey | Let it through on the look's page only; the journey is written (`zz43n.spec.ts`) | PR 234 |
 | On a slow machine the first start takes over 20 s, for the steps of the database alone, and says nothing meanwhile | Say "Setting up the database" at the first start | `containers` on ARM, 29 December |
 | An offer of an app is accepted by the command or an agent, not in the console | A button on "From other organizations", some 100 lines | ticket 46b, part 5 |
+| The tests' client asks again when a connection goes under a body over 512 KB, also where the body was not too long | A second try may only end in a refusal: `zz239-line.diff`, tried | PR 239 |
+| A program that sends the API a body that is far too long gets a lost connection in place of "The body is too long" | Read on for a little before closing | PR 239 |
+| `saml_explained::each_fault_of_an_app_is_explained_and_the_fix_mends_it` was red once on a loaded Mac, its message not kept; seven runs since were green | Look when it comes again | PR 239 |
+| Outside logins: apps are not told when one is turned off | Say it to those that listen, when an app asks for it | ticket 44, part 2b |
+| Outside logins: a stranger in the office's own network with made-up codes slows down that office alone | The number stands in the ticket | ticket 44, part 2b |
+| `rounds::nobody_is_sent_round_in_a_circle` was red once on a loaded Mac, by a page with 500 or above; its words were not kept, five runs since were green | Look when it comes again | ticket 44, part 2b |
+| The nights for the fuzz targets: a find is tried again without its target's own options, so one that only takes too much memory goes to `mended` (the night stays red all the same) | Read the options before the second try (`scripts/fuzz-night`) | PR 233 |
+| The nights for the fuzz targets: a target that is renamed or removed takes what was found with it, and the night is green | Red for a folder with finds that no target has. Until then: look into the finds before a target is renamed | PR 233 |
+| The nights read the newest 100 artifacts of a name alone, those of the mutants too | Read all pages | PR 233 |
+| An invitation that brings an app has no look when the app is removed between two reads of the same page | Borne: the next look at the page is right | ticket 43, part g |
+| Apps from other organizations in the console: after "The app has no such role" the page still offers it until it is read again; two roles with one title are two equal choices; the list can come before one's own apps and then moves down | Read the page again; the name beside the title where two are alike; keep its place | ticket 46b, part 5a |
+| Apps from other organizations: the line at the top of the console does not find them, and their list does not say whether one uses SAML | Both | ticket 46b, part 5a |
+| Turning an outside login off, and rules that shut out owners, pass where an owner whom the operator disabled was the only one, and so tell an admin that they are disabled | One answer for both, in the function that both use | PR 240 |
+| Taking access away (`crates/api/src/access.rs:81`) and some texts of the MCP server name SAML alone where an app that does not listen for sign-outs is told nothing either | The words that giving an app up has | PR 242 |
+| SAML: an app that is called by the address and gets the permanent id beside it is told an old id that is an address, and that one is not kept as told | Keep it too (`store/src/saml.rs`); a trial is there | `told-addresses` |
+| While a copy of the version before 0076 still runs, it keeps no address as told | Said in the notes of an update | `told-addresses` |
+| The console's view of a look shows the first step of a sign-in alone, and no button of an outside login | Show both, or say so beside it | ticket 43, part f |

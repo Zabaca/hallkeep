@@ -468,7 +468,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 43] = [
+const SIDES: [(&str, Side); 46] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -479,6 +479,7 @@ const SIDES: [(&str, Side); 43] = [
     ("app_organizations", Side::Again),
     ("app_person_ids", Side::ForGood),
     ("app_sessions", Side::Stay),
+    ("app_their_ids", Side::Again),
     ("apps_that_worked", Side::Again),
     ("asked_access", Side::Stay),
     ("auth_codes", Side::Stay),
@@ -487,6 +488,8 @@ const SIDES: [(&str, Side); 43] = [
     ("email_codes", Side::Again),
     ("front_checks", Side::Again),
     ("front_sessions", Side::Stay),
+    // It brings no app that is gone, and whoever was invited is still invited.
+    ("invitations", Side::Stay),
     ("jobs", Side::Stay),
     ("key_apps", Side::Again),
     ("keys", Side::Stay),
@@ -499,6 +502,8 @@ const SIDES: [(&str, Side); 43] = [
     // A no to one of them still counts.
     ("offers_taken_back", Side::Stay),
     ("oidc_connections", Side::Again),
+    // A customer of it stays, and from then on is nobody's customer.
+    ("organizations", Side::Stay),
     ("pending_requests", Side::Stay),
     ("provisioning", Side::Again),
     // What was shown is worked out anew. Whose an account is by a yes to it is in `app_accounts`.

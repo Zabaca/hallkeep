@@ -1,3 +1,4 @@
+import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { type Read, type ReadList, useList, useRead } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
@@ -34,17 +35,26 @@ export default function Home() {
 
 const useWaiting = () => useList("/approvals", {}, { waiting: true });
 
+type NotCome = Answer<"get", "/not-come/counts">;
+const useNotCome = () => useRead("/not-come/counts", {});
+
 const WhoeverAnswers = () => (
   <Shown
     asked={useList("/access-requests", {})}
     agents={useWaiting()}
     dates={useRead("/leaving", {})}
     saml={useRead("/saml", {})}
+    notCome={useNotCome()}
   />
 );
 /** Whoever reads a date in the API reads it here, also one that is held. */
 const WhoeverReads = () => (
-  <Shown agents={useWaiting()} dates={useRead("/leaving", {})} saml={useRead("/saml", {})} />
+  <Shown
+    agents={useWaiting()}
+    dates={useRead("/leaving", {})}
+    saml={useRead("/saml", {})}
+    notCome={useNotCome()}
+  />
 );
 
 /** What waits stands under the title, which then says how much does. */
@@ -53,11 +63,13 @@ const Shown = ({
   agents,
   dates,
   saml,
+  notCome,
 }: {
   asked?: ReadList<AccessRequest>;
   agents?: ReadList<Approval>;
   dates?: Dates;
   saml?: Read<Login>;
+  notCome?: Read<NotCome>;
 }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
@@ -81,19 +93,21 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const settled = [load, asked?.load, agents?.load, dates?.load, saml?.load].every(
+  const settled = [load, asked?.load, agents?.load, dates?.load, saml?.load, notCome?.load].every(
     (one) => one?.state !== "loading",
   );
+  const brought = notCome?.load.state === "ready" ? notCome.load.value : undefined;
   const { unverified } = organization;
   const onePasskey = organization.onePasskey && organization.role === "owner";
   const trusted =
     organization.may("manage_apps") && saml?.load.state === "ready"
       ? owedOf(saml.load.value)
       : undefined;
+  const write = brought?.is_due === true && organization.may("start_recovery");
   // What is theirs to do stands under the title, which then says so and not what happened.
   // Said once it stands there, which is when the links may be pressed.
-  const owed =
-    list || !settled ? 0 : Number(trusted !== undefined) + Number(unverified) + Number(onePasskey);
+  const theirs = [trusted !== undefined, unverified, onePasskey, write];
+  const owed = list || !settled ? 0 : theirs.filter(Boolean).length;
   return (
     <Page
       title={words.title}
@@ -138,6 +152,16 @@ const Shown = ({
             </div>
           )}
           {dates !== undefined && <Leaving of={dates} />}
+          {brought?.is_due === true && (
+            <div className="home-owed stack-tight">
+              <p>{words.notCome(brought.people, brought.first_password_ends_at)}</p>
+              <p>
+                <a href={addressIn(organization.name, "people?open=not-come")}>
+                  {write ? words.writeToThem : words.seeNotCome}
+                </a>
+              </p>
+            </div>
+          )}
           {jobs.length > 0 && (
             <ul className="jobs" aria-label={words.jobs}>
               {jobs.map((job) => (

@@ -22,10 +22,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::provisioning::{AppSetup, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management, Means, Organizations,
-    OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps,
-    Tries,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, Explains,
+    FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management,
+    Means, Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions,
+    SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -35,6 +35,7 @@ mod approvals;
 mod apps;
 mod asking;
 mod caller;
+mod customers;
 mod departures;
 mod description;
 mod explain;
@@ -50,6 +51,7 @@ mod log;
 mod looks;
 mod mail;
 mod me;
+mod not_come;
 mod organization;
 mod outside_logins;
 mod people;
@@ -88,10 +90,12 @@ pub trait Storage:
     + Mailing
     + Organizations
     + SignUps
+    + Customers
     + FrontChecks
     + Looks
     + Plans
     + Approvals
+    + Arrivals
     + Explains
     + Answers
     + SamlApps
@@ -118,10 +122,12 @@ impl<S> Storage for S where
         + Mailing
         + Organizations
         + SignUps
+        + Customers
         + FrontChecks
         + Looks
         + Plans
         + Approvals
+        + Arrivals
         + Explains
         + Answers
         + SamlApps
@@ -185,11 +191,13 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         mail::routes(),
         organization::routes(),
         sign_ups::routes(),
+        customers::routes(),
         front_check::routes(),
         looks::routes(),
         plans::routes(),
         approvals::routes(),
         explain::routes(),
+        not_come::routes(),
         recovery::routes(),
         asking::routes(),
         saml_keys::routes(),
@@ -217,6 +225,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         asking::NAMES,
         log::NAMES,
         saml_keys::NAMES,
+        customers::NAMES,
         outside_logins::NAMES,
     ]
     .into_iter()
