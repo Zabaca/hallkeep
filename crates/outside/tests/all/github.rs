@@ -8,11 +8,11 @@ use crate::fake::{Fake, NOW, RETURNS_TO, US};
 const PERSON: &str = "https://api.github.com/user";
 const ADDRESSES: &str = "https://api.github.com/user/emails?per_page=100";
 
-fn person() -> Value {
+pub fn person() -> Value {
     json!({ "login": "robin-vega", "id": 5_000_042, "type": "User", "name": "Robin Vega", "email": null })
 }
 
-fn github(person: &Value) -> Fake {
+pub fn github(person: &Value) -> Fake {
     let mut fake = Fake::honest();
     fake.exchanged.1 =
         json!({ "access_token": "their-token", "scope": "user:email", "token_type": "bearer" });

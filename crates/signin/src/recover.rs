@@ -23,7 +23,7 @@ use crate::hashing::Sets;
 use crate::means::{New, check, new_password, wrong_code};
 use crate::pages::{
     AskRecoveryPage, Frame, KeysShown, RecoverPage, RecoverPasswordPage, RecoveryAskedPage, Wrong,
-    show, show_as,
+    said_of, show, show_as,
 };
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::typed_address;
@@ -170,6 +170,7 @@ fn page_of(
         old: None,
         takes_password: found.takes_password && found.address.is_some(),
         opens: found.opens,
+        accounts: found.accounts.iter().map(said_of).collect(),
         wrong,
     }
 }
@@ -470,6 +471,7 @@ fn password_page_of(
         had_password: found.replaces_password(true),
         is_new: found.has_nothing_before(),
         keys: KeysShown::of(keys),
+        accounts: found.accounts.iter().map(said_of).collect(),
         old,
         wrong,
         wrong_old,

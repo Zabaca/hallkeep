@@ -8,9 +8,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AppId, Attempt, CameFrom, FullySignedIn, MeansVersion, MembershipId, Method, Missing,
-    NewJob, NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow,
-    SecondStep, SessionId, SessionRow, SignedInBy, Storage,
+    Acting, AppId, Attempt, CameFrom, ConnectedAccount, FullySignedIn, MeansVersion, MembershipId,
+    Method, Missing, NewJob, NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId,
+    Rules, RulesRow, SecondStep, SessionId, SessionRow, SignedInBy, Storage,
 };
 
 /// How long the state between the two steps of a sign-in is good for.
@@ -535,6 +535,8 @@ pub struct Recovering {
     pub opens: Vec<String>,
     /// Whether they were brought from another login and have not signed in here yet.
     pub is_first: bool,
+    /// The accounts at other servers that get somebody in as them. None are told while something is needed.
+    pub accounts: Vec<ConnectedAccount>,
 }
 
 impl Recovering {
@@ -546,7 +548,11 @@ impl Recovering {
             second_step,
             ..
         } = self.has;
-        self.is_first && passkeys == 0 && password_since.is_none() && !second_step
+        self.is_first
+            && passkeys == 0
+            && password_since.is_none()
+            && !second_step
+            && self.accounts.is_empty()
     }
 
     /// Whether their second step goes. Whoever comes back with a password would be asked for one that
@@ -724,6 +730,10 @@ pub enum MeansChange {
         hash: String,
     },
     RemovePassword,
+    /// An account at another server that they connected, or somebody else did in a session of theirs.
+    TakeAccountOff {
+        id: Uuid,
+    },
     /// The secret of an app, which counts for nothing until it was seen to work. It belongs to the
     /// session that it is shown in, and no other is shown it.
     BeginTotp {

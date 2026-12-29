@@ -1220,6 +1220,28 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginRemoved { login, set_up } => {
             format!("removed the outside login {}", leads_to(login, set_up))
         }
+        Event::OutsideLoginConnected { login } => {
+            format!("connected an account of theirs at {}", login.name)
+        }
+        Event::OutsideLoginDisconnected { login } => {
+            format!("took off the account that they had at {}", login.name)
+        }
+        Event::OutsideLoginFailed {
+            login,
+            why,
+            brought_by_browser,
+        } => {
+            let fault = hallkeep_outside::Fault::named(why);
+            let why = fault.map_or(why.clone(), |fault| fault.to_string());
+            let login = &login.name;
+            if *brought_by_browser {
+                format!(
+                    "could not come in by the outside login {login}. Only the browser says why, and anybody can write that: try the login before you change anything. It says: {why}"
+                )
+            } else {
+                format!("could not come in by the outside login {login}. {why}")
+            }
+        }
         // 32c
         Event::SamlPersonIdChanged {
             app, member, was, ..

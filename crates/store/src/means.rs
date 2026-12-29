@@ -37,7 +37,7 @@ use crate::tries::{person as of_person, site};
 const CAN_BE_UNDER_WAY: Duration = Duration::days(2);
 
 /// Has nobody's id, for work that is done for someone who is not there.
-fn nobody() -> PersonId {
+pub(crate) fn nobody() -> PersonId {
     PersonId::from_uuid(Uuid::nil())
 }
 
@@ -646,6 +646,7 @@ impl Means for Store {
             if !keeps_old {
                 tx.remove_all("passkeys", &Event::PasskeyRemoved).await?;
                 tx.remove_all("passwords", &Event::PasswordRemoved).await?;
+                tx.take_accounts_off().await?;
                 // Before the sessions, as when someone is disabled, and also those that would outlast
                 // signing out.
                 sqlx::query("SELECT end_admissions_of($1, NULL)")
@@ -1123,6 +1124,7 @@ impl Tx<AsPerson> {
             step_since,
             codes_made_at,
             addresses,
+            accounts: self.own_accounts().await?,
         })
     }
 
@@ -1149,6 +1151,7 @@ impl Tx<AsPerson> {
                     self = self.take_back(address, Some(session), now).await?;
                     self.gives_no_more(address, now).await?;
                 }
+                Opens::Account(account) => self.take_account_off(account).await?,
             }
         }
         Ok(self)
@@ -1287,6 +1290,16 @@ impl Tx<AsPerson> {
                 }
                 self.remove_all("passwords", &Event::PasswordRemoved)
                     .await?;
+                true
+            }
+            // They have just shown means of their own, so it is not their last way in. Where the organization
+            // takes nothing else, they connect it again.
+            MeansChange::TakeAccountOff { id } => {
+                let accounts = self.own_accounts().await?;
+                let Some(account) = accounts.iter().find(|one| one.id == *id) else {
+                    return Ok(Changed::Gone);
+                };
+                self.take_account_off(account).await?;
                 true
             }
             MeansChange::BeginTotp { id, sealed } => {
@@ -1687,11 +1700,17 @@ impl Tx<AsPerson> {
         let recovery = self.recovery_row(Some((link, browser)), now).await?;
         let (belongs_to, has) = (self.belongs_to().await?, self.has().await?);
         let mut rules = belongs_to.iter().map(|row| &row.rules);
+        let needs = recovery_needs(&belongs_to, &has, &recovery);
         Ok(Some(Recovering {
             person: PersonId::from_uuid(self.person()),
             name,
             address,
-            needs: recovery_needs(&belongs_to, &has, &recovery),
+            accounts: if needs.is_none() {
+                self.own_accounts().await?
+            } else {
+                Vec::new()
+            },
+            needs,
             shown: recovery.shown,
             takes_password: rules.any(|rules| rules.methods.contains(&Method::Password)),
             opens: Vec::new(),
