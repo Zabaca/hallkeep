@@ -91,6 +91,12 @@ export const words = {
     removing: "Removing…",
     removeTitle: (name: string) => `Remove ${name}?`,
     removeLost: "Its settings and its secret. One that is made again has another return address.",
+    removePeople: (count: number) =>
+      count === 1 ? "1 person loses this way in." : `${count} people lose this way in.`,
+    removeAgents: (count: number) =>
+      count === 1
+        ? "1 agent that it let in goes on, and can no longer be found by it."
+        : `${count} agents that it let in go on, and can no longer be found by it.`,
     keep: (name: string) => `Keep ${name}`,
     removed: (name: string) => `${name} is removed`,
   },
@@ -120,6 +126,9 @@ export const words = {
       count === 1 ? "1 agent that it let in goes on." : `${count} agents that it let in go on.`,
     more: "Whoever came in by it may also have invited somebody or made them an admin.",
     log: "See what was done in the audit log",
+    endThem: (count: number) => (count === 1 ? "End that agent" : `End these ${count} agents`),
+    ending: "Ending…",
+    ended: (count: number) => (count === 1 ? "The agent is ended" : `${count} agents are ended`),
     turnOff: (name: string) => `Turn off ${name}`,
     turning: "Turning off…",
     turned: (name: string) => `${name} is off`,

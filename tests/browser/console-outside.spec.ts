@@ -102,8 +102,31 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
   await page.getByRole("button", { name: "Turn off Google" }).press("Enter");
   await expect(beside(page)).toContainText("Off.");
   await shown(page, "outside-off");
+  // An account that was somebody else's goes from the person, and belongs to nobody.
+  const connect = async (name: string) => {
+    const [{ member }] = await hallkeep.database`
+      INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, address, connected_at)
+      SELECT gen_random_uuid(), m.organization_id, m.person_id, ${id}::uuid, 'https://accounts.google.com',
+        ${name}, m.address, now() FROM memberships m WHERE m.name = ${name}
+      RETURNING (SELECT id::text FROM memberships WHERE memberships.person_id = outside_people.person_id) AS member`;
+    return member as string;
+  };
+  const sam = await connect("Sam Whitlock");
+  await page.goto(`${home}/people?open=person.${sam}`);
+  await expect(beside(page)).toContainText("Accounts at outside logins");
+  await shown(page, "outside-accounts");
+  await page.getByRole("button", { name: "It was not theirs" }).press("Enter");
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("It gets nobody in as Sam Whitlock any more.");
+  await dialog.getByRole("button", { name: "Remove the account" }).click();
+  await expect(beside(page)).not.toContainText("Accounts at outside logins");
+
+  // One with people on it goes too, and says who loses a way in before it does.
+  await connect("Jonas Weber");
+  await page.goto(`${home}/settings?open=outside.${id}`);
   await page.getByRole("button", { name: "Remove Google" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Remove Google" }).click();
+  await expect(dialog).toContainText("1 person loses this way in.");
+  await dialog.getByRole("button", { name: "Remove Google" }).click();
   await expect(title(page)).toHaveText("Everything here is as usual");
 
   await page.goto(`${home}/settings?open=new-outside.github`);

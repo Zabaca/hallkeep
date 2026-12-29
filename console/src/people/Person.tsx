@@ -5,6 +5,7 @@ import { Section, Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { ActionButton, Button } from "../kit/Button.tsx";
 import { HappenedTo } from "../log/Happened.tsx";
+import { Accounts } from "./Accounts.tsx";
 import { Belongs } from "./Belongs.tsx";
 import { Details } from "./Details.tsx";
 import { Left } from "./Left.tsx";
@@ -53,6 +54,7 @@ const Here = ({ it, read }: { it: Shown; read: Read<Shown> }) => {
       <Opens id={it.id} />
       <Belongs person={it} />
       <Signing person={it} />
+      {organization.may("change_organization") && <Accounts person={it} />}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>
           <HappenedTo id={it.id} />

@@ -29,12 +29,19 @@ export const LetIn = ({ login }: { login: Login }) => {
   if (!login.enabled && !some) return null;
   const agents = said?.agents ?? [];
   const log = addressIn(organization.name, "audit-log");
+  // One that is off already stays so, and the agents end all the same.
+  const turnOff = async () => {
+    const body = ticked.length > 0 ? { end_agents: [...ticked] } : {};
+    await api.post("/outside-logins/{outside_login}/turn-off", at, body);
+    setTicked([]);
+    await readAgain();
+  };
   return (
     <Section title={login.enabled ? words.off.title : words.off.letIn}>
       {login.enabled && <p>{words.off.does}</p>}
       {read.load.state === "failed" && <ProblemView problem={read.load.problem} />}
       {said !== undefined && <Counts said={said} />}
-      {login.enabled && organization.may("manage_agents") && agents.length > 0 && (
+      {organization.may("manage_agents") && agents.length > 0 && (
         <Checks
           name="end_agents"
           legend={words.off.agents}
@@ -48,7 +55,7 @@ export const LetIn = ({ login }: { login: Login }) => {
           }))}
         />
       )}
-      {!login.enabled && agents.length > 0 && (
+      {!login.enabled && agents.length > 0 && !organization.may("manage_agents") && (
         <>
           <p>{words.off.goOn(said?.agents_in_all ?? agents.length)}</p>
           <Lines label={words.off.agents}>
@@ -60,6 +67,17 @@ export const LetIn = ({ login }: { login: Login }) => {
           </Lines>
         </>
       )}
+      {!login.enabled && ticked.length > 0 && (
+        <ActionButton
+          tone="danger"
+          label={words.off.endThem(ticked.length)}
+          busyLabel={words.off.ending}
+          action={async () => {
+            await turnOff();
+            say(words.off.ended(ticked.length));
+          }}
+        />
+      )}
       <p>
         {words.off.more} <a href={log}>{words.off.log}</a>
       </p>
@@ -69,11 +87,8 @@ export const LetIn = ({ login }: { login: Login }) => {
           label={words.off.turnOff(login.title)}
           busyLabel={words.off.turning}
           action={async () => {
-            const body = ticked.length > 0 ? { end_agents: [...ticked] } : {};
-            await api.post("/outside-logins/{outside_login}/turn-off", at, body);
+            await turnOff();
             say(words.off.turned(login.title));
-            setTicked([]);
-            await readAgain();
           }}
         />
       )}

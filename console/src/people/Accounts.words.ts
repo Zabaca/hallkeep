@@ -1,0 +1,15 @@
+export const words = {
+  title: "Accounts at outside logins",
+  takenOff: (server: string) => `Taken off, ${server}`,
+  since: (date: string) => `Since ${date}`,
+  notIt: "It was not theirs",
+  notItSaid: (login: string) => `${login}: it was not theirs`,
+  removeTitle: (name: string) => `Remove this account from ${name}?`,
+  removeLost: (name: string) => `It gets nobody in as ${name} any more.`,
+  signedOut: (name: string) => `Whoever signed in by it as ${name} is signed out.`,
+  note: "It belongs to nobody then, and whoever it is can connect it. Keys and agents made while it was here go on: the audit log has them.",
+  keep: "Keep it",
+  yes: "Remove the account",
+  removing: "Removing…",
+  removed: (name: string) => `The account is removed from ${name}`,
+} as const;

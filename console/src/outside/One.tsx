@@ -52,6 +52,9 @@ const Whole = ({
   const may = useOrganization().may("change_organization");
   const { close } = useOpen();
   const stage = stageOf(login);
+  // What goes with it is read before there is a yes to its removal.
+  const came = useRead("/outside-logins/{outside_login}/let-in", { outside_login: login.id });
+  const counts = came.load.state === "ready" ? came.load.value : undefined;
   // Nothing of it is set up or removed here (ticket 45).
   if (stage === "saml") return <p>{words.one.saml}</p>;
   const address = ready([
@@ -100,7 +103,15 @@ const Whole = ({
           <Confirm
             trigger={words.one.remove(login.title)}
             title={words.one.removeTitle(login.title)}
-            lost={[words.one.removeLost]}
+            lost={[
+              words.one.removeLost,
+              ...(counts?.people.connected
+                ? [words.one.removePeople(counts.people.connected)]
+                : []),
+              ...(counts?.people.no_way ? [words.off.noWay(counts.people.no_way)] : []),
+              ...(counts?.agents_in_all ? [words.one.removeAgents(counts.agents_in_all)] : []),
+            ]}
+            waits={counts === undefined}
             no={words.one.keep(login.title)}
             yes={{
               label: words.one.remove(login.title),
