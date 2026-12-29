@@ -178,6 +178,14 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_app: Option<Mention<AppId>>,
     },
+    /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
+    OrganizationEnded {
+        organization: Mention<OrganizationId>,
+    },
+    /// Whoever runs Hallkeep took its end back.
+    OrganizationBroughtBack {
+        organization: Mention<OrganizationId>,
+    },
     /// Somebody signed up to an app, and belongs here since.
     SignedUp {
         member: Named<MembershipId>,
@@ -873,6 +881,8 @@ impl Event {
             // 32b. The one before signs no more.
             | Self::SamlKeyActivated { .. }
             | Self::SamlKeyEnded { .. }
+            // 40
+            | Self::OrganizationEnded { .. }
             // 44
             | Self::OutsideLoginRemoved { .. }
             // 12
@@ -887,6 +897,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::RecoveryLinkMade { .. }
@@ -1058,6 +1069,8 @@ impl Event {
         "account_answered",
         // 40
         "signed_up",
+        "organization_ended",
+        "organization_brought_back",
         // 44
         "outside_login_added",
         "outside_login_changed",
@@ -2009,6 +2022,18 @@ mod tests {
                     set_up: whole,
                 },
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
+            ),
+            (
+                Event::OrganizationEnded {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_ended", "organization": northwind }),
+            ),
+            (
+                Event::OrganizationBroughtBack {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_brought_back", "organization": northwind }),
             ),
             (
                 Event::SignUpTurnedOn {

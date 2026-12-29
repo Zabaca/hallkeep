@@ -14,8 +14,8 @@ use axum::http::{HeaderMap, Request};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::{
-    Acting, CameFrom, ConnectedFrom, LetsIn, Management, NewKey, NewOutsideLogin, OutsideKind,
-    OutsideLoginChange, OutsideLoginId, OutsideLoginSettings, OutsideLogins, Role,
+    Acting, CameFrom, ConnectedFrom, LetsIn, Management, NewKey, NewOutsideLogin, Organizations,
+    OutsideKind, OutsideLoginChange, OutsideLoginId, OutsideLoginSettings, OutsideLogins, Role,
     SealedOutsideSecret, SessionId,
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind, outside_secret_place};
@@ -592,6 +592,45 @@ async fn a_try_counts_for_the_login_as_it_was() {
     removed.unwrap();
     let page = all.returns(&admin, &query).await;
     assert_eq!(page.status, 400, "{}", page.body);
+}
+
+/// Refusals R53 and R60: an organization that ended while somebody was on the way is shut to them too, the other server
+/// is not asked, and what it had of its logins goes with it.
+#[tokio::test]
+async fn nobody_comes_back_to_an_organization_that_has_ended() {
+    let all = All::start().await;
+    let admin = all.admin().await;
+    let (store, database) = (&all.fixture.store, &all.fixture.database);
+    let of_it = |table: &str| {
+        let whose = all.fixture.a.organization;
+        format!("SELECT count(*) FROM {table} WHERE organization_id = '{whose}'")
+    };
+    let (query, _on_the_way) = (all.goes(&admin).await, all.goes(&admin).await);
+    let name = "SELECT name FROM organizations WHERE id = ";
+    let name = format!("{name}'{}'", all.fixture.a.organization);
+    let name = database.value(name).await;
+    store.end_organization(&all.by, &name).await.unwrap();
+    let page = all.returns(&admin, &query).await;
+    assert_eq!(page.status, 404, "{}", page.body);
+    leads_nowhere(&page);
+    let asked = all.theirs.asked.lock().unwrap().join(" ");
+    assert!(!asked.contains("/token"), "{asked}");
+    let page = all.asks(&admin, &all.page(), None).await;
+    assert_eq!(page.status, 404, "{}", page.body);
+
+    let tables = ["outside_begun", "outside_secrets", "outside_logins"];
+    for table in tables {
+        assert_ne!(database.value(of_it(table)).await, "0", "{table}");
+    }
+    // Offers that were taken back are kept for a day, and gone by then.
+    let long_ago = "SET session_replication_role = replica;
+        UPDATE organization_ends SET ended_at = now() - interval '31 days';
+        DELETE FROM offers_taken_back";
+    database.run(long_ago).await;
+    assert_eq!(store.remove_ended().await.unwrap().len(), 1);
+    for table in tables {
+        assert_eq!(database.value(of_it(table)).await, "0", "{table}");
+    }
 }
 
 /// Refusal R60: a try is for an owner or an admin of its own organization. Everybody else reads the same as for a login

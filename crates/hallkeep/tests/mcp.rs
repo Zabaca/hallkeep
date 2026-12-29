@@ -1531,7 +1531,10 @@ fn about_a_person(
             "patch" | "delete",
             "/apps/{app}/roles/{app_role}" | "/groups/{group}" | "/outside-logins/{outside_login}",
         )
-        | ("post", "/apps" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept")
+        | (
+            "post",
+            "/apps" | "/end" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept",
+        )
         | (
             "post",
             "/apps/{app}/front-check"
