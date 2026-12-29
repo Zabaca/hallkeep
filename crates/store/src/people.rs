@@ -188,6 +188,15 @@ pub enum Vouched {
     Another,
 }
 
+/// Why the word of whoever runs the machine would not give somebody their address back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoWayBack {
+    /// They never gave it themselves, and belong to other organizations too.
+    OnlyShown,
+    /// Others of the same organization have it as well.
+    SeveralHaveIt,
+}
+
 /// Somebody who has an address, with their places.
 struct Candidate {
     person: PersonId,
@@ -236,6 +245,28 @@ impl Candidate {
     /// they gave up came from them once, and the operator is told to ask them.
     fn can_be_vouched_for(&self) -> bool {
         self.is_verified || self.gave_it || self.gave_it_up_at.is_some() || self.places.len() == 1
+    }
+}
+
+/// Whom the word of whoever runs the machine would be for, of those who have an address, or why for nobody.
+fn the_one(all: Vec<Candidate>) -> std::result::Result<Candidate, Vouched> {
+    let (mut all, only_shown): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(Candidate::can_be_vouched_for);
+    // Whoever gave it up is not in the way of somebody who did not.
+    if all.iter().any(|one| one.gave_it_up_at.is_none()) {
+        all.retain(|one| one.gave_it_up_at.is_none());
+    }
+    match (all.pop(), all.is_empty()) {
+        (Some(one), true) => Ok(one),
+        (Some(last), false) => {
+            all.push(last);
+            Err(Vouched::Which(all.iter().map(Candidate::shown).collect()))
+        }
+        (None, _) if only_shown.is_empty() => Err(Vouched::Nobody),
+        (None, _) => {
+            let shown = only_shown.iter().map(Candidate::shown).collect();
+            Err(Vouched::OnlyShown(shown))
+        }
     }
 }
 
@@ -311,23 +342,9 @@ impl Store {
             if let Some(name) = organization {
                 all.retain(|one| one.places.iter().any(|at| at.organization.name == name));
             }
-            let (mut all, only_shown): (Vec<_>, Vec<_>) =
-                all.into_iter().partition(Candidate::can_be_vouched_for);
-            // Whoever gave it up is not in the way of somebody who did not.
-            if all.iter().any(|one| one.gave_it_up_at.is_none()) {
-                all.retain(|one| one.gave_it_up_at.is_none());
-            }
-            let one = match all.as_slice() {
-                [] if !only_shown.is_empty() => {
-                    let shown = only_shown.iter().map(Candidate::shown).collect();
-                    return Ok((tx, Vouched::OnlyShown(shown)));
-                }
-                [] => return Ok((tx, Vouched::Nobody)),
-                [one] => one,
-                several => {
-                    let several = several.iter().map(Candidate::shown).collect();
-                    return Ok((tx, Vouched::Which(several)));
-                }
+            let one = match the_one(all) {
+                Ok(one) => one,
+                Err(why) => return Ok((tx, why)),
             };
             if one.is_verified {
                 return Ok((tx, Vouched::Before(one.shown())));
@@ -464,6 +481,30 @@ impl Tx<System> {
             return Ok(vec![all.swap_remove(at)]);
         }
         Ok(all)
+    }
+
+    /// Why this address could not be given to this person of the organization once it was taken back from whom it
+    /// counts for now, or None when it could: as [`Store::vouch`] would choose then.
+    pub(crate) async fn why_not_given_back(
+        &mut self,
+        address: &str,
+        person: PersonId,
+        organization: OrganizationId,
+    ) -> Result<Option<NoWayBack>> {
+        let mut all = self.places_with(address, false).await?;
+        all.retain(|one| {
+            one.places
+                .iter()
+                .any(|at| at.organization.id == organization)
+        });
+        for one in &mut all {
+            one.is_verified = false;
+        }
+        Ok(match the_one(all) {
+            Ok(one) if one.person == person => None,
+            Ok(_) | Err(Vouched::Which(_)) => Some(NoWayBack::SeveralHaveIt),
+            Err(_) => Some(NoWayBack::OnlyShown),
+        })
     }
 
     /// Whoever has shown that it is theirs, also when they have left.

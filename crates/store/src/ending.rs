@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use hallkeep_core::{
     Acting, AppChange, AppId, EndedOrganization, Event, Mention, OrganizationFailure,
-    OrganizationId, Permission, Ref, Role, Through,
+    OrganizationId, Permission, PersonId, Ref, Role, Through,
 };
 use sqlx::AssertSqlSafe;
 use time::OffsetDateTime;
@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
+use crate::people::NoWayBack;
 use crate::scope::{InOrganization, System, Tx};
 use crate::tokens::Ended;
 
@@ -104,6 +105,8 @@ const ITS_OWN: &[&str] = &["organization_id"];
 pub struct AddressWent {
     pub name: String,
     pub address: String,
+    /// Why it cannot be given back to them, if so. Taken from whom it counts for now, it would be nobody's.
+    pub no_way_back: Option<NoWayBack>,
 }
 
 /// Only whoever is there in person: no key has this, whatever its role, and so no app's program either.
@@ -249,8 +252,8 @@ impl Store {
         ended_at: OffsetDateTime,
     ) -> Result<Vec<AddressWent>> {
         self.system(System::Operator, |mut tx| async move {
-            let went: Vec<(String, String)> = sqlx::query_as(
-                "SELECT m.name::text, e.address::text FROM memberships m
+            let went: Vec<(Uuid, String, String)> = sqlx::query_as(
+                "SELECT m.person_id, m.name::text, e.address::text FROM memberships m
                 JOIN person_emails e ON e.person_id = m.person_id
                 WHERE m.organization_id = $1 AND m.ended_at IS NULL AND e.given_up_at IS NULL
                     AND EXISTS (SELECT FROM person_emails o WHERE o.address_key = e.address_key
@@ -261,9 +264,17 @@ impl Store {
             .bind(ended_at)
             .fetch_all(tx.connection())
             .await?;
-            let went = went.into_iter();
-            let went = went.map(|(name, address)| AddressWent { name, address });
-            Ok((tx, went.collect()))
+            let mut all = Vec::new();
+            for (person, name, address) in went {
+                let person = PersonId::from_uuid(person);
+                let no_way_back = tx.why_not_given_back(&address, person, id).await?;
+                all.push(AddressWent {
+                    name,
+                    address,
+                    no_way_back,
+                });
+            }
+            Ok((tx, all))
         })
         .await
     }

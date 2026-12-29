@@ -9,12 +9,12 @@ use sqlx::Executor;
 use time::Duration;
 
 use super::*;
-use crate::Vouched;
 use crate::changes::{functions_with, in_all_files};
 use crate::error::Error;
 use crate::manage::tests::{agent, inside};
 use crate::scope::Settings;
 use crate::testing::{Fixture, Member, Side, hurried};
+use crate::{NoWayBack, Vouched};
 
 fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
@@ -1165,4 +1165,98 @@ async fn it_is_found_whose_address_went_to_somebody_else_since_the_end() {
     );
     database.run(left).await;
     assert_eq!(went(since).await, none);
+}
+
+/// Whether it could be given back is what `vouch` would say once nobody counts as having it.
+#[tokio::test]
+async fn it_is_said_where_an_address_that_went_cannot_be_given_back() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let name = name_of(&fixture, a).await;
+    let since = now() - time::Duration::days(3);
+    // `shared` belongs to another organization too, `member` to this one alone.
+    let (member, shared) = (a.member.person, fixture.shared);
+    let new = format!(
+        "INSERT INTO people (id, name) VALUES (md5('new')::uuid, 'New');
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+        VALUES (gen_random_uuid(), '{}', md5('new')::uuid, 'New', 'new@example.com')",
+        fixture.b.organization
+    );
+    database.run(new).await;
+    let never_gave = "given = false";
+    let gave = "given = true";
+    let gave_up = "given = false, given_up_at = now()";
+    let only_shown = Some(NoWayBack::OnlyShown);
+    let several = Some(NoWayBack::SeveralHaveIt);
+    for (who, ways) in [
+        (vec![(member, gave)], vec![None]),
+        (vec![(member, never_gave)], vec![None]),
+        (vec![(shared, gave)], vec![None]),
+        (vec![(shared, never_gave)], vec![only_shown]),
+        (vec![(member, gave), (shared, gave)], vec![several, several]),
+        // The word would be for the one who can have it, and not for the other.
+        (
+            vec![(member, gave), (shared, never_gave)],
+            vec![None, several],
+        ),
+        // Whoever gave it up is not named, and is in the way only of whoever never gave it.
+        (vec![(member, gave_up), (shared, gave)], vec![None]),
+        (vec![(member, gave_up), (shared, never_gave)], vec![several]),
+    ] {
+        let mut rows = "DELETE FROM person_emails WHERE address = 'went@example.com';
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), md5('new')::uuid, 'went@example.com', now());"
+            .to_owned();
+        for (person, set) in &who {
+            let person = person.as_uuid();
+            rows += &format!(
+                "INSERT INTO person_emails (id, person_id, address)
+                VALUES (gen_random_uuid(), '{person}', 'went@example.com');
+                UPDATE person_emails SET {set}
+                WHERE address = 'went@example.com' AND person_id = '{person}';"
+            );
+        }
+        database.run(rows).await;
+        let went = store.whose_address_went(a.organization, since).await;
+        let mut found: Vec<_> = went.unwrap().iter().map(|one| one.no_way_back).collect();
+        // Those that can have it first, whatever they are called.
+        found.sort_by_key(Option::is_some);
+        assert_eq!(found, ways, "{who:?}");
+
+        let taken = store.take_back_address("went@example.com", now()).await;
+        assert!(taken.unwrap().is_some());
+        let vouched = store.vouch("went@example.com", Some(&name), true, now());
+        let vouched = vouched.await.unwrap();
+        let is_given = matches!(vouched, Vouched::Now(..));
+        let is_refused = matches!(vouched, Vouched::Which(_) | Vouched::OnlyShown(_));
+        // Given to somebody who is not named, in the last case.
+        let is_to_another = who.iter().any(|(_, set)| *set == gave_up) && ways == [several];
+        assert_eq!(
+            is_given,
+            ways.contains(&None) || is_to_another,
+            "{who:?} {vouched:?}"
+        );
+        assert_eq!(is_refused, !is_given, "{who:?} {vouched:?}");
+    }
+
+    // Whom it counts for now belongs here too, and never gave it: without it they are in nobody's way.
+    let here_too = format!(
+        "INSERT INTO memberships (id, organization_id, person_id, name, address)
+        VALUES (gen_random_uuid(), '{}', md5('new')::uuid, 'New', 'other@example.com');
+        DELETE FROM person_emails WHERE address = 'went@example.com';
+        INSERT INTO person_emails (id, person_id, address, given, verified_at)
+        VALUES (gen_random_uuid(), md5('new')::uuid, 'went@example.com', false, now()),
+            (gen_random_uuid(), '{}', 'went@example.com', true, NULL)",
+        a.organization,
+        member.as_uuid()
+    );
+    database.run(here_too).await;
+    let went = store.whose_address_went(a.organization, since).await;
+    let went: Vec<_> = went.unwrap().iter().map(|one| one.no_way_back).collect();
+    assert_eq!(went, [None]);
+    let taken = store.take_back_address("went@example.com", now()).await;
+    assert!(taken.unwrap().is_some());
+    let vouched = store.vouch("went@example.com", Some(&name), true, now());
+    let vouched = vouched.await.unwrap();
+    assert!(matches!(vouched, Vouched::Now(..)), "{vouched:?}");
 }

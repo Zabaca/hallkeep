@@ -994,7 +994,7 @@ async fn whoever_brings_one_back_is_told_when_nobody_began_anew_and_when_that_is
     signs_up_to(&place, "notes", ROBIN, 1).await;
     let (good, said) = command(&back_json);
     assert!(good, "{said}");
-    let gone = json!([{ "name": "Robin New", "address": ROBIN }]);
+    let gone = json!([{ "name": "Robin New", "address": ROBIN, "no_way_back": null }]);
     assert_eq!(read(&said)["address_went"], gone, "{said}");
 
     // Refusal: it does not say that nobody did when it could not look.
@@ -1014,11 +1014,59 @@ async fn whoever_brings_one_back_is_told_when_nobody_began_anew_and_when_that_is
             assert!(read(&said)["not_looked"].is_string(), "{said}");
         } else {
             assert!(
-                said.contains("--take-back") && !said.contains("still is"),
+                said.contains("\"hallkeep vouch ADDRESS\"") && !said.contains("still is"),
                 "{said}"
             );
         }
         let ended = "SELECT count(*) FROM organization_ends WHERE taken_back_at IS NULL";
         assert_eq!(place.value(ended).await, "0");
     }
+}
+
+/// Refusal: where the address could not be given back, no command is printed that takes it away. Otherwise neither
+/// would have it.
+#[tokio::test]
+async fn no_command_is_printed_that_takes_an_address_and_cannot_give_it_back() {
+    const ROBIN: &str = "robin.new@example.com";
+    let mut place = Place::open().await;
+    let theirs = with_wiki(&mut place).await;
+    let theirs = theirs.as_str();
+    let command = |more: &[&str]| support::run(&place.server.database, more);
+    signs_up_to(&place, "wiki", ROBIN, 0).await;
+    assert!(command(&["end-organization", theirs, "--yes"]).0);
+    place.run(ENDED_A_MINUTE_AGO).await;
+    signs_up_to(&place, "notes", ROBIN, 1).await;
+    // Robin of Wiki was only vouched for, and belongs to Northwind Dental too by now.
+    let two_places = "UPDATE person_emails SET given = false
+            WHERE address = 'robin.new@example.com' AND verified_at IS NULL;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT gen_random_uuid(), o.id, e.person_id, 'Robin New', 'robin@example.com'
+            FROM person_emails e, organizations o WHERE o.name = 'northwind-dental'
+                AND e.address = 'robin.new@example.com' AND e.verified_at IS NULL";
+    let counts = "SELECT count(*) FROM person_emails WHERE address = 'robin.new@example.com'
+        AND verified_at IS NOT NULL";
+    place.run(two_places).await;
+    let (good, said) = command(&["end-organization", theirs, "--take-back"]);
+    assert!(
+        good && said.contains("Robin New, robin.new@example.com"),
+        "{said}"
+    );
+    assert!(said.contains("they never gave it themselves"), "{said}");
+    assert!(!said.contains("hallkeep vouch"), "{said}");
+    assert_eq!(place.value(counts).await, "1");
+    assert!(command(&["end-organization", theirs, "--yes"]).0);
+    let ago = "SET session_replication_role = replica;
+        UPDATE organization_ends SET ended_at = ended_at - interval '1 hour'";
+    place.run(ago).await;
+    let (good, said) = command(&["end-organization", theirs, "--take-back", "--json"]);
+    assert!(good, "{said}");
+    let said = serde_json::from_str::<serde_json::Value>(&said).unwrap();
+    assert_eq!(
+        said["address_went"][0]["no_way_back"], "address_only_shown",
+        "{said}"
+    );
+    // It is so: whoever gave their word all the same would be refused once nobody else has it.
+    assert!(command(&["vouch", ROBIN, "--take-back"]).0);
+    let (good, said) = command(&["vouch", ROBIN, "--organization", theirs, "--yes"]);
+    assert!(!good && said.contains("[address_only_shown]"), "{said}");
 }
