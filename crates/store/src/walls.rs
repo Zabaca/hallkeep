@@ -99,6 +99,7 @@ removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
 saml_addresses    | siud |      |      |      | find_app s
 saml_app_ids      | siu  |      |      |      |
+saml_apps_staying | siud |      |      |      |
 saml_connections  | siud |      |      |      | find_app s
 saml_keys         | siud |      |      |      |
 saml_names        | si   |      |      |      |

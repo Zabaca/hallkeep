@@ -889,6 +889,7 @@ mod tests {
         AppSessionId, OrganizationId, PersonId, ProofRow, Proven, SecondStep, Sessions, SignedInBy,
         decide_again,
     };
+    use sqlx::migrate::Migration;
     use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1369,17 +1370,13 @@ mod tests {
 
     /// Brings an empty database to where it was before one of the migrations.
     async fn migrate_before(version: i64, url: &str) {
-        migrate_only(|one| one < version, url).await;
+        migrate_only(|one| one.version < version, url).await;
     }
 
-    async fn migrate_only(which: impl Fn(i64) -> bool, url: &str) {
+    async fn migrate_only(which: impl Fn(&Migration) -> bool, url: &str) {
         let mut connection = connect(&options(url).unwrap(), PATIENCE).await.unwrap();
         let mut some = migrations();
-        some.migrations = some
-            .iter()
-            .filter(|one| which(one.version))
-            .cloned()
-            .collect();
+        some.migrations = some.iter().filter(|one| which(one)).cloned().collect();
         connection
             .execute("CREATE SCHEMA hallkeep; SET search_path = hallkeep, pg_temp")
             .await
@@ -1397,7 +1394,7 @@ mod tests {
 
         let database = TestDatabase::create_for(&login).await;
         let url = database.url_as(&login);
-        let there = |version: i64| version < 55 || [56, 67, 68, 69].contains(&version);
+        let there = |one: &Migration| one.version < 55 || [56, 67, 68, 69].contains(&one.version);
         migrate_only(there, &url).await;
         let ids = [(); 8].map(|()| uuid::Uuid::now_v7());
         let [
@@ -1448,10 +1445,7 @@ mod tests {
         let one_lacks = format!("SELECT ({kept}) @> '[null]'");
         assert_eq!(database.value(one_lacks).await, "false", "{before}");
 
-        let missing = migrations()
-            .iter()
-            .filter(|one| !there(one.version))
-            .count();
+        let missing = migrations().iter().filter(|one| !there(one)).count();
         assert!(missing > 0);
         assert_eq!(migrate(&url).await, Ok(missing));
         // A later step may give a row one more column.
@@ -1507,9 +1501,9 @@ mod tests {
             let database = TestDatabase::create_for(&login).await;
             let url = database.url_as(&login);
             if is_last {
-                // What came after it, whatever its number, is never there first.
-                let there = |one: i64| one < 50 || [52, 53, 56, 68, 69].contains(&one);
-                migrate_only(there, &url).await;
+                // It makes these policies for what was there. Whatever makes its own came to main after it.
+                let is_after = |one: &Migration| one.sql.as_str().contains("removal_reads");
+                migrate_only(|one| !is_after(one), &url).await;
                 let table = "SET search_path = hallkeep;
                     CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);
                     CREATE POLICY removal_reads ON came_first FOR SELECT USING (true);

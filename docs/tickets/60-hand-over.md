@@ -86,6 +86,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | A customer whose SAML server sends another name for a person at each sign-in is refused, and reads what to set. SimpleSAMLphp does that as it comes | One setting on the customer's side before the first person gets in | 45 |
 | Whoever is to leave on a date cannot move it or take it back themselves, an owner neither, unless they set it | Another owner or admin has to do it | 34 |
 | Leaving on a date is done by a job from the hour on, about 10 people a second, and access itself does not look at the hour | Of 300 who leave at one moment the last can be in for half a minute more; after a long time off, with thousands due, for minutes | 34 |
+| Where only certain domains may sign up, the page says so but names none, and whether an address is one stands only after its digits | Somebody waits for a letter in vain; in return nobody can try out whose companies are customers | 41 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 

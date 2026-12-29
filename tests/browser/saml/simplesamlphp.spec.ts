@@ -2,7 +2,7 @@
 
 import { expect, test } from "@playwright/test";
 import { answers, appUrl, browserSettings, compose, inside, invite, keptOut, type Person } from "../apps/common.ts";
-import { add, changesCertificate, give, inTheApp, isTurnedOffAndOn, leaveApp, openFromMyApps, start } from "./common.ts";
+import { add, changesCertificate, give, goesOverByItself, inTheApp, isTurnedOffAndOn, leaveApp, openFromMyApps, start } from "./common.ts";
 
 test.describe.configure({ mode: "serial" });
 test.use({ ...browserSettings, screenshot: "only-on-failure" });
@@ -45,6 +45,14 @@ test("somebody who was not chosen is kept out", async ({ browser }) => {
   const sam = await invite(browser, "sam@example.com", "Sam Ito");
   await sam.page.goto(appUrl);
   await keptOut(sam.page);
+});
+
+test("it goes over to another certificate by itself, and reads both while it stays", async () => {
+  await goesOverByItself(
+    "wiki",
+    () => void inside("app", "/fetch"),
+    async () => expect((await getsIn(owner)).name).toBe("robin@example.com"),
+  );
 });
 
 test("the certificate is changed, with both in between", async () => {
