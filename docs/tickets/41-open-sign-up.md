@@ -369,6 +369,35 @@ The limit of the app's own organization on letters for more customers does not h
 9. **What a plan lets in** is said in the plan, and waits for a person where an agent applies it, by the same entries of the log as by the API, also where agents do without. Turning it off goes at once. A plan that turns it on needs the mail server too.
 10. **Not in it:** the operator's limits and lists, who waits (which has its page), terms and privacy addresses (the look's).
 
+## Result of part 5
+
+**The console:** each app's page says who can sign up to it, to everybody who can see the app. Whoever may manage apps goes on from there to a page of its own, as on paper: who, what they get and what a flood costs stand first and follow what is chosen, the owner's address the first time, one button, and domains and waiting under "Advanced".
+
+**The file:** `[apps.wiki.sign_up]` with `open`, `domains` and `waits`, in `export`, `check`, `plan` and `apply`. The plan warns when strangers will be able to sign up (`strangers_sign_up`), and when the last domain goes, so that any address counts (`any_address_signs_up`). Refused are `open = true` where nobody owns an organization for them yet (`sign_up_by_hand`), `waits = true` where each makes their own, and a plan that turns it on without a mail server, at the plan and when it is applied.
+
+**The API:** no new route. The answer to `GET`, `POST` and `DELETE /apps/{app}/sign-up` has `version` and an `ETag`, and `POST` takes `If-Match`. Each change moves the app's version, so whoever has the app's settings open is told of it as well. `DELETE` takes none on purpose: whatever somebody else has set, nobody new is to get in.
+
+**Two admins at one page:**
+
+| Meanwhile the other | What happens |
+|---|---|
+| changed another setting | Both stay |
+| changed the same one | Nothing is sent until one of the two is chosen |
+| turned it off | Saving says so, and it stays off |
+| turned it on, for more people | The press says so and changes nothing |
+
+**An agent's file** that lets more people in waits for a person, also where agents do without, and so does one that turns it off and widens it in one go. Turning it off alone goes at once.
+
+**Broken by hand, and red:** the store's look at the version, and the page's guard against turning it on again (without it the form did just that).
+
+**Left as it is**
+
+- A command, or a call without `If-Match`, is held to nothing, as everywhere.
+- "Each makes their own" is said on the page as soon as the API has `own`, and the page then asks for no owner. Turning it on or off there comes with part 4b.
+- An operator's limits are not on the page: the API does not say them.
+
+**Not checked:** the page with a screen reader, and the console against a server without a mail server (its answer was put in by the test; the API's own is tested by itself).
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.
