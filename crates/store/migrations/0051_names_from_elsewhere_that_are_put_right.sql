@@ -10,6 +10,8 @@ DROP TRIGGER permanent ON app_person_ids;
 DROP INDEX app_person_ids_of_person;
 CREATE INDEX app_person_ids_of_person ON app_person_ids (person_id, organization_id);
 
+-- `last_opened` goes with the log, which can be kept for as little as 30 days. Of an id from before that nobody can
+-- say whether the app was told, so it counts as told.
 ALTER TABLE app_person_ids NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE memberships NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE app_sessions NO FORCE ROW LEVEL SECURITY;
@@ -17,7 +19,8 @@ ALTER TABLE last_opened NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE app_accounts NO FORCE ROW LEVEL SECURITY;
 UPDATE app_person_ids i SET told_at = now() FROM memberships m
 WHERE m.person_id = i.person_id AND (
-    EXISTS (SELECT FROM app_sessions s WHERE s.membership_id = m.id AND s.app_id = i.app_id)
+    i.created_at < now() - interval '30 days'
+    OR EXISTS (SELECT FROM app_sessions s WHERE s.membership_id = m.id AND s.app_id = i.app_id)
     OR EXISTS (SELECT FROM last_opened o WHERE o.organization_id = m.organization_id
         AND o.membership_id = m.id AND o.app_id = i.app_id)
     OR EXISTS (SELECT FROM app_accounts a WHERE a.organization_id = m.organization_id
