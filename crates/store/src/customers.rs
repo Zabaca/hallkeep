@@ -201,6 +201,14 @@ impl Customers for Store {
             .await
     }
 
+    async fn app_of_customer(&self, by: &Acting) -> Result<Option<AppId>> {
+        self.read(by, |mut tx| async move {
+            let app = tx.app_of_customer().await?;
+            Ok((tx, app))
+        })
+        .await
+    }
+
     async fn customers(
         &self,
         by: &Acting,

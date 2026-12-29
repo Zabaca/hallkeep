@@ -1387,6 +1387,19 @@ impl Tx<InOrganization> {
     }
 
     /// The app that this one brings, while the app is open here.
+    /// The app that this organization was made for, while it is still open to it.
+    pub(crate) async fn app_of_customer(&mut self) -> Result<Option<AppId>> {
+        let app: Option<Uuid> = sqlx::query_scalar(
+            "SELECT o.customer_of_app FROM organizations o, app_organizations opening
+            WHERE o.id = $1 AND opening.app_id = o.customer_of_app
+                AND opening.served_organization_id = o.id",
+        )
+        .bind(self.organization())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(app.map(AppId::from_uuid))
+    }
+
     async fn with_app(&mut self, id: InvitationId) -> Result<Option<WithApp>> {
         let row: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
             "SELECT gives_app, gives_role FROM invitations WHERE organization_id = $1 AND id = $2",

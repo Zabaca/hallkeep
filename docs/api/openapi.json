@@ -3192,6 +3192,31 @@
         ],
         "type": "object"
       },
+      "CustomerOf": {
+        "description": "The app that an organization is a customer of.",
+        "properties": {
+          "app": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
+            "format": "uuid",
+            "type": "string"
+          },
+          "from": {
+            "description": "The title of the organization that the app belongs to.",
+            "example": "Northwind Dental",
+            "type": "string"
+          },
+          "title": {
+            "example": "Notes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "title",
+          "from"
+        ],
+        "type": "object"
+      },
       "CustomerPeople": {
         "description": "Those who have the app at a customer.",
         "properties": {
@@ -5667,6 +5692,17 @@
               "null"
             ]
           },
+          "customer_of": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CustomerOf",
+                "description": "Of a customer of an app, which was made for that one app and has it open still: that app. Null otherwise, and\nwhen `role` is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "format": "uuid",
@@ -5742,6 +5778,7 @@
           "role",
           "permissions",
           "only_apps",
+          "customer_of",
           "notes"
         ],
         "type": "object"
@@ -10485,6 +10522,11 @@
                       "address_is_verified": null,
                       "caller_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
                       "caller_name": "deploy-agent",
+                      "customer_of": {
+                        "app": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
+                        "from": "Northwind Dental",
+                        "title": "Notes"
+                      },
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "northwind",
                       "notes": [

@@ -3689,6 +3689,21 @@ export interface components {
             /** @example true */
             on: boolean;
         };
+        /** @description The app that an organization is a customer of. */
+        CustomerOf: {
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60
+             */
+            app: string;
+            /**
+             * @description The title of the organization that the app belongs to.
+             * @example Northwind Dental
+             */
+            from: string;
+            /** @example Notes */
+            title: string;
+        };
         /** @description Those who have the app at a customer. */
         CustomerPeople: {
             /** @description Invitations that bring the app and wait. On the first page only. */
@@ -4968,6 +4983,7 @@ export interface components {
              * @example deploy-agent
              */
             caller_name: string | null;
+            customer_of: components["schemas"]["CustomerOf"] | null;
             /**
              * Format: uuid
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -7805,6 +7821,11 @@ export interface operations {
                      *           "address_is_verified": null,
                      *           "caller_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
                      *           "caller_name": "deploy-agent",
+                     *           "customer_of": {
+                     *             "app": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
+                     *             "from": "Northwind Dental",
+                     *             "title": "Notes"
+                     *           },
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "northwind",
                      *           "notes": [

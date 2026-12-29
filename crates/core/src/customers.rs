@@ -475,6 +475,12 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         by: &Acting,
     ) -> impl Future<Output = Result<Option<InvitedTo>, Self::Error>> + Send;
 
+    /// The app that the organization is a customer of: it was made for that one, and has it open still.
+    fn app_of_customer(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<Option<AppId>, Self::Error>> + Send;
+
     /// Whether the app's own key makes customers of it without asking anybody. For whoever may read in the
     /// organization that the app belongs to.
     fn customer_making(
