@@ -17,7 +17,7 @@
 #
 # target/fuzz-night/state is what one night leaves to the next, with a folder for each target: `inputs` are those
 # that reach something new, and `finds` those that it failed for. A find is tried again each night until it does no
-# harm, so that no night is green while what was found is still so.
+# harm, so that no night is green while what was found is still so. Then it is in `mended`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
@@ -102,20 +102,20 @@ is_harmless() {
 
 one() {
   local target="$1" seconds="$2" own="$night/found/$1" log="$night/log/$1.txt"
-  local inputs="$own/inputs" finds="$own/finds" find runs code=0 word=quiet folders=() options=()
-  mkdir -p "$inputs" "$finds" "$night/log"
+  local inputs="$own/inputs" finds="$own/finds" mended="$own/mended" find runs code=0 word=quiet folders=() options=()
+  mkdir -p "$inputs" "$finds" "$mended" "$night/log"
   : >"$log"
   cp -R "$state/$target/." "$own/" 2>/dev/null || true
-  # One that is mended is worth keeping: whoever breaks it again is told at once.
+  # One that is mended is kept for good, also when it reaches nothing new: whoever breaks it again is told at once.
   for find in "$finds"/*; do
     [ -e "$find" ] || continue
-    if is_harmless "$target" "$find"; then mv "$find" "$inputs/"; fi
+    if is_harmless "$target" "$find"; then mv "$find" "$mended/"; fi
   done
   while read -r find; do folders+=("$PWD/$find"); done < <(about "$target" begins_with)
   while read -r find; do options+=("$find"); done < <(about "$target" options)
 
   echo "== $target, for $seconds seconds"
-  fuzz "$target" "$inputs" ${folders[@]+"${folders[@]}"} -- ${options[@]+"${options[@]}"} \
+  fuzz "$target" "$inputs" "$mended" ${folders[@]+"${folders[@]}"} -- ${options[@]+"${options[@]}"} \
     -max_total_time="$seconds" -print_final_stats=1 -artifact_prefix="$finds/" >>"$log" 2>&1 || code=$?
   # That it was slow for one of them is no fault.
   rm -f "$finds"/slow-unit-*

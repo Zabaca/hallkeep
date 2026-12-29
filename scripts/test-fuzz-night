@@ -30,7 +30,7 @@ shift 5
 target="$1"
 does="$(cat "does.$target" 2>/dev/null)"
 case "$*" in
-  *-merge=1*) cp "$3"/* "$2"/ 2>/dev/null; exit 0 ;;
+  *-merge=1*) cp "$3"/new "$2"/; exit 0 ;; # Whatever reaches nothing new goes, as with the real one.
   *-max_total_time=*) ;;
   *) [ "$does" != finds ]; exit ;;
 esac
@@ -79,7 +79,7 @@ package one two three
 as_a_night || wrong "a night that found nothing is green"
 [ "$(cat planned)" = "machines=[0,1]" ] || wrong "it planned $(cat planned)"
 [ "$(grep -c '| nothing | 5000 | 3600 | 1 |' "$told")" = 3 ] || wrong "three targets share three hours: $(cat "$told")"
-grep -q -- " two .*/inputs .*/seeds -- -a=1 -max_total_time=3600 .*-print_funcs=0" asked ||
+grep -q -- " two .*/inputs .*/mended .*/seeds -- -a=1 -max_total_time=3600 .*-print_funcs=0" asked ||
   wrong "it leaves out what fuzz/Cargo.toml says of a target"
 [ "$(scripts/fuzz-night plan 9)" = "machines=[0,1,2]" ] || wrong "no machine is without a target"
 
@@ -101,7 +101,8 @@ if as_a_night; then wrong "a find is forgotten after one night"; fi
 grep -q "^### two fails since .* at abc123$" "$told" || wrong "it forgets since when a target fails"
 rm does.two
 as_a_night || wrong "what was found is mended, and it is still red"
-[ -e target/fuzz-night/state/two/inputs/crash-1 ] || wrong "what was mended is not tried again"
+as_a_night || wrong "a night after a mend is green"
+[ -e target/fuzz-night/state/two/mended/crash-1 ] || wrong "what was mended is not tried again"
 
 echo asleep >does.three
 if as_a_night; then wrong "a target that tried next to nothing is not green"; fi
