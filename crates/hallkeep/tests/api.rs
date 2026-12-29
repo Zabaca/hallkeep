@@ -874,8 +874,10 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
             );
         }
         let said = api.ask(&route.method, &asked, &auditor).await;
-        // A plan is a question too, though it is sent with a file.
-        if route.method == Method::GET || route.id == "make_plan" {
+        // A plan is a question too, though it is sent with a file. And whoever may turn off a login may read what of
+        // people is counted by it.
+        let counts = route.id == "get_outside_login_let_in";
+        if (route.method == Method::GET && !counts) || route.id == "make_plan" {
             said.good();
         } else {
             assert_eq!(
@@ -1602,6 +1604,15 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
+        if route.id == "turn_off_outside_login" {
+            let on = "UPDATE outside_logins SET disabled_at = NULL";
+            api.fixture.database.run(on).await;
+        }
+        // While somebody is connected to it, it stays.
+        if route.id == "remove_outside_login" {
+            let none = "DELETE FROM outside_people";
+            api.fixture.database.run(none).await;
+        }
         // The app that is there stayed with it.
         if route.id == "end_saml_key" {
             let none = "DELETE FROM saml_apps_staying";
@@ -1612,7 +1623,8 @@ async fn the_description_is_true() {
             "let_people_sign_up"
             | "write_to_not_come"
             | "set_leave_date"
-            | "take_back_leave_date" => &api.console(a.admin.person).await,
+            | "take_back_leave_date"
+            | "turn_off_outside_login" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;

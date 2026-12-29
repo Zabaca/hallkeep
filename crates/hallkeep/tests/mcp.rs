@@ -1646,6 +1646,7 @@ fn about_a_person(
             | "/apps/{app}/secret"
             | "/keys/{key}/renew"
             | "/outside-logins"
+            | "/outside-logins/{outside_login}/turn-off"
             | "/saml/keys"
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",
