@@ -3,6 +3,7 @@
 //! What counts as risky is said here and nowhere else, by what a change writes in the audit log. So
 //! it is the same for each way that a change can be asked for, and for each line of a plan.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -469,6 +470,17 @@ impl Event {
     pub fn is_date_of_an_admin(&self) -> bool {
         matches!(self, Self::LeaveDateSet { roles, .. } | Self::LeaveDateTakenBack { roles, .. }
             if roles.iter().any(|role| *role >= Role::Admin))
+    }
+
+    /// The same as the log has it: whom an outside login let in is counted for whoever says yes, and for nobody who
+    /// reads the log.
+    pub fn as_logged(&self) -> Cow<'_, Self> {
+        match self {
+            Self::OutsideLoginTurnedOff {
+                let_in: Some(_), ..
+            } => Cow::Owned(self.without_counts()),
+            _ => Cow::Borrowed(self),
+        }
     }
 
     /// The same without what is another number from one hour to the next, for the hash of what a yes is for.

@@ -1,13 +1,15 @@
 //! What waits for a person's word, in sentences that someone understands who never heard of keys and
 //! roles. What others wrote stands in quotes.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
-    Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId, OutsideLetIn, Risk,
-    Role, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others, day_and_time,
+    Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy,
+    Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId, OutsideLetIn,
+    Permission, Risk, Role, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp,
+    by_others, day_and_time,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -389,6 +391,30 @@ fn set_up_as(set_up: &SamlSetUp) -> String {
         says.push("It needs a first and a last name of each person.".to_owned());
     }
     says.join(" ")
+}
+
+/// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
+/// ask for it (`let-in`).
+pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
+    let has_counts = |event: &Event| {
+        matches!(
+            event,
+            Event::OutsideLoginTurnedOff {
+                let_in: Some(_),
+                ..
+            }
+        )
+    };
+    if by.may(Permission::ChangeOrganization) || !asked.events.iter().any(has_counts) {
+        return Cow::Borrowed(asked);
+    }
+    let mut asked = asked.clone();
+    for event in &mut asked.events {
+        if let Event::OutsideLoginTurnedOff { let_in, .. } = event {
+            *let_in = None;
+        }
+    }
+    Cow::Owned(asked)
 }
 
 /// So many that there is little to say of are told one by one, and more are put together.
@@ -1245,7 +1271,10 @@ fn will(event: &Event, known: &[Known]) -> String {
                 quoted(&login.name),
                 quoted(log::where_to(set_up))
             );
-            let let_in = let_in.as_ref().map(it_let_in).unwrap_or_default();
+            let let_in = let_in.as_ref().map_or_else(
+                || vec!["How many come in by it is told to an admin.".to_owned()],
+                it_let_in,
+            );
             [vec![whole], let_in].concat().join(" ")
         }
         Event::AppRoleAdded { app, role } => {

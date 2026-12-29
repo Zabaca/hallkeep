@@ -91,7 +91,7 @@ impl Tx<InOrganization> {
         let then = change.as_ref().map_or(&was, |(rules, _)| rules);
         self.leaves_an_owner(by, is.id, &was, then, now).await?;
         // Whoever turns it off themselves does not wait for a count. Whoever says yes to an agent reads one.
-        let let_in = if self.is_asked_by_agent() {
+        let let_in = if self.is_of_an_agent() {
             Some(self.who_came_by(is.id, now).await?.counts)
         } else {
             None
@@ -260,8 +260,8 @@ impl Tx<InOrganization> {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Approvals, Failure, OnlyIf, OutsideLogin, OutsideLoginChange, OutsideLoginNoted,
-        OutsideLogins, Risk, Role, Yes,
+        ApprovalFailure, Approvals, Asked, Failure, OnlyIf, OutsideLogin, OutsideLoginChange,
+        OutsideLoginNoted, OutsideLogins, Over, Risk, Role, Yes,
     };
 
     use super::*;
@@ -350,6 +350,9 @@ mod tests {
         };
         let one = r#"1 on, ["outside_login", "passkey"] , outside_login_turned_off"#;
         assert_eq!(off(a.outside).await, one);
+        // How many it let in is nobody's to read in the log.
+        let counts = "SELECT count(*)::text FROM audit_log WHERE audit_log::text LIKE '%let_in%'";
+        assert_eq!(fixture.database.value(counts).await, "0");
         assert_eq!(
             off(a.outside).await,
             one,
@@ -426,6 +429,20 @@ mod tests {
         );
         database.run(passkey).await;
         assert_eq!(off().await, Ok(false));
+        // Whoever joined a moment ago counts to nobody but themselves, and the operator is told that too.
+        let new_here = format!(
+            "UPDATE organizations SET created_at = now() - interval '30 days';
+            UPDATE memberships SET created_at = now() WHERE id = '{}'",
+            owner.membership
+        );
+        database.run(new_here).await;
+        assert_eq!(off().await, failed(OutsideLoginFailure::NoOwnerLeft));
+        let operator = Acting::operator(a.organization);
+        let by_operator = store.turn_off_outside_login(&operator, a.outside.id, &[], now());
+        assert_eq!(by_operator.await, failed(OutsideLoginFailure::NoOwnerLeft));
+        let themselves = inside(store, a, owner).await;
+        let off = store.turn_off_outside_login(&themselves, a.outside.id, &[], now());
+        assert!(!off.await.unwrap().on);
     }
 
     /// Who came by it is known before it is off and after. What else they have is counted, and not even that of
@@ -445,13 +462,35 @@ mod tests {
             (came.counts, named)
         };
         assert_eq!(read().await, (OutsideLetIn::default(), vec![]));
-        connect(&fixture, a, &a.shared, a.outside).await;
+        let counts = OutsideLetIn {
+            people: 1,
+            no_way: 1,
+            ..OutsideLetIn::default()
+        };
+        // Whoever has another one that is on comes in by that.
         connect(&fixture, a, &a.member, a.outside).await;
+        take_means(&fixture, &a.member).await;
+        assert_eq!(read().await.0, counts);
+        let other = fixture.database.outside_login(a.organization).await;
+        connect(&fixture, a, &a.member, other).await;
+        assert_eq!(
+            read().await.0,
+            OutsideLetIn {
+                no_way: 0,
+                ..counts
+            }
+        );
+        let off = format!(
+            "UPDATE outside_logins SET disabled_at = now() WHERE id = '{}'",
+            other.id
+        );
+        fixture.database.run(off).await;
+        assert_eq!(read().await.0, counts);
+        connect(&fixture, a, &a.shared, a.outside).await;
         // Somebody who has left, and the same person elsewhere, are not of here.
         connect(&fixture, a, &a.ended, a.outside).await;
         connect(&fixture, &fixture.b, &fixture.b.shared, fixture.b.outside).await;
-        take_means(&fixture, &a.member).await;
-        let both = vec![a.member.membership, a.shared.membership];
+        let both = vec![a.shared.membership, a.member.membership];
         let counts = OutsideLetIn {
             people: 2,
             no_way: 1,
@@ -550,35 +589,106 @@ mod tests {
         connect(&fixture, a, &a.shared, a.outside).await;
         let with_key = agent(store, a, "watcher", [5; 32]).await.0;
         let login = a.outside.id;
+        let other = fixture.database.outside_login(a.organization).await;
         let asked = waits(
             store
                 .turn_off_outside_login(&with_key, login, &[], now())
                 .await,
         );
-        assert!(state(&fixture, a).await.starts_with("1 on"));
+        assert!(state(&fixture, a).await.starts_with("2 on"));
         assert_eq!(asked.needs, Role::Admin);
         assert_eq!(asked.risks.first(), Some(&Risk::ChangesSignInRules));
         let counts = OutsideLetIn {
             people: 1,
             ..OutsideLetIn::default()
         };
-        let told = asked.events.iter().find_map(|event| match event {
-            Event::OutsideLoginTurnedOff { let_in, .. } => *let_in,
-            _ => None,
-        });
-        assert_eq!(told, Some(counts));
-        let approval = store.ask(&with_key, &to_ask(asked.clone()), now()).await;
-        connect(&fixture, a, &a.member, a.outside).await;
-        let yes = Yes {
-            approval: approval.unwrap().id,
-            by: inside(store, a, &a.admin).await,
-            seen: asked.seen,
+        let told = |asked: &Asked| {
+            let mut events = asked.events.iter();
+            events.find_map(|event| match event {
+                Event::OutsideLoginTurnedOff { let_in, .. } => *let_in,
+                _ => None,
+            })
         };
-        let off = store.with_yes(yes);
-        let off = off
-            .turn_off_outside_login(&with_key, login, &[], now())
+        assert_eq!(told(&asked), Some(counts));
+        let approval = store.ask(&with_key, &to_ask(asked.clone()), now()).await;
+        let id = approval.unwrap().id;
+        connect(&fixture, a, &a.member, a.outside).await;
+        let by = inside(store, a, &a.admin).await;
+        let says_yes = async |seen: &str| {
+            let yes = Yes {
+                approval: id,
+                by: by.clone(),
+                seen: seen.to_owned(),
+            };
+            let off = store.with_yes(yes);
+            off.turn_off_outside_login(&with_key, login, &[], now())
+                .await
+        };
+        // It is another thing once it is the last one that is on, and who reads it anew reads the counts of now.
+        let turned_off = store.turn_off_outside_login(&by, other.id, &[], now());
+        assert!(!turned_off.await.unwrap().on);
+        let anew = match says_yes(&asked.seen).await {
+            Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(anew)))) => anew,
+            said => panic!("{said:?}"),
+        };
+        let counts = OutsideLetIn {
+            people: 2,
+            ..counts
+        };
+        assert_eq!(told(&anew), Some(counts));
+        assert!(!says_yes(&anew.seen).await.unwrap().on);
+        let of_it = "SELECT count(*)::text FROM audit_log WHERE audit_log::text LIKE '%let_in%'";
+        assert_eq!(fixture.database.value(of_it).await, "0", "none in the log");
+    }
+
+    /// When somebody has turned it off meanwhile, whoever opens the request reads who it was.
+    #[tokio::test]
+    async fn a_request_that_is_over_says_who_turned_it_off() {
+        let fixture = begin().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        connect(&fixture, a, &a.shared, a.outside).await;
+        let with_key = agent(store, a, "watcher", [5; 32]).await.0;
+        let off = store.turn_off_outside_login(&with_key, a.outside.id, &[], now());
+        let asked = waits(off.await);
+        let id = store
+            .ask(&with_key, &to_ask(asked), now())
+            .await
+            .unwrap()
+            .id;
+        let by = inside(store, a, &a.admin).await;
+        let off = store.turn_off_outside_login(&by, a.outside.id, &[], now());
+        assert!(!off.await.unwrap().on);
+        store.outdate(&by, id, Over::DoneAlready).await.unwrap();
+        let is = store.approval(&by, id, now()).await.unwrap();
+        assert!(is.done_already && is.done_by.is_some(), "{is:?}");
+    }
+
+    /// Ending agents takes a role of its own, also here, and nothing is turned off without it. No role has the one
+    /// without the other today.
+    #[test]
+    fn whoever_turns_one_off_may_end_agents() {
+        for role in Role::ALL {
+            let (off, ends) = (Permission::ChangeOrganization, Permission::ManageAgents);
+            assert!(!role.may(off) || role.may(ends), "{role:?}");
+        }
+    }
+
+    /// Whoever turns a login off holds the organization. Counting lets go of it after five seconds.
+    #[tokio::test]
+    async fn counting_does_not_hold_the_organization_for_long() {
+        let fixture = begin().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let limit = store
+            .read_one_moment(&by, |mut tx| async move {
+                tx.who_came_by(a.outside.id, now()).await?;
+                let limit: String = sqlx::query_scalar("SHOW statement_timeout")
+                    .fetch_one(tx.connection())
+                    .await?;
+                Ok((tx, limit))
+            })
             .await;
-        assert!(!off.unwrap().on);
+        assert_eq!(limit.unwrap(), "5s");
     }
 
     /// Whatever says who is believed waits until it is off, and it is not removed with what tells whom it let in.

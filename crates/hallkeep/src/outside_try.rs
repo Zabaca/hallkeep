@@ -296,11 +296,15 @@ impl All {
 
     /// The secret of a new agent's key, which may do what an admin may.
     pub async fn key(&self) -> RandomToken {
+        self.key_as("ops", Role::Admin).await
+    }
+
+    pub async fn key_as(&self, agent: &str, role: Role) -> RandomToken {
         let secret = RandomToken::new(TokenKind::Key).unwrap();
         let now = OffsetDateTime::now_utc();
         let key = NewKey {
-            agent: "ops".to_owned(),
-            role: Some(Role::Admin),
+            agent: agent.to_owned(),
+            role: Some(role),
             read_only: false,
             apps: None,
             expires_at: now + time::Duration::days(1),
@@ -314,11 +318,17 @@ impl All {
 
     /// Asks the API for the organization's outside logins, or for one of them. Null is a question.
     pub async fn asks_api(&self, key: &RandomToken, path: &str, body: Value) -> (u16, Value) {
+        self.asks_of(key, &format!("outside-logins{path}"), body)
+            .await
+    }
+
+    /// The same for anything else that the organization has.
+    pub async fn asks_of(&self, key: &RandomToken, path: &str, body: Value) -> (u16, Value) {
         let from = CameFrom([192, 0, 2, 1].into());
         let asked = Request::builder()
             .method(if body.is_null() { "GET" } else { "POST" })
             .uri(format!(
-                "/api/v1/organizations/{}/outside-logins{path}",
+                "/api/v1/organizations/{}/{path}",
                 self.by.organization()
             ))
             .extension(from)

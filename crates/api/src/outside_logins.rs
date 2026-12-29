@@ -735,7 +735,14 @@ async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let off = call
         .storage
         .turn_off_outside_login(&call.by, login, &end, call.now);
-    let login = off.await.map_err(failed)?;
+    let login = off.await.map_err(|why| match failed(why) {
+        // Whoever comes by the login alone could sign in again by it for ever.
+        again if again.code == Code::SignInAgain => Problem {
+            fix: "Sign in again by something of your own, such as a passkey, then turn it off. An outside login does not count for this. If you have nothing else, ask an owner or another admin to do it.".to_owned(),
+            ..again
+        },
+        problem => problem,
+    })?;
     Ok(Answer::of(&shown(&call, login)))
 }
 
@@ -799,8 +806,8 @@ impl From<OutsideLoginFailure> for Problem {
             ),
             OutsideLoginFailure::NoOwnerLeft => Self::new(
                 Code::NoOwnerLeft,
-                "The owners sign in by it and have nothing else that lets them in. It stays on.",
-                "An owner adds a passkey first, on their own page at /ways-in. When none can, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\".",
+                "No owner who counts here has what the sign-in rules want without it. A password alone is not enough where they want a second step. One who joined or came back within the last seven days, or has not said yet that their address is theirs, does not count, unless they send this themselves, signed in. It stays on.",
+                "An owner adds a passkey on their own page at /ways-in, or a second step beside their password, and then turns it off themselves, signed in. When none can sign in, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\", and that owner turns it off.",
             ),
             OutsideLoginFailure::OpenToTheWorld => Fault::new(
                 "lets_in",

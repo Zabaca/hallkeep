@@ -567,15 +567,27 @@ async fn a_login_that_changes_on_the_way_lets_nobody_in() {
 async fn an_agent_turns_one_off_by_a_persons_yes_alone() {
     let all = start().await;
     let a = &all.fixture.a;
-    let new_here = "DELETE FROM outside_people;
-        UPDATE memberships SET created_at = now() - interval '30 days'";
+    let new_here = r#"DELETE FROM outside_people;
+        UPDATE memberships SET created_at = now() - interval '30 days';
+        UPDATE organizations SET rules = '{"methods": ["outside_login", "passkey"], "second_step": true}'"#;
     all.fixture.database.run(new_here).await;
+    // It is the only one that is on, so the rules lose it with it.
+    let others = format!(
+        "UPDATE outside_logins SET disabled_at = now() WHERE id <> '{}'",
+        all.login.id
+    );
+    all.fixture.database.run(others).await;
     let member = all.signed_in(a.member.session).await;
     location(&connects(&all, &member, "theirs").await);
     let mut browser = stranger();
     browser.session = session_of(&comes(&all, &browser, "theirs", ADDRESS).await);
     let is_in = async || all.asks(&browser, "/apps", None).await.status == 200;
     assert!(is_in().await);
+    let nothing_else = format!(
+        "DELETE FROM passkeys WHERE person_id = '{0}'; DELETE FROM passwords WHERE person_id = '{0}'",
+        a.member.person.as_uuid()
+    );
+    all.fixture.database.run(nothing_else).await;
 
     let (key, id) = (all.key().await, all.login.id);
     let (status, said) = all
@@ -590,8 +602,26 @@ async fn an_agent_turns_one_off_by_a_persons_yes_alone() {
         "Turn off the outside login",
         "which leads to",
         "1 person here is connected to it",
+        "1 of them has nothing else that gets them in",
+        "It counts at once",
     ] {
         assert!(asked.body.contains(told), "{told}: {}", asked.body);
+    }
+    // The rules change with it, and to them nobody has it. That says nothing beside the counts of those who do.
+    let of_the_rules = "obody has to set anything up";
+    assert!(!asked.body.contains(of_the_rules), "{}", asked.body);
+    // Counts are for whoever may ask for them.
+    for (role, reads) in [(Role::Auditor, false), (Role::Admin, true)] {
+        let reader = all.key_as(role.as_str(), role).await;
+        let waits = format!("approvals/{}", said["approval"]["id"].as_str().unwrap());
+        let (_, of_it) = all.asks_of(&reader, &waits, Value::Null).await;
+        let says = of_it["says"].to_string();
+        assert!(says.contains("Turn off the outside login"), "{of_it}");
+        assert_eq!(says.contains("1 person here is connected"), reads, "{says}");
+        assert_eq!(says.contains("is told to an admin"), !reads, "{says}");
+        let let_in = format!("/{id}/let-in");
+        let (status, _) = all.asks_api(&reader, &let_in, Value::Null).await;
+        assert_eq!(status, if reads { 200 } else { 403 });
     }
     let form = field(&asked.body, "form");
     let form = format!("form={form}&seen={}&answer=yes", field(&asked.body, "seen"));

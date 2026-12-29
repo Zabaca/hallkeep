@@ -770,9 +770,10 @@ impl Tx<InOrganization> {
         self.is_allowed() || matches!(self.watched.who, Some(Who::Agent { asks: true, .. }))
     }
 
-    /// Whether an agent asks for this, and nobody has said yes yet.
-    pub(crate) fn is_asked_by_agent(&self) -> bool {
-        !self.is_allowed() && matches!(self.watched.who, Some(Who::Agent { .. }))
+    /// Whether an agent does this, which a person may read before they say yes, or once more when it is another thing
+    /// by then.
+    pub(crate) fn is_of_an_agent(&self) -> bool {
+        matches!(self.watched.who, Some(Who::Agent { .. }))
     }
 
     /// Whether a person's yes is being carried out, which finds nothing to do when all is so already.
@@ -1388,7 +1389,7 @@ fn as_wanted(event: &Event) -> Result<(String, serde_json::Value)> {
             _ => {}
         }
     }
-    let (kind, mut details) = stored(event)?;
+    let (kind, mut details) = stored(&event.as_logged())?;
     without_names(&mut details);
     if let Some(fields) = details.as_object_mut() {
         // What is made has an id of its own each time, and how its link was given is not what it is. Of an app that
