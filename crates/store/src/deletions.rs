@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use hallkeep_core::provisioning::{Lost, ToSettle, deletions_in_a_day};
+use hallkeep_core::provisioning::{Lost, MayDelete, ToSettle, deletions_in_a_day};
 use hallkeep_core::{Actor, AppId, EntryId, Event, Named, OrganizationId};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -15,9 +15,10 @@ use crate::error::Result;
 use crate::scope::{InOrganization, Tx};
 
 impl Store {
-    /// Writes down that the app is about to be told to delete this account. The answer is no, and nothing is written,
-    /// when nobody has said yes to that by name or in a preview and as many were deleted without such a word in the last
-    /// 24 hours as [`deletions_in_a_day`] says. Who comes first has the room, one after the other.
+    /// Writes down that the app is about to be told to delete this account. Nothing is written when nobody has said yes to
+    /// that by name or in a preview and as many were deleted without such a word in the last 24 hours as
+    /// [`deletions_in_a_day`] says, nor when something is otherwise by now than `was` has it. Who comes first has the room,
+    /// one after the other.
     ///
     /// It counts what was sent and not what was done, since nobody may hear of that. The same account counts once.
     pub async fn may_delete(
@@ -27,14 +28,16 @@ impl Store {
         was: &ToSettle,
         account: &str,
         is_agreed: bool,
-    ) -> Result<bool> {
+    ) -> Result<MayDelete> {
         self.in_organization(owner, |mut tx| async move {
             tx.hold_connection_at(app, was.with.place).await?;
-            let is = tx.provisioned(app).await?;
-            let Some(is) = is else {
-                return Ok((tx, false));
-            };
             let member = was.known.member;
+            // It can have waited for the ones before.
+            let (mut tx, now) = tx.read_to_settle(app, member).await?;
+            let is = tx.provisioned(app).await?;
+            let Some(is) = is.filter(|_| now.is_some_and(|now| was.is_still(&now))) else {
+                return Ok((tx, MayDelete::Changed));
+            };
             let name = sqlx::query("SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2")
                 .bind(tx.organization())
                 .bind(member.as_uuid())
@@ -61,7 +64,7 @@ impl Store {
             .await?;
             let count = |many: i64| u64::try_from(many).unwrap_or(u64::MAX);
             if !is_agreed && count(sent) >= deletions_in_a_day(count(accounts)) {
-                return Ok((tx, false));
+                return Ok((tx, MayDelete::NoRoom));
             }
             if !is_sent {
                 let event = Event::AccountDeletionSent {
@@ -75,7 +78,7 @@ impl Store {
                 };
                 tx.record(Actor::System, &event).await?;
             }
-            Ok((tx, true))
+            Ok((tx, MayDelete::Now))
         })
         .await
     }
@@ -144,10 +147,13 @@ impl Tx<InOrganization> {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::provisioning::ShouldBe;
     use hallkeep_core::{Holder, Management as _, MembershipId, NewGroup, Ref};
+    use sqlx::{AssertSqlSafe, Executor as _};
     use time::OffsetDateTime;
     use tokio::task::JoinSet;
 
+    use super::MayDelete;
     use crate::manage::tests::inside;
     use crate::testing::{Fixture, end_membership};
 
@@ -171,11 +177,8 @@ mod tests {
             asked.spawn(async move {
                 let was = store.to_settle(owner, app, member).await.unwrap().unwrap();
                 let id = n.to_string();
-                let may = store
-                    .may_delete(owner, app, &was, &id, false)
-                    .await
-                    .unwrap();
-                (id, may)
+                let may = store.may_delete(owner, app, &was, &id, false).await;
+                (id, may.unwrap() == MayDelete::Now)
             });
         }
         let asked = asked.join_all().await;
@@ -192,10 +195,10 @@ mod tests {
         let was = &was;
         let again =
             async |id: &str, is_agreed| store.may_delete(owner, app, was, id, is_agreed).await;
-        assert_eq!(again(first, false).await, Ok(true));
-        assert_eq!(again(none, false).await, Ok(false));
+        assert_eq!(again(first, false).await, Ok(MayDelete::Now));
+        assert_eq!(again(none, false).await, Ok(MayDelete::NoRoom));
         // A yes has no such limit, and takes nobody's room.
-        assert_eq!(again(none, true).await, Ok(true));
+        assert_eq!(again(none, true).await, Ok(MayDelete::Now));
         let log = "SELECT string_agg(details ->> 'agreed', ' ' ORDER BY id) FROM audit_log
             WHERE kind = 'account_deletion_sent'";
         assert_eq!(fixture.database.value(log).await, "false false false true");
@@ -207,6 +210,38 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// Refusal R40. Somebody gets the app again while their deletion waits for its turn to be counted. No job has seen that
+    /// yet.
+    #[tokio::test]
+    async fn nobody_is_deleted_who_got_the_app_again_while_it_was_counted() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (owner, app, member) = (a.organization, a.app, a.member.membership);
+        let ready = format!(
+            "UPDATE provisioning SET agreed_at = now(), stopped = NULL; DELETE FROM access WHERE organization_id = '{owner}';
+            INSERT INTO app_accounts (organization_id, app_id, membership_id) VALUES ('{owner}', '{app}', '{member}')
+            ON CONFLICT DO NOTHING"
+        );
+        fixture.database.run(&ready).await;
+        let was = store.to_settle(owner, app, member).await.unwrap().unwrap();
+        assert_eq!(was.should, ShouldBe::HaveNone);
+        let mut other = fixture.database.superuser().await;
+        let begin = "BEGIN; SELECT FROM provisioning FOR UPDATE";
+        other.execute(AssertSqlSafe(begin)).await.unwrap();
+        let (deleting, seen) = (store.clone(), was.clone());
+        let may =
+            tokio::spawn(async move { deleting.may_delete(owner, app, &seen, "7", true).await });
+        fixture.database.until_one_waits().await;
+        let back = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{owner}', '{app}', '{member}'); COMMIT"
+        );
+        other.execute(AssertSqlSafe(back)).await.unwrap();
+        assert_eq!(may.await.unwrap(), Ok(MayDelete::Changed));
+        let log = "SELECT count(*) FROM audit_log WHERE kind = 'account_deletion_sent'";
+        assert_eq!(fixture.database.value(log).await, "0");
     }
 
     /// Whoever is asked about many who lost an app at once is told which change that was, and of nobody more than the log

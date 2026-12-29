@@ -10,7 +10,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use hallkeep_core::provisioning::{
-    Everybody, Found, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped, ToSettle, Who,
+    Everybody, Found, MayDelete, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped,
+    ToSettle, Who,
 };
 use hallkeep_core::{
     AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile, Work,
@@ -937,8 +938,10 @@ impl<S: Sends> AsRead<'_, S> {
             // None goes out that is not written down.
             let (account, is_agreed) = self.deletes.ok_or(Stop::TooMany)?;
             let may = store.may_delete(owner, app, self.to, account.as_str(), is_agreed);
-            if !may.await.map_err(NotDone::silence)? {
-                return Err(Stop::TooMany);
+            match may.await.map_err(NotDone::silence)? {
+                MayDelete::Now => {}
+                MayDelete::NoRoom => return Err(Stop::TooMany),
+                MayDelete::Changed => return Err(Stop::Again),
             }
         }
         Ok(())

@@ -159,6 +159,64 @@ impl Tx<InOrganization> {
         Ok(wanted)
     }
 
+    /// The same as [`Store::to_settle`], in a transaction that goes on.
+    pub(crate) async fn read_to_settle(
+        mut self,
+        app: AppId,
+        member: MembershipId,
+    ) -> Result<(Self, Option<ToSettle>)> {
+        let owner = OrganizationId::from_uuid(self.organization());
+        // What happens after this is counted, so it is read first.
+        let row = sqlx::query(
+            "SELECT wanted, account_id, known_as, other_id, unsure_since,
+                waits::text, clock_timestamp() AS read_at
+            FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let with = self.own_connection(app).await?;
+        let (Some(row), Some(with)) = (row, with) else {
+            return Ok((self, None));
+        };
+        let has: Option<Uuid> = sqlx::query_scalar(
+            "SELECT m.person_id FROM memberships m
+            WHERE m.organization_id = $1 AND m.id = $3 AND m.ended_at IS NULL
+                AND EXISTS (SELECT FROM app_organizations s
+                    WHERE s.app_id = $2 AND s.served_organization_id = $1)
+                AND EXISTS (SELECT FROM access g WHERE g.organization_id = $1 AND g.app_id = $2
+                    AND (g.membership_id = m.id OR g.group_id IN (
+                        SELECT i.group_id FROM group_members i
+                        WHERE i.organization_id = $1 AND i.membership_id = m.id)))",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let should = match has {
+            Some(person) => {
+                let mut theirs = self.as_person(PersonId::from_uuid(person)).await?;
+                let profile = theirs.profile(owner, Some(app), Some(owner)).await?;
+                self = theirs.in_organization(owner).await?;
+                ShouldBe::Have(profile)
+            }
+            None => ShouldBe::HaveNone,
+        };
+        let found = ToSettle {
+            with,
+            should,
+            known: known_account(&row, member)?,
+            unsure_since: row.try_get("unsure_since")?,
+            waits: row.try_get("waits")?,
+            wanted: row.try_get("wanted")?,
+            read_at: row.try_get("read_at")?,
+        };
+        Ok((self, Some(found)))
+    }
+
     /// Ends a job where its work is written down. It is this copy's no more when the answer is no.
     async fn end_job(&mut self, job: &Job, now: OffsetDateTime) -> Result<bool> {
         let ended = sqlx::query(
@@ -335,58 +393,8 @@ impl Store {
         app: AppId,
         member: MembershipId,
     ) -> Result<Option<ToSettle>> {
-        self.in_organization(owner, |mut tx| async move {
-            // What happens after this is counted, so it is read first.
-            let row = sqlx::query(
-                "SELECT wanted, account_id, known_as, other_id, unsure_since,
-                    waits::text, clock_timestamp() AS read_at
-                FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
-            )
-            .bind(tx.organization())
-            .bind(app.as_uuid())
-            .bind(member.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let with = tx.own_connection(app).await?;
-            let (Some(row), Some(with)) = (row, with) else {
-                return Ok((tx, None));
-            };
-            let has: Option<Uuid> = sqlx::query_scalar(
-                "SELECT m.person_id FROM memberships m
-                WHERE m.organization_id = $1 AND m.id = $3 AND m.ended_at IS NULL
-                    AND EXISTS (SELECT FROM app_organizations s
-                        WHERE s.app_id = $2 AND s.served_organization_id = $1)
-                    AND EXISTS (SELECT FROM access g WHERE g.organization_id = $1 AND g.app_id = $2
-                        AND (g.membership_id = m.id OR g.group_id IN (
-                            SELECT i.group_id FROM group_members i
-                            WHERE i.organization_id = $1 AND i.membership_id = m.id)))",
-            )
-            .bind(tx.organization())
-            .bind(app.as_uuid())
-            .bind(member.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let should = match has {
-                Some(person) => {
-                    let mut theirs = tx.as_person(PersonId::from_uuid(person)).await?;
-                    let profile = theirs.profile(owner, Some(app), Some(owner)).await?;
-                    tx = theirs.in_organization(owner).await?;
-                    ShouldBe::Have(profile)
-                }
-                None => ShouldBe::HaveNone,
-            };
-            let found = ToSettle {
-                with,
-                should,
-                known: known_account(&row, member)?,
-                unsure_since: row.try_get("unsure_since")?,
-                waits: row.try_get("waits")?,
-                wanted: row.try_get("wanted")?,
-                read_at: row.try_get("read_at")?,
-            };
-            Ok((tx, Some(found)))
-        })
-        .await
+        self.in_organization(owner, |tx| tx.read_to_settle(app, member))
+            .await
     }
 
     /// Ends the work on somebody, with what came of it, or with nothing when it could not be begun. The answer is

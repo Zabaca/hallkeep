@@ -32,14 +32,14 @@ pub fn after_their_yes(
 }
 
 /// The account that was turned off since a person has to say yes before it is deleted. What they are asked about is it as
-/// it was after that.
+/// it was after that. One that they said yes to is still to be deleted when somebody has closed it in the app since.
 pub fn turned_off(before: &Waits) -> Option<AccountId> {
     match before.step()? {
         Step::Close {
             account,
             how: Closing::Delete,
             ..
-        } if !account.is_open => Some(account.id.clone()),
+        } if !account.is_open || matches!(before, Waits::Agreed { .. }) => Some(account.id.clone()),
         _ => None,
     }
 }

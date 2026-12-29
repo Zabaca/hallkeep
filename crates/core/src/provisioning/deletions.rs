@@ -1,5 +1,16 @@
 //! How many accounts of an app are deleted without anybody's word.
 
+/// Whether the app may be told to delete an account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MayDelete {
+    /// It is written down that it is told.
+    Now,
+    /// So many went today that a person has to say yes to this one ([`deletions_in_a_day`]).
+    NoRoom,
+    /// Something is otherwise than when it was looked at: they have the app again, or the yes was taken back.
+    Changed,
+}
+
 /// How many of an app with so many accounts are deleted within 24 hours for whoever lost it, before a person says yes to
 /// the rest by name: ten, or a fifth of them where that is fewer, but at least three.
 ///

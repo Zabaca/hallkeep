@@ -242,3 +242,71 @@ async fn why_an_app_did_not_delete_is_said_and_it_takes_another_yes() {
         assert_eq!(peer.all().await.len(), many - 4, "{status}");
     }
 }
+
+/// Refusal R40. The app has a fault, or something on the way answers for it, when an account that was turned off is to be
+/// deleted. That it is closed says nothing, since it was before. The yes is tried again, and the account stays known.
+#[tokio::test]
+async fn a_fault_of_the_app_is_not_taken_for_a_deletion() {
+    for status in [500, 502, 504, 408, 404] {
+        let (peer, world) = deletes(STRICT).await;
+        world.have(&peer, "goes", 4).await;
+        world.lose("goes").await;
+        world.closes_all(&peer).await;
+        let many = peer.all().await.len();
+        let asked = world.asked().await.remove(0);
+        world.yes_to(&[&asked]).await.unwrap();
+        world.does_kind(&peer, "find_accounts").await;
+        let ill = Way::new(&peer, async |_, method| {
+            let page = || Answer {
+                status,
+                retry_after: None,
+                body: b"<html>Not here</html>".to_vec(),
+            };
+            (method == Method::Delete).then(page)
+        });
+        world.does_kind(&ill, "close_account").await;
+        assert_eq!(peer.all().await.len(), many);
+        let known =
+            "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed' AND account_id IS NOT NULL";
+        assert_eq!(world.value(known).await, "1", "{status}");
+        world.closes_all(&peer).await;
+        assert_eq!(peer.all().await.len(), many - 1, "{status}");
+    }
+}
+
+/// Refusal R40. Somebody says yes to deleting an account, and it is changed in the app before that is done. It is another
+/// one than they have seen, so they are asked anew.
+#[tokio::test]
+async fn an_account_that_changed_since_the_yes_is_asked_about_anew() {
+    for (what, turns_off) in [("opened", true), ("renamed", true), ("closed", false)] {
+        let patches = STRICT.patches.filter(|_| turns_off);
+        let (peer, world) = deletes(Quirks { patches, ..STRICT }).await;
+        world.have(&peer, "goes", 4).await;
+        world.lose("goes").await;
+        world.closes_all(&peer).await;
+        let many = peer.all().await.len();
+        let account = async || {
+            let asked = world.asked().await.remove(0);
+            let waits: Waits = serde_json::from_str(asked.waits.as_ref().unwrap()).unwrap();
+            let id = waits.account().unwrap().id.as_str().to_owned();
+            (asked, id)
+        };
+        let (asked, id) = account().await;
+        world.yes_to(&[&asked]).await.unwrap();
+        let change = match what {
+            "opened" => json!({ "active": true }),
+            "renamed" => json!({ "displayName": "Kim Roy", "name": { "formatted": "Kim Roy" } }),
+            _ => json!({ "active": false }),
+        };
+        peer.alter(&id, change).await;
+        world.closes_all(&peer).await;
+        assert_eq!(peer.all().await.len(), many, "{what}");
+        let (again, same) = account().await;
+        assert_eq!((again.member.id, same), (asked.member.id, id), "{what}");
+        assert!(again.read != asked.read || what == "opened", "{what}");
+        assert_eq!(again.answer, Some(YesTo::Delete), "{what}");
+        world.yes_to(&[&again]).await.unwrap();
+        world.closes_all(&peer).await;
+        assert_eq!(peer.all().await.len(), many - 1, "{what}");
+    }
+}
