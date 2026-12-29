@@ -18,11 +18,13 @@ CREATE TABLE told_addresses (
     app_id uuid NOT NULL,
     address sha256 NOT NULL,
     since timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (app_id, address, person_id, organization_id),
+    -- The person first: an app can have been told of everybody, and each request behind a proxy asks for one of them.
+    PRIMARY KEY (person_id, app_id, address, organization_id),
     -- With the person. No version removes one but with the organization.
     FOREIGN KEY (organization_id, membership_id, person_id)
         REFERENCES memberships (organization_id, id, person_id) ON DELETE CASCADE
 );
+CREATE INDEX told_addresses_of_app ON told_addresses (app_id, address);
 CREATE INDEX told_addresses_of_membership ON told_addresses (organization_id, membership_id);
 
 ALTER TABLE told_addresses ENABLE ROW LEVEL SECURITY;
