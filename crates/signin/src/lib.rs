@@ -18,7 +18,7 @@ use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
     AccessStorage, Approvals, Approves, Asks, Customers, Invitations, LetsAgentsIn, Means, Moves,
-    OutsideLogins, OutsidePeople, Sessions, SignIns, SignUps, Tries, Waiting,
+    OutsideLogins, OutsidePeople, OutsideSaml, Sessions, SignIns, SignUps, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_outside::Sends;
@@ -38,6 +38,7 @@ mod invitations;
 mod means;
 mod moves;
 mod outside;
+mod outside_saml;
 mod pages;
 mod passkeys;
 mod picture;
@@ -84,6 +85,7 @@ pub trait Storage:
     + Asks
     + OutsideLogins
     + OutsidePeople
+    + OutsideSaml
     + Clone
     + 'static
 {
@@ -104,6 +106,7 @@ impl<S> Storage for S where
         + Asks
         + OutsideLogins
         + OutsidePeople
+        + OutsideSaml
         + Clone
         + 'static
 {
@@ -124,6 +127,7 @@ struct App<S> {
     domains: Arc<Domains>,
     hashing: Hashing,
     new_passkeys: NewPasskeys,
+    saml: Arc<outside_saml::Reads>,
 }
 
 /// What the rest of the program does for the pages.
@@ -159,6 +163,7 @@ pub fn routes<S: Storage>(
         domains: Arc::new(others.domains),
         hashing: Hashing::new(),
         new_passkeys: NewPasskeys::default(),
+        saml: Arc::default(),
     };
     Router::new()
         .route("/", get(home::front::<S>))
@@ -212,8 +217,10 @@ pub fn routes<S: Storage>(
         .merge(connect::routes(others.lets_in))
         .merge(outside::routes(others.sends))
         .merge(coming::routes())
+        .merge(outside_saml::routes())
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
+        .merge(outside_saml::route_for_strangers())
         .route("/assets/{version}/{folder}/{file}", get(assets::send))
         .route(
             "/look/picture/{organization}/{file}",

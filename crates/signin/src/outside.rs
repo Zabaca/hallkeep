@@ -6,6 +6,7 @@
 //! to a session: what was begun names who tried, and gives nothing else back.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use askama::Template;
@@ -38,7 +39,7 @@ use crate::approvals::{path_of, stored_or_missing};
 use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::site::{Here, Part};
-use crate::{App, Storage, coming};
+use crate::{App, Storage, coming, outside_saml};
 
 const AT: &str = "/outside/try";
 
@@ -55,21 +56,14 @@ const WAITS: std::time::Duration = std::time::Duration::from_secs(3);
 const LASTS: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// Said alike of a login that is another organization's, of one that does not exist, and to whoever may not.
-static NOT_TO_TRY: Told = Told {
+pub static NOT_TO_TRY: Told = Told {
     status: StatusCode::NOT_FOUND,
     code: "outside_login_not_to_try",
     title: "There is no outside login here that you can try",
     detail: "It is tried by an owner or an admin of the organization that it belongs to, signed in as that organization asks for. If you are one of them, look at the address: \"try_address\" of the login has the right one.",
 };
 
-static NO_SAML_YET: Told = Told {
-    status: StatusCode::CONFLICT,
-    code: "outside_login_not_to_try_yet",
-    title: "A login by SAML cannot be tried yet",
-    detail: "This version of Hallkeep keeps how it is set up, and nobody goes there with it, not to try it either.",
-};
-
-static BUSY: Told = Told {
+pub static BUSY: Told = Told {
     status: StatusCode::SERVICE_UNAVAILABLE,
     code: "outside_logins_busy",
     title: "Many are signing in through other servers just now",
@@ -87,30 +81,33 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
         .layer(Extension(Arc::new(Others {
             sends,
             servers: Mutex::default(),
-            turns: Turns::new(AT_ONCE),
+            turns: Turns::new(AT_ONCE, AT_ONCE_FOR_ONE),
         })))
 }
 
-struct Turns {
+/// Whose turn it is, where one alone cannot have them all.
+pub struct Turns<K> {
     all: Arc<Semaphore>,
-    /// Those of each organization that somebody asks or waits for now.
-    of_one: Mutex<HashMap<OrganizationId, Arc<Semaphore>>>,
+    for_one: usize,
+    /// Those of each that somebody has or waits for now.
+    of_one: Mutex<HashMap<K, Arc<Semaphore>>>,
 }
 
-impl Turns {
-    fn new(at_once: usize) -> Self {
+impl<K: Eq + Hash> Turns<K> {
+    pub fn new(at_once: usize, for_one: usize) -> Self {
         Self {
             all: Arc::new(Semaphore::new(at_once)),
+            for_one,
             of_one: Mutex::default(),
         }
     }
 
-    /// None when it did not come in time. Whoever waits for one of their organization's takes none of all others'.
-    async fn wait(&self, of: OrganizationId) -> Option<[OwnedSemaphorePermit; 2]> {
+    /// None when it did not come in time. Whoever waits for one of their own takes none of all others'.
+    pub async fn wait(&self, of: K) -> Option<[OwnedSemaphorePermit; 2]> {
         let own = {
             let mut of_one = self.of_one.lock().unwrap_or_else(PoisonError::into_inner);
             of_one.retain(|_, turns| Arc::strong_count(turns) > 1);
-            let new = || Arc::new(Semaphore::new(AT_ONCE_FOR_ONE));
+            let new = || Arc::new(Semaphore::new(self.for_one));
             of_one.entry(of).or_insert_with(new).clone()
         };
         let both = async {
@@ -134,7 +131,7 @@ pub struct Others<O> {
     /// What each says of itself, by the version of the login that it was asked for. It is the same for everybody, and
     /// counts for an hour.
     servers: Mutex<HashMap<OutsideLoginId, (i64, Server)>>,
-    turns: Turns,
+    turns: Turns<OrganizationId>,
 }
 
 impl<O: Sends> Others<O> {
@@ -188,9 +185,9 @@ impl<O: Sends> Others<O> {
 }
 
 /// Something that does not fit, and whose it is to mend.
-struct Trouble {
-    whose: &'static str,
-    detail: String,
+pub struct Trouble {
+    pub whose: &'static str,
+    pub detail: String,
     /// The issuer that the server says it is, when that is another one.
     names: Option<String>,
     /// The issuer as an admin entered it, where the server was not found by it.
@@ -199,7 +196,11 @@ struct Trouble {
 
 impl Trouble {
     fn of(fault: Fault) -> Self {
-        let whose = match fault.whose() {
+        Self::said(fault.whose(), fault.to_string())
+    }
+
+    pub fn said(whose: Whose, detail: String) -> Self {
+        let whose = match whose {
             Whose::Admin => {
                 "You can mend this in the settings of the login, here or at the other server."
             }
@@ -209,7 +210,7 @@ impl Trouble {
         };
         Self {
             whose,
-            detail: fault.to_string(),
+            detail,
             names: None,
             entered: None,
         }
@@ -240,24 +241,49 @@ struct TryPage {
 /// What came of a try.
 #[derive(Template)]
 #[template(path = "outside_tried.html")]
-struct TriedPage {
-    frame: Frame,
-    title: String,
+pub struct TriedPage {
+    pub frame: Frame,
+    pub title: String,
     /// Where it is tried again.
-    again: Option<String>,
-    trouble: Option<Trouble>,
-    came: Option<Came>,
+    pub again: Option<String>,
+    pub trouble: Option<Trouble>,
+    pub came: Option<Came>,
 }
 
 /// Who came, in the other server's words.
-struct Came {
-    name: Option<String>,
-    /// Each address, and whether that server calls it verified.
-    addresses: Vec<(String, bool)>,
-    subject: String,
+pub struct Came {
+    pub name: Option<String>,
+    /// Each address, and whether that server calls it verified, where it can say so.
+    pub addresses: Vec<(String, Option<bool>)>,
+    pub subject: String,
+    pub by_saml: Option<BySaml>,
     /// Who they would be here.
-    here: &'static str,
-    who_could_come: String,
+    pub here: &'static str,
+    pub who_could_come: String,
+}
+
+/// What only an answer by SAML has to be asked about.
+pub struct BySaml {
+    /// What kind of name they are known by here, as the other server says it.
+    pub kind: Option<String>,
+    /// That name goes to somebody else when the address does.
+    pub is_address: bool,
+    /// The fingerprint of the certificate that signed.
+    pub signed: String,
+    /// The others that never did.
+    pub never: Vec<String>,
+}
+
+/// Who somebody unknown would be here.
+pub fn who_here(lets_in: LetsIn) -> &'static str {
+    match lets_in {
+        LetsIn::HereOrInvited => {
+            "Nobody yet. Whoever is here already would be asked to sign in once with what they have, and somebody new would need an invitation."
+        }
+        LetsIn::Everybody => {
+            "Nobody yet. Whoever is here already would be asked to sign in once with what they have, and somebody new would be let in."
+        }
+    }
 }
 
 impl Came {
@@ -265,20 +291,14 @@ impl Came {
         let claims = said.claims()?;
         let addresses = claims.addresses.iter().map(|one| {
             let one = one.as_they_say();
-            (one.address.clone(), one.they_call_it_verified)
+            (one.address.clone(), Some(one.they_call_it_verified))
         });
         Ok(Self {
             name: claims.name.as_ref().map(|name| name.as_they_say().clone()),
             addresses: addresses.collect(),
             subject: said.who().subject().to_owned(),
-            here: match login.lets_in {
-                LetsIn::HereOrInvited => {
-                    "Nobody yet. Whoever is here already would be asked to sign in once with what they have, and somebody new would need an invitation."
-                }
-                LetsIn::Everybody => {
-                    "Nobody yet. Whoever is here already would be asked to sign in once with what they have, and somebody new would be let in."
-                }
-            },
+            by_saml: None,
+            here: who_here(login.lets_in),
             who_could_come: who_could_come(&login.kind, login.only.as_ref()),
         })
     }
@@ -316,13 +336,12 @@ pub fn whole<S: Storage>(
 impl<S: Storage> App<S> {
     /// The login with its secret, for whoever may change it. It is alike for whoever may not, and for one that is not
     /// there.
-    async fn to_try(&self, by: &Acting, login: &str) -> Result<OutsideLoginToTry, Problem> {
+    pub async fn to_try(&self, by: &Acting, login: &str) -> Result<OutsideLoginToTry, Problem> {
         let id = login.parse::<OutsideLoginId>();
         let (Ok(id), true) = (id, by.may(Permission::ChangeOrganization)) else {
             return Err((&NOT_TO_TRY).into());
         };
         match self.storage.outside_login_to_try(by, id).await {
-            Ok(login) if login.settings.kind.saml().is_some() => Err((&NO_SAML_YET).into()),
             Ok(login) => Ok(login),
             Err(error) if S::outage(&error).is_some() => Err(Problem::stored::<S>(error)),
             Err(error) => match error.into() {
@@ -363,6 +382,9 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
     };
     let login = app.to_try(&by, &names.1).await?;
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
+    if login.settings.kind.saml().is_some() {
+        return outside_saml::page(&app, &here, by.organization(), login.settings);
+    }
     let used = whole(&app, &here, by.organization(), &login)?;
     let found = match &used {
         None => None,
@@ -425,8 +447,11 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
     let (by, _) = inside.ok_or(Problem::PageOver)?;
     let login = app.to_try(&by, &names.1).await?;
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
+    if login.settings.kind.saml().is_some() {
+        return outside_saml::go(&app, &here, &by, session.person, login.settings).await;
+    }
     let again = outside_tried_at(&here.site.issuer, by.organization(), login.settings.id);
-    let failed = |fault| not_gone(&here, &login.settings.title, Some(again), fault);
+    let failed = |fault| not_gone(&here, &login.settings.title, again, Trouble::of(fault));
     let used = match whole(&app, &here, by.organization(), &login)? {
         Some(Ok(used)) => used,
         Some(Err(fault)) => return failed(fault),
@@ -466,17 +491,17 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
     })
 }
 
-fn not_gone(
+pub fn not_gone(
     here: &Here,
     title: &str,
-    again: Option<String>,
-    fault: Fault,
+    again: String,
+    trouble: Trouble,
 ) -> Result<Response, Problem> {
     let page = TriedPage {
         frame: Frame::of(here),
         title: title.to_owned(),
-        again,
-        trouble: Some(Trouble::of(fault)),
+        again: Some(again),
+        trouble: Some(trouble),
         came: None,
     };
     show_as(StatusCode::BAD_REQUEST, &page)
@@ -490,7 +515,11 @@ async fn back<S: Storage, O: Sends + Send + 'static>(
     Part(login): Part<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let came = came_back(&app, &here, &others, &login, &query.unwrap_or_default()).await;
+    leading_nowhere(came_back(&app, &here, &others, &login, &query.unwrap_or_default()).await)
+}
+
+/// A page whose own address nobody else may learn.
+pub fn leading_nowhere(came: Result<Response, Problem>) -> Response {
     let mut response = came.unwrap_or_else(IntoResponse::into_response);
     let nothing = HeaderValue::from_static("no-referrer");
     response
@@ -545,7 +574,7 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     let again = outside_tried_at(&here.site.issuer, by.organization(), begun.login);
     let failed = |fault| {
         tracing::info!(login = %begun.login, "an outside login was tried, and nothing came of it: {fault}");
-        not_gone(here, &title, Some(again.clone()), fault)
+        not_gone(here, &title, again.clone(), Trouble::of(fault))
     };
     if login.settings.version != begun.version {
         return failed(Fault::Over);
@@ -650,7 +679,7 @@ mod tests {
         Others {
             sends: Nobody,
             servers: Mutex::default(),
-            turns: Turns::new(at_once),
+            turns: Turns::new(at_once, AT_ONCE_FOR_ONE),
         }
     }
 

@@ -191,6 +191,7 @@ impl OutsideSaml for Store {
 
 #[cfg(test)]
 mod tests {
+    use aws_lc_rs::digest::{SHA256, digest};
     use hallkeep_core::BEGUN_LASTS;
 
     use super::*;
@@ -236,21 +237,13 @@ mod tests {
         }
     }
 
-    async fn counts(fixture: &Fixture, side: &Side, assertion: u8) -> SamlCounts {
-        let certificate = format!(
-            "SELECT encode(fingerprint::bytea, 'hex') FROM outside_certificates WHERE organization_id = '{}'",
-            side.organization
-        );
-        let certificate = fixture.database.value(certificate).await;
-        let bytes = (0..32).map(|at| u8::from_str_radix(&certificate[2 * at..2 * at + 2], 16));
+    /// Signed with the certificate that the fixture gives every login.
+    fn counts(assertion: u8) -> SamlCounts {
+        let certificate = digest(&SHA256, b"certificate");
         SamlCounts {
             assertion: [assertion; 32],
             until: now() + Duration::minutes(6),
-            certificate: bytes
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap()
-                .try_into()
-                .unwrap(),
+            certificate: certificate.as_ref().try_into().unwrap(),
         }
     }
 
@@ -303,7 +296,7 @@ mod tests {
             Ok(false)
         );
 
-        let counted = counts(&fixture, a, 7).await;
+        let counted = counts(7);
         assert_eq!(
             store.take_saml_answer(first.value, &counted, now()).await,
             Ok(false)
@@ -331,7 +324,7 @@ mod tests {
         let begun = begins(&fixture, a, 1).await;
         let kept = answer(begun.login, 1, 2);
         assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
-        let counted = counts(&fixture, a, 7).await;
+        let counted = counts(7);
         let mut all = tokio::task::JoinSet::new();
         for _ in 0..8 {
             let store = store.clone();
@@ -363,27 +356,25 @@ mod tests {
             let value = request + 10;
             let kept = answer(begun.login, request, value);
             assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
-            let counted = counts(&fixture, side, 7).await;
+            let counted = counts(7);
             let taken = store.take_saml_answer([value; 32], &counted, now()).await;
             assert_eq!(taken, Ok(is_new), "{request}");
         }
-        // Written down with the first, and not again in the same hour.
-        let first = fixture.database.value(signed(a)).await;
-        assert_ne!(first, "");
-        for (request, later, moves) in [
-            (4, Duration::minutes(59), false),
-            (5, Duration::minutes(61), true),
-        ] {
+        // Written down with the first, and again only when an hour is over.
+        assert_ne!(fixture.database.value(signed(a)).await, "");
+        for (request, minutes, moves) in [(4, 59, false), (5, 61, true)] {
+            let ago = format!("now() - interval '{minutes} minutes'");
+            let ago = format!("UPDATE outside_certificates SET last_signed_at = {ago}");
+            fixture.database.run(ago).await;
+            let before = fixture.database.value(signed(a)).await;
             let begun = begins(&fixture, a, request).await;
-            let kept = answer(begun.login, request, request);
+            let kept = answer(begun.login, request, request + 10);
             assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
-            let longer =
-                "UPDATE outside_begun SET expires_at = now() + interval '1 day' WHERE by_saml";
-            fixture.database.run(longer).await;
-            let counted = counts(&fixture, a, request).await;
-            let taken = store.take_saml_answer([request; 32], &counted, now() + later);
-            assert_eq!(taken.await, Ok(true));
-            assert_eq!(fixture.database.value(signed(a)).await != first, moves);
+            let counted = counts(request);
+            let taken = store.take_saml_answer(kept.value, &counted, now()).await;
+            assert_eq!(taken, Ok(true));
+            let after = fixture.database.value(signed(a)).await;
+            assert_eq!(after != before, moves, "{minutes}");
         }
     }
 
@@ -395,7 +386,7 @@ mod tests {
         let begun = begins(&fixture, a, 1).await;
         let kept = answer(begun.login, 1, 2);
         assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
-        let counted = counts(&fixture, a, 7).await;
+        let counted = counts(7);
         let ends = format!(
             "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{}', now())",
             a.organization
