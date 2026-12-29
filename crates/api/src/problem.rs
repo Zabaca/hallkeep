@@ -249,6 +249,9 @@ codes! {
 
     // 44
     OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
+    NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",
     TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
 
     // The end.
@@ -766,7 +769,11 @@ impl From<Failure> for Problem {
                 )
                 .as_problem()
             }
-            Failure::CustomerAppOff => Self::from(NotForCustomer::AppOff),
+            Failure::CustomerAppOff => Self::new(
+                Code::CustomerAppOff,
+                "The app is turned off, so nobody could open it. Nothing was changed.",
+                "An admin of the app's organization turns it on, with \"enabled\": true.",
+            ),
             Failure::AlreadyInGroup => Self::new(
                 Code::AlreadyInGroup,
                 "The person is in the group already. Nothing was changed.",

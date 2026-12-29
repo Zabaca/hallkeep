@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use hallkeep_core::{CameFrom, ConnectedFrom, Postbox};
 use hallkeep_keys::{KeyRing, Keys, KeysNow, NoKeys};
+use hallkeep_sign_up::Domains;
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
 use hyper::body::Incoming;
@@ -72,10 +73,11 @@ const READY_LIMIT: Duration = Duration::from_secs(2);
 /// How long a page waits for a lost database. Someone is looking at it.
 const PAGE_PATIENCE: Duration = Duration::from_secs(3);
 
-/// By what Hallkeep reaches others.
+/// By what Hallkeep reaches others, and whom it writes to when they sign up.
 pub struct Outside {
     pub outgoing: Outgoing,
     pub post: Arc<dyn Postbox>,
+    pub domains: Domains,
 }
 
 /// Everything Hallkeep answers.
@@ -85,7 +87,11 @@ pub fn router(
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
-    Outside { outgoing, post }: Outside,
+    Outside {
+        outgoing,
+        post,
+        domains,
+    }: Outside,
     limits: Limits,
 ) -> Router {
     let store = &store.with_mail(post.has_server());
@@ -105,6 +111,7 @@ pub fn router(
         ring.clone(),
         post.clone(),
         Arc::new(saml),
+        Arc::new(Drawn),
         Arc::new(apps),
     );
     let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());
@@ -116,6 +123,7 @@ pub fn router(
         ring.clone(),
         post.has_server(),
         hallkeep_signin::Others {
+            domains,
             approves: api.approver(),
             lets_in: hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing.clone()),
             sends: outgoing,
@@ -401,6 +409,7 @@ mod tests {
         let outside = Outside {
             outgoing: crate::outgoing::outgoing(""),
             post: crate::mail::no_post(ring.clone()),
+            domains: Domains::default(),
         };
         router(
             store,
@@ -543,6 +552,7 @@ mod tests {
         let outside = Outside {
             outgoing: crate::outgoing::outgoing(""),
             post,
+            domains: Domains::default(),
         };
         let routes = router(
             store,

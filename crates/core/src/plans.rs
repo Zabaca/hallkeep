@@ -895,7 +895,7 @@ impl Planned {
     pub fn to_count(&self) -> Vec<(AppId, SamlChange)> {
         let steps = self.steps.iter().filter_map(|step| match step {
             Step::ChangeSaml(id, change)
-                if change.addresses.is_some() || change.naming.is_some() =>
+                if change.id.is_some() || change.addresses.is_some() || change.naming.is_some() =>
             {
                 Some((*id, (**change).clone()))
             }
@@ -1006,7 +1006,7 @@ impl Tells {
     /// The same with how many people it was about when `then` was made, which makes it no other plan.
     pub fn counted_as(&mut self, then: &Self) {
         for (one, then) in self.saml.iter_mut().zip(&then.saml) {
-            one.does.moves = then.does.moves;
+            one.does.moves = then.does.moves.clone();
             one.does.renamed = then.does.renamed;
         }
     }

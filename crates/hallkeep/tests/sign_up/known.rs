@@ -58,7 +58,7 @@ async fn send(browser: &mut Browser, action: &str, fields: &[(String, String)]) 
 }
 
 /// Presses the button to sign up, with these boxes ticked.
-async fn press(browser: &mut Browser, page: &Page, ticks: impl Fn(&str) -> bool) -> Page {
+pub async fn press(browser: &mut Browser, page: &Page, ticks: impl Fn(&str) -> bool) -> Page {
     let mut fields = sent_by(page, JOIN);
     let ticked = boxes(page).into_iter().filter(|one| ticks(&one.1));
     fields.extend(ticked.map(|(name, _)| (name, "yes".to_owned())));
@@ -68,7 +68,7 @@ async fn press(browser: &mut Browser, page: &Page, ticks: impl Fn(&str) -> bool)
 impl Place {
     /// With the app open to whoever signs up, and Robin from elsewhere, where the app is open too and not to them.
     /// The address counts as theirs.
-    async fn with_robin() -> Self {
+    pub async fn with_robin() -> Self {
         let place = Self::open().await;
         place
             .run(
@@ -96,7 +96,7 @@ impl Place {
     }
 
     /// Robin opens the app, is turned away and takes the button there.
-    async fn robin_signs_up(&mut self) -> String {
+    pub async fn robin_signs_up(&mut self) -> String {
         let mut robin = self.owner.clone();
         let refused = self.opens_notes(&mut robin).await;
         self.owner = robin;
@@ -164,6 +164,7 @@ async fn somebody_signed_in_signs_up_as_who_they_are() {
         "Sign up to Notes as Robin Vega?",
         "Customers of Notes will show <b class=\"address\">robin@example.com</b> as yours.",
         "Northwind Dental sees who here uses Notes.",
+        "The server of Notes may invite people here, and give and take access to Notes.",
         "I am not Robin Vega",
     ] {
         assert!(page.body.contains(says), "{says}: {}", page.body);

@@ -42,6 +42,7 @@ fn cases() -> Vec<Case> {
         let login = Login::new(SetUp {
             id: OutsideLoginId::new(),
             them: &given("them"),
+            sign_in: "https://sso.example.com/sign-in",
             certificates: vec![Certificate::from_text(&pem).unwrap()],
             us: &given("us"),
             back_to: &given("back_to"),

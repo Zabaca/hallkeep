@@ -30,6 +30,13 @@ pub struct Installation {
     pub takes: Takes,
 }
 
+impl Installation {
+    /// What the pages call the place: the organization, or the address when there are several.
+    pub fn place(&self) -> &str {
+        self.organization.as_deref().unwrap_or(&self.passkey_domain)
+    }
+}
+
 /// A passkey to keep. What the library knows of it is JSON that only the library reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewPasskey {

@@ -64,6 +64,7 @@ fn judge(of: &str, case: &Value, given: &Value) {
     let login = Login::new(SetUp {
         id: *LOGIN,
         them: given("them"),
+        sign_in: SIGN_IN,
         certificates: vec![Certificate::from_text(&certificate).unwrap()],
         us: given("us"),
         back_to: given("back_to"),
@@ -276,6 +277,7 @@ every_answer!(
 // Those made here.
 
 const THEM: &str = "https://sso.example.com/metadata";
+const SIGN_IN: &str = "https://sso.example.com/sign-in";
 const US: &str = "https://login.example.com/outside/7/metadata";
 const BACK_TO: &str = "https://login.example.com/outside/7/answer";
 const EMAIL: &str = "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
@@ -441,6 +443,7 @@ fn set_up() -> SetUp<'static> {
     SetUp {
         id: *LOGIN,
         them: THEM,
+        sign_in: SIGN_IN,
         certificates: vec![KEY.certificate.clone()],
         us: US,
         back_to: BACK_TO,
@@ -524,7 +527,8 @@ fn one_name_at_two_logins_with_one_entity_id_is_two_people() {
 #[test]
 fn a_sign_in_that_begins_is_kept_whole_and_each_has_a_request_of_its_own() {
     let login = Login::new(set_up()).unwrap();
-    let [one, two] = [login.begin().unwrap(), login.begin().unwrap()];
+    let begin = || login.begin(NOW, false).unwrap().0;
+    let [one, two] = [begin(), begin()];
     assert_ne!(one.request(), two.request());
     let text = serde_json::to_string(&one).unwrap();
     let kept: Begun = serde_json::from_str(&text).unwrap();
@@ -850,6 +854,7 @@ fn a_certificate_that_may_sign_others_counts_beside_one_that_may_not() {
     let login = Login::new(SetUp {
         id: *LOGIN,
         them: given("them"),
+        sign_in: SIGN_IN,
         certificates: vec![KEY.certificate.clone(), theirs.clone()],
         us: given("us"),
         back_to: given("back_to"),

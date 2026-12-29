@@ -48,7 +48,7 @@ The routes are new ones, under the app. So no route that is there now changes wh
 
 **What the key is told of a person:** the membership, the name, the id that the app gets for them at sign-in when there is one, and the address by the rule of `Tx::profile` (R43), never the written one. It has to be what the customer read before it joined: the sentence "<the app's organization> sees who here uses <app>" stands on the first owner's invitation too, built with 42c and not later. A person at the app's organization reads none of this: the door takes a key. But whoever may read the report on somebody who leaves the app's organization reads there which of its apps that person is a customer of as well, and nothing else (ticket 34).
 
-**An invitation by the key.** For somebody who belongs there already, it gives them the app and answers alike. For an address that somebody left with it is refused (`Tx::who_left`), since the key speaks for no admin there. The key reads that an admin there invites them, and not that they left: the maker need not learn who left a customer. A second address of the same person is not caught by this.
+**An invitation by the key.** For somebody who belongs there already, it gives them the app and answers alike. For an address that somebody left with it is refused (`Tx::who_left`), since the key speaks for no admin there. The key reads that an admin there invites them, and not that they left: the maker need not learn who left a customer.
 
 **The invitation has to carry the app.** As 40-2 has it, neither the first owner nor whoever the app invites can open the app after accepting. So an invitation gets the app, and a role in it, that accepting gives, if the app is still open there.
 
@@ -81,7 +81,9 @@ The same refusals for all five:
 | A customer that is none, another app's, not made for this app, closed or ended, all alike | `customer_not_found` | 404 |
 | The app turned off | `customer_app_off` | 403 |
 | A role of the key that does not allow the line | `not_permitted` | 403 |
-| A membership that is not there, has ended or is of another organization | as for one that is none | 404 |
+| `PUT`: a membership that is none, or of another organization | `person_not_found` | 404 |
+| `PUT`: a membership of this customer that has ended | `their_admin_decides`, as for whoever had the app taken | 409 |
+| `DELETE`: a membership that is none, has ended or is of another organization, as for one that has no access | `access_not_found` | 404 |
 
 - **`change_for_app` holds the customer**, as every change there does, and reads the key and the opening again with a share lock on the key's row, so that ending the key waits for the change or the change sees the end. It joins `changes::no_change_is_made_by_someone_who_stands_there_no_more`. It does not hold the app's organization: the maker's admins would wait behind every customer's invitations.
 - **The key does not give back what the customer's side took away** (migration 0065). What counts is what comes of it, not which way it went: whoever had the app and has it no more by any act on that side is remembered, whether it was taken by name, they were taken out of a group, the app was taken off a group or the group was deleted, and whether an admin did it, an agent of theirs or a plan. Whoever still has it another way is not. A giving on that side forgets it, by a group too. For a large group it is one statement for all of them, tried with the 100,000 of `scripts/large`. The invitation and `PUT` are then refused, with one code, the same as for an address that somebody left with, and words that fit both ("An admin there has to let them in"). "Given" would be false, and the maker's server would tell people so; one code does not say which it was. What the key took itself is not remembered, and it may give that back.
@@ -200,9 +202,10 @@ What differs from the paper, or it did not say:
 - The last part of two of the paths is `{person}` and not `{membership}`, as in every other path of the API.
 - `PUT` gives the role named and takes the other roles that were given by name. Without a role it leaves a grant with none.
 - `DELETE` refuses as long as the app also comes through a group, so that its 204 always means that the person has it no more.
-- A second invitation while one that brings the app waits is answered with that one, and no letter goes out. One that waits and does not bring the app is `invited_already`.
+- A second invitation while one that brings the app waits is answered with that one, and no letter goes out. One that waits and does not bring the app is `their_admin_decides`, as is whatever else the customer has of the address.
 - An invitation by the key for somebody who belongs there already adds the role to what they have.
 - Only losing the app is remembered. A role that an admin took while the app stayed can be given again by the key.
+- An invitation that the key sent brings back nobody who was ended or left there, whatever address it went to, since somebody can have several or had theirs changed. The key is answered as for anybody. An admin of the customer who sends it again makes it their own.
 - The maker of the key being lowered while a change of the key waits is not looked at again; the key, its agent, the app and the opening are.
 
 ## Result: 42e (2026-12-29)

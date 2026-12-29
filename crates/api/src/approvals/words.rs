@@ -1,13 +1,15 @@
 //! What waits for a person's word, in sentences that someone understands who never heard of keys and
 //! roles. What others wrote stands in quotes.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder, InvitedBy,
-    Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId, Risk, Role,
-    SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others, day_and_time,
+    Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
+    InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
+    OutsideLetIn, Permission, Risk, Role, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder,
+    SamlNameHeld, SamlSetUp, by_others, day_and_time, saml_place,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -129,6 +131,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             format!("Invite {} as {}", short(address), a(*role))
         }
         Event::SignInRulesChanged { .. } => "Change how everyone signs in".to_owned(),
+        Event::OutsideLoginTurnedOff { login, .. } => {
+            format!("Turn off the outside login {}", short(&login.name))
+        }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
         }
@@ -298,6 +303,55 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
     }
 }
 
+/// What an outside login let in, for whoever turns it off. Of nobody by name (ticket 24).
+fn it_let_in(let_in: &OutsideLetIn) -> Vec<String> {
+    let people = |people, one: &str, many: &str| match people {
+        1 => format!("1 {one}"),
+        _ => format!("{people} {many}"),
+    };
+    if let_in.people == 0 && let_in.agents == 0 {
+        return vec!["Nobody here is connected to it.".to_owned()];
+    }
+    let mut says = Vec::new();
+    for (count, one, many) in [
+        (
+            let_in.people,
+            "person here is connected to it.",
+            "people here are connected to it.",
+        ),
+        (
+            let_in.no_way,
+            "of them has nothing else that gets them in, and needs a recovery.",
+            "of them have nothing else that gets them in, and need a recovery.",
+        ),
+        (
+            let_in.sets_up,
+            "of them has to set something up first, such as a second step.",
+            "of them have to set something up first, such as a second step.",
+        ),
+        (
+            let_in.joined_lately,
+            "of them joined in the last seven days, and what else they have is not told.",
+            "of them joined in the last seven days, and what else they have is not told.",
+        ),
+        (
+            let_in.address_not_said,
+            "of them has not said yet that their address is theirs, and what else they have is not told.",
+            "of them have not said yet that their addresses are theirs, and what else they have is not told.",
+        ),
+        (
+            let_in.agents,
+            "agent has a key that was made by somebody who had come in by it, and goes on.",
+            "agents have a key that was made by somebody who had come in by it, and go on.",
+        ),
+    ] {
+        if count > 0 {
+            says.push(people(count, one, many));
+        }
+    }
+    says
+}
+
 /// What a new app with SAML is set up as, beside what is said with its id. Each setting is named, so that
 /// whoever says yes has read all that the yes makes.
 fn set_up_as(set_up: &SamlSetUp) -> String {
@@ -379,6 +433,30 @@ fn set_up_as(set_up: &SamlSetUp) -> String {
         says.push("It needs a first and a last name of each person.".to_owned());
     }
     says.join(" ")
+}
+
+/// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
+/// ask for it (`let-in`).
+pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
+    let has_counts = |event: &Event| {
+        matches!(
+            event,
+            Event::OutsideLoginTurnedOff {
+                let_in: Some(_),
+                ..
+            }
+        )
+    };
+    if by.may(Permission::ChangeOrganization) || !asked.events.iter().any(has_counts) {
+        return Cow::Borrowed(asked);
+    }
+    let mut asked = asked.clone();
+    for event in &mut asked.events {
+        if let Event::OutsideLoginTurnedOff { let_in, .. } = event {
+            *let_in = None;
+        }
+    }
+    Cow::Owned(asked)
 }
 
 /// So many that there is little to say of are told one by one, and more are put together.
@@ -799,32 +877,75 @@ pub fn whose_it_was(
     app: &str,
     member: MembershipId,
     was: &[SamlIdHolder],
+    there: &[SamlNameHeld],
     called: impl Fn(&SamlIdHolder) -> String,
 ) -> String {
+    let has_it_there =
+        |one: &SamlIdHolder| one.at.is_some() && there.iter().any(|held| held.person.id == one.id);
+    let was: Vec<_> = was.iter().filter(|one| !has_it_there(one)).collect();
+    if was.is_empty() {
+        return String::new();
+    }
+    // Where all of them had it here, that is said once.
+    let is_here = was.iter().all(|one| one.at.is_none());
+    let at = |one: &SamlIdHolder| one.at.as_deref().map_or_else(|| app.to_owned(), quoted);
+    let begins = if is_here {
+        format!("At {app} this id")
+    } else {
+        "This id".to_owned()
+    };
     let others = was.iter().filter(|was| was.id != member);
     let others: Vec<_> = others
         .map(|was| {
             let left = was
                 .left_at
                 .map_or_else(String::new, |at| format!(", who left on {}", day(at)));
-            called(was) + &left
+            let at = if is_here {
+                String::new()
+            } else {
+                format!(" at {}", at(was))
+            };
+            called(was) + &at + &left
         })
         .collect();
-    let is_back = others.len() < was.len();
-    match others.as_slice() {
-        [] => format!(
-            "At {app} this id was theirs before, and is theirs again. They open what they had there."
-        ),
-        [one] if !is_back => {
-            format!("At {app} this id belonged to {one}. Whoever has it opens what was theirs.")
+    let back = was.iter().find(|was| was.id == member);
+    match (others.as_slice(), back) {
+        ([], Some(back)) if !is_here => {
+            format!("This id was theirs before, at {}.", at(back))
         }
-        some => format!(
-            "At {app} this id belonged to {}{}. Whoever has it opens what belonged to any of them.",
+        ([], _) => format!(
+            "{begins} was theirs before, and is theirs again. They open what they had there."
+        ),
+        ([one], None) => {
+            format!("{begins} belonged to {one}. Whoever has it opens what was theirs.")
+        }
+        (some, back) => format!(
+            "{begins} belonged to {}{}. Whoever has it opens what belonged to any of them.",
             some.join(", then to "),
-            if is_back { ", and to them before" } else { "" }
+            if back.is_some() {
+                ", and to them before"
+            } else {
+                ""
+            }
         ),
     }
 }
+
+/// Of an id that somebody has at another account of the service too.
+pub fn who_has_it_there(
+    id: &str,
+    there: &[SamlNameHeld],
+    called: impl Fn(&Named<MembershipId>) -> String,
+) -> String {
+    let one = |held: &SamlNameHeld| {
+        let (who, app) = (called(&held.person), quoted(&held.app.title));
+        format!("{who} is also called {id} at {app}, which has the same id.")
+    };
+    there.iter().map(one).collect::<Vec<_>>().join(" ")
+}
+
+/// What it can come to that two people have one name at two apps with one id.
+pub const ONE_ACCOUNT: &str = "If both are one account, both would be the same person there.";
 
 /// Where a day is not enough to tell one from another.
 fn minute(at: OffsetDateTime) -> String {
@@ -1237,6 +1358,22 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Change what everyone here needs to sign in. {}",
             settings::say(changes)
         ),
+        Event::OutsideLoginTurnedOff {
+            login,
+            set_up,
+            let_in,
+        } => {
+            let whole = format!(
+                "Turn off the outside login {}, which leads to {}. Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
+                quoted(&login.name),
+                quoted(log::where_to(set_up))
+            );
+            let let_in = let_in.as_ref().map_or_else(
+                || vec!["How many come in by it is told to an admin.".to_owned()],
+                it_let_in,
+            );
+            [vec![whole], let_in].concat().join(" ")
+        }
         Event::AppRoleAdded { app, role } => {
             format!("Add the role {} to the app {}.", quoted(role), of(app))
         }
@@ -1420,6 +1557,8 @@ fn will(event: &Event, known: &[Known]) -> String {
             app,
             member,
             was,
+            there,
+            kept,
             changes,
         } => {
             let called = |one: &Named<MembershipId>| with_address(who(one), one, known);
@@ -1432,10 +1571,10 @@ fn will(event: &Event, known: &[Known]) -> String {
                         name: was.name.clone(),
                     })
                 };
-                format!(
-                    " {}",
-                    whose_it_was(&quoted(&app.title), member.id, was, one)
-                )
+                match whose_it_was(&quoted(&app.title), member.id, was, there, one) {
+                    whose if whose.is_empty() => whose,
+                    whose => format!(" {whose}"),
+                }
             };
             let (app, who) = (of(app), called(member));
             let each = changes.iter().map(|change| {
@@ -1448,7 +1587,17 @@ fn will(event: &Event, known: &[Known]) -> String {
                     format!("Let the app {app} know {who} by what it knows everybody by.{before} What belongs to that name there is theirs no more.")
                 } else {
                     let to = quoted(&change.to);
-                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.{was}")
+                    let there = if there.is_empty() {
+                        String::new()
+                    } else {
+                        let have = who_has_it_there(&to, there, called);
+                        if *kept {
+                            format!(" {have} They keep it there. {ONE_ACCOUNT}")
+                        } else {
+                            format!(" {have} They have it there no more.")
+                        }
+                    };
+                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.{was}{there}")
                 }
             });
             each.collect::<Vec<_>>().join(" ")
@@ -1518,19 +1667,20 @@ fn will(event: &Event, known: &[Known]) -> String {
                     each.collect::<Vec<_>>().join(" and ")
                 };
                 let all: Vec<_> = one.addresses.iter().collect();
-                let both: Vec<_> = one
-                    .addresses
-                    .iter()
-                    .filter(|one| takes.contains(one))
-                    .collect();
+                let places: Vec<_> = takes.iter().map(|one| saml_place(one)).collect();
+                let is_both = |one: &&String| places.contains(&saml_place(one));
+                let both: Vec<_> = one.addresses.iter().filter(is_both).collect();
                 let gets = if both.is_empty() {
                     String::new()
                 } else {
                     format!(", of which this one has {} now", list(&both))
                 };
                 let account = match one.account {
+                    SamlAccount::Another if !both.is_empty() => {
+                        "The two are said to be two accounts, but at one address a name is one person's: whoever is given one that somebody else has there takes it from them, and only whoever may change both can give it."
+                    }
                     SamlAccount::Another => {
-                        "The two count as two accounts, each with people of its own: a name from one can then be given at the other without a question."
+                        "The two count as two accounts, each with people of its own: a name from one can then be somebody else's at the other as well, once a person who may change both says that both keep it."
                     }
                     SamlAccount::Same => "Whoever has a name there is the same person at this one.",
                     SamlAccount::SameAgain => {
@@ -1994,6 +2144,8 @@ mod tests {
             app: app("Wiki"),
             member: robin(),
             was: Vec::new(),
+            there: Vec::new(),
+            kept: false,
             changes: vec![hallkeep_core::SamlPersonId::change(
                 from.map(str::to_owned),
                 to,
@@ -2025,6 +2177,7 @@ mod tests {
                     id: id.unwrap_or(member.id),
                     name: (*name).to_owned(),
                     left_at: *left_at,
+                    at: None,
                 });
                 *was = all.collect();
             }
@@ -2057,6 +2210,76 @@ mod tests {
         ] {
             assert_eq!(told, format!("{takes} {words}"));
         }
+
+        // Whoever had it elsewhere had it there and not at this one.
+        let own = MembershipId::new();
+        let at = |id: Option<MembershipId>, name: &str, at: Option<&str>| SamlIdHolder {
+            id: id.unwrap_or(own),
+            name: name.to_owned(),
+            left_at: None,
+            at: at.map(str::to_owned),
+        };
+        let held = SamlNameHeld {
+            app: app("Wiki 2"),
+            person: Named {
+                id: kim.unwrap(),
+                name: "Kim Park".to_owned(),
+            },
+        };
+        let kims = at(kim, "Kim Park", Some("Wiki 2"));
+        for (was, there, words) in [
+            (
+                vec![kims.clone()],
+                &[][..],
+                "This id belonged to Kim Park at \"Wiki 2\". Whoever has it opens what was theirs.",
+            ),
+            (
+                vec![kims.clone(), at(sam, "Sam Lind", None)],
+                &[],
+                "This id belonged to Kim Park at \"Wiki 2\", then to Sam Lind at \"Wiki\". Whoever has it opens what belonged to any of them.",
+            ),
+            (
+                vec![at(None, "Robin", Some("Wiki 2"))],
+                &[],
+                "This id was theirs before, at \"Wiki 2\".",
+            ),
+            // What they have there is said by itself.
+            (vec![kims], std::slice::from_ref(&held), ""),
+            (
+                vec![at(kim, "Kim Park", None)],
+                std::slice::from_ref(&held),
+                "At \"Wiki\" this id belonged to Kim Park. Whoever has it opens what was theirs.",
+            ),
+        ] {
+            let told = whose_it_was("\"Wiki\"", own, &was, there, |one| one.name.clone());
+            // Without what marks the words of others.
+            assert_eq!(told.replace(['\u{fdd0}', '\u{fdd1}'], ""), words);
+        }
+
+        // Who has it at another account is told with what becomes of it there.
+        let there = |keeps| {
+            let mut event = called(None, Some("boss"));
+            if let Event::SamlPersonIdChanged { there, kept, .. } = &mut event {
+                *kept = keeps;
+                there.push(SamlNameHeld {
+                    app: app("Wiki 2"),
+                    person: Named {
+                        id: MembershipId::new(),
+                        name: "Kim Park".to_owned(),
+                    },
+                });
+            }
+            will(&event, &[])
+        };
+        let have = "\"Kim Park\" is also called \"boss\" at \"Wiki 2\", which has the same id.";
+        assert_eq!(
+            there(true),
+            format!("{takes} {have} They keep it there. {ONE_ACCOUNT}")
+        );
+        assert_eq!(
+            there(false),
+            format!("{takes} {have} They have it there no more.")
+        );
 
         let old = "https://wiki.example.com/old";
         let before =
@@ -2124,7 +2347,17 @@ mod tests {
         assert_eq!(
             will(&shared(&[], others), &[]),
             format!(
-                "{begins} nothing more of people. \"Notes\" (wiki) is still there, knows 1 person and tells nothing more of people. It has sent people to \"{old}\". The two count as two accounts, each with people of its own: a name from one can then be given at the other without a question. \"Notes\" (wiki) is still there with another id, knew nobody yet and told nothing more of people. It has sent people to \"{old}\". The two counted as two accounts, and do not with this address: whoever has a name there is the same person at this one. While two have the id, a request to sign in that does not say where its answer goes is refused."
+                "{begins} nothing more of people. \"Notes\" (wiki) is still there, knows 1 person and tells nothing more of people. It has sent people to \"{old}\". The two count as two accounts, each with people of its own: a name from one can then be somebody else's at the other as well, once a person who may change both says that both keep it. \"Notes\" (wiki) is still there with another id, knew nobody yet and told nothing more of people. It has sent people to \"{old}\". The two counted as two accounts, and do not with this address: whoever has a name there is the same person at this one. While two have the id, a request to sign in that does not say where its answer goes is refused."
+            )
+        );
+
+        // At one address, however it is written, a name is one person's.
+        let slash = "https://wiki.example.com/saml/";
+        let beside = before(SamlAppNow::There, 1, &[], &[slash], SamlAccount::Another);
+        assert_eq!(
+            will(&shared(&[], vec![beside]), &[]),
+            format!(
+                "{begins} nothing more of people. \"Notes\" (wiki) is still there, knows 1 person and tells nothing more of people. It has sent people to \"{slash}\", of which this one has \"{slash}\" now. The two are said to be two accounts, but at one address a name is one person's: whoever is given one that somebody else has there takes it from them, and only whoever may change both can give it. While two have the id, a request to sign in that does not say where its answer goes is refused."
             )
         );
 
@@ -2269,6 +2502,55 @@ mod tests {
             assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
             assert_eq!(will(&event, &[]), words);
         }
+    }
+
+    /// Whoever says yes reads what the login let in, in counts, and beside it what becomes of the rules.
+    #[test]
+    fn turning_off_an_outside_login_says_whom_it_shuts_out() {
+        let off = |let_in| {
+            Event::OutsideLoginTurnedOff {
+            login: Named {
+                id: hallkeep_core::OutsideLoginId::new(),
+                name: "Work".to_owned(),
+            },
+            set_up: serde_json::from_value(serde_json::json!({
+                "kind": "open_id", "issuer": "https://login.northwind.example", "lets_in": "everybody",
+            }))
+            .unwrap(),
+            let_in: Some(let_in),
+        }
+        };
+        let begins = "Turn off the outside login \"Work\", which leads to \"https://login.northwind.example\". Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.";
+        let nobody = off(OutsideLetIn::default());
+        assert_eq!(
+            will(&nobody, &[]),
+            format!("{begins} Nobody here is connected to it.")
+        );
+        let some = off(OutsideLetIn {
+            people: 12,
+            joined_lately: 1,
+            address_not_said: 2,
+            sets_up: 1,
+            no_way: 3,
+            agents: 1,
+        });
+        assert_eq!(
+            will(&some, &[]),
+            format!(
+                "{begins} 12 people here are connected to it. 3 of them have nothing else that gets them in, and need a recovery. 1 of them has to set something up first, such as a second step. 1 of them joined in the last seven days, and what else they have is not told. 2 of them have not said yet that their addresses are theirs, and what else they have is not told. 1 agent has a key that was made by somebody who had come in by it, and goes on."
+            )
+        );
+        let mut asked = asked(vec![
+            some,
+            Event::SignInRulesChanged {
+                changes: Vec::new(),
+            },
+        ]);
+        asked.risks = [Risk::ChangesSignInRules].into();
+        assert_eq!(
+            title(&asked),
+            "Turn off the outside login \"Work\", and 1 more thing"
+        );
     }
 
     /// The organization is made first and only follows from it, so whoever read that alone would say yes to a

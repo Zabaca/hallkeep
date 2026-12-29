@@ -31,6 +31,10 @@ services:
       HALLKEEP_MAIL_LETTERS_A_DAY: ${HALLKEEP_MAIL_LETTERS_A_DAY:-}
       # What the mail server takes at once, such as 3 for Exchange Online. The README says how to find it.
       HALLKEEP_LETTERS_AT_ONCE: ${HALLKEEP_LETTERS_AT_ONCE:-}
+      # Where people sign up to an app by themselves. The README says what each does.
+      HALLKEEP_SIGN_UP_LETTERS_A_DAY: ${HALLKEEP_SIGN_UP_LETTERS_A_DAY:-}
+      HALLKEEP_SIGN_UP_THROWAWAY_DOMAINS: ${HALLKEEP_SIGN_UP_THROWAWAY_DOMAINS:-}
+      HALLKEEP_SIGN_UP_SHARED_DOMAINS: ${HALLKEEP_SIGN_UP_SHARED_DOMAINS:-}
     # Only for this machine. If another program has the port: HALLKEEP_PORT=8090 docker compose up
     ports: ["127.0.0.1:${HALLKEEP_PORT:-8080}:8080"]
     volumes: ["key-ring:/var/lib/hallkeep:ro"]

@@ -716,6 +716,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It leaves accounts open that nothing here closes after, so it is done by hand.",
     ),
     ("check_saml_change", "It only looks."),
+    ("are_known_again", "It only looks."),
     (
         "set_saml_person_id",
         "Whose something at an app is, is said by somebody who knows, for one person at a time.",
@@ -830,6 +831,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("change_outside_login", "As for adding one."),
     ("remove_outside_login", "As for adding one."),
+    (
+        "turn_off_outside_login",
+        "As for adding one. It cannot wait for a file either.",
+    ),
     ("make_plan", "It is how a file is used."),
     (
         "weigh_rules",

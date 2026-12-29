@@ -2904,6 +2904,7 @@ async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
         "Join Lakeside Bakery",
         "You can open Wiki once you join.",
         "Northwind Dental sees who here uses Wiki.",
+        "The server of Wiki may invite people here, and give and take access to Wiki.",
     ] {
         assert!(page.body.contains(shown), "{shown}: {}", page.body);
     }
@@ -2917,6 +2918,80 @@ async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
         .get(&format!("{HERE}/apps/wiki/customers?their_id=shop-7"))
         .await;
     assert_eq!(found.json()["items"][0]["id"], made.json()["id"]);
+}
+
+/// Ticket 43: the pages of an invitation that brings an app look as the app does, also those that few see: the
+/// one for a password, and the one that is shown again when something is new.
+#[tokio::test]
+async fn the_password_page_and_something_is_new_look_as_the_app_too() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let look = json!({ "colour": "#990000", "line": "Ask the wiki desk." });
+    let said = owner.patch(&format!("{HERE}/apps/wiki/look"), &look).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let as_the_app = |page: &Page| {
+        for part in [
+            "/look/990000.css",
+            "Ask the wiki desk.",
+            "<bdi>Northwind Dental</bdi> says",
+        ] {
+            assert!(page.body.contains(part), "{part}: {}", page.body);
+        }
+    };
+    let customers = format!("{HERE}/apps/wiki/customers");
+
+    let sam = json!({ "address": SAM, "name": "Sam Ito" });
+    let invitations = format!("{HERE}/invitations");
+    assert_eq!(owner.post(&invitations, &sam).await.status, 201);
+    let first = link_in_letter(&mail, 1).await;
+    let mut sam = server.browser();
+    let mut passkey = Passkey::new();
+    let done = sam.make(&first, called("Sam Ito"), &mut passkey).await;
+    assert_eq!(done.onward(), "/");
+
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": "kim@example.com" });
+    let made = owner.post(&customers, &lakeside).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = link_in_letter(&mail, 2).await;
+    // A new customer takes no password until it says so.
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    server
+        .database
+        .run(format!(
+            "UPDATE organizations SET rules = '{{\"methods\": [\"password\"], \"second_step\": false}}'
+            WHERE id = '{id}'"
+        ))
+        .await;
+    let page = server.browser().get(&format!("{link}/password")).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    as_the_app(&page);
+
+    let harbour = json!({ "title": "Harbour Books", "owner": SAM });
+    assert_eq!(owner.post(&customers, &harbour).await.status, 201);
+    let link = link_in_letter(&mail, 3).await;
+    let before = sam.get(&link).await;
+    as_the_app(&before);
+    // A passkey that is made for them while the page is open is something new.
+    let person = person_with(&mut owner, SAM).await;
+    let started = owner.post(&format!("{person}/recovery"), &json!({})).await;
+    assert_eq!(started.status, 200, "{}", started.body);
+    let back = link_in_letter(&mail, 4).await;
+    let mut other = Passkey::new();
+    let done = server
+        .browser()
+        .make(&back, json!({ "old": "keep" }), &mut other)
+        .await;
+    assert_eq!(done.onward(), "/");
+    let again = press_join(&mut sam, &link, &before).await;
+    assert_eq!(again.status, 409, "{}", again.body);
+    assert!(
+        again.body.contains("Something here is new"),
+        "{}",
+        again.body
+    );
+    as_the_app(&again);
 }
 
 /// Ticket 42 and refusal R26: an agent makes no customer without a person's yes, and the yes makes the one that

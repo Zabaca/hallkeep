@@ -9,9 +9,10 @@ use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
 use crate::{
-    AccessId, Acting, AppId, Change, Group, GroupId, KeyLowered, Listed, Made, Member,
-    MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once, OrganizationId, Page,
-    Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Touches, Words,
+    AccessId, Acting, AppId, AskedAgain, Change, Group, GroupId, KeyLowered, KnownAgain, Listed,
+    Made, Member, MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once,
+    OrganizationId, Page, Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage,
+    Touches, Words,
 };
 
 /// How long the audit log is kept, in days: what an organization may choose.
@@ -90,6 +91,22 @@ pub struct RulesChange {
 }
 
 impl Rules {
+    /// The change that takes an outside login out of them, or none where they do not name one. Where they take
+    /// nothing else, the usual ways come in its place with their second step.
+    pub fn without_outside(&self) -> Option<RulesChange> {
+        if self.are_unread() || !self.methods.contains(&Method::OutsideLogin) {
+            return None;
+        }
+        let mut methods = self.methods.clone();
+        methods.remove(&Method::OutsideLogin);
+        let usual = methods.is_empty().then(Self::default);
+        Some(RulesChange {
+            second_step: usual.as_ref().map(|usual| usual.second_step),
+            methods: Some(usual.map_or(methods, |usual| usual.methods)),
+            ..RulesChange::default()
+        })
+    }
+
     /// As they become, and each that differs from what it is now. Refused when nobody could meet
     /// them. Rules of which something cannot be read are replaced as a whole or not at all: what is
     /// left as it is would otherwise be lost without a word.
@@ -297,6 +314,16 @@ impl EndedOrganization {
 /// What the API needs of the database for them. `version` is the one that a change was made for:
 /// without it, any will do.
 pub trait Organizations: Storage {
+    /// Of each of these whether an app of this organization would know them again, in the order in which they were
+    /// given. What is kept is never told, and nothing is changed. Whoever is no member is not found. That one of them
+    /// opened the app through another organization is not looked at: the answer would say that they belong to it.
+    fn known_again(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        asked: &[AskedAgain],
+    ) -> impl Future<Output = Result<Vec<KnownAgain>, Self::Error>> + Send;
+
     fn settings(&self, by: &Acting) -> impl Future<Output = Result<Settings, Self::Error>> + Send;
 
     fn change_settings(
@@ -569,6 +596,27 @@ mod tests {
             name: "wiki".to_owned(),
             title: "Wiki".to_owned(),
         }
+    }
+
+    /// Refusal R51: rules that take nothing else become the usual ones, and no others are touched.
+    #[test]
+    fn rules_without_an_outside_login_take_something_still() {
+        let of = |methods: &[Method], second_step| Rules {
+            methods: methods.iter().copied().collect(),
+            second_step,
+            ..Rules::default()
+        };
+        let without = |rules: Rules| {
+            let change = rules.without_outside()?;
+            Some(rules.changed(&change).unwrap().0)
+        };
+        let outside = Method::OutsideLogin;
+        assert_eq!(without(of(&[Method::Password], false)), None);
+        assert_eq!(
+            without(of(&[outside, Method::Password], false)),
+            Some(of(&[Method::Password], false))
+        );
+        assert_eq!(without(of(&[outside], false)), Some(Rules::default()));
     }
 
     #[test]
