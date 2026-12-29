@@ -9,6 +9,7 @@ use hallkeep_core::{
     Role, RoleId, Rules, ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through,
     ToSignUp, WhoSignsUp, waits_for_most,
 };
+use serde_json::json;
 use sqlx::Row;
 use sqlx::types::Json;
 use time::{Duration, OffsetDateTime};
@@ -578,15 +579,15 @@ impl Tx<Anywhere> {
                 return Ok((tx.anywhere(), true));
             }
             tx = tx.in_organization(OrganizationId::from_uuid(there)).await?;
-            // What was given to them outlasts their membership.
+            // What they had goes when they are ended. The report on it stays for as long as the log is kept, and
+            // names each app that they could open then or had opened before.
             let had = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = $2
-                    AND (a.membership_id = $3 OR EXISTS (SELECT FROM group_members g
-                        WHERE g.organization_id = $1 AND g.group_id = a.group_id AND g.membership_id = $3)))",
+                "SELECT EXISTS (SELECT FROM departures WHERE organization_id = $1 AND membership_id = $2
+                    AND report -> 'apps' @> $3)",
             )
             .bind(tx.organization())
-            .bind(app.app.id.as_uuid())
             .bind(member)
+            .bind(Json(json!([{ "app": { "id": app.app.id } }])))
             .fetch_one(tx.connection())
             .await?;
             if had {
