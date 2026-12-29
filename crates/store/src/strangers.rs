@@ -161,6 +161,31 @@ const BEGIN_OUTSIDE_SIGN_IN: Ask = |store, _| {
         assert!(kept.is_err());
     })
 };
+const BEGIN_SAML_SIGN_IN: Ask = |store, _| {
+    Box::pin(async move {
+        let begun = hallkeep_core::BegunSignIn {
+            id: Uuid::now_v7(),
+            state: made_up(),
+            login: made_up_login(),
+            sealed: vec![1],
+        };
+        let now = OffsetDateTime::now_utc();
+        let kept = store.begin_saml_sign_in(&begun, None, now).await;
+        assert!(kept.is_err());
+    })
+};
+const TAKE_SAML_ANSWER: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        let counts = hallkeep_core::SamlCounts {
+            assertion: made_up(),
+            until: now,
+            certificate: made_up(),
+        };
+        let taken = store.take_saml_answer(made_up(), &counts, now).await;
+        assert_eq!(taken, Ok(false));
+    })
+};
 const TAKE_OUTSIDE_BEGUN: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
@@ -199,6 +224,7 @@ const PERSON_OF_ACCOUNT: Ask = |store, known| {
         let account = hallkeep_core::OutsideAccount {
             issuer: "https://accounts.google.com".to_owned(),
             subject: Uuid::now_v7().to_string(),
+            by_saml: false,
         };
         let now = OffsetDateTime::now_utc();
         let found = store.person_of_account(login, &account, now).await;
@@ -626,15 +652,18 @@ const HELD: &[(&str, Held)] = &[
     ),
     (
         "outside_answers::take_saml_answer",
-        Not("the owner or the admin whose try it is"),
+        After(&[Try::SignInBegun], &[TAKE_SAML_ANSWER]),
     ),
     (
         "outside_settings::begin_try",
         Not("an owner or an admin who is signed in"),
     ),
     (
-        "outside_people::begin_outside_sign_in",
-        After(&[Try::SignInBegun], &[BEGIN_OUTSIDE_SIGN_IN]),
+        "outside_people::begin_sign_in",
+        After(
+            &[Try::SignInBegun],
+            &[BEGIN_OUTSIDE_SIGN_IN, BEGIN_SAML_SIGN_IN],
+        ),
     ),
     ("outside_people::buttons", Together(&[OUTSIDE_BUTTONS])),
     (
