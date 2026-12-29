@@ -779,6 +779,14 @@ impl Tx<AsPerson> {
     }
 }
 
+#[cfg(test)]
+fn rand_hash() -> String {
+    let one = uuid::Uuid::now_v7().as_simple().to_string();
+    let other = uuid::Uuid::now_v7().as_simple().to_string();
+    // The end of each is drawn by chance.
+    format!("{}{other}", one.chars().rev().collect::<String>())
+}
+
 /// This part's share of the changes that [`crate::changes`] makes.
 #[cfg(test)]
 pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
@@ -827,6 +835,70 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
         Err(error) => Err(error),
     };
     walk.did("sign_up", done).await;
+    at_customer(walk, stands_no_more).await;
+}
+
+/// What an app's own key does at a customer of it (ticket 42). The customer is the organization that the walk
+/// is about, so that its line is the one that fills, and the app is the other one's. The key is good when `core`
+/// lets it in, and where whoever makes the other changes stands no more, it has ended by the time of each change.
+#[cfg(test)]
+async fn at_customer(walk: &mut crate::changes::Walk<'_>, ended: bool) {
+    let (store, side, maker) = (walk.store, walk.side, &walk.fixture.b);
+    let now = OffsetDateTime::now_utc();
+    let (agent, key) = (hallkeep_core::AgentId::new(), KeyId::new());
+    // By hand, since no change can be made where the line is full. A new one each time: whoever walks a second
+    // time finds the first one's still there.
+    let hash = rand_hash();
+    let sql = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO agents (id, organization_id, name, role_id)
+        VALUES ('{agent}', '{org}', 'walked-{short}', '{admin}');
+        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, only_named_apps)
+        VALUES ('{key}', '{org}', '{agent}', decode('{hash}', 'hex'), now() + interval '1 day', true);
+        INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ('{org}', '{key}', '{app}');
+        UPDATE app_organizations SET served_name = 'walked', served_title = 'Walked'
+            WHERE organization_id = '{org}' AND app_id = '{app}' AND served_organization_id = '{customer}';
+        DELETE FROM access WHERE organization_id = '{customer}' AND app_id = '{app}';
+        INSERT INTO access (organization_id, id, app_id, membership_id)
+        VALUES ('{customer}', gen_random_uuid(), '{app}', '{taken}')",
+        short = &hash[..12],
+        org = maker.organization,
+        app = maker.app,
+        agent = agent.as_uuid(),
+        admin = maker.roles.admin.as_uuid(),
+        key = key.as_uuid(),
+        customer = side.organization,
+        taken = side.shared.membership.as_uuid(),
+    );
+    walk.prepare(sql).await;
+    let mut bytes = [0; 32];
+    for (byte, two) in bytes.iter_mut().zip(hash.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(two).unwrap(), 16).unwrap();
+    }
+    let at = hallkeep_core::decide_for_customer(store, bytes, maker.app, side.organization, now);
+    let by = at.await.unwrap().unwrap();
+    if ended {
+        let end = format!(
+            "UPDATE keys SET ended_at = now() WHERE id = '{}'",
+            key.as_uuid()
+        );
+        walk.prepare(end).await;
+    }
+    let invite = hallkeep_core::InvitesToApp {
+        address: "walked@example.com".to_owned(),
+        role: None,
+        link: hallkeep_core::NewLink {
+            hash: [72; 32],
+            letter: None,
+            handed: false,
+        },
+    };
+    let done = store.invite_to_app(&by, &invite, now).await;
+    walk.did("invite_to_app", done).await;
+    let done = store.give_app(&by, side.member.membership, None).await;
+    walk.did("give_app", done).await;
+    let done = store.take_app(&by, side.shared.membership).await;
+    walk.did("take_app", done).await;
 }
 
 #[cfg(test)]

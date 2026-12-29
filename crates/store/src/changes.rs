@@ -343,6 +343,7 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "apply_or_try turns an app off",
         "apply_or_try removes a group",
         "apply_or_try removes an app",
+        "take_app",
     ];
     assert_eq!(
         takes_access, known,
@@ -390,6 +391,9 @@ async fn every_change_is_in_the_log_of_its_organization() {
         let kinds = change.noted.own.split_whitespace().count();
         let expected = match change.name {
             // An agent with its key, and an invitation in the place of another.
+            // What an app's key does at a customer is in the customer's log, where the app is named and no agent,
+            // and its letters are in the log of the app's organization.
+            "invite_to_app" | "give_app" | "take_app" => 0,
             // The organization that people go into who sign up.
             "add_key" | "let_agent_in" | "invite_again" | "let_people_sign_up" => 2,
             // One for each thing that it does, and one for the plan.

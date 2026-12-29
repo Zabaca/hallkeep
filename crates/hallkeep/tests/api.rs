@@ -489,7 +489,13 @@ async fn settings_say_which_file_sets_them_and_whom_a_change_touches() {
 #[test]
 fn each_route_needs_the_permission_it_should() {
     let needs = table::<Store>().into_iter().map(|route| {
-        let name = |needs| serde_json::to_value(needs).unwrap().as_str().unwrap().to_owned();
+        let name = |needs| {
+            serde_json::to_value(needs)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
         // An app's key at its customer needs each of these of its role in the app's organization.
         let at_customer = route.for_customer().map(|needs| {
             let needs = needs.iter().map(|what| name(what.needs()));

@@ -137,13 +137,13 @@ impl Tx<InOrganization> {
             FROM memberships m
             WHERE m.organization_id = $1 AND m.ended_at IS NULL
                 AND ($3::uuid IS NULL OR m.id > $3) AND ($4::uuid IS NULL OR m.id = $4)
-                AND m.id IN (
+                AND m.id = ANY (ARRAY(
                     SELECT a.membership_id FROM access a
                     WHERE a.organization_id = $1 AND a.app_id = $2 AND a.membership_id IS NOT NULL
                     UNION
                     SELECT g.membership_id FROM access a JOIN group_members g
                         ON g.organization_id = $1 AND g.group_id = a.group_id
-                    WHERE a.organization_id = $1 AND a.app_id = $2)
+                    WHERE a.organization_id = $1 AND a.app_id = $2))
             ORDER BY m.id LIMIT $5",
         )
         .bind(tx.organization())

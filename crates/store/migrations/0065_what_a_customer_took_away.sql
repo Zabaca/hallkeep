@@ -72,29 +72,32 @@ END
 $$;
 ALTER FUNCTION remember_taken(text, uuid, uuid) SET enable_seqscan = off SET jit = off;
 
--- A giving forgets it, by name or by a group.
+-- A giving forgets it, by name or by a group. Once for a statement, so that a plan which fills a large group does
+-- not look for each of them.
 CREATE FUNCTION forget_taken_by_access() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    DELETE FROM hallkeep.app_access_taken t
-    WHERE t.organization_id = NEW.organization_id AND t.app_id = NEW.app_id
-        AND (t.membership_id = NEW.membership_id OR t.membership_id IN (
-            SELECT m.membership_id FROM hallkeep.group_members m
-            WHERE m.organization_id = NEW.organization_id AND m.group_id = NEW.group_id));
+    DELETE FROM hallkeep.app_access_taken t USING added n
+    WHERE t.organization_id = n.organization_id AND t.app_id = n.app_id
+        AND (t.membership_id = n.membership_id OR EXISTS (
+            SELECT FROM hallkeep.group_members m
+            WHERE m.organization_id = n.organization_id AND m.group_id = n.group_id
+                AND m.membership_id = t.membership_id));
     RETURN NULL;
 END
 $$;
-CREATE TRIGGER forgets_taken AFTER INSERT ON access FOR EACH ROW EXECUTE FUNCTION forget_taken_by_access();
+CREATE TRIGGER forgets_taken AFTER INSERT ON access
+    REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION forget_taken_by_access();
 
 CREATE FUNCTION forget_taken_by_group() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    DELETE FROM hallkeep.app_access_taken t
-    WHERE t.organization_id = NEW.organization_id AND t.membership_id = NEW.membership_id
-        AND t.app_id IN (SELECT a.app_id FROM hallkeep.access a
-            WHERE a.organization_id = NEW.organization_id AND a.group_id = NEW.group_id);
+    DELETE FROM hallkeep.app_access_taken t USING added n, hallkeep.access a
+    WHERE a.organization_id = n.organization_id AND a.group_id = n.group_id
+        AND t.organization_id = a.organization_id AND t.app_id = a.app_id AND t.membership_id = n.membership_id;
     RETURN NULL;
 END
 $$;
-CREATE TRIGGER forgets_taken AFTER INSERT ON group_members FOR EACH ROW EXECUTE FUNCTION forget_taken_by_group();
+CREATE TRIGGER forgets_taken AFTER INSERT ON group_members
+    REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION forget_taken_by_group();
 
 -- As in 0012, and keeps what each takes away before it is gone.
 CREATE OR REPLACE FUNCTION take_ways(what text, which uuid[], members uuid[]) RETURNS integer

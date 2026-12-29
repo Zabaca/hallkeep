@@ -79,7 +79,12 @@ impl There {
         made.await.unwrap();
         let (robin, sam) = (MembershipId::new(), MembershipId::new());
         for (id, person, name, address) in [
-            (robin, a.member.person, "Robin Baker", "member-a@example.com"),
+            (
+                robin,
+                a.member.person,
+                "Robin Baker",
+                "member-a@example.com",
+            ),
             // Has never signed in to anything of the app's organization.
             (sam, b.member.person, "Sam Cole", "sam@written.example.com"),
         ] {
@@ -151,17 +156,16 @@ impl There {
     }
 }
 
-pub async fn key_of(
-    api: &Api,
-    of: OrganizationId,
-    app: Option<AppId>,
-    role: Role,
-) -> (KeyId, As) {
+pub async fn key_of(api: &Api, of: OrganizationId, app: Option<AppId>, role: Role) -> (KeyId, As) {
     let secret = RandomToken::new(TokenKind::Key).unwrap();
     let now = OffsetDateTime::now_utc();
     let which = if app.is_some() { "app" } else { "any" };
     let new = NewKey {
-        agent: format!("{which}-{}-{}", role.as_str(), KeyId::new().as_uuid().simple()),
+        agent: format!(
+            "{which}-{}-{}",
+            role.as_str(),
+            KeyId::new().as_uuid().simple()
+        ),
         role: Some(role),
         read_only: false,
         apps: app.map(|app| vec![Ref::Id(app)]),
@@ -209,7 +213,13 @@ fn each_request(there: &There) -> Vec<(&'static str, Method, String, Option<Valu
 }
 
 /// Sends each of them, and holds that every one is refused so, with the customer's rows as before.
-async fn all_refused(there: &There, by: &As, status: u16, code: &str, change: impl Fn(&str) -> String) {
+async fn all_refused(
+    there: &There,
+    by: &As,
+    status: u16,
+    code: &str,
+    change: impl Fn(&str) -> String,
+) {
     let before = there.rows().await;
     let requests = each_request(there);
     assert_eq!(requests.len(), AT_A_CUSTOMER.len());
@@ -383,7 +393,11 @@ async fn what_the_key_sends_wrong_changes_nothing() {
     }
     let said = there
         .api
-        .post(&invite, json!({ "address": "new@example.com", "role": "owner" }), &key)
+        .post(
+            &invite,
+            json!({ "address": "new@example.com", "role": "owner" }),
+            &key,
+        )
         .await;
     assert_eq!(said.problem(), "role_not_found");
     for (method, path) in [
@@ -404,7 +418,11 @@ async fn what_the_key_sends_wrong_changes_nothing() {
             .api
             .send(request.header(name, "\"1\"").json(&json!({})))
             .await;
-        assert_eq!(said.json()["faults"][0]["code"], "header_not_taken", "{name}");
+        assert_eq!(
+            said.json()["faults"][0]["code"],
+            "header_not_taken",
+            "{name}"
+        );
     }
     let said = there.api.request(&Method::GET, &there.path(""), &key);
     let said = there.api.send(said.json(&json!({ "x": 1 }))).await;
@@ -462,7 +480,10 @@ async fn the_key_is_told_of_the_people_who_have_the_app_and_no_more() {
         a.member.person.as_uuid()
     );
     let subject = there.api.fixture.database.value(subject).await;
-    let role = format!("SELECT key::text FROM roles WHERE id = '{}'", a.app_role.as_uuid());
+    let role = format!(
+        "SELECT key::text FROM roles WHERE id = '{}'",
+        a.app_role.as_uuid()
+    );
     let role = there.api.fixture.database.value(role).await;
     let people = there.api.get(&there.path("/people"), &key).await.good();
     let by_name = |name: &str| {
@@ -480,11 +501,21 @@ async fn the_key_is_told_of_the_people_who_have_the_app_and_no_more() {
     let sam = by_name("Sam Cole");
     assert_eq!(sam["address"], json!(null));
     assert_eq!(sam["subject"], json!(null));
-    assert_eq!((&sam["by_name"], &sam["by_group"]), (&json!(false), &json!(true)));
-    assert!(!people.to_string().contains("written.example.com"), "{people}");
+    assert_eq!(
+        (&sam["by_name"], &sam["by_group"]),
+        (&json!(false), &json!(true))
+    );
+    assert!(
+        !people.to_string().contains("written.example.com"),
+        "{people}"
+    );
     assert_eq!(people["items"].as_array().unwrap().len(), 2);
 
-    let first = there.api.get(&there.path("/people?limit=1"), &key).await.good();
+    let first = there
+        .api
+        .get(&there.path("/people?limit=1"), &key)
+        .await
+        .good();
     let next = first["next"].as_str().unwrap();
     let rest = there
         .api
@@ -493,7 +524,10 @@ async fn the_key_is_told_of_the_people_who_have_the_app_and_no_more() {
         .good();
     assert_eq!(rest["next"], json!(null));
     assert_eq!(rest["invitations"], json!([]));
-    assert_ne!(first["items"][0]["membership"], rest["items"][0]["membership"]);
+    assert_ne!(
+        first["items"][0]["membership"],
+        rest["items"][0]["membership"]
+    );
 }
 
 /// An invitation by the key, and one for somebody who belongs there already: the answers are alike.
@@ -511,7 +545,8 @@ async fn an_invitation_by_the_key_brings_the_app_and_answers_alike() {
     let first = there.api.post(&invite, body.clone(), &key).await.good();
     assert_eq!(first, json!({ "address": "new@example.com", "role": name }));
     assert_eq!(there.api.post(&invite, body, &key).await.good(), first);
-    let letters = "SELECT count(*) FROM jobs WHERE organization_id = '{customer}' AND kind = 'send_mail'";
+    let letters =
+        "SELECT count(*) FROM jobs WHERE organization_id = '{customer}' AND kind = 'send_mail'";
     assert_eq!(there.count(letters).await, "1");
     let listed = there.api.get(&there.path("/people"), &key).await.good();
     // The first owner's invitation brings the app too.
@@ -567,8 +602,15 @@ async fn the_key_gives_and_takes_what_is_by_name() {
         .await
         .good();
     assert_eq!(given["roles"], json!([name]));
-    let plain = there.api.ask(&Method::PUT, &put(json!({})), &key).await.good();
-    assert_eq!((&plain["roles"], &plain["by_name"]), (&json!([]), &json!(true)));
+    let plain = there
+        .api
+        .ask(&Method::PUT, &put(json!({})), &key)
+        .await
+        .good();
+    assert_eq!(
+        (&plain["roles"], &plain["by_name"]),
+        (&json!([]), &json!(true))
+    );
     let grants = "SELECT count(*) FROM access WHERE organization_id = '{customer}'";
     assert_eq!(there.count(grants).await, "1");
 
