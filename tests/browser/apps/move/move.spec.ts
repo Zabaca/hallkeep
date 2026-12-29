@@ -162,7 +162,7 @@ test("they come to Hallkeep by the guide, with their ids", async ({ browser }) =
 });
 
 test("moved to Hallkeep, the app knows them again", async () => {
-  test.setTimeout(10 * 60_000);
+  test.setTimeout(20 * 60_000);
   // One that has no secret gets none.
   const made = JSON.parse(hk("app", moved.isPublic ? "show" : "new-secret", app, "--json"));
   here = await connection(owner.page, hallkeep, made.settings.client_id, made.settings.client_secret);
@@ -180,7 +180,7 @@ test("moved to Hallkeep, the app knows them again", async () => {
 });
 
 test("and back with the three old values, it does so too", async () => {
-  test.setTimeout(10 * 60_000);
+  test.setTimeout(20 * 60_000);
   await moved.connect(there);
   await needs("back", here, there, signsInThere);
   for (const who of people) {
