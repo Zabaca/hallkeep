@@ -1269,7 +1269,7 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
         DELETE FROM sign_ups; DELETE FROM app_organizations WHERE served_organization_id IN
             (SELECT id FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery');
         DELETE FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery';
-        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
+        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links; DELETE FROM app_their_ids;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
         DELETE FROM group_members WHERE membership_id = '{id}';

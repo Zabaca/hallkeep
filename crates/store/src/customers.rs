@@ -178,7 +178,7 @@ impl Customers for Store {
                 }
                 None => None,
             };
-            let mut tx = tx.knows_whose(by, had_by.as_ref(), said).await?;
+            let mut tx = Box::pin(tx.knows_whose(by, had_by.as_ref(), said)).await?;
             let event = Event::CustomerChanged {
                 app,
                 customer: was.organization.clone(),
@@ -606,7 +606,7 @@ impl Tx<InOrganization> {
             Some(id) => tx.writes_down_their_id(app.app.id, id, customer.id).await?,
             None => None,
         };
-        let mut tx = tx.knows_whose(by, had_by.as_ref(), new.had_by).await?;
+        let mut tx = Box::pin(tx.knows_whose(by, had_by.as_ref(), new.had_by)).await?;
         let event = Event::OrganizationMade {
             organization: customer,
             for_app: Some(app.app),
