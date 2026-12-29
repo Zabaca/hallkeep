@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{ByPlan, app_named, each, group_named, id_and_name, missing};
-use crate::saml::SamlShares;
+use crate::saml::{Becomes, InPlan, SamlShares};
 use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 use crate::tokens::{Ended, Gives};
 
@@ -848,11 +848,20 @@ impl Tx<InOrganization> {
         apart: &[AppId],
         mut told: Vec<SamlPlanned>,
     ) -> Result<Vec<SamlPlanned>> {
+        let mut beside = InPlan {
+            say_again: apart.to_vec(),
+            ..InPlan::default()
+        };
+        for (id, change) in changes {
+            let was = self.saml_app(&Ref::Id(*id)).await?;
+            let is = Becomes::of(*id, &was.connection, change);
+            beside.become_so.push(is);
+        }
         for (id, change) in changes {
             let app = Ref::Id(*id);
-            let does = self.saml_change_would(&app, change, apart).await?;
+            let does = self.saml_change_would(&app, change, &beside).await?;
             for one in told.iter_mut().filter(|one| one.app == Some(*id)) {
-                one.does.moves = does.moves;
+                one.does.moves = does.moves.clone();
                 one.does.renamed = does.renamed;
             }
         }

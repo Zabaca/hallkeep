@@ -7,7 +7,7 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
     Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, saml_place,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -707,29 +707,56 @@ pub fn whose_it_was(
     app: &str,
     member: MembershipId,
     was: &[SamlIdHolder],
+    there: &[SamlNameHeld],
     called: impl Fn(&SamlIdHolder) -> String,
 ) -> String {
+    let has_it_there =
+        |one: &SamlIdHolder| one.at.is_some() && there.iter().any(|held| held.person.id == one.id);
+    let was: Vec<_> = was.iter().filter(|one| !has_it_there(one)).collect();
+    if was.is_empty() {
+        return String::new();
+    }
+    // Where all of them had it here, that is said once.
+    let is_here = was.iter().all(|one| one.at.is_none());
+    let at = |one: &SamlIdHolder| one.at.as_deref().map_or_else(|| app.to_owned(), quoted);
+    let begins = if is_here {
+        format!("At {app} this id")
+    } else {
+        "This id".to_owned()
+    };
     let others = was.iter().filter(|was| was.id != member);
     let others: Vec<_> = others
         .map(|was| {
             let left = was
                 .left_at
                 .map_or_else(String::new, |at| format!(", who left on {}", day(at)));
-            called(was) + &left
+            let at = if is_here {
+                String::new()
+            } else {
+                format!(" at {}", at(was))
+            };
+            called(was) + &at + &left
         })
         .collect();
-    let is_back = others.len() < was.len();
-    match others.as_slice() {
-        [] => format!(
-            "At {app} this id was theirs before, and is theirs again. They open what they had there."
-        ),
-        [one] if !is_back => {
-            format!("At {app} this id belonged to {one}. Whoever has it opens what was theirs.")
+    let back = was.iter().find(|was| was.id == member);
+    match (others.as_slice(), back) {
+        ([], Some(back)) if !is_here => {
+            format!("This id was theirs before, at {}.", at(back))
         }
-        some => format!(
-            "At {app} this id belonged to {}{}. Whoever has it opens what belonged to any of them.",
+        ([], _) => format!(
+            "{begins} was theirs before, and is theirs again. They open what they had there."
+        ),
+        ([one], None) => {
+            format!("{begins} belonged to {one}. Whoever has it opens what was theirs.")
+        }
+        (some, back) => format!(
+            "{begins} belonged to {}{}. Whoever has it opens what belonged to any of them.",
             some.join(", then to "),
-            if is_back { ", and to them before" } else { "" }
+            if back.is_some() {
+                ", and to them before"
+            } else {
+                ""
+            }
         ),
     }
 }
@@ -1261,10 +1288,10 @@ fn will(event: &Event, known: &[Known]) -> String {
                         name: was.name.clone(),
                     })
                 };
-                format!(
-                    " {}",
-                    whose_it_was(&quoted(&app.title), member.id, was, one)
-                )
+                match whose_it_was(&quoted(&app.title), member.id, was, there, one) {
+                    whose if whose.is_empty() => whose,
+                    whose => format!(" {whose}"),
+                }
             };
             let (app, who) = (of(app), called(member));
             let each = changes.iter().map(|change| {
@@ -1357,19 +1384,20 @@ fn will(event: &Event, known: &[Known]) -> String {
                     each.collect::<Vec<_>>().join(" and ")
                 };
                 let all: Vec<_> = one.addresses.iter().collect();
-                let both: Vec<_> = one
-                    .addresses
-                    .iter()
-                    .filter(|one| takes.contains(one))
-                    .collect();
+                let places: Vec<_> = takes.iter().map(|one| saml_place(one)).collect();
+                let is_both = |one: &&String| places.contains(&saml_place(one));
+                let both: Vec<_> = one.addresses.iter().filter(is_both).collect();
                 let gets = if both.is_empty() {
                     String::new()
                 } else {
                     format!(", of which this one has {} now", list(&both))
                 };
                 let account = match one.account {
+                    SamlAccount::Another if !both.is_empty() => {
+                        "The two are said to be two accounts, but at one address a name is one person's: whoever is given one that somebody else has there takes it from them, and only whoever may change both can give it."
+                    }
                     SamlAccount::Another => {
-                        "The two count as two accounts, each with people of its own: a name from one can then be given at the other without a question."
+                        "The two count as two accounts, each with people of its own: a name from one can then be somebody else's at the other as well, once a person who may change both says that both keep it."
                     }
                     SamlAccount::Same => "Whoever has a name there is the same person at this one.",
                     SamlAccount::SameAgain => {
@@ -1866,6 +1894,7 @@ mod tests {
                     id: id.unwrap_or(member.id),
                     name: (*name).to_owned(),
                     left_at: *left_at,
+                    at: None,
                 });
                 *was = all.collect();
             }
@@ -1897,6 +1926,51 @@ mod tests {
             ),
         ] {
             assert_eq!(told, format!("{takes} {words}"));
+        }
+
+        // Whoever had it elsewhere had it there and not at this one.
+        let own = MembershipId::new();
+        let at = |id: Option<MembershipId>, name: &str, at: Option<&str>| SamlIdHolder {
+            id: id.unwrap_or(own),
+            name: name.to_owned(),
+            left_at: None,
+            at: at.map(str::to_owned),
+        };
+        let held = SamlNameHeld {
+            app: app("Wiki 2"),
+            person: Named {
+                id: kim.unwrap(),
+                name: "Kim Park".to_owned(),
+            },
+        };
+        let kims = at(kim, "Kim Park", Some("Wiki 2"));
+        for (was, there, words) in [
+            (
+                vec![kims.clone()],
+                &[][..],
+                "This id belonged to Kim Park at \"Wiki 2\". Whoever has it opens what was theirs.",
+            ),
+            (
+                vec![kims.clone(), at(sam, "Sam Lind", None)],
+                &[],
+                "This id belonged to Kim Park at \"Wiki 2\", then to Sam Lind at \"Wiki\". Whoever has it opens what belonged to any of them.",
+            ),
+            (
+                vec![at(None, "Robin", Some("Wiki 2"))],
+                &[],
+                "This id was theirs before, at \"Wiki 2\".",
+            ),
+            // What they have there is said by itself.
+            (vec![kims], std::slice::from_ref(&held), ""),
+            (
+                vec![at(kim, "Kim Park", None)],
+                std::slice::from_ref(&held),
+                "At \"Wiki\" this id belonged to Kim Park. Whoever has it opens what was theirs.",
+            ),
+        ] {
+            let told = whose_it_was("\"Wiki\"", own, &was, there, |one| one.name.clone());
+            // Without what marks the words of others.
+            assert_eq!(told.replace(['\u{fdd0}', '\u{fdd1}'], ""), words);
         }
 
         // Who has it at another account is told with what becomes of it there.
@@ -1990,7 +2064,17 @@ mod tests {
         assert_eq!(
             will(&shared(&[], others), &[]),
             format!(
-                "{begins} nothing more of people. \"Notes\" (wiki) is still there, knows 1 person and tells nothing more of people. It has sent people to \"{old}\". The two count as two accounts, each with people of its own: a name from one can then be given at the other without a question. \"Notes\" (wiki) is still there with another id, knew nobody yet and told nothing more of people. It has sent people to \"{old}\". The two counted as two accounts, and do not with this address: whoever has a name there is the same person at this one. While two have the id, a request to sign in that does not say where its answer goes is refused."
+                "{begins} nothing more of people. \"Notes\" (wiki) is still there, knows 1 person and tells nothing more of people. It has sent people to \"{old}\". The two count as two accounts, each with people of its own: a name from one can then be somebody else's at the other as well, once a person who may change both says that both keep it. \"Notes\" (wiki) is still there with another id, knew nobody yet and told nothing more of people. It has sent people to \"{old}\". The two counted as two accounts, and do not with this address: whoever has a name there is the same person at this one. While two have the id, a request to sign in that does not say where its answer goes is refused."
+            )
+        );
+
+        // At one address, however it is written, a name is one person's.
+        let slash = "https://wiki.example.com/saml/";
+        let beside = before(SamlAppNow::There, 1, &[], &[slash], SamlAccount::Another);
+        assert_eq!(
+            will(&shared(&[], vec![beside]), &[]),
+            format!(
+                "{begins} nothing more of people. \"Notes\" (wiki) is still there, knows 1 person and tells nothing more of people. It has sent people to \"{slash}\", of which this one has \"{slash}\" now. The two are said to be two accounts, but at one address a name is one person's: whoever is given one that somebody else has there takes it from them, and only whoever may change both can give it. While two have the id, a request to sign in that does not say where its answer goes is refused."
             )
         );
 

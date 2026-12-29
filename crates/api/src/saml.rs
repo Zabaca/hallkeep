@@ -700,14 +700,25 @@ pub async fn change<S: Storage>(
         connection: hallkeep_core::AppConnection::Saml(Box::new(changed.connection)),
         ..app
     };
-    Ok((app, about(&does, true)))
+    let whose = Whose {
+        organization: call.organization(),
+        app: &app.name,
+    };
+    let notes = about(&does, true, &whose);
+    Ok((app, notes))
+}
+
+/// The app that a change is of, as a request names it.
+struct Whose<'a> {
+    organization: &'a str,
+    app: &'a str,
 }
 
 /// What a change brings with it, in words: the same before it is done and after.
-fn about(does: &SamlDoes, is_done: bool) -> Vec<Note> {
+fn about(does: &SamlDoes, is_done: bool, whose: &Whose<'_>) -> Vec<Note> {
     let notes = [
         about_same_id(&does.same_id),
-        about_move(does.moves, is_done),
+        about_move(&does.moves, is_done, whose),
         about_names(does.renamed, is_done),
     ];
     notes.into_iter().flatten().collect()
@@ -717,7 +728,12 @@ fn about(does: &SamlDoes, is_done: bool) -> Vec<Note> {
 /// only of what it makes or moves, so once that is done it is said beside the file.
 pub fn about_planned(one: &SamlPlanned, is_done: bool) -> Vec<Note> {
     let table = format!("[apps.{}.saml]", one.name);
-    let mut notes = about(&one.does, is_done);
+    let whose = Whose {
+        organization: "{organization}",
+        app: &one.name,
+    };
+    let mut notes = about(&one.does, is_done, &whose);
+    let one_address = one.does.moves.one_address;
     for note in &mut notes {
         note.detail = format!(
             "About the app {}: {}",
@@ -725,6 +741,9 @@ pub fn about_planned(one: &SamlPlanned, is_done: bool) -> Vec<Note> {
             note.detail
         );
         note.fix = match note.code {
+            "saml_names_meet" => continue,
+            // What a file can say does not help there.
+            "another_account_over" if one_address => continue,
             "saml_names_changed" => format!(
                 "Look at the app's own list of people for what it calls them. The way back is \"naming\" under {table} as it was, before they open the app again."
             ),
@@ -837,10 +856,14 @@ fn about_names(renamed: u32, is_done: bool) -> Option<Note> {
     ))
 }
 
-/// The two numbers in words, before it is done or after.
-fn about_move(does: SamlMove, is_done: bool) -> Option<Note> {
+/// Who waits where two apps come to one place, and of how many it was said that they are two accounts: before it is
+/// done or after.
+fn about_move(does: &SamlMove, is_done: bool, whose: &Whose<'_>) -> Option<Note> {
+    let is_over = does.apps > 0;
     let ends = match (is_done, does.apps) {
-        (_, 0) => return None,
+        (_, 0) if does.people == 0 && !does.of_others => return None,
+        (_, 0) if does.at.is_empty() => "With this it is in one place with another app.".to_owned(),
+        (_, 0) => format!("With this it is in one place with {}.", each_of(&does.at)),
         (false, 1) => {
             "With this address the word ends that 1 other app is another account.".to_owned()
         }
@@ -857,19 +880,58 @@ fn about_move(does: SamlMove, is_done: bool) -> Option<Note> {
     let people = match does.people {
         0 if does.of_others => "By what people are called in this organization, nobody has a name that somebody else has there.".to_owned(),
         0 => "Nobody has a name that somebody else has there.".to_owned(),
-        1 => "1 person has a name that somebody else has there, and waits until somebody says whose it is.".to_owned(),
-        people => format!("{people} people have a name that somebody else has there, and each waits until somebody says whose it is."),
+        people => {
+            let mut who = does.who.iter().map(|one| quoted(one)).collect::<Vec<_>>().join(", ");
+            let named = u32::try_from(does.who.len()).unwrap_or(u32::MAX);
+            let more = people.saturating_sub(named);
+            if more > 0 {
+                who += &format!(" and {more} more");
+            }
+            format!(
+                "This app and {} know different people by one name: {who}. They cannot sign in at these apps until somebody says whose it is.",
+                each_of(&does.at)
+            )
+        }
     };
     let others = if does.of_others {
         " But people come to these apps from other organizations too, or can. What somebody is called there is not known here, so that is not counted, and there can be some whom it stops."
     } else {
         ""
     };
-    Some(Note::new(
-        "another_account_over",
-        format!("{ends} {people}{others}"),
-        "If it still is another account, with people of its own, say so again: \"another_account\": true.",
-    ))
+    let request = format!(
+        "\"POST /api/v1/organizations/{}/apps/{}/saml/people\"",
+        whose.organization, whose.app
+    );
+    let fix = if is_over && !does.one_address {
+        "If it still is another account, with people of its own, say so again: \"another_account\": true.".to_owned()
+    } else if does.people == 0 {
+        format!("If somebody cannot sign in there, give them another id with {request}.")
+    } else {
+        let own = if does.one_address {
+            " Saying that the two are two accounts does not help: at one address a name is one person's. An address of its own does."
+        } else {
+            ""
+        };
+        format!(
+            "Say whose it is: {request} gives it to one of them, and the other one needs another id there. An admin can say it, or an owner where one of them is an owner.{own}"
+        )
+    };
+    let code = if is_over {
+        "another_account_over"
+    } else {
+        "saml_names_meet"
+    };
+    Some(Note::new(code, format!("{ends} {people}{others}"), fix))
+}
+
+/// The first few titles.
+fn each_of(titles: &[String]) -> String {
+    let (few, more) = titles.split_at(titles.len().min(3));
+    let few = few.iter().map(|one| quoted(one)).collect::<Vec<_>>();
+    match more.len() {
+        0 => few.join(" and "),
+        more => format!("{} and {more} more", few.join(", ")),
+    }
 }
 
 /// How an app would be connected after a change.
@@ -880,8 +942,8 @@ pub struct SamlChecked {
     /// Of so many other apps with its id it was said that they are other accounts, which would be over.
     #[schema(example = 0)]
     accounts_over: u32,
-    /// So many people have a name that somebody else has at one of those, and could sign in to neither until
-    /// somebody says whose it is. It goes by what people are called in this organization. What they are called in
+    /// So many people have a name that somebody else has at an app with the same id or address, and could sign in to
+    /// neither until somebody says whose it is, also with "another_account" where the address is the same. It goes by what people are called in this organization. What they are called in
     /// another is not known here, and a note says so where one of these apps is or was open to one.
     #[schema(example = 0)]
     people_who_would_wait: u32,
@@ -904,7 +966,11 @@ async fn check<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let id = Ref::Id(was.app.id);
     let does = call.storage.saml_would(&call.by, &id, &change).await;
     let does = does.map_err(failed)?;
-    let mut notes = about(&does, false);
+    let whose = Whose {
+        organization: call.organization(),
+        app: &was.app.name,
+    };
+    let mut notes = about(&does, false, &whose);
     if becomes.answers_anyway && !was.connection.answers_anyway {
         notes.push(answered_anyway(&was.app.title));
     }
@@ -1190,18 +1256,23 @@ impl From<SamlFailure> for Problem {
             SamlFailure::PersonIdWas(one) => {
                 let was = one.was.iter().map(|was| was.id.to_string());
                 let was = was.collect::<Vec<_>>().join(", ");
-                let mut whose =
-                    whose_it_was(&quoted(&one.app.title), one.member, &one.was, |was| {
-                        quoted(&was.name)
-                    });
+                let mut whose = whose_it_was(
+                    &quoted(&one.app.title),
+                    one.member,
+                    &one.was,
+                    &one.there,
+                    |was| quoted(&was.name),
+                );
                 let mut again = format!(
                     "Make sure that this is what you want. Then send it again with everybody who had it in `was`: {was}."
                 );
                 if !one.there.is_empty() {
                     let there =
                         who_has_it_there(&quoted(&one.id), &one.there, |who| quoted(&who.name));
-                    whose = format!("{whose} {there} {ONE_ACCOUNT}");
-                    again.push_str(" Say with it what becomes of the id there: `at_other_accounts` is `kept` when both are to have it, each at their own account, and `given_up` when it is to be theirs no more.");
+                    whose = format!("{whose} {there} {ONE_ACCOUNT}")
+                        .trim_start()
+                        .to_owned();
+                    again.push_str(" Say with it what becomes of the id there: \"at_other_accounts\": \"kept\" when both are to have it, each at their own account, and \"at_other_accounts\": \"given_up\" when it is to be theirs no more.");
                 }
                 Self::new(Code::SamlPersonIdWasTaken, whose, again)
             }

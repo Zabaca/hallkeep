@@ -678,6 +678,9 @@ pub struct SamlIdHolder {
         with = "time::serde::rfc3339::option"
     )]
     pub left_at: Option<OffsetDateTime>,
+    /// Where they had it last, by its title, if it was never at this app but at one of the same place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 /// An id at an app that belonged to somebody: whoever has it opens there what was theirs.

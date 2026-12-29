@@ -34,6 +34,7 @@ mod same_id;
 
 use crate::turns::Caller;
 use names::{NameGiven, NameOf};
+pub(crate) use place::{Becomes, InPlan};
 
 impl From<SamlFailure> for Error {
     fn from(why: SamlFailure) -> Self {
@@ -294,7 +295,9 @@ impl SamlApps for Store {
         change: &SamlChange,
     ) -> Result<SamlDoes> {
         self.read(by, |mut tx| async move {
-            let does = tx.saml_change_would(app, change, &[]).await?;
+            let does = tx
+                .saml_change_would(app, change, &InPlan::default())
+                .await?;
             Ok((tx, does))
         })
         .await
@@ -646,16 +649,16 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// What a change would bring with it: see [`SamlApps::saml_would`]. Those in `apart` say in the same plan
-    /// that they are other accounts, so that goes on.
+    /// What a change would bring with it, with what comes beside it in the same plan: see
+    /// [`SamlApps::saml_would`].
     pub(crate) async fn saml_change_would(
         &mut self,
         app: &Ref<AppId>,
         change: &SamlChange,
-        apart: &[AppId],
+        beside: &InPlan,
     ) -> Result<SamlDoes> {
         let was = self.saml_app(app).await?;
-        self.saml_would(&was, change, apart).await
+        self.saml_would(&was, change, beside).await
     }
 
     /// The connection as it becomes. Its addresses go first, or those that it had would meet those of an app

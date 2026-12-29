@@ -5,10 +5,11 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use hallkeep_core::{AppId, MembershipId, Role, SamlConnection, saml_place};
+use hallkeep_core::{AppId, MembershipId, Role, SamlChange, SamlConnection, SamlMove, saml_place};
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::called::name_in;
 use crate::error::Result;
 use crate::manage::each;
 use crate::scope::{InOrganization, Tx};
@@ -32,8 +33,8 @@ pub(super) struct Near {
     how: How,
 }
 
-/// How two are to each other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How two are to each other, the nearest last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum How {
     /// Each is somewhere else.
     Far,
@@ -62,6 +63,52 @@ impl Near {
         }
     }
 }
+
+/// How an app would be connected, for whoever only asks.
+pub(crate) struct Becomes {
+    app: AppId,
+    id: String,
+    places: BTreeSet<String>,
+    /// It says in the same breath that it is another account than those with its id.
+    says: bool,
+    /// It gets another id, or an address that it does not have, and with that nothing holds that was said before.
+    is_elsewhere: bool,
+}
+
+impl Becomes {
+    pub fn of(app: AppId, was: &SamlConnection, change: &SamlChange) -> Self {
+        let (is, _) = was.changed(change);
+        let has = |new: &str| was.addresses.iter().any(|one| one.address == new);
+        Self {
+            app,
+            places: places_of(&is),
+            says: change.another_account,
+            is_elsewhere: is.id != was.id || is.addresses.iter().any(|one| !has(&one.address)),
+            id: is.id,
+        }
+    }
+}
+
+/// What else comes with a change in the same plan.
+#[derive(Default)]
+pub(crate) struct InPlan {
+    /// The apps that get another id or address, the changed one can be among them.
+    pub become_so: Vec<Becomes>,
+    /// Those that only say again that they are other accounts, so that goes on.
+    pub say_again: Vec<AppId>,
+}
+
+/// Two people of one name, one at an app and one where that gets to.
+struct Meet {
+    own: Uuid,
+    /// The row of the app that knows the one.
+    own_at: Arc<Near>,
+    other: Uuid,
+    other_at: Arc<Near>,
+}
+
+/// How many of those who wait are named, where there is no room for all.
+const MOST_WHO_WAIT: usize = 3;
 
 fn places_of(is: &SamlConnection) -> BTreeSet<String> {
     let each = is.addresses.iter();
@@ -173,8 +220,128 @@ impl Tx<InOrganization> {
             .filter(|one| one.how != How::Far && one.how != was(one))
             .map(|one| (one.app, one.id.clone()))
             .collect();
-        if news.is_empty() {
+        let Some((is_unknown, meet)) = self.who_meet(app, all, &news).await? else {
             return Ok(Role::Member);
+        };
+        if is_unknown {
+            return Ok(Role::Owner);
+        }
+        let meet: BTreeSet<_> = meet.iter().flat_map(|one| [one.own, one.other]).collect();
+        let members: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM memberships WHERE organization_id = $1 AND person_id = ANY ($2)",
+        )
+        .bind(self.organization())
+        .bind(meet.iter().copied().collect::<Vec<_>>())
+        .fetch_all(self.connection())
+        .await?;
+        if members.len() < meet.len() {
+            return Ok(Role::Owner);
+        }
+        self.highest_of(&each(&members, |one| MembershipId::from_uuid(*one)))
+            .await
+    }
+
+    /// Who would wait where the app gets to like this, told as [`Tx::role_to_meet`] finds them once it is
+    /// done, with what comes beside it. How many words end is not looked at here.
+    pub(super) async fn would_meet(&mut self, own: &Becomes, beside: &InPlan) -> Result<SamlMove> {
+        let all = &beside.become_so;
+        let mut rows = self.all_near(own.app).await?;
+        let others = all.iter().filter(|one| one.app != own.app);
+        for one in others.chain([own]) {
+            let is_its = |row: &&mut Near| row.app == one.app.as_uuid() && row.id == one.id;
+            if let Some(row) = rows.iter_mut().find(is_its) {
+                row.places.extend(one.places.iter().cloned());
+            } else {
+                rows.push(Near {
+                    app: one.app.as_uuid(),
+                    id: one.id.clone(),
+                    places: one.places.clone(),
+                    is_own: false,
+                    is_there: true,
+                    is_said: false,
+                    how: How::Far,
+                });
+            }
+        }
+        let is_its = |row: &&Near| row.app == own.app.as_uuid() && row.id == own.id;
+        let places = rows.iter().find(is_its).map(|row| row.places.clone());
+        let places = places.unwrap_or_default();
+        let mut news = HashSet::new();
+        for row in &mut rows {
+            let is = all.iter().find(|one| one.app.as_uuid() == row.app);
+            let says = own.says
+                || is.is_some_and(|one| one.says)
+                || beside.say_again.contains(&AppId::from_uuid(row.app));
+            let is_over = own.is_elsewhere || is.is_some_and(|one| one.is_elsewhere);
+            let is_said = says || row.is_said && !is_over;
+            let how = row.how(own.app.as_uuid(), &own.id, &places, is_said);
+            // Whoever waits already does so by something else.
+            if how > row.how {
+                news.insert((row.app, row.id.clone()));
+            }
+            row.how = how;
+        }
+        let Some((of_others, meet)) = self.who_meet(own.app, rows, &news).await? else {
+            return Ok(SamlMove::default());
+        };
+        let mut waits = BTreeSet::new();
+        for one in &meet {
+            waits.insert(one.own);
+            // What the app knew under another id is nothing to one that only has the same id now.
+            if one.own_at.id == one.other_at.id
+                || !one.own_at.places.is_disjoint(&one.other_at.places)
+            {
+                waits.insert(one.other);
+            }
+        }
+        let rows = sqlx::query(
+            "SELECT name::text, count(*) OVER () AS people FROM memberships
+            WHERE organization_id = $1 AND person_id = ANY ($2) AND ended_at IS NULL
+            ORDER BY name, id LIMIT $3",
+        )
+        .bind(self.organization())
+        .bind(waits.into_iter().collect::<Vec<_>>())
+        .bind(i64::try_from(MOST_WHO_WAIT).unwrap_or(i64::MAX))
+        .fetch_all(self.connection())
+        .await?;
+        let people: i64 = rows.first().map_or(Ok(0), |row| row.try_get("people"))?;
+        let who = rows.iter().map(|row| name_in(row, "name"));
+        let who = who.collect::<Result<_, _>>()?;
+        let at: BTreeSet<_> = meet.iter().map(|one| one.other_at.app).collect();
+        let rows = sqlx::query(
+            "SELECT DISTINCT coalesce(a.title::text, k.title, '') AS title FROM saml_app_ids k
+            LEFT JOIN apps a ON a.organization_id = $1 AND a.id = k.app_id
+            WHERE k.organization_id = $1 AND k.app_id = ANY ($2) AND k.app_id <> $3 ORDER BY 1",
+        )
+        .bind(self.organization())
+        .bind(at.into_iter().collect::<Vec<_>>())
+        .bind(own.app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let at = rows.iter().map(|row| name_in(row, "title"));
+        let at = at.collect::<Result<_, _>>()?;
+        Ok(SamlMove {
+            apps: 0,
+            people: u32::try_from(people).unwrap_or(u32::MAX),
+            of_others,
+            who,
+            at,
+            one_address: meet
+                .iter()
+                .any(|one| !one.other_at.places.is_disjoint(&places)),
+        })
+    }
+
+    /// The people of one name of whom one is at the app and one at what is news to it, and whether there can be some
+    /// of whom that is not known here. Nothing where one of the two knows nobody.
+    async fn who_meet(
+        &mut self,
+        app: AppId,
+        all: Vec<Near>,
+        news: &HashSet<(Uuid, String)>,
+    ) -> Result<Option<(bool, Vec<Meet>)>> {
+        if news.is_empty() {
+            return Ok(None);
         }
         let near = all.into_iter().filter(|one| one.how != How::Far);
         let near: Vec<_> = near.map(Arc::new).collect();
@@ -212,10 +379,7 @@ impl Tx<InOrganization> {
         .await?;
         // Two people of one name are there only where both sides know somebody.
         if !is_known {
-            return Ok(Role::Member);
-        }
-        if is_unknown {
-            return Ok(Role::Owner);
+            return Ok(None);
         }
 
         // A name is kept as a hash that is another one for each row, so they are looked for by what people are called
@@ -252,28 +416,21 @@ impl Tx<InOrganization> {
                 _ => names.push((name, vec![turn])),
             }
         }
-        let mut meet = BTreeSet::new();
+        let mut meet = Vec::new();
         for (_, turns) in &names {
             let last = last_of(turns);
             for own in last.iter().filter(|one| one.at.app == app.as_uuid()) {
                 let news = last.iter().filter(|one| is_news(&one.at));
                 for other in news.filter(|one| one.person != own.person) {
-                    meet.extend([own.person, other.person]);
+                    meet.push(Meet {
+                        own: own.person,
+                        own_at: own.at.clone(),
+                        other: other.person,
+                        other_at: other.at.clone(),
+                    });
                 }
             }
         }
-        let meet: Vec<_> = meet.into_iter().collect();
-        let members: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM memberships WHERE organization_id = $1 AND person_id = ANY ($2)",
-        )
-        .bind(self.organization())
-        .bind(&meet)
-        .fetch_all(self.connection())
-        .await?;
-        if members.len() < meet.len() {
-            return Ok(Role::Owner);
-        }
-        self.highest_of(&each(&members, |one| MembershipId::from_uuid(*one)))
-            .await
+        Ok(Some((is_unknown, meet)))
     }
 }

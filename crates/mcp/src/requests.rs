@@ -164,6 +164,7 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["access"]) => "who_can_use".to_owned(),
         ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
+        ("POST", ["apps", app, "saml", "people"]) => format!("hallkeep saml give-id {app}"),
         ("POST", ["saml", "keys", key, "sign"]) => {
             format!("hallkeep saml sign-with {key} --app")
         }

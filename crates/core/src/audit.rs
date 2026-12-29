@@ -1230,6 +1230,7 @@ mod tests {
             id: member.id,
             name: "Kim Park".to_owned(),
             left_at: Some(datetime!(2027-01-10 12:00 UTC)),
+            at: None,
         };
         for (event, stored) in [
             (

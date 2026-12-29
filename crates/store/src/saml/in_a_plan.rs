@@ -567,11 +567,18 @@ async fn how_many_wait_is_counted_when_the_plan_is_made_and_when_it_is_done() {
         assert_eq!((one.app, &*one.name), (Some(first.id), "notes"));
         one.does.clone()
     };
+    let names = "SELECT string_agg(name, ',' ORDER BY name) FROM memberships WHERE id IN";
+    let (sam, me) = (a.member.membership, a.admin.membership);
+    let names = format!("{names} ('{sam}', '{me}')");
+    let names = fixture.database.value(names).await;
+    let names: Vec<_> = names.split(',').map(str::to_owned).collect();
     let moves = |people| SamlDoes {
         moves: SamlMove {
             apps: 1,
             people,
-            of_others: false,
+            who: names.clone().split_off(if people == 0 { 2 } else { 0 }),
+            at: vec!["SECOND".to_owned(); usize::from(people > 0)],
+            ..SamlMove::default()
         },
         ..SamlDoes::default()
     };
@@ -590,6 +597,47 @@ async fn how_many_wait_is_counted_when_the_plan_is_made_and_when_it_is_done() {
     assert_eq!(told(&applied), moves(2));
     let shown = store.plan(&by, plan.id, now()).await.unwrap();
     assert_eq!(told(&shown), moves(2));
+}
+
+/// Two apps that get to one place by the same plan meet there, and one that gets there by its id alone is counted too.
+#[tokio::test]
+async fn who_waits_by_a_plan_is_counted_as_it_leaves_all_of_its_apps() {
+    const OTHER: &str = "https://other.example.com";
+    const THIRD: &str = "https://third.example.com/saml";
+    const SECOND: &str = "https://notes.example.com/second";
+    for (to, id, says, who_waits) in [
+        ([THIRD, "https://third.example.com/saml/"], OTHER, false, 2),
+        ([ANSWERS, SECOND], ID, false, 1),
+        ([ANSWERS, SECOND], ID, true, 1),
+        ([THIRD, SECOND], OTHER, false, 0),
+    ] {
+        let how = format!("{to:?} {id} {says}");
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let first = new("first", connection(ID, ANSWERS));
+        let second = new("second", connection(OTHER, SECOND));
+        let first = add(store, &by, &first).await.unwrap().app.id;
+        let second = add(store, &by, &second).await.unwrap().app.id;
+        let address = "SELECT address::text FROM memberships WHERE id = ";
+        let address = format!("{address}'{}'", a.member.membership);
+        let address = fixture.database.value(address).await;
+        remember(&fixture, a, first, &address, 1, &a.member).await;
+        remember(&fixture, a, second, &address, 1, &a.admin).await;
+        let mut wanted = made(to[0]);
+        wanted.apps.extend(made(to[1]).apps);
+        for (app, (name, id)) in wanted.apps.iter_mut().zip([("first", ID), ("second", id)]) {
+            app.name = name.to_owned();
+            app.title = Some(name.to_uppercase());
+            app.saml.as_mut().unwrap().id = Some(at(id.to_owned()));
+            app.saml.as_mut().unwrap().another_account = says && name == "second";
+        }
+        let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
+        let most = plan.tells.saml.iter().map(|one| one.does.moves.people);
+        assert_eq!(most.max(), Some(who_waits), "{how}: {:?}", plan.tells.saml);
+        let applied = apply(store, &by, &plan).await.unwrap();
+        assert_eq!(applied.tells.saml, plan.tells.saml, "{how}");
+    }
 }
 
 /// Refusal R44. An address that another app got in the meantime is told before anything is done.

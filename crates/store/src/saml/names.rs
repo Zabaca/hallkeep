@@ -11,7 +11,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use crate::called::name_in;
+use crate::called::{if_name_in, name_in};
 use crate::error::Result;
 use crate::manage::{each, mention};
 use crate::plans::broken;
@@ -269,17 +269,22 @@ impl Tx<InOrganization> {
     ) -> Result<(Vec<SamlIdHolder>, bool)> {
         let near = self.near(app).await?;
         let rows = sqlx::query(concat!(
-            "SELECT m.id, m.name::text, m.ended_at FROM (
-                SELECT person_id, max(turn) AS turn, max(since) AS since
-                FROM (SELECT n.person_id, n.turn, n.since",
+            "SELECT m.id, m.name::text, m.ended_at, CASE WHEN h.at <> $6 THEN coalesce(
+                    (SELECT a.title::text FROM apps a WHERE a.organization_id = $1 AND a.id = h.at),
+                    (SELECT max(k.title) FROM saml_app_ids k
+                        WHERE k.organization_id = $1 AND k.app_id = h.at), '') END AS at
+            FROM (
+                SELECT person_id, max(turn) AS turn, max(since) AS since, (array_agg(app_id
+                    ORDER BY app_id = $6 DESC, since DESC NULLS LAST, turn DESC))[1] AS at
+                FROM (SELECT n.person_id, n.turn, n.since, n.app_id",
             names_of!(),
-            "UNION ALL SELECT person_id, 0, NULL FROM memberships
+            "UNION ALL SELECT person_id, 0, NULL, $6 FROM memberships
                     WHERE organization_id = $1 AND person_id <> $5
                         AND address_key = saml_fold($4)
-                UNION ALL SELECT person_id, 0, NULL FROM app_person_ids
+                UNION ALL SELECT person_id, 0, NULL, $6 FROM app_person_ids
                     WHERE organization_id = $1 AND app_id = $6 AND person_id <> $5
                         AND folded = saml_fold($4)
-                UNION ALL SELECT s.person_id, 0, NULL FROM subjects s
+                UNION ALL SELECT s.person_id, 0, NULL, $6 FROM subjects s
                     JOIN memberships b ON b.organization_id = $1 AND b.person_id = s.person_id
                     WHERE s.organization_id = $1 AND s.person_id <> $5
                         AND s.subject::text = saml_fold($4)) AS found
@@ -303,6 +308,7 @@ impl Tx<InOrganization> {
                     id: MembershipId::from_uuid(id),
                     name: row.try_get("name")?,
                     left_at: row.try_get("ended_at")?,
+                    at: if_name_in(&row, "at")?,
                 }),
                 None => elsewhere = true,
             }

@@ -5340,8 +5340,8 @@ export interface components {
             notes: components["schemas"]["Note"][];
             /**
              * Format: int32
-             * @description So many people have a name that somebody else has at one of those, and could sign in to neither until
-             *     somebody says whose it is. It goes by what people are called in this organization. What they are called in
+             * @description So many people have a name that somebody else has at an app with the same id or address, and could sign in to
+             *     neither until somebody says whose it is, also with "another_account" where the address is the same. It goes by what people are called in this organization. What they are called in
              *     another is not known here, and a note says so where one of these apps is or was open to one.
              * @example 0
              */

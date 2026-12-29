@@ -2249,6 +2249,7 @@ mod tests {
             id: MembershipId::new(),
             name: "Kim Park".to_owned(),
             left_at: None,
+            at: None,
         };
         let (sam, kim) = (had(), had());
         let given = |was: Vec<crate::SamlIdHolder>| Event::SamlPersonIdChanged {
