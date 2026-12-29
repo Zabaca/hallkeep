@@ -120,10 +120,12 @@ impl SignUps for Store {
             let (there, brought) = there.brought_by(&address, now).await?;
             let may = match brought {
                 ByAddress::Nobody => MaySignUp::Yes {
+                    address,
                     takes,
                     invited: None,
                 },
                 ByAddress::Invited(used) => MaySignUp::Yes {
+                    address,
                     takes,
                     invited: Some(InvitedThere {
                         role: used.role,

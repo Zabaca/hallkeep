@@ -57,6 +57,7 @@ pub async fn start<S: Storage>(
         name: name.clone(),
         parts,
         address: String::new(),
+        is_invited: false,
         keeps: Keeps::default(),
     };
     app.ask(&here, &step, options).await
@@ -95,7 +96,7 @@ pub async fn finish<S: Storage>(
         parts,
         passkey: Some(passkey),
     };
-    app.signs_up_as_new(&here, id, &page.takes, new).await?;
+    app.signs_up_as_new(&here, id, &page, new).await?;
     let session = here.start_session(&app, person, by).await?;
     let session = session.map_err(|_| Problem::from(&IS_KNOWN))?;
     let asked = Asked {

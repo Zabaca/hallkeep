@@ -32,6 +32,7 @@ mod proxies;
 mod ready;
 mod serve;
 mod server;
+mod sign_ups;
 mod sockets;
 #[cfg(test)]
 mod strangers;

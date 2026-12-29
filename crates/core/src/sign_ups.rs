@@ -66,6 +66,8 @@ pub enum CameTo {
 pub enum MaySignUp {
     /// As a plain member, or as an invitation there says that is open for the address.
     Yes {
+        /// The one that they have shown.
+        address: String,
         takes: TakesPeople,
         invited: Option<InvitedThere>,
     },

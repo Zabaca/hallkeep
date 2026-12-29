@@ -17,10 +17,11 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use hallkeep_core::{
-    CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion, NameParts, NewMeans,
-    NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy, SignedUp, SignsUp, SignsUpTo,
-    TakesPeople, Try, WhoSignsUp,
+    AppId, Attempt, CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion, NameParts,
+    NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy, SignedUp, SignsUp,
+    SignsUpTo, TakesPeople, Try, WhoSignsUp,
 };
+use hallkeep_sign_up::mailbox;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -56,6 +57,15 @@ const OVER: Told = Told {
     code: "sign_up_over",
     title: "These digits are over",
     detail: "They were used already, are more than an hour old, or were typed in another browser. If you have signed up, just sign in. If not, open the app again and sign up once more.",
+};
+
+/// Said before anybody looks whether the address is known. Some on the list pass letters on, so nothing is said of
+/// what becomes of them.
+const THROWN_AWAY: Told = Told {
+    status: StatusCode::UNPROCESSABLE_ENTITY,
+    code: "sign_up_throwaway_address",
+    title: "This address is of a kind that is given up soon",
+    detail: "Your address is how you get back in, so sign up with one that you keep. No letter was sent.",
 };
 
 /// Only for whoever has shown that the address is theirs.
@@ -105,6 +115,8 @@ struct NamePage {
     frame: Frame,
     asked: Asked,
     send_to: String,
+    /// The one that they have shown.
+    address: String,
     takes: TakesPeople,
     invited: Option<InvitedThere>,
     name: String,
@@ -141,14 +153,6 @@ fn only_the_way(asked: &Asked) -> Asked {
     }
 }
 
-/// The mailbox that an address is of, as far as anybody can see from outside: many addresses with a `+` lead to
-/// one, and a script has as many of them as it likes.
-fn mailbox(address: &str) -> String {
-    let (name, domain) = address.rsplit_once('@').unwrap_or((address, ""));
-    let name = name.split_once('+').map_or(name, |(name, _)| name);
-    format!("{name}@{domain}").to_ascii_lowercase()
-}
-
 impl<S: Storage> App<S> {
     /// The app that they are on the way to, when it takes them.
     async fn signs_up_to(&self, here: &Here, asked: &Asked) -> Result<TakesPeople, Problem> {
@@ -168,37 +172,71 @@ impl<S: Storage> App<S> {
         }
     }
 
-    /// Counted before the address is looked at, and for every address alike. As all three or none: whoever is told
+    /// What a letter to somebody who signs up counts under, for whoever types its digits gives most of it back.
+    fn letter_of<'a>(here: &Here, mailbox: &'a str, app: &'a Uuid) -> [Attempt<'a>; 4] {
+        let app = Some(app.as_bytes().as_slice());
+        [
+            here.attempt_of_nobody(Try::SignUpLetter, Some(mailbox.as_bytes())),
+            here.attempt_of_nobody(Try::SignUpOfAll, Some(b"")),
+            here.attempt_of_nobody(Try::SignUpOfApp, app),
+            here.attempt_of_nobody(Try::SignUpShare, app),
+        ]
+    }
+
+    /// Counted before the address is looked at, and for every address alike. As all of them or none: whoever is told
     /// that no letter goes out has used up none of theirs. Not by session: whoever signs up has
     /// none, and one that is there makes no difference.
     async fn may_be_written_to(
         &self,
         here: &Here,
-        mailbox: &str,
+        address: &str,
         takes: &TakesPeople,
     ) -> Result<(), Problem> {
-        let app = takes.app.id.as_uuid();
-        let attempts = [
-            here.attempt_of_nobody(Try::SignUpFrom, None),
-            here.attempt_of_nobody(Try::SignUpLetter, Some(mailbox.as_bytes())),
-            here.attempt_of_nobody(Try::SignUpOfApp, Some(app.as_bytes())),
-        ];
-        let may = self.storage.may_try_all(&attempts, now()).await;
+        let (mailbox, app) = (mailbox(address), takes.app.id.as_uuid());
+        let mut attempts = vec![here.attempt_of_nobody(Try::SignUpFrom, None)];
+        if let Some(domain) = self.domains.shared.counted(address) {
+            attempts.push(here.attempt_of_nobody(Try::SignUpDomain, Some(domain.as_bytes())));
+        }
+        attempts.extend(Self::letter_of(here, &mailbox, &app));
+        self.may_all(&attempts).await
+    }
+
+    async fn may_all(&self, attempts: &[Attempt<'_>]) -> Result<(), Problem> {
+        let may = self.storage.may_try_all(attempts, now()).await;
         may.map_err(Problem::stored::<S>)?.map_err(|(at, wait)| {
-            let by = match at {
-                0 => Held::Network,
-                1 => Held::Address,
-                _ => Held::App,
+            let by = match attempts.get(at).map(|one| one.what) {
+                Some(Try::SignUpLetter) => Held::Address,
+                Some(Try::SignUpOfApp) => Held::App,
+                Some(Try::SignUpOfAll) => Held::Everybody,
+                Some(Try::SignUpOfDomain) => Held::Domain,
+                _ => Held::Network,
             };
             Problem::SignUpHeld { by, wait }
         })
     }
 
-    /// Before the line in which all wait who sign up there, and nothing gives it back: whoever has one code that is
-    /// good could otherwise fill that line with it, and everybody else would be told to try again.
-    async fn may_take_a_place(&self, here: &Here) -> Result<(), Problem> {
+    /// The last button, which is counted by network before the line in which all wait who sign up there. Nothing
+    /// gives that back: whoever has one code that is good could otherwise fill that line with it, and everybody else
+    /// would be told to try again. Their domain is counted when they are signed up, unless they are invited.
+    async fn signs_up(
+        &self,
+        here: &Here,
+        signs_up: &SignsUp<'_>,
+        address: &str,
+        is_invited: bool,
+    ) -> Result<SignedUp, Problem> {
         self.may_try(here.attempt_of_nobody(Try::SignUp, None))
-            .await
+            .await?;
+        let domain = self.domains.shared.counted(address);
+        let domain = domain.filter(|_| !is_invited);
+        let of_domain = domain
+            .map(|domain| here.attempt_of_nobody(Try::SignUpOfDomain, Some(domain.as_bytes())));
+        self.may_all(of_domain.as_slice()).await?;
+        let done = self.storage.sign_up(signs_up, now()).await;
+        if let (Some(of_domain), false) = (of_domain, matches!(done, Ok(SignedUp::Joined(_)))) {
+            self.storage.it_worked(of_domain).await;
+        }
+        done.map_err(Problem::stored::<S>)
     }
 
     /// What the digits that they have typed are good for by now.
@@ -206,8 +244,12 @@ impl<S: Storage> App<S> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
         self.may_try(attempt).await?;
         let may = self.storage.may_sign_up(shown(here, id), now()).await;
-        let (takes, invited) = match may.map_err(Problem::stored::<S>)? {
-            MaySignUp::Yes { takes, invited } => (takes, invited),
+        let (address, takes, invited) = match may.map_err(Problem::stored::<S>)? {
+            MaySignUp::Yes {
+                address,
+                takes,
+                invited,
+            } => (address, takes, invited),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
             MaySignUp::NotWithThis => return Err(Problem::from(&NOT_WITH_THIS)),
             MaySignUp::Over => return Err(Problem::from(&OVER)),
@@ -218,6 +260,7 @@ impl<S: Storage> App<S> {
             frame: frame_for(here, &takes),
             asked: Asked::default(),
             send_to: format!("/sign-up/{id}/name"),
+            address,
             takes,
             name: name.unwrap_or_default(),
             invited,
@@ -240,13 +283,12 @@ impl<S: Storage> App<S> {
         &self,
         here: &Here,
         id: Uuid,
-        takes: &TakesPeople,
+        page: &NamePage,
         new: SaysNew,
     ) -> Result<(), Problem> {
-        self.may_take_a_place(here).await?;
         let signs_up = SignsUp {
-            app: takes.app.id,
-            to: SignsUpTo::Customer(takes.into),
+            app: page.takes.app.id,
+            to: SignsUpTo::Customer(page.takes.into),
             name: new.name,
             parts: new.parts,
             who: WhoSignsUp::New {
@@ -255,8 +297,9 @@ impl<S: Storage> App<S> {
                 shown: shown(here, id),
             },
         };
-        let done = self.storage.sign_up(&signs_up, now()).await;
-        Err(Problem::from(match done.map_err(Problem::stored::<S>)? {
+        let (address, is_invited) = (&page.address, page.invited.is_some());
+        let done = self.signs_up(here, &signs_up, address, is_invited).await?;
+        Err(Problem::from(match done {
             SignedUp::Joined(_) => return Ok(()),
             SignedUp::NotShown => &OVER,
             SignedUp::HasLeft | SignedUp::NotTheirAddress | SignedUp::GoesByOwner => &NOT_WITH_THIS,
@@ -305,7 +348,12 @@ async fn asked<S: Storage>(
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
     let takes = app.signs_up_to(&here, &asked).await?;
-    let address = match typed_address(&typed.address) {
+    let address = typed_address(&typed.address).map_err(Cow::from);
+    let address = address.and_then(|address| match app.domains.throwaway.has(&address) {
+        true => Err(format!("{}. {}", THROWN_AWAY.title, THROWN_AWAY.detail).into()),
+        false => Ok(address),
+    });
+    let address = match address {
         Ok(address) => address,
         Err(message) => {
             let page = SignUpPage {
@@ -318,8 +366,7 @@ async fn asked<S: Storage>(
             return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
         }
     };
-    let mailbox = mailbox(&address);
-    app.may_be_written_to(&here, &mailbox, &takes).await?;
+    app.may_be_written_to(&here, &address, &takes).await?;
     let to = CodeFor::SignUp;
     let id = app.send_code(&here, &address, to, None, Some(takes.app.id), &[]);
     let id = id.await?;
@@ -406,13 +453,11 @@ async fn typed<S: Storage>(
     app.storage.it_worked(attempt).await;
     // The letter came to somebody who wanted it, which is told once. What the network has used stays used.
     if came != (CameTo::SignUp { is_first: false }) {
-        let mailbox = mailbox(&tried.address);
-        let to_them = here.attempt_of_nobody(Try::SignUpLetter, Some(mailbox.as_bytes()));
-        app.storage.it_worked(to_them).await;
-        if let Some(app_id) = tried.app {
-            let app_id = app_id.as_uuid();
-            let of_app = here.attempt_of_nobody(Try::SignUpOfApp, Some(app_id.as_bytes()));
-            app.storage.it_worked(of_app).await;
+        let (mailbox, app_id) = (mailbox(&tried.address), tried.app.map(AppId::as_uuid));
+        if let Some(app_id) = app_id {
+            for attempt in App::<S>::letter_of(&here, &mailbox, &app_id) {
+                app.storage.it_worked(attempt).await;
+            }
         }
     }
     match came {
@@ -488,7 +533,7 @@ async fn join<S: Storage>(
         parts,
         passkey: None,
     };
-    app.signs_up_as_new(&here, id, &page.takes, new).await?;
+    app.signs_up_as_new(&here, id, &page, new).await?;
     // Nobody new has lost anything.
     let by = JustShown::new(SignedInBy::EmailCode, MeansVersion::default());
     app.first_shown(&here, person, by, &asked).await
@@ -497,20 +542,6 @@ async fn join<S: Storage>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn addresses_of_one_mailbox_are_counted_together() {
-        for (address, is) in [
-            ("robin@example.com", "robin@example.com"),
-            ("Robin+1@Example.com", "robin@example.com"),
-            ("robin+a+b@example.com", "robin@example.com"),
-            ("ro.bin@example.com", "ro.bin@example.com"),
-            ("\"a@b\"@example.com", "\"a@b\"@example.com"),
-            ("robin", "robin@"),
-        ] {
-            assert_eq!(mailbox(address), is);
-        }
-    }
 
     #[test]
     fn nothing_but_the_way_to_the_app_goes_along() {

@@ -32,30 +32,28 @@ pub struct Throwaway {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum WrongList {
     #[error(
-        "Line {0} of the list of throwaway domains is no domain. Write one on each line, such as example.com, or !example.com for one that is to be taken after all. A line with * alone takes in the list that comes with Hallkeep."
+        "Line {0} is no domain. Write one on each line, such as example.com. Among throwaway domains, !example.com is one that is taken after all, and a line with * alone takes in the list that comes with Hallkeep."
     )]
     Line(usize),
     #[error(
-        "Line {0} of the list of throwaway domains names a domain that another line says the opposite of. Take one of them out."
+        "Line {0} names a domain that another line says the opposite of. Take one of them out."
     )]
     Both(usize),
     #[error(
         "Line {0} is an ending under which domains are sold, such as com or co.uk. It would count for everybody there. Name the domains themselves."
     )]
     Ending(usize),
-    #[error(
-        "The list of throwaway domains has more than {MOST_LINES} lines. Hallkeep reads no more."
-    )]
+    #[error("It has more than {MOST_LINES} lines. Hallkeep reads no more.")]
     TooLong,
 }
 
 impl WrongList {
     pub fn code(self) -> &'static str {
         match self {
-            Self::Line(_) => "throwaway_line_wrong",
-            Self::Both(_) => "throwaway_line_twice",
-            Self::Ending(_) => "throwaway_line_ending",
-            Self::TooLong => "throwaway_too_long",
+            Self::Line(_) => "domain_line_wrong",
+            Self::Both(_) => "domain_line_twice",
+            Self::Ending(_) => "domain_line_ending",
+            Self::TooLong => "domain_list_too_long",
         }
     }
 }
@@ -283,10 +281,10 @@ mod tests {
         ] {
             assert_eq!(Throwaway::with(text).unwrap_err(), wrong, "{text:?}");
             let code = match wrong {
-                WrongList::Line(_) => "throwaway_line_wrong",
-                WrongList::Both(_) => "throwaway_line_twice",
-                WrongList::Ending(_) => "throwaway_line_ending",
-                WrongList::TooLong => "throwaway_too_long",
+                WrongList::Line(_) => "domain_line_wrong",
+                WrongList::Both(_) => "domain_line_twice",
+                WrongList::Ending(_) => "domain_line_ending",
+                WrongList::TooLong => "domain_list_too_long",
             };
             assert_eq!(wrong.code(), code);
         }

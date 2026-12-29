@@ -21,6 +21,7 @@ use hallkeep_core::{
     Sessions, SignIns, SignUps, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
+use hallkeep_sign_up::Domains;
 use tokio::sync::Notify;
 
 mod address;
@@ -110,7 +111,15 @@ struct App<S> {
     ring: Arc<KeyRing>,
     /// Whether the installation has a mail server. Without one, nothing is offered that needs a letter.
     sends_mail: bool,
+    /// What the operator says of the addresses of whoever signs up.
+    domains: Arc<Domains>,
     hashing: Hashing,
+}
+
+/// Whether the installation has a mail server, and whom it does not write to when they sign up.
+pub struct Letters {
+    pub go_out: bool,
+    pub domains: Domains,
 }
 
 /// What a person decides here about agents.
@@ -129,7 +138,7 @@ pub fn routes<S: Storage>(
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
-    sends_mail: bool,
+    letters: Letters,
     for_agents: ForAgents<impl Approves, impl LetsAgentsIn>,
 ) -> Router {
     let app = App {
@@ -138,7 +147,8 @@ pub fn routes<S: Storage>(
         set_up,
         keys,
         ring,
-        sends_mail,
+        sends_mail: letters.go_out,
+        domains: Arc::new(letters.domains),
         hashing: Hashing::new(),
     };
     Router::new()

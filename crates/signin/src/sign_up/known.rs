@@ -24,7 +24,9 @@ use crate::site::Here;
 use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
-use super::{IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, frame_for, invited_as, now, only_the_way};
+use super::{
+    IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, frame_for, invited_as, now, only_the_way,
+};
 
 const AT: &str = "/sign-up/as-i-am";
 
@@ -225,6 +227,10 @@ impl<S: Storage> App<S> {
             .storage
             .asked_at_sign_up(&full, app, &to, &address.address, now());
         match asks.await.map_err(Problem::stored::<S>)? {
+            // Not for whoever is invited: an admin has chosen that address.
+            Ok(asks) if asks.invited.is_none() && self.domains.throwaway.has(&address.address) => {
+                Err(Problem::from(&THROWN_AWAY))
+            }
             Ok(asks) => Ok(Ok(Known {
                 takes,
                 session,
@@ -264,7 +270,6 @@ impl<S: Storage> App<S> {
         full: &FullySignedIn,
         new: &SaysKnown<'_>,
     ) -> Result<Option<Onward>, Problem> {
-        self.may_take_a_place(here).await?;
         let signs_up = SignsUp {
             app: new.takes.app.id,
             to: SignsUpTo::Customer(new.takes.into),
@@ -277,8 +282,9 @@ impl<S: Storage> App<S> {
                 passkey: new.passkey,
             },
         };
-        let done = self.storage.sign_up(&signs_up, now()).await;
-        match done.map_err(Problem::stored::<S>)? {
+        let (address, is_invited) = (new.address, new.is_invited);
+        let done = self.signs_up(here, &signs_up, address, is_invited).await?;
+        match done {
             SignedUp::Joined(_) => self.goes_to(here, asked).await.map(Some),
             SignedUp::GoesByOwner
             | SignedUp::NotTheirAddress
@@ -298,6 +304,7 @@ struct SaysKnown<'a> {
     name: &'a str,
     parts: &'a NameParts,
     address: &'a str,
+    is_invited: bool,
     keeps: &'a Keeps,
     passkey: Option<&'a NewPasskey>,
 }
@@ -445,6 +452,7 @@ pub async fn join<S: Storage>(
         name: &name,
         parts: &parts,
         address: &known.address.address,
+        is_invited: known.asks.invited.is_some(),
         keeps: &keeps,
         passkey: None,
     };
@@ -496,6 +504,7 @@ pub async fn start<S: Storage>(
         name,
         parts,
         address: known.address.address,
+        is_invited: known.asks.invited.is_some(),
         keeps,
     };
     app.ask(&here, &step, options).await
@@ -514,6 +523,7 @@ pub async fn finish<S: Storage>(
         name,
         parts,
         address,
+        is_invited,
         keeps,
     } = app.step(&here, answer.step).await?
     else {
@@ -535,6 +545,7 @@ pub async fn finish<S: Storage>(
         name: &name,
         parts: &parts,
         address: &address,
+        is_invited,
         keeps: &keeps,
         passkey: Some(&passkey),
     };

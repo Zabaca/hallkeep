@@ -68,6 +68,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         mailer,
         outgoing,
         letters_at_once,
+        domains,
         open_connections,
     } = started;
     let store = opened.store();
@@ -84,6 +85,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
                 mailer: mailer.clone(),
                 ring: opened.ring(),
             }),
+            domains,
         },
         LIMITS,
     );
@@ -158,6 +160,7 @@ struct Started {
     mailer: Mailer,
     outgoing: Outgoing,
     letters_at_once: usize,
+    domains: hallkeep_sign_up::Domains,
     open_connections: Option<u32>,
 }
 
@@ -167,7 +170,8 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
     let opened = opened.map_err(|error| format!("{error} [{}]", error.code()))?;
     let opened = opened
         .with_connections(config.connections)
-        .with_letters_a_day(config.letters_a_day);
+        .with_letters_a_day(config.letters_a_day)
+        .with_sign_up_letters(config.sign_ups.letters_a_day);
     let store = opened.store();
     same_address(store, &config.address).await?;
     // So that the first who asks finds keys. What goes wrong is tried again, and is said then.
@@ -191,6 +195,7 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
         mailer: config.mailer,
         outgoing: config.outgoing,
         letters_at_once: config.letters_at_once,
+        domains: config.sign_ups.domains,
         open_connections: config.open_connections,
     })
 }

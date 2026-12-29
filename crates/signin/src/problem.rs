@@ -48,6 +48,10 @@ pub enum Held {
     Address,
     Network,
     App,
+    /// All apps together.
+    Everybody,
+    /// At the last button.
+    Domain,
 }
 
 impl Held {
@@ -72,6 +76,20 @@ impl Held {
                 "Many are signing up to this app",
                 format!(
                     "Nothing is wrong with your address, and no letter was sent. Try again {wait}. Whoever has been here before signs in as always."
+                ),
+            ),
+            Self::Everybody => (
+                "sign_up_all_held",
+                "Many are signing up just now",
+                format!(
+                    "Nothing is wrong with your address, and no letter was sent. Try again {wait}. Whoever has been here before signs in as always."
+                ),
+            ),
+            Self::Domain => (
+                "sign_up_domain_held",
+                "Many are signing up with addresses like yours",
+                format!(
+                    "You have not signed up yet. Go back and try again {wait}: your digits are good for an hour. Whoever is invited does not wait."
                 ),
             ),
         }
