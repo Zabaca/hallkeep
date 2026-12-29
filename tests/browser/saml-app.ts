@@ -10,6 +10,8 @@ import type { Hallkeep } from "./hallkeep.ts";
 export class SamlApp {
   /** How many answers came to it. */
   answers = 0;
+  /** The last of them, as it was signed. */
+  last = "";
   /** Whether it sends its request as a form of its own page, in place of by redirect. */
   posts = false;
   /** Where it wants the answer, when it says so. */
@@ -49,6 +51,7 @@ export class SamlApp {
       const form = new URLSearchParams(sent);
       const said = Buffer.from(form.get("SAMLResponse") ?? "", "base64").toString();
       app.answers += 1;
+      app.last = said;
       const good = said.includes(">robin@example.com</") && form.get("RelayState") === STATE;
       if (!good) return response.writeHead(400, { "content-type": "text/plain" }).end("No.");
       // On to another host, once more by way of its own.
