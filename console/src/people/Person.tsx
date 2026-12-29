@@ -10,6 +10,7 @@ import { Details } from "./Details.tsx";
 import { Left } from "./Left.tsx";
 import { words as left } from "./Left.words.ts";
 import { moment } from "./moment.ts";
+import { words as nameOut } from "./NameOut.words.ts";
 import { Opens } from "./Opens.tsx";
 import { words } from "./Person.words.ts";
 import { inReach } from "./roles.ts";
@@ -24,8 +25,14 @@ export default function Person({ id }: { id: string }) {
     <Thing
       of={person.load}
       kind={words.kind}
-      title={(it) => (it.ended_at === null ? it.name : left.out(it.name))}
-      under={(it) => (self ? `${it.address} · ${words.you}` : it.address)}
+      title={(it) => {
+        if (it.ended_at === null) return it.name;
+        return it.name_removed_at === null ? left.out(it.name) : nameOut.gone;
+      }}
+      under={(it) => {
+        if (it.name_removed_at !== null) return "";
+        return self ? `${it.address} · ${words.you}` : it.address;
+      }}
     >
       {(it) => (it.ended_at === null ? <Here it={it} read={person} /> : <Left person={it} />)}
     </Thing>

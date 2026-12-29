@@ -296,6 +296,12 @@ pub enum Event {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
     },
+    /// The name and the address of somebody who had left were taken out of what the organization keeps.
+    NameRemoved {
+        member: Named<MembershipId>,
+        /// What apps call them stayed. Which names those are is not said.
+        stays: bool,
+    },
 
     GroupAdded {
         group: Mention<GroupId>,
@@ -1054,7 +1060,10 @@ impl Event {
             | Self::RecoveryStopped { .. }
             // 41
             | Self::SignUpTurnedOff { .. } => true,
-            Self::SessionStarted { .. }
+
+            // It takes no way in: they left long ago.
+            Self::NameRemoved { .. }
+            | Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
             | Self::PasskeyAdded
@@ -1160,6 +1169,7 @@ impl Event {
         "leave_date_set",
         "leave_date_taken_back",
         "leave_date_held",
+        "name_removed",
         "group_added",
         "group_removed",
         "group_member_added",
@@ -1310,6 +1320,8 @@ mod tests {
             client_id: None,
             only: None,
             lets_in: "here_or_invited".to_owned(),
+            sign_in_address: None,
+            certificates: Vec::new(),
             on: false,
         };
         let whole = OutsideLoginNoted {
@@ -1318,11 +1330,14 @@ mod tests {
             client_id: Some("hallkeep".to_owned()),
             only: Some("department: sales".to_owned()),
             lets_in: "everybody".to_owned(),
+            sign_in_address: Some("https://sso.example.com/in".to_owned()),
+            certificates: vec!["AB:CD".to_owned()],
             on: true,
         };
         let told_whole = json!({
             "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",
-            "only": "department: sales", "lets_in": "everybody", "on": true,
+            "only": "department: sales", "lets_in": "everybody",
+            "sign_in_address": "https://sso.example.com/in", "certificates": ["AB:CD"], "on": true,
         });
         let robin = json!({ "id": id, "name": "Robin" });
         let called = vec![Change {
@@ -1593,6 +1608,13 @@ mod tests {
                     at: OffsetDateTime::UNIX_EPOCH,
                 },
                 json!({ "kind": "leave_date_held", "member": robin, "at": "1970-01-01T00:00:00Z" }),
+            ),
+            (
+                Event::NameRemoved {
+                    member: member.clone(),
+                    stays: true,
+                },
+                json!({ "kind": "name_removed", "member": robin, "stays": true }),
             ),
             (
                 Event::GroupAdded {

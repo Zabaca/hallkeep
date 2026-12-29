@@ -82,6 +82,7 @@ oidc_connections  | siud |      |      |      | find_app s
 organization_ends |      |      |      |      | operator s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_begun     | i    |      |      |      | sign_in sd
+outside_certificates | siud |      |      |      |
 outside_editions  | sid  | s    |      |      | sign_in s
 outside_logins    | siud |      |      |      |
 outside_people    |      | siu  | s    |      | find_person s
@@ -110,6 +111,7 @@ saml_names        | si   |      |      |      |
 saml_other_accounts | sid  |      |      |      |
 saml_person_ids   | siud |      |      |      |
 saml_requests     | si   |      |      |      |
+saml_seen         | i    |      |      |      |
 second_steps      |      | siud | siud |      |
 session_presence  |      | siu  | su   |      |
 session_proofs    |      | sid  | sid  |      |
@@ -1494,7 +1496,8 @@ async fn keys_do_not_reach_across_organizations() {
     assert_eq!(foreign, expected);
 
     // The numbers of a sequence would count what other organizations do. A function with raised
-    // rights is a door in the wall, and there are two: each removes entries of the log.
+    // rights is a door in the wall, and there are three: two remove entries of the log, and one takes a
+    // name out of them.
     let doors = text(
         &mut superuser,
         "SELECT relname::text FROM pg_class
@@ -1504,7 +1507,12 @@ async fn keys_do_not_reach_across_organizations() {
             .to_owned(),
     )
     .await;
-    assert_eq!(doors, ["purge_audit_log", "remove_audit_log_of_ended"]);
+    let three = [
+        "forget_in_the_log",
+        "purge_audit_log",
+        "remove_audit_log_of_ended",
+    ];
+    assert_eq!(doors, three);
 }
 
 #[tokio::test]
@@ -1999,6 +2007,7 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "plans",
         "access_lost",
         "saml_requests",
+        "saml_seen",
         "provisioning_previews",
         "approvals",
     ];

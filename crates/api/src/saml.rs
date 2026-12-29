@@ -28,7 +28,7 @@ use crate::{Storage, rules};
 
 /// So many of each are read. `saml-sign-in` says how many an app can have.
 const MOST: usize = 100;
-const LONGEST_METADATA_BODY: usize = 512 * 1024;
+pub const LONGEST_METADATA_BODY: usize = 512 * 1024;
 /// As long as the id of an app can be.
 const LONGEST_ID: usize = 1024;
 pub const AS_THE_APP_SAYS: &str =
@@ -982,7 +982,7 @@ async fn check<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     }))
 }
 
-/// The metadata of an app, itself or where it is.
+/// The metadata of an app or of a login server, itself or where it is.
 #[derive(ToSchema)]
 #[schema(example = json!({ "text": "<EntityDescriptor ..." }))]
 #[allow(dead_code, reason = "it describes what `metadata` reads")]
@@ -990,7 +990,7 @@ pub struct MetadataToRead {
     /// The whole of it.
     #[schema(max_length = 262144, nullable = false)]
     text: Option<String>,
-    /// Where the app has it, in place of `text`.
+    /// Where it is, in place of `text`.
     #[schema(max_length = 2000, nullable = false)]
     address: Option<String>,
 }
@@ -1070,7 +1070,12 @@ fn as_it_asks(names: &[SamlNameAsked]) -> (NamingToAdd, Option<Note>) {
     (naming, Some(note))
 }
 
-async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+/// Metadata that somebody pasted or that is at an address, and which of the two they gave. Nothing is asked of an
+/// address where there is a fault already.
+pub async fn sent_metadata<S: Storage>(
+    call: &mut Call<S>,
+    fix: &'static str,
+) -> Result<(&'static str, String), Problem> {
     let mut body = std::mem::take(&mut call.body);
     let has_either = body.has("text") != body.has("address");
     let sent = body.may("text", owned);
@@ -1083,25 +1088,25 @@ async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         );
     }
     body.done(Some(()))?;
-    let is_wrong = |field: &str, why: String| {
-        let fix =
-            "Open it yourself to see what is there. The app's id and its address can be typed too.";
-        Problem::from(Fault::new(field, Code::ValueWrong, why, fix))
-    };
-    let (field, metadata) = match (sent, address) {
-        (Some(sent), _) => ("text", sent),
+    match (sent, address) {
+        (Some(sent), _) => Ok(("text", sent)),
         (None, Some(address)) => {
             let read = call.saml.fetch(&address).await;
-            ("address", read.map_err(|why| is_wrong("address", why))?)
+            let wrong = |why: String| Fault::new("address", Code::ValueWrong, why, fix);
+            Ok(("address", read.map_err(wrong)?))
         }
-        (None, None) => {
-            return Err(Problem::failed(
-                "neither the metadata nor its address was read",
-            ));
-        }
-    };
+        (None, None) => Err(Problem::failed(
+            "neither the metadata nor its address was read",
+        )),
+    }
+}
+
+async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    const FIX: &str =
+        "Open it yourself to see what is there. The app's id and its address can be typed too.";
+    let (field, metadata) = sent_metadata(&mut call, FIX).await?;
     let said = call.saml.read(&metadata);
-    let said = said.map_err(|why| is_wrong(field, why))?;
+    let said = said.map_err(|why| Fault::new(field, Code::ValueWrong, why, FIX))?;
     let owner = call.by.organization();
     let same = call.storage.saml_apps_called(owner, &said.id).await;
     let same = same.map_err(failed)?.into_iter();

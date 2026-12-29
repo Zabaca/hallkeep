@@ -191,6 +191,24 @@ pub enum Reported {
     NotWritten(OffsetDateTime),
 }
 
+/// Who knows somebody by what they were called, also once their name is taken out of the organization.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameKept {
+    pub apps: Vec<KeptByApp>,
+    /// What they were called at the server that they were moved from, which is kept as well.
+    pub elsewhere: Option<String>,
+}
+
+/// What stays of what one app calls somebody.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptByApp {
+    pub app: Mention<AppId>,
+    /// What can be read. Empty where only a print of a name is kept.
+    pub names: Vec<String>,
+    /// Somebody gave them an id there, which whoever may change the app can take away again.
+    pub has_given_id: bool,
+}
+
 /// Ending a membership, and what is told of it. The report is for whoever may read the audit log, and so for
 /// everyone who can end a membership.
 pub trait Departures: Storage {
@@ -209,6 +227,21 @@ pub trait Departures: Storage {
         id: MembershipId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Departure, Self::Error>> + Send;
+
+    /// Who goes on knowing them by what they were called, once their name is taken out.
+    fn name_kept(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+    ) -> impl Future<Output = Result<NameKept, Self::Error>> + Send;
+
+    /// Takes the name and the address of somebody who left 30 days ago or longer out of all that the organization
+    /// keeps, for good. Their ids stay, and their name where they changed something for others.
+    fn remove_name(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// The report on the last time that they left, with what has become of it since.
     fn departure(

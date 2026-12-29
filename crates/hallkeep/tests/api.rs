@@ -939,7 +939,13 @@ async fn a_change_with_the_consoles_session_comes_from_our_own_page() {
         }
     }
     // Removing the group first leaves nobody to take out of it, and the app takes its access along.
-    let mut left = vec!["access_not_found", "group_not_found", "already_has_access"];
+    // An admin takes out nobody's name: that is for an owner.
+    let mut left = vec![
+        "access_not_found",
+        "group_not_found",
+        "already_has_access",
+        "name_removed_by_owner",
+    ];
     left.extend(PARTS.iter().flat_map(|part| part.left));
     assert!(
         ended.iter().all(|code| left.contains(&code.as_str())),
@@ -1612,9 +1618,13 @@ async fn the_description_is_true() {
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
-        // The one thing that no key does. `ending.rs` does it as an owner.
+        // The two things that no key does. `ending.rs` and `forgetting.rs` do them as an owner.
         if route.id == "end_organization" {
             assert_eq!(said.json()["code"], "ended_by_owner");
+            continue;
+        }
+        if route.id == "remove_name" {
+            assert_eq!(said.json()["code"], "name_removed_by_owner");
             continue;
         }
         assert_eq!(
@@ -1713,14 +1723,15 @@ async fn the_description_is_true() {
         .iter()
         .filter(|kind| !kinds.contains(*kind))
         .collect();
-    // Those about a person's own sign-in and the installation's keys, and what the program writes when it finds
-    // that a date of leaving cannot be done.
+    // Those about a person's own sign-in and the installation's keys, what the program writes when it finds that a
+    // date of leaving cannot be done, and the one that no key does (`forgetting.rs`).
     let of_nobody_else = [
         "session_started",
         "session_stepped_up",
         "sign_in_refused",
         "passkey_added",
         "leave_date_held",
+        "name_removed",
         "ring_key_added",
         "signing_key_added",
         "signing_key_activated",

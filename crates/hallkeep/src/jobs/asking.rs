@@ -188,6 +188,7 @@ mod tests {
                 created_at: now,
                 ended_at: None,
                 leaving: None,
+                name_removed_at: None,
                 changed: None,
             },
             organization: Mention {

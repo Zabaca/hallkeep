@@ -34,6 +34,7 @@ mod departures;
 mod ending;
 mod error;
 mod explain;
+mod forgetting;
 mod front_check;
 mod grants;
 mod groups;
@@ -54,6 +55,8 @@ mod organization;
 #[cfg(test)]
 mod outside_logins;
 mod outside_people;
+#[cfg(test)]
+mod outside_saml;
 mod outside_settings;
 mod outside_switch;
 mod people;
