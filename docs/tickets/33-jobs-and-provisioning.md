@@ -534,4 +534,31 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Tried:** 32 guards were taken out one at a time. 27 made a test fail, and for the other five there is a test now.
 
-**Known:** the reasons that a line gives speak of a yes, and `good_until` says how long one can come. Until 33e-1c there is no way to give one, which the connection itself says.
+**Known:** the reasons that a line gives speak of a yes, and `good_until` says how long one can come. Until 33e-1d there is no way to give one, which the connection itself says.
+
+## Result of 33e-1c
+
+**There is:** what has to hold before a yes gets a route, in the store and the program. No route is new. Who waits, the yes to a whole preview and the yes by name are 33e-1d.
+
+**Decided here** (the first two by the lead)
+
+- **An app can have one address for all its customers,** and then the token says whose accounts are meant. So where another organization's app is connected at the same place, nothing is taken for granted. It is told by the people whom both connections know by an id, other than the one who left:
+  - the same id at both is one workspace, so the account stays. The id has to say something: not digits alone, not under 8 characters, and neither the address, the sign-in name nor our id, nor made of one. The other connection has to be agreed to;
+  - another id with the same address is two workspaces, so the account is closed as any other;
+  - everything else cannot be told (`StillUsed::PerhapsElsewhere`). A person is asked, who can have it turned off. Nobody deletes it.
+- **The question says the same in each case,** and not that another organization has the app: many customers can have one address there, so it cannot be told whether the account is used elsewhere too.
+- **It is asked wherever another organization is connected at the same place,** since nothing says which apps have one address for all. An app with an address for each customer is asked about too, where nobody else is known at both. The price is one question more.
+- **An admin who is asked and does not know** looks in the app whether anybody still works with the account. If that does not tell either, they have it turned off: that can be undone in the app, and whoever misses it will say so. Leaving it is right only for somebody who is known to use it.
+- **What is known of accounts belongs to a place, and not to a host.** With another path all of it is forgotten, as with another host, and the accounts at the old one stay as they are, which the answer says. The token is the host's as before, so it is kept.
+- **An account that has nothing of theirs in it is closed by no yes.** After an app was connected anew, an old id can be a stranger's at the new place. Something of theirs is our id, a name that the app was told, or the address that the organization shows for them.
+- **No question outlives what was done in the app.** With the look of each night everybody who waits is looked at once more. Until then the question stays. What the app refused is tried again for those who should have no account, and for nobody else.
+- **While somebody here is asked whether an account is theirs, no yes to the question of whoever left deletes it.**
+- **Where several accounts are in question it is not known whether somebody uses them** (`Waiting::used` is none), which is not the same as nobody.
+- **Each line of a preview that asks says why,** and says too when somebody still uses the account, whether it would be turned off, deleted or closed by hand.
+
+**Tried:** 19 guards were taken out one at a time. 16 made a test fail. For two there is a test now, and one did nothing and is gone.
+
+**Known**
+
+- A stranger's account with an old number is asked about for as long as it is open, since nobody can say yet that it is not theirs.
+- To tell one workspace from two, everybody known at this app is read for each question. How long that takes for an app with tens of thousands of accounts, at a place that two organizations share, is not measured.

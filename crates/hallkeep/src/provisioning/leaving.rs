@@ -82,8 +82,6 @@ pub fn asked(
         ..person.clone()
     };
     let step = before.and_then(Waits::step);
-    // Nothing in it was theirs, or this would be another question.
-    let step = step.filter(|step| !matches!(step, Step::Unclear(Unclear::NoLongerFits(_))));
     let mut all: Vec<_> = match (step, before.and_then(Waits::account)) {
         (Some(Step::Unclear(Unclear::SeveralAccounts(ids))), _) => ids.iter().map(with).collect(),
         (Some(step), Some(account)) if step.account().is_some() => {

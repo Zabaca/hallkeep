@@ -1415,8 +1415,8 @@ async fn what_an_app_was_told_outlasts_what_is_shown_and_the_log() {
 #[derive(Clone, Copy, Debug)]
 enum Knows {
     Nobody,
-    /// Kim, who leaves, by the same id.
-    OnlyKim,
+    /// Kim, who leaves, by the same id, which is this one.
+    OnlyKim(&'static str),
     /// Robin, who works at both, by this id. Here it is the first one.
     Robin(&'static str, &'static str),
     /// Kim by another id.
@@ -1424,8 +1424,17 @@ enum Knows {
 }
 
 impl World {
-    async fn is_known_there(&self, peer: &StandIn, kims: &str, knows: Knows) {
+    /// Gives the id that Kim's account has after that.
+    async fn is_known_there(&self, peer: &StandIn, kims: String, knows: Knows) -> String {
         let Fixture { a, b, .. } = &self.fixture;
+        let has_id = async |was: &str, is: &str| {
+            peer.alter(was, json!({ "id": is })).await;
+            self.run(&format!(
+                "SET session_replication_role = replica;
+                UPDATE app_accounts SET account_id = '{is}', made_id = '{is}' WHERE account_id = '{was}'"
+            ))
+            .await;
+        };
         let knows_as = async |member: MembershipId, id: &str, address: &str| {
             self.run(&format!(
                 "SET session_replication_role = replica;
@@ -1438,15 +1447,18 @@ impl World {
         let robins = "member-a@example.com";
         match knows {
             Knows::Nobody => {}
-            Knows::OnlyKim => knows_as(b.shared.membership, kims, KIM).await,
+            Knows::OnlyKim(id) => {
+                has_id(&kims, id).await;
+                knows_as(b.shared.membership, id, KIM).await;
+                return id.to_owned();
+            }
             Knows::KimByAnother => knows_as(b.shared.membership, "U99AAAAAAAA", KIM).await,
             Knows::Robin(here, there) => {
                 let was = id_of(peer, robins).await;
-                peer.alter(&was, json!({ "id": here })).await;
+                has_id(&was, here).await;
                 let there_too = MembershipId::new();
                 self.run(&format!(
                     "SET session_replication_role = replica;
-                    UPDATE app_accounts SET account_id = '{here}', made_id = '{here}' WHERE account_id = '{was}';
                     INSERT INTO memberships (id, organization_id, person_id, name, address)
                         VALUES ('{there_too}', '{}', '{}', 'member', '{robins}')",
                     b.organization,
@@ -1456,6 +1468,7 @@ impl World {
                 knows_as(there_too, there, robins).await;
             }
         }
+        kims
     }
 }
 
@@ -1478,7 +1491,7 @@ async fn whether_an_app_elsewhere_has_the_same_accounts_is_said_by_somebody_else
         // Nobody has agreed to it there, so whoever connected it is alone in saying so.
         (Knows::Robin(same, same), false, None),
         (Knows::Nobody, true, None),
-        (Knows::OnlyKim, true, None),
+        (Knows::OnlyKim(same), true, None),
         // Anybody's at another customer.
         (Knows::Robin("10000000002", "10000000002"), true, None),
         (
@@ -1495,7 +1508,7 @@ async fn whether_an_app_elsewhere_has_the_same_accounts_is_said_by_somebody_else
             if is_agreed {
                 world.run("UPDATE provisioning SET agreed_at = now()").await;
             }
-            world.is_known_there(&peer, &id, knows).await;
+            let id = world.is_known_there(&peer, id, knows).await;
             let writes = peer.writes();
             world.kim_leaves(false).await;
             world.hours(&peer).await;
@@ -1646,6 +1659,13 @@ async fn at_another_place_no_yes_closes_a_strangers_account() {
             world.is_night(&there).await;
         }
         assert_eq!(one(&there, &id).await, before);
+        // And a preview does not say that a yes would.
+        let preview = world.reads(&there).await;
+        let lines = world.lines(preview).await;
+        let of_kim =
+            |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.name == "shared");
+        let step = lines.iter().find(of_kim).unwrap().step.clone().unwrap();
+        assert!(step.contains("no_longer_fits"), "{step}");
     }
 }
 
