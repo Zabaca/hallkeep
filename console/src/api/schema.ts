@@ -3828,6 +3828,11 @@ export interface components {
              * @example https://example.com/help
              */
             help_address: string | null;
+            /**
+             * @description One line of their own words, shown under the name of whoever says it.
+             * @example Welcome back. Lost? Ask the front desk.
+             */
+            line: string | null;
             picture: components["schemas"]["PictureShown"] | null;
             picture_dark: components["schemas"]["PictureShown"] | null;
             /**
@@ -3853,6 +3858,11 @@ export interface components {
             colour?: string | null;
             /** @description Each address begins with https:// and has no name or password in it. */
             help_address?: string | null;
+            /**
+             * @description One line of plain words, with nothing in it that could be read as a link, an email address or a
+             *     number to call. It waits for a person when an agent sends it.
+             */
+            line?: string | null;
             privacy_address?: string | null;
             terms_address?: string | null;
         };
@@ -9609,6 +9619,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9625,6 +9636,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9698,6 +9710,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9714,6 +9727,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9858,6 +9872,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -9874,6 +9889,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10006,6 +10022,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10022,6 +10039,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10166,6 +10184,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10182,6 +10201,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10314,6 +10334,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -10330,6 +10351,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14739,6 +14761,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14755,6 +14778,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14826,6 +14850,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14842,6 +14867,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -14984,6 +15010,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15000,6 +15027,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15130,6 +15158,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15146,6 +15175,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15288,6 +15318,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15304,6 +15335,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15434,6 +15466,7 @@ export interface operations {
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,
@@ -15450,6 +15483,7 @@ export interface operations {
                      *       "shown": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
+                     *         "line": "Welcome back. Lost? Ask the front desk.",
                      *         "picture": {
                      *           "address": "/look/picture/01890a5d-ac96-774b-bcce-b302099a8057/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
                      *           "height": 72,

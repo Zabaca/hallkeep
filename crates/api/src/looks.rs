@@ -211,6 +211,9 @@ pub struct LookParts {
     /// The one colour.
     #[schema(required = true, example = "#1a7f64")]
     colour: Option<String>,
+    /// One line of their own words, shown under the name of whoever says it.
+    #[schema(required = true, example = "Welcome back. Lost? Ask the front desk.")]
+    line: Option<String>,
     /// Where somebody who cannot get in asks for help.
     #[schema(required = true, example = "https://example.com/help")]
     help_address: Option<String>,
@@ -256,6 +259,7 @@ impl From<Look> for LookParts {
     fn from(look: Look) -> Self {
         Self {
             colour: look.colour,
+            line: look.line,
             help_address: look.help_address,
             terms_address: look.terms_address,
             privacy_address: look.privacy_address,
@@ -304,6 +308,10 @@ pub struct LookToChange {
     /// Written `#rgb`, `#rrggbb`, `rgb()`, `hsl()` or `oklch()`, and kept as `#rrggbb`.
     #[schema(max_length = 100)]
     colour: Option<String>,
+    /// One line of plain words, with nothing in it that could be read as a link, an email address or a
+    /// number to call. It waits for a person when an agent sends it.
+    #[schema(max_length = 120)]
+    line: Option<String>,
     /// Each address begins with https:// and has no name or password in it.
     #[schema(max_length = 2000)]
     help_address: Option<String>,
@@ -315,6 +323,10 @@ pub struct LookToChange {
 
 fn colour(value: &Value) -> Read<String> {
     rules::held(value, values::colour)
+}
+
+fn words(value: &Value) -> Read<String> {
+    rules::held(value, values::look_line)
 }
 
 fn link(value: &Value) -> Read<String> {
@@ -451,6 +463,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
     let change = LookChange {
         colour: body.may_end("colour", colour),
+        line: body.may_end("line", words),
         help_address: body.may_end("help_address", link),
         terms_address: body.may_end("terms_address", link),
         privacy_address: body.may_end("privacy_address", link),

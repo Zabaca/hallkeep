@@ -3,7 +3,7 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use hallkeep_core::{NoTitle, OWN_PATH, TITLE_LENGTH, origin_of};
+use hallkeep_core::{NoTitle, OWN_PATH, TITLE_LENGTH, could_be_a_link, one_line, origin_of};
 use ipnet::IpNet;
 use url::{Host, Url};
 use uuid::Uuid;
@@ -174,6 +174,34 @@ pub fn colour(sent: &str) -> Read<String> {
         Ok(shades) => Ok(shades.accent.to_string()),
         Err(why) => wrong(why.to_string(), "Give a colour such as \"#1a7f64\"."),
     }
+}
+
+/// How long the line of a look is at most.
+pub const LINE_LENGTH: usize = 120;
+
+/// The line of its own words that a look has. It stands on the sign-in page, where what is written is
+/// believed, so nothing in it can be followed or called.
+pub fn look_line(sent: &str) -> Read<String> {
+    const PLAIN: &str =
+        "Give one line of plain words, such as \"Welcome back. Lost? Ask the front desk.\".";
+    let line = one_line(sent, LINE_LENGTH).or_else(|why| match why {
+        NoTitle::Nothing => wrong("There is nothing in this that can be seen.", PLAIN),
+        NoTitle::TooLong => wrong(
+            format!("This is longer than {LINE_LENGTH} characters."),
+            "Make it shorter.",
+        ),
+        NoTitle::Hidden => wrong(
+            "This has a line break in it, a mark that cannot be seen and turns the direction of writing, or a character that not every device can show.",
+            PLAIN,
+        ),
+    })?;
+    if could_be_a_link(&line) {
+        return wrong(
+            "Something in this could be read as a link, an email address or a number to call.",
+            "Leave that out. The links for help, terms and privacy have places of their own.",
+        );
+    }
+    Ok(line)
 }
 
 /// An address that a page of the way in links to. It is kept exactly as it is sent, and whoever is asked
