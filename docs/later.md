@@ -600,3 +600,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Turning sign-up off at an app whose organization for it is gone writes `sign_up_turned_off` to the log, though it was off already | Look at `into_organization_id` too before it is written | ticket 41, part 6 |
 | `hallkeep app customers add` has no `--had-by`: that somebody else had the name before can be said by the API and in the console alone | The flag | PR 214 |
 | A customer's SAML server can say when it wants a sign-in to end (`SessionNotOnOrAfter`); it is passed over, and our own rules say how long one lasts | End it then, if a customer asks | 45 |
+| `check`: ids kept first, and "Include claims in id_token" turned off there afterwards: the usual sign-in name is assumed, and the yes says "the same id and sign-in name" (by reading) | Say that the name could not be compared | PR 235 |
+| `check`: that an app which is named and is not here ends with 11 is held by no test that a reader found red | One line in `command.rs` | PR 235 |
