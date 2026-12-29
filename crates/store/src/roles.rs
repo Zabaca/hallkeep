@@ -12,6 +12,7 @@ use hallkeep_core::{
 };
 use sqlx::Row;
 use time::OffsetDateTime;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::access::role;
@@ -31,13 +32,70 @@ pub(crate) struct EndOf {
     pub through: Through,
     /// The date on which the member was to leave.
     pub due: Option<OffsetDateTime>,
+    /// When it was asked for. The report is read in a time that counts from then.
+    pub asked: Instant,
 }
 
 /// The member that a change is about.
 pub(crate) struct Whom {
+    pub address: String,
+    /// Since when they are back, when they had left before.
+    pub back_since: Option<OffsetDateTime>,
     pub name: Named<MembershipId>,
     pub person: PersonId,
     pub held: BTreeSet<Role>,
+}
+
+/// The keys that work and go back to a member (`$1` the organization, `$2` the member), with what bounds each.
+pub(crate) const KEYS_OF: &str =
+    "SELECT k.id, k.read_only, a.id AS agent_id, a.name::text AS agent_name,
+        r.key::text AS role, s.key::text AS agent_role
+    FROM keys k
+    JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
+    JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
+    JOIN memberships m ON m.organization_id = k.organization_id AND m.id = $2
+    LEFT JOIN agents b ON b.organization_id = k.organization_id AND b.id = k.made_by_agent
+    LEFT JOIN roles s ON s.organization_id = b.organization_id AND s.id = b.role_id
+    WHERE k.organization_id = $1 AND coalesce(k.made_by_membership, k.goes_back_to) = $2
+        AND k.ended_at IS NULL AND k.expires_at > clock_timestamp() AND a.ended_at IS NULL
+        AND b.ended_at IS NULL AND k.created_at > coalesce(m.last_ended_at, '-infinity')
+    ORDER BY k.id";
+
+#[derive(sqlx::FromRow, serde::Deserialize)]
+pub(crate) struct KeyRow {
+    id: Uuid,
+    read_only: bool,
+    agent_id: Uuid,
+    agent_name: String,
+    role: String,
+    agent_role: Option<String>,
+}
+
+/// Of these keys, those that do less once the highest role of their member is this.
+pub(crate) fn lowered(
+    rows: Vec<KeyRow>,
+    whom: &Whom,
+    now: Option<Role>,
+) -> Result<Vec<KeyLowered>> {
+    let mut lowered = Vec::new();
+    for row in rows {
+        let mut own = within_key(role(&row.role)?, row.read_only);
+        if let Some(agent) = row.agent_role {
+            own = own.min(role(&agent)?);
+        }
+        let role = within_makers(own, &[now]);
+        if role != within_makers(own, &[Some(highest(&whom.held))]) {
+            lowered.push(KeyLowered {
+                id: KeyId::from_uuid(row.id),
+                agent: Named {
+                    id: AgentId::from_uuid(row.agent_id),
+                    name: row.agent_name,
+                },
+                role,
+            });
+        }
+    }
+    Ok(lowered)
 }
 
 impl Tx<InOrganization> {
@@ -116,6 +174,7 @@ impl Tx<InOrganization> {
     /// database sees to all of this but the sessions.
     ///
     /// What they had is read before that, and the report of it is saved with the end.
+    #[cfg(any(test, feature = "testing"))]
     pub async fn end_membership(
         mut self,
         _: &TakingAway,
@@ -128,6 +187,7 @@ impl Tx<InOrganization> {
             actor: by.actor(),
             through: by.through(),
             due: None,
+            asked: Instant::now(),
         };
         self.end(whom, of, now).await
     }
@@ -143,7 +203,9 @@ impl Tx<InOrganization> {
         let id = whom.name.id;
         self.ask_as(whom.person, hold(whom.person)).await?;
         // Before it ends, since whoever left has nothing any more.
-        let has = self.what_ends(of.through, &whom, Done::Ends).await?;
+        let has = self
+            .what_ends(of.through, &whom, Done::Ends, of.asked)
+            .await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -199,6 +261,18 @@ impl Tx<InOrganization> {
         change: RoleChange,
     ) -> Result<Whom> {
         let whom = self.member(id).await?.ok_or(Error::Reference)?;
+        self.judge_whom(own, by, whom, change).await
+    }
+
+    /// The same once the member has been read.
+    pub(crate) async fn judge_whom(
+        &mut self,
+        own: Role,
+        by: &Acting,
+        whom: Whom,
+        change: RoleChange,
+    ) -> Result<Whom> {
+        let id = whom.name.id;
         // Another owner who is here right now has shown that they can get in.
         let is_here =
             own == Role::Owner && matches!(by.actor(), Actor::Person(person) if person != id);
@@ -311,43 +385,12 @@ impl Tx<InOrganization> {
         whom: &Whom,
         now: Option<Role>,
     ) -> Result<Vec<KeyLowered>> {
-        let rows = sqlx::query(
-            "SELECT k.id, k.read_only, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
-                s.key::text AS agent_role
-            FROM keys k
-            JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
-            JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
-            JOIN memberships m ON m.organization_id = k.organization_id AND m.id = $2
-            LEFT JOIN agents b ON b.organization_id = k.organization_id AND b.id = k.made_by_agent
-            LEFT JOIN roles s ON s.organization_id = b.organization_id AND s.id = b.role_id
-            WHERE k.organization_id = $1 AND coalesce(k.made_by_membership, k.goes_back_to) = $2
-                AND k.ended_at IS NULL AND k.expires_at > clock_timestamp() AND a.ended_at IS NULL
-                AND b.ended_at IS NULL AND k.created_at > coalesce(m.last_ended_at, '-infinity')
-            ORDER BY k.id",
-        )
-        .bind(self.organization())
-        .bind(whom.name.id.as_uuid())
-        .fetch_all(self.connection())
-        .await?;
-        let mut lowered = Vec::new();
-        for row in rows {
-            let mut own = within_key(role(row.try_get("role")?)?, row.try_get("read_only")?);
-            if let Some(agent) = row.try_get("agent_role")? {
-                own = own.min(role(agent)?);
-            }
-            let role = within_makers(own, &[now]);
-            if role != within_makers(own, &[Some(highest(&whom.held))]) {
-                lowered.push(KeyLowered {
-                    id: KeyId::from_uuid(row.try_get("id")?),
-                    agent: Named {
-                        id: AgentId::from_uuid(row.try_get("agent_id")?),
-                        name: row.try_get("agent_name")?,
-                    },
-                    role,
-                });
-            }
-        }
-        Ok(lowered)
+        let rows = sqlx::query_as::<_, KeyRow>(KEYS_OF)
+            .bind(self.organization())
+            .bind(whom.name.id.as_uuid())
+            .fetch_all(self.connection())
+            .await?;
+        lowered(rows, whom, now)
     }
 
     /// Whether anyone but this member is an owner who can still act as one: not disabled, and with what
@@ -408,7 +451,7 @@ impl Tx<InOrganization> {
     /// Someone whose membership here has not ended.
     pub(crate) async fn member(&mut self, id: MembershipId) -> Result<Option<Whom>> {
         let row = sqlx::query(
-            "SELECT m.name::text, m.person_id, ARRAY(
+            "SELECT m.name::text, m.person_id, m.address::text AS address, m.back_since, ARRAY(
                 SELECT r.key::text FROM membership_roles h
                 JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
                 WHERE h.organization_id = m.organization_id AND h.membership_id = m.id) AS held
@@ -422,6 +465,8 @@ impl Tx<InOrganization> {
         let Some(row) = row else { return Ok(None) };
         let held: Vec<String> = row.try_get("held")?;
         Ok(Some(Whom {
+            address: row.try_get("address")?,
+            back_since: row.try_get("back_since")?,
             name: Named {
                 id,
                 name: name_in(&row, "name")?,

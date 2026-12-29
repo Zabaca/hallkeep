@@ -44,9 +44,10 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// As an admin set it up. What an organization cannot keep is none: a condition at GitHub.
-    pub fn of(kind: &OutsideKind, only: Option<&OnlyIf>) -> Self {
-        match kind {
+    /// As an admin set it up. What an organization cannot keep is none: a condition at GitHub. None for a server that
+    /// speaks SAML, which is asked in another way than this crate's.
+    pub fn of(kind: &OutsideKind, only: Option<&OnlyIf>) -> Option<Self> {
+        Some(match kind {
             OutsideKind::OpenId { issuer } => Self::OpenId {
                 issuer: issuer.clone(),
                 only: only.map(|only| OnlyWith {
@@ -58,7 +59,8 @@ impl Kind {
                 only_domain: only.map(|only| only.is.clone()),
             },
             OutsideKind::GitHub => Self::GitHub,
-        }
+            OutsideKind::Saml(_) => return None,
+        })
     }
 }
 

@@ -5,12 +5,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use hallkeep_core::{
-    LONGEST_SAML_URI, NewSamlKey, OrganizationId, SamlAddress, SamlApp, SamlCertificate,
-    SamlCertificateText, SamlConnection, SamlKey, SamlKeyId, SamlKeys, SamlMetadata, SamlSetup,
-    SamlUnfit,
+    LONGEST_SAML_URI, NewSamlKey, OrganizationId, OutsideLoginId, SamlAddress, SamlApp,
+    SamlCertificate, SamlCertificateText, SamlConnection, SamlKey, SamlKeyId, SamlKeys,
+    SamlMetadata, SamlSetup, SamlUnfit, TheirCertificate, TheirSaml, TheirSamlChange,
 };
 use hallkeep_keys::KeyRing;
-use hallkeep_saml::{AppMetadata, Certificate, Refusal};
+use hallkeep_saml::outside::{Fault, Login, SetUp, Theirs};
+use hallkeep_saml::{AppMetadata, Certificate, Refusal, is_name};
 use time::OffsetDateTime;
 
 use crate::answer::{Decided, kind_of};
@@ -114,6 +115,62 @@ impl<R: ReadsMetadata> SamlSetup for Setup<R> {
         })
     }
 
+    fn their_certificate(&self, text: &str) -> Result<TheirCertificate, String> {
+        let read = Certificate::from_text(text).and_then(|one| theirs(&one));
+        read.map_err(|why| why.to_string())
+    }
+
+    fn certificate_text(&self, der: &[u8]) -> Result<SamlCertificateText, String> {
+        let read = Certificate::from_der(der).and_then(|one| text(&one));
+        read.map_err(|why| why.to_string())
+    }
+
+    fn unfit_of_theirs(&self, sent: &TheirSamlChange) -> Vec<SamlUnfit> {
+        // What stands in where nothing was sent.
+        const FITS: &str = "https://login.example.com/";
+        let whole = |them: Option<&String>, sign_in: Option<&String>| {
+            let login = Login::new(SetUp {
+                id: OutsideLoginId::new(),
+                them: them.map_or(FITS, String::as_str),
+                sign_in: sign_in.map_or(FITS, String::as_str),
+                certificates: Vec::new(),
+                us: FITS,
+                back_to: FITS,
+                address_in: None,
+                name_in: None,
+            });
+            // That none is there is looked at after all of this.
+            login.err().filter(|why| *why != Fault::NoCertificate)
+        };
+        let attribute = |name: &Option<Option<String>>| {
+            let name = name.as_ref().and_then(Option::as_ref);
+            let is_unfit = name.is_some_and(|name| !is_name(name));
+            is_unfit.then_some(Fault::UnfitAttribute)
+        };
+        let faults = [
+            ("issuer", whole(sent.issuer.as_ref(), None)),
+            ("sign_in_address", whole(None, sent.sign_in.as_ref())),
+            ("address_attribute", attribute(&sent.address_in)),
+            ("name_attribute", attribute(&sent.name_in)),
+        ];
+        let unfit = |(field, why): (&'static str, Option<Fault>)| {
+            let detail = why?.to_string();
+            Some(SamlUnfit { field, detail })
+        };
+        faults.into_iter().filter_map(unfit).collect()
+    }
+
+    fn read_theirs(&self, metadata: &str) -> Result<TheirSaml, String> {
+        let said = Theirs::read(metadata).map_err(|why| why.to_string())?;
+        let certificates: Result<_, _> = said.certificates.iter().map(theirs).collect();
+        Ok(TheirSaml {
+            issuer: Some(said.id),
+            sign_in: Some(said.sign_in),
+            certificates: certificates.map_err(|why| why.to_string())?,
+            ..TheirSaml::default()
+        })
+    }
+
     fn fetch<'a>(
         &'a self,
         address: &'a str,
@@ -127,6 +184,17 @@ fn text(certificate: &Certificate) -> Result<SamlCertificateText, Refusal> {
         pem: certificate.pem()?,
         fingerprint: certificate.fingerprint(),
         ends_at: certificate.ends()?,
+    })
+}
+
+fn theirs(certificate: &Certificate) -> Result<TheirCertificate, Refusal> {
+    Ok(TheirCertificate {
+        der: certificate.der().to_vec(),
+        fingerprint: certificate.fingerprint(),
+        key: certificate.key()?,
+        ends_at: certificate.ends()?,
+        added_at: None,
+        last_signed_at: None,
     })
 }
 
@@ -239,6 +307,66 @@ mod tests {
         ] {
             assert_eq!(of(change), field);
         }
+    }
+
+    /// Refusal R68: what would send people somewhere over http, or with half an address, is refused before it is kept.
+    #[test]
+    fn what_no_server_of_theirs_could_be_reached_with_names_the_setting() {
+        let setup = setup();
+        let nothing = TheirSamlChange::default();
+        assert_eq!(setup.unfit_of_theirs(&nothing), []);
+        let text = |text: &str| Some(text.to_owned());
+        let sent = TheirSamlChange {
+            issuer: text("urn:northwind"),
+            sign_in: text("https://sso.northwind.example/in?of=people"),
+            certificates: Some(Vec::new()),
+            address_in: Some(text("mail")),
+            name_in: Some(None),
+        };
+        assert_eq!(setup.unfit_of_theirs(&sent), []);
+        for sign_in in [
+            "http://sso.northwind.example/in",
+            "sso.northwind.example",
+            "https://sso.northwind.example/in?SAMLRequest=a",
+        ] {
+            let all = TheirSamlChange {
+                issuer: text("a b"),
+                sign_in: text(sign_in),
+                certificates: None,
+                address_in: Some(text("")),
+                name_in: Some(text("a\nb")),
+            };
+            let unfit = setup.unfit_of_theirs(&all);
+            let fields: Vec<_> = unfit.iter().map(|one| one.field).collect();
+            let each = [
+                "issuer",
+                "sign_in_address",
+                "address_attribute",
+                "name_attribute",
+            ];
+            assert_eq!(fields, each, "{sign_in}");
+        }
+    }
+
+    #[test]
+    fn a_servers_metadata_reads_as_what_a_login_is_set_up_with() {
+        const NORTHWIND: &str = include_str!("../../../tests/saml/metadata/northwind.xml");
+        let setup = setup();
+        let read = setup.read_theirs(NORTHWIND).unwrap();
+        let sent = TheirSamlChange {
+            issuer: read.issuer.clone(),
+            sign_in: read.sign_in.clone(),
+            ..TheirSamlChange::default()
+        };
+        assert!(sent.issuer.is_some() && sent.sign_in.is_some());
+        assert_eq!(setup.unfit_of_theirs(&sent), []);
+        let one = &read.certificates[0];
+        let text = setup.certificate_text(&one.der).unwrap();
+        assert_eq!(setup.their_certificate(&text.pem).as_ref(), Ok(one));
+        assert_ne!(one.key, one.fingerprint);
+        // No app's, nor ours.
+        assert!(setup.read_theirs("<EntityDescriptor/>").is_err());
+        assert!(setup.their_certificate("a key").is_err());
     }
 
     /// Refusal R29. A certificate that is not of its own key is shown to nobody.

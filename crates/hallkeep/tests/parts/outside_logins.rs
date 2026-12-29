@@ -1,11 +1,13 @@
-//! What ticket 44 has in the API: outside logins that can be set up and tried, and what the log says of them.
+//! What tickets 44 and 45 have in the API: outside logins that can be set up and tried, and what the log says of them.
 
 use super::Part;
+use crate::saml_set_up::THEIR_METADATA;
 
 pub const PART: Part = Part {
     needs: "
 GET    /api/v1/organizations/{organization}/outside-logins                 read
 POST   /api/v1/organizations/{organization}/outside-logins                 change_organization
+POST   /api/v1/organizations/{organization}/outside-logins/metadata        change_organization
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login} read
 PATCH  /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
 DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
@@ -19,6 +21,7 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
         "outside_login",
         "SELECT id::text FROM outside_logins WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",
     )],
+    instead: &[("read_outside_login_metadata", "text", THEIR_METADATA)],
     headers: &[
         "add_outside_login Idempotency-Key",
         "change_outside_login If-Match",
@@ -48,6 +51,13 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
             "outside_login_removed",
             r#"{ "login": { "id": "{id}", "name": "Google" },
                 "set_up": { "kind": "open_id", "issuer": "https://login.northwind.example",
+                    "lets_in": "here_or_invited" } }"#,
+        ),
+        (
+            "outside_login_added",
+            r#"{ "login": { "id": "{id}", "name": "Northwind" },
+                "set_up": { "kind": "saml", "issuer": "https://sso.northwind.example/metadata",
+                    "sign_in_address": "https://sso.northwind.example/sign-in", "certificates": ["AB:CD"],
                     "lets_in": "here_or_invited" } }"#,
         ),
         (

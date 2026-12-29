@@ -34,7 +34,9 @@ pub enum Whose {
 /// app takes our id. Where it does not, that counts for as long as the account still fits them.
 pub fn whose(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
     let was_theirs = person.account.as_ref() == Some(&account.id);
-    let is_led_to = was_theirs || has_their_address(person, account, ways);
+    let is_led_to = was_theirs
+        || has_their_address(person, account, ways)
+        || has_their_name(person, account, ways);
     let says = account.external_id.as_ref();
     // Somebody read an id that stays in there for good, or that ours has not replaced yet when they leave, and said that
     // the account is theirs all the same.
@@ -62,6 +64,14 @@ fn told(person: &Person) -> Option<&String> {
     }
 }
 
+/// The name that the app hears at sign-in, where it is another one than the address.
+fn called(person: &Person) -> Option<&String> {
+    match &person.should {
+        Should::Have(profile) => profile.user_name.as_ref(),
+        Should::HaveNone => None,
+    }
+}
+
 /// The form in which two ways to write one thing are the same, also where it does not read as an address.
 pub fn form(address: &str) -> String {
     compared(address).unwrap_or_else(|| shown(address).to_lowercase())
@@ -85,7 +95,8 @@ fn says(account: &AppAccount) -> Vec<&String> {
 }
 
 /// The addresses in an account that are not known as this person's, each once and as the app has it. One that
-/// was theirs and that somebody else shows here by now is not, unless it is the one that they are to have.
+/// was theirs and that somebody else shows here by now is not, unless it is the one that they are to have. The name by
+/// which the app finds somebody else at sign-in is as strange as an address of theirs.
 pub fn strange(
     person: &Person,
     account: &AppAccount,
@@ -95,13 +106,15 @@ pub fn strange(
         Should::Have(profile) => account.name.as_deref() == Some(shown(&profile.name).as_str()),
         Should::HaveNone => false,
     };
-    if !says_address(account) && is_named {
+    let name = Some(&account.user_name).filter(|name| !name.is_empty() && is_anothers(&form(name)));
+    if !says_address(account) && is_named && name.is_none() {
         return Vec::new();
     }
     let told = told(person).map(|one| form(one));
-    let known: BTreeSet<_> = person.known_as.iter().map(|one| form(one)).collect();
+    let known = person.known_as.iter().chain(called(person));
+    let known: BTreeSet<_> = known.map(|one| form(one)).collect();
     let mut met = BTreeSet::new();
-    let all = says(account).into_iter().filter(|one| {
+    let all = says(account).into_iter().chain(name).filter(|one| {
         let one = form(one);
         let is_theirs = told.as_ref() == Some(&one) || known.contains(&one) && !is_anothers(&one);
         !is_theirs && met.insert(one)
@@ -114,7 +127,12 @@ pub fn strange(
 /// says nothing any more has changed as well.
 pub fn has_new_address(person: &Person, seen: &AppAccount, now: &AppAccount) -> bool {
     let (before, after) = (says(seen), says(now));
-    let names = [Some(&seen.user_name), seen.name.as_ref(), told(person)];
+    let names = [
+        Some(&seen.user_name),
+        seen.name.as_ref(),
+        told(person),
+        called(person),
+    ];
     let old = before.iter().copied().chain(names.into_iter().flatten());
     let old: BTreeSet<_> = old.map(|one| form(one)).collect();
     let is_silent = after.is_empty() && !before.is_empty();
@@ -124,7 +142,8 @@ pub fn has_new_address(person: &Person, seen: &AppAccount, now: &AppAccount) -> 
 /// Whether an account still has an address or the user name of who had it.
 fn fits(person: &Person, account: &AppAccount) -> bool {
     let there = account.leads_from();
-    let mut known = person.known_as.iter().chain(told(person));
+    let own = told(person).into_iter().chain(called(person));
+    let mut known = person.known_as.iter().chain(own);
     known.any(|one| {
         let is_name = !one.is_empty() && shown(one).eq_ignore_ascii_case(&account.user_name);
         is_name || compared(one).is_some_and(|one| there.contains(&one))
@@ -151,12 +170,20 @@ pub fn has_their_address(person: &Person, account: &AppAccount, ways: &Ways) -> 
     holds && compared(&profile.address).is_some_and(|own| account.leads_from().contains(&own))
 }
 
+/// Whether the app finds this account when somebody who should have one signs in with a name that is not their address.
+pub fn has_their_name(person: &Person, account: &AppAccount, ways: &Ways) -> bool {
+    let holds = account.is_open || ways.closed_holds_address;
+    let is_kept = ways.keeps_user_name && !account.user_name.is_empty();
+    holds && is_kept && called(person).is_some_and(|own| form(own) == form(&account.user_name))
+}
+
 /// The place of each account in a list, by all that can lead to it.
 #[derive(Default)]
 pub struct Places {
     by_id: HashMap<String, usize>,
     by_external_id: HashMap<String, Vec<usize>>,
     by_address: HashMap<String, Vec<usize>>,
+    by_name: HashMap<String, Vec<usize>>,
 }
 
 impl Places {
@@ -168,6 +195,8 @@ impl Places {
                 let id = id.to_ascii_lowercase();
                 places.by_external_id.entry(id).or_default().push(at);
             }
+            let name = form(&account.user_name);
+            places.by_name.entry(name).or_default().push(at);
             for address in account.leads_from() {
                 places.by_address.entry(address).or_default().push(at);
             }
@@ -187,12 +216,9 @@ impl Places {
         let kept = kept.and_then(|id| self.by_id.get(id.as_str()));
         let ours = self.with_id_of(person).iter();
         let address = told(person).and_then(|own| self.by_address.get(&compared(own)?));
-        let address = address.into_iter().flatten();
-        kept.into_iter()
-            .chain(ours)
-            .chain(address)
-            .copied()
-            .collect()
+        let name = called(person).and_then(|own| self.by_name.get(&form(own)));
+        let lists = [address, name].into_iter().flatten().flatten();
+        kept.into_iter().chain(ours).chain(lists).copied().collect()
     }
 }
 
@@ -265,9 +291,10 @@ impl From<&Somebody> for Other {
             // Nothing in an app has it.
             Who::Invited(id) => MembershipId::from_uuid(id.as_uuid()),
         };
-        // Of what they are told, only the address says whose an account is.
+        // Of what they are told, only the address and the name at sign-in say whose an account is.
         let profile = |address: &String| Profile {
             address: address.clone(),
+            user_name: one.called.clone(),
             name: String::new(),
             given_name: None,
             family_name: None,
@@ -289,24 +316,26 @@ impl From<&Somebody> for Other {
     }
 }
 
-/// Of everybody, those who have the address of one of these people, or whom something in one of these accounts
+/// Of everybody, those who have the address or the name of one of these people, or whom something in one of these accounts
 /// leads to. Nobody else changes what [`steps`] says of them.
 pub fn others(everybody: &Everybody, people: &[Person], accounts: &[AppAccount]) -> Vec<Other> {
-    let mut addresses: BTreeSet<_> = people
-        .iter()
-        .filter_map(|person| compared(told(person)?))
-        .collect();
+    let own = |person| told(person).into_iter().chain(called(person));
+    let mut addresses: BTreeSet<_> = people.iter().flat_map(own).map(|one| form(one)).collect();
     let mut found = Vec::new();
     for account in accounts {
         addresses.extend(account.leads_from());
         // A name can stand for an address that is not there.
-        addresses.extend(says(account).into_iter().map(|one| form(one)));
+        let name = says(account).into_iter().chain([&account.user_name]);
+        addresses.extend(name.map(|one| form(one)));
         found.extend(everybody.with_account(account.id.as_str()));
         found.extend(everybody.who_had(account.id.as_str()));
         let id = account.external_id.as_ref();
         found.extend(id.into_iter().flat_map(|id| everybody.with_id(id)));
     }
-    found.extend(addresses.iter().flat_map(|one| everybody.with_address(one)));
+    found.extend(addresses.iter().flat_map(|one| {
+        let address = everybody.with_address(one);
+        address.chain(everybody.with_name(one))
+    }));
     let mut met = BTreeSet::new();
     let each = found.into_iter().filter(|one| met.insert(one.who));
     each.map(Other::from).collect()
@@ -363,9 +392,11 @@ pub fn steps(
                 had.entry(at).or_default().push(who);
             }
         }
-        if let Some(address) = &address {
-            let all = with_address.entry(address.clone()).or_default();
-            all.push(who);
+        // Whom the app takes for them by a name is shown by it just as by an address.
+        let name = called(person).map(|name| form(name));
+        let shown: BTreeSet<_> = address.iter().cloned().chain(name).collect();
+        for one in shown {
+            with_address.entry(one).or_default().push(who);
         }
         (address, found)
     };
@@ -406,7 +437,10 @@ pub fn steps(
         // Where an account says that it is theirs, one that was theirs before is of no interest.
         let is_of_interest = |one: &&Found<'_>| {
             let is_another = one.whose == Whose::HasAnotherId;
-            !is_another || !has_ours || has_their_address(person, one.account, ways)
+            !is_another
+                || !has_ours
+                || has_their_address(person, one.account, ways)
+                || has_their_name(person, one.account, ways)
         };
         for one in found.iter().filter(is_of_interest) {
             let owners = others(owners.get(&one.at), person);
@@ -545,6 +579,10 @@ pub fn differences(
         (!is_same).then(|| (field, there.clone(), own.to_owned()))
     };
     let user_name = Some(&account.user_name).filter(|name| !name.is_empty());
+    let same_user_name = match &profile.user_name {
+        Some(own) => form(own) == form(&account.user_name),
+        None => same_address(&account.user_name),
+    };
     let main = account.addresses.first();
     let id = account.external_id.as_deref();
     let lacks_ours = !id.is_some_and(|id| is_ours(id, person));
@@ -556,8 +594,13 @@ pub fn differences(
                 person.id.as_uuid().to_string(),
             )
         }),
-        (ways.keeps_user_name && !same_address(&account.user_name))
-            .then(|| (Field::UserName, user_name.cloned(), profile.address.clone())),
+        (ways.keeps_user_name && !same_user_name).then(|| {
+            (
+                Field::UserName,
+                user_name.cloned(),
+                profile.called().to_owned(),
+            )
+        }),
         (!main.is_some_and(|main| same_address(main)))
             .then(|| (Field::Address, main.cloned(), profile.address.clone())),
         part(Field::Name, &account.name, Some(&profile.name)),

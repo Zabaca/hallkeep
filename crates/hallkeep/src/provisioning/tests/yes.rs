@@ -1,7 +1,7 @@
 //! What is read of an app before anything is done there, and what comes of a yes to it.
 
 use hallkeep_core::PreviewId;
-use hallkeep_core::provisioning::{Closing as Closes, ProvisioningFailure};
+use hallkeep_core::provisioning::{Closing as Closes, Previews, ProvisioningFailure};
 use hallkeep_core::provisioning::{Kind, Look, Part, ShownLine};
 
 use super::app::LIKE_GITHUB;
@@ -79,7 +79,9 @@ impl World {
 
     pub async fn lines(&self, id: PreviewId) -> Vec<ShownLine> {
         let app = self.app();
-        let lines = self.store().preview_lines(&self.by, &app, id, 0, 1000);
+        let lines = self
+            .store()
+            .preview_lines(&self.by, &app, id, None, 0, 1000);
         lines.await.unwrap()
     }
 
