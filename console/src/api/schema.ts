@@ -3242,6 +3242,12 @@ export interface components {
         };
         AreKnownAgain: {
             /**
+             * @description Whether no id of another login server is kept for anybody at this app, and nobody opened it yet as a member
+             *     of this organization. An app that comes from there would then take everybody for somebody new.
+             * @example false
+             */
+            is_untouched: boolean;
+            /**
              * Format: date-time
              * @description Until when no id can be kept for this app, since it was open to another organization within the last day.
              * @example null
@@ -13482,6 +13488,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "is_untouched": false,
                      *       "no_ids_until": null,
                      *       "people": [
                      *         {

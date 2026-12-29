@@ -279,7 +279,7 @@ impl WhyStays {
                 "Somebody else signs in there with a name that reads the same, or came here with one."
             }
             Self::AddressNotSaid => {
-                "A member here has this address, and has not said that it is theirs."
+                "A member here has this address, and it is not shown that it is theirs."
             }
             Self::LeftHere => "It is the address of a member here who left.",
             Self::CameAndLeft => "They came from there before, and have left here since.",
@@ -300,7 +300,9 @@ impl WhyStays {
             Self::UnseenLetters | Self::SameLogin => {
                 "Give them another name to sign in with there."
             }
-            Self::AddressNotSaid => "Ask them to sign in here and to say so.",
+            Self::AddressNotSaid => {
+                "Ask them to sign in here and to say so, which takes a letter. Or if you know that it is theirs: \"hallkeep vouch ADDRESS --yes\", at Hallkeep's own machine. Then look again."
+            }
             Self::LeftHere => {
                 "If they are to come back, or if somebody else has it now, invite them here. An app may take them for somebody new."
             }

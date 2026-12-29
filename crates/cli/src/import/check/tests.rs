@@ -188,8 +188,8 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
         (
             "told_already",
             "/told_already",
-            "cannot be put right here",
-            "in the app by hand",
+            "stays for as long as the app does",
+            "hallkeep app remove wiki --for-good",
         ),
     ] {
         let (answer, said) = asked(&there, &ours, &known(&[(1, "same"), (2, is)]));

@@ -291,9 +291,15 @@ pub enum AppCommand {
     /// Change what is given of an app, and leave the rest as it is.
     Change(AppToChange),
     /// Make a new secret for an app. The one before stops working at once.
+    ///
+    /// For an app that nobody has opened from here yet it looks first whether people who came from authentik can
+    /// open it. When no id is kept by which the app knows them, it says so and makes none.
     NewSecret {
         /// Its short name or its id
         app: String,
+        /// The app was never at authentik, or is to take everybody for somebody new
+        #[arg(long)]
+        without_ids: bool,
         #[command(flatten)]
         version: Version,
     },

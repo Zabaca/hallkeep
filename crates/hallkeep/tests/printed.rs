@@ -43,6 +43,9 @@ crates/hallkeep/src/moving.rs: --authentik-database {}
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
 crates/hallkeep/src/hosts.rs: hallkeep front-check add APP --host {host}
 
+# One of two words of ours.
+crates/cli/src/import/check.rs: --noted {}
+
 # A flow of an authentik: letters, digits, hyphens and underscores (`is_slug`).
 crates/cli/src/import/look.rs: --let-past {}
 crates/signin/src/moves/words.rs: --let-past {flow}

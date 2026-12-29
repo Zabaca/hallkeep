@@ -144,6 +144,8 @@ pub struct AllKnownAgain {
     pub each: Vec<KnownAgain>,
     /// As [`MoveRefused::ServedOthers`] says it. Until then nobody of whom no id is kept gets one.
     pub no_ids_until: Option<OffsetDateTime>,
+    /// No id is kept for anybody at this app, and nobody opened it as a member of this organization yet.
+    pub is_untouched: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,7 +226,7 @@ pub enum MoveRefused {
     )]
     BelongsElsewhere,
     #[error(
-        "It is the address of a member who has not said here that it is theirs. Ask them to sign in and say so, and bring them then."
+        "It is the address of a member here, and it is not shown that it is theirs. Ask them to sign in and to say so, which takes a letter. Or if you know that it is theirs: \"hallkeep vouch ADDRESS --yes\", at Hallkeep's own machine. Then bring them."
     )]
     NotSaid,
     #[error(
@@ -254,11 +256,11 @@ pub enum MoveRefused {
     )]
     UsesSaml,
     #[error(
-        "They opened this app through Hallkeep already, or have an account in it from here, and it knows them by another id. With this one they would be somebody else there."
+        "They opened this app through Hallkeep already, or have an account in it from here, and it knows them by another id. With this one they would be somebody else there. What works is to add the app anew: docs/moving says how, under \"An app that was told of somebody too early\"."
     )]
     OpenedAlready,
     #[error(
-        "The app was told another id of them already, or can have been, and keeps their things under it."
+        "The app was told another id of them already, or can have been, and keeps their things under it. If that one is wrong, add the app anew: docs/moving says how, under \"An app that was told of somebody too early\"."
     )]
     HasAnother,
     #[error(

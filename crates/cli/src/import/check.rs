@@ -11,7 +11,7 @@ use hallkeep_core::{KnownAgain, WhyNoIds, plain_or};
 use serde_json::{Value, json};
 
 use super::look::template_of;
-use super::{IDS, Noted, many, not_read, some, with};
+use super::{AT_ONCE, IDS, Noted, many, not_read, some, with};
 use crate::problem::{Exit, Problem};
 use crate::run::{ALL, Done, Said};
 use crate::server::{Ask, Server};
@@ -169,9 +169,6 @@ async fn known_again(
     }
     Ok(again)
 }
-
-/// As many as the server takes at once.
-const AT_ONCE: usize = 100;
 
 /// The app is told a sign-in name there that is none, and from here it would be told the real one.
 const NAMED_OTHERWISE: &str = "named_otherwise";
@@ -912,8 +909,8 @@ fn whether_to_switch(app: &Value) -> String {
         ),
         (
             "/told_already",
-            "The app was told of them from here already, and not what authentik tells it today, which cannot be put right here",
-            "Join the two that they have in the app by hand, if it can do that. Otherwise leave the app with authentik.",
+            "The app was told of them from here already, and not what authentik tells it today. That stays for as long as the app does",
+            "Add the app anew, which costs its client id and secret: \"hallkeep app remove NAME --for-good\", then plan and apply its file, then \"hallkeep import authentik people\" with --move again. docs/moving says more, under \"An app that was told of somebody too early\".",
         ),
         (
             "/named_otherwise",
@@ -924,6 +921,7 @@ fn whether_to_switch(app: &Value) -> String {
     ] {
         let who = names(app, at);
         if !who.is_empty() {
+            let fix = fix.replace("NAME", &plain_or(&text(app, "/name"), "NAME"));
             said.push_str(&format!("\n    {told}: {}\n      {fix}", some(&who)));
             let until = time(app, "/no_ids_until");
             if at == "/none_kept" && !until.is_empty() {

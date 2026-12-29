@@ -157,7 +157,9 @@ impl Move {
 
     /// Whether the app is to be switched, for people and for programs, which are told the same.
     fn checks(&self, key: &str, app: &str) -> (i32, String, Value) {
-        let typed = ["import", "authentik", "check", &self.authentik, app];
+        let check = ["import", "authentik", "check", &self.authentik, app];
+        // The group "Clinic" is "clinic" here.
+        let typed = [&check[..], &["--noted", "groups"]].concat();
         let (exit, said, error) = self.tries_elsewhere(key, &typed);
         assert_eq!(error, "");
         let (again, answer, error) = self.tries_elsewhere(key, &[&typed[..], &["--json"]].concat());
@@ -477,6 +479,12 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
     there.applies(&folder).await;
 
     let key = there.key().await;
+    // Refusal: an app that would know nobody again gets no secret before somebody says that it may.
+    let secret = ["app", "new-secret", "wiki"];
+    let (exit, _, said) = there.tries_elsewhere(&key, &secret);
+    assert!(exit == 6 && said.contains("[ids_not_kept]"), "{said}");
+    let (exit, said, _) = there.tries_elsewhere(&key, &[&secret[..], &["--without-ids"]].concat());
+    assert!(exit == 0 && said.contains("has a new secret"), "{said}");
     // Until the ids are kept the app must not be switched, and that is still to be put right.
     let (exit, said, app) = there.checks(&key, "wiki");
     assert_eq!((exit, &app["switch"]), (11, &json!("no")));
@@ -519,6 +527,12 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
         FROM app_person_ids i JOIN known_elsewhere k USING (organization_id, person_id)";
     let expected = "hash-1 true login1, hash-5 true login5";
     assert_eq!(there.value(kept).await, expected);
+    let (exit, said, warned) = there.tries_elsewhere(&key, &secret);
+    assert!(exit == 0 && said.contains("has a new secret"), "{said}");
+    assert!(
+        warned.contains("leaves what it says nothing of"),
+        "{warned}"
+    );
     // Again nothing is kept twice, and what stands in the way still does.
     let again = there.brings(&id, "");
     let wiki = &again["apps"][0];

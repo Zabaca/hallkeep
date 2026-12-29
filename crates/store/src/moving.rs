@@ -71,6 +71,8 @@ struct Found {
     address: Option<String>,
     is_here: Option<bool>,
     address_said: Option<bool>,
+    /// The member with that address.
+    person: Option<Uuid>,
     came: Option<bool>,
     /// Somebody else who is asked about signs in as the same there.
     twice: bool,
@@ -186,7 +188,7 @@ impl Store {
             .iter()
             .map(|one| (one.id_there.as_str(), one.login.as_str(), one.writes_login));
         let asked: &Vec<_> = &asked.collect();
-        self.in_organization(to, |mut tx| async move {
+        let looked = self.in_organization(to, |mut tx| async move {
             tx.only_by_index().await?;
             let names = tx.names_by_now(asked).await?;
             // Who came before is that person, whatever their address and their name are there by now.
@@ -197,7 +199,8 @@ impl Store {
                     SELECT id, saml_fold(login) AS folded, lower(address COLLATE \"C\") AS address
                     FROM unnest($2::text[], $3::text[], $4::text[]) AS one (id, login, address))
                 SELECT asked.id, k.waits, k.has_left,
-                    coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.came,
+                    coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.person_id AS person,
+                    m.came,
                     count(*) OVER (PARTITION BY asked.folded) > 1 AS twice,
                     (SELECT o.id_there FROM known_elsewhere o WHERE o.organization_id = $1
                         AND o.folded = asked.folded) AS holder
@@ -210,7 +213,7 @@ impl Store {
                     WHERE e.organization_id = $1 AND e.place = 'authentik' AND e.id_there = asked.id
                     OFFSET 0) k ON true
                 LEFT JOIN LATERAL (
-                    SELECT h.ended_at IS NULL AS is_here, h.address_said, h.address::text AS address,
+                    SELECT h.ended_at IS NULL AS is_here, h.address_said, h.person_id, h.address::text AS address,
                         EXISTS (SELECT FROM known_elsewhere e
                             WHERE e.organization_id = $1 AND e.membership_id = h.id) AS came
                     FROM (SELECT * FROM memberships WHERE address_key = asked.address OFFSET 0) h
@@ -223,8 +226,46 @@ impl Store {
             .bind(addresses)
             .fetch_all(tx.connection())
             .await?;
-            let met = rows.into_iter().filter_map(|one| one.meets(&names)).collect();
-            Ok((tx, met))
+            Ok((tx, (names, rows)))
+        });
+        let (names, mut rows) = looked.await?;
+        // What somebody typed of themselves is not shown by that. Only whom the answer hangs on is asked about.
+        let said = rows
+            .iter()
+            .filter(|one| one.waits.is_none() && one.address_said == Some(true));
+        let said = said.filter_map(|one| Some((one.person?, one.address.clone()?)));
+        let shown = self.who_has_shown_theirs(said.unzip()).await?;
+        for one in &mut rows {
+            let is_shown = one.person.is_some_and(|person| shown.contains(&person));
+            one.address_said = one.address_said.map(|said| said && is_shown);
+        }
+        Ok(rows
+            .into_iter()
+            .filter_map(|one| one.meets(&names))
+            .collect())
+    }
+
+    /// Those of these people who have shown the address beside them to be theirs. Whoever is at the machine may know.
+    async fn who_has_shown_theirs(
+        &self,
+        (people, addresses): (Vec<Uuid>, Vec<String>),
+    ) -> Result<HashSet<Uuid>> {
+        if people.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let (people, addresses) = (&people, &addresses);
+        self.system(System::Operator, |mut tx| async move {
+            let shown: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT e.person_id FROM unnest($1::uuid[], $2::text[]) AS one (person, address)
+                JOIN person_emails e ON e.person_id = one.person
+                    AND e.address_key = lower(one.address COLLATE \"C\")
+                WHERE e.verified_at IS NOT NULL",
+            )
+            .bind(people)
+            .bind(addresses)
+            .fetch_all(tx.connection())
+            .await?;
+            Ok((tx, shown.into_iter().collect()))
         })
         .await
     }
@@ -1239,7 +1280,20 @@ impl Tx<InOrganization> {
             Some(MoveRefused::ServedOthers(until)) => Some(until),
             _ => None,
         };
-        let known = AllKnownAgain { each, no_ids_until };
+        let is_untouched = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT FROM app_person_ids WHERE organization_id = $1 AND app_id = $2)
+                AND NOT EXISTS (SELECT FROM app_sessions WHERE organization_id = $1 AND app_id = $2)
+                AND NOT EXISTS (SELECT FROM last_opened WHERE organization_id = $1 AND app_id = $2)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let known = AllKnownAgain {
+            each,
+            no_ids_until,
+            is_untouched,
+        };
         Ok((self, known))
     }
 
@@ -2555,6 +2609,19 @@ pub(crate) mod tests {
         says(false).await;
         refuses(&comes("2", "shared@example.com"), MoveRefused::NotSaid).await;
         says(true).await;
+        // As an owner has it who typed theirs when they set Hallkeep up.
+        let of = "FROM person_emails WHERE address = 'shared@example.com'";
+        let at = database.value(&format!("SELECT verified_at {of}")).await;
+        let shown = async |at: &str| {
+            let shown = format!(
+                "SET session_replication_role = replica;
+                UPDATE person_emails SET verified_at = {at} WHERE address = 'shared@example.com'"
+            );
+            database.run(shown).await;
+        };
+        shown("NULL").await;
+        refuses(&comes("2", "shared@example.com"), MoveRefused::NotSaid).await;
+        shown(&format!("'{at}'")).await;
         // They came as somebody else already, or belong to another organization alone.
         refuses(
             &comes("2", "member-a@example.com"),

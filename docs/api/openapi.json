@@ -2065,6 +2065,11 @@
       },
       "AreKnownAgain": {
         "properties": {
+          "is_untouched": {
+            "description": "Whether no id of another login server is kept for anybody at this app, and nobody opened it yet as a member\nof this organization. An app that comes from there would then take everybody for somebody new.",
+            "example": false,
+            "type": "boolean"
+          },
           "no_ids_until": {
             "description": "Until when no id can be kept for this app, since it was open to another organization within the last day.",
             "example": null,
@@ -2084,7 +2089,8 @@
         },
         "required": [
           "people",
-          "no_ids_until"
+          "no_ids_until",
+          "is_untouched"
         ],
         "type": "object"
       },
@@ -17409,6 +17415,7 @@
             "content": {
               "application/json": {
                 "example": {
+                  "is_untouched": false,
                   "no_ids_until": null,
                   "people": [
                     {

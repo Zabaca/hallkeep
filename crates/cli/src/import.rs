@@ -418,6 +418,9 @@ pub fn no_file(why: &NoFile) -> Problem {
     Problem::new(Exit::Refused, why.code(), why.to_string(), why.fix())
 }
 
+/// Of so many people the server says at once whether an app would know them again.
+pub const AT_ONCE: usize = 100;
+
 /// What whoever moves an app now has to know before.
 const IDS: (&str, &str) = (
     "An app takes whoever comes from Hallkeep for somebody new, unless the id by which it knows them from authentik was kept for them.",
