@@ -274,6 +274,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.opens(&format!("/approvals/northwind/{}/sign-in", Uuid::now_v7()))]),
     ),
     (
+        "signin \"/approvals/{organization}/{approval}/picture\"",
+        Ok(&[|they| they.opens(&format!("/approvals/northwind/{}/picture", Uuid::now_v7()))]),
+    ),
+    (
         "signin \"/moves/{organization}/{move}\"",
         Ok(&[
             |they| they.opens(&format!("/moves/northwind/{}", Uuid::now_v7())),
@@ -637,6 +641,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     (
         "signin \"/assets/{version}/{folder}/{file}\"",
         Ok(&[|they| they.opens("/assets/1/fonts/none.woff2")]),
+    ),
+    (
+        "signin \"/look/picture/{organization}/{file}\"",
+        Ok(&[|they| {
+            let none = "0".repeat(64);
+            they.opens(&format!("/look/picture/{}/{none}.png", Uuid::now_v7()))
+        }]),
     ),
     (
         "signin fallback async || Problem::NotFound)",
