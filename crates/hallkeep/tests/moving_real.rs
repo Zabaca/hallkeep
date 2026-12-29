@@ -36,6 +36,18 @@ impl Both {
         done.unwrap_or_else(|said| panic!("{words:?}: {said}"))
     }
 
+    /// What `check` answers of some apps, which is on standard output also when it is not a yes.
+    fn checks(&self, key: &str, apps: &[&str]) -> (bool, Value) {
+        let check = ["import", "authentik", "check", &self.authentik.at];
+        match self.tries(Some(key), &[&check[..], apps].concat()) {
+            Ok(said) => (true, said),
+            Err(said) => {
+                let answer = serde_json::from_str(&said);
+                (false, answer.unwrap_or_else(|_| panic!("{said}")))
+            }
+        }
+    }
+
     /// What it answers, or with what it refuses.
     fn tries(&self, key: Option<&str>, words: &[&str]) -> Result<Value, String> {
         let mut command = support::command(&self.server.database, words);
@@ -260,10 +272,7 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
     both.every_id_is_as_told(&by_address).await;
 
     // Who can open what, asked of both for every pair. Each difference is one that the owner read.
-    let check = both.types(
-        Some(key),
-        &["import", "authentik", "check", &both.authentik.at],
-    );
+    let (_, check) = both.checks(key, &[]);
     let checked = check["apps"].as_array().unwrap();
     let shown = |who: &str| read.people[who].address.to_lowercase();
     // A program is nobody who signs in.
@@ -273,6 +282,7 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
         assert!(comes != stays, "{} is not said", person.login);
     }
     let (mut pairs, mut differ, mut not_here) = (0, 0, Vec::new());
+    let mut switches = BTreeMap::new();
     for of in &APPS {
         let announced = read.apps.iter().find(|one| one.app == of.name).unwrap();
         let said = checked.iter().find(|one| one["app"] == of.name);
@@ -290,8 +300,22 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
             // Nobody who can open it starts from nothing there, but where the page said so.
             let without: BTreeSet<_> = announced.without.keys().map(|who| shown(who)).collect();
             if !read.ids_of(announced).is_empty() {
-                let new = addresses(&said["new_to_it"]);
+                let new = ["another", "none_kept", "told_already"].map(|at| addresses(&said[at]));
+                let new: BTreeSet<_> = new.into_iter().flatten().collect();
                 assert!(new.is_subset(&without), "{said:#}");
+                // Whether to switch it is said by today's ids, and never without looking at somebody.
+                let looked_at = said["known_again"].as_u64().unwrap() > 0 || !new.is_empty();
+                let switch = match (looked_at, new.is_empty()) {
+                    (false, _) => "not_known",
+                    (true, true) => "yes",
+                    (true, false) => "no",
+                };
+                assert_eq!(said["switch"], switch, "{said:#}");
+                let (is_yes, one) = both.checks(key, &[of.name]);
+                assert_eq!((is_yes, &one["apps"][0]), (switch == "yes", said));
+                *switches.entry(switch).or_insert(0) += 1;
+            } else {
+                assert_ne!(said["switch"], "yes", "{said:#}");
             }
         } else {
             // One that nobody could open, or that the page says is set by hand.
@@ -319,6 +343,8 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
     println!(
         "{pairs} pairs of a person and an app: {differ} differ as announced, not here: {not_here:?}"
     );
+    println!("Whether to switch them: {switches:?}");
+    assert!(switches.contains_key("yes"), "{switches:?}");
 
     // Two have each other's sign-in names by now. The next yes puts both right, and the ids that are made of them.
     let two = [20, 21].map(|at| (numbers[at], company[at].login.clone()));

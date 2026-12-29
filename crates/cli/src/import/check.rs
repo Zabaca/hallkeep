@@ -1,12 +1,13 @@
 //! An authentik held against a Hallkeep, right before an app is moved: who gets in here and not there comes
-//! first, since that must not be.
+//! first, since that must not be. Then whether the app would know people again, which says whether to switch it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_authentik::{
-    Access, Authentik, Connection, Moving, Said as TheySay, TheirApp, TheirPerson, Why, seen,
+    Access, Authentik, Connection, Moving, Said as TheySay, TheirApp, TheirPerson, Told, ToldTo,
+    Why, seen,
 };
-use hallkeep_core::plain_or;
+use hallkeep_core::{KnownAgain, WhyNoIds, plain_or};
 use serde_json::{Value, json};
 
 use super::{IDS, many, not_read, some, with};
@@ -21,11 +22,30 @@ struct Here {
     /// By id.
     people: BTreeMap<String, String>,
     groups: Vec<GroupHere>,
-    /// Who can open each app, by its short name.
+    /// Who can open each app, by its short name and with their ids.
     apps: BTreeMap<String, BTreeSet<String>>,
-    /// Of those, whom it knows by an id that was kept for them.
-    known: BTreeMap<String, BTreeSet<String>>,
+    /// To how many other organizations each is open.
+    others: BTreeMap<String, usize>,
 }
+
+impl Here {
+    /// Those whose address nobody else here has, each with their id.
+    fn by_address(&self) -> BTreeMap<&str, &str> {
+        let mut found = BTreeMap::new();
+        let mut shared = BTreeSet::new();
+        for (id, address) in &self.people {
+            if address.is_empty() || found.insert(&**address, &**id).is_some() {
+                shared.insert(&**address);
+            }
+        }
+        found.retain(|address, _| !shared.contains(address));
+        found
+    }
+}
+
+/// How each app would know those of whom Hallkeep was asked, by their ids here, or why nothing can be asked of it.
+/// There is no reason for one that is a mere link, or that is connected in a way that is not here.
+type Again = BTreeMap<TheirApp, Result<BTreeMap<String, String>, Option<WhyNoIds>>>;
 
 struct GroupHere {
     name: String,
@@ -60,10 +80,85 @@ pub async fn check(authentik: &Authentik, server: &Server, only: &[String]) -> D
         named.retain(|id, _| moving.apps.contains_key(id));
     }
     let said = authentik.says(&moving).await.map_err(not_read)?;
+    let told = authentik.told(&moving, &said).await.map_err(not_read)?;
     let here = ask(server, &named).await?;
-    let answer = compared(&moving, &named, &said, &here, only.is_empty());
+    let again = known_again(server, &moving, &named, &told, &here).await?;
+    let answer = compared(&moving, &named, &said, &here, &again, only.is_empty());
     let organization = json!({ "organization": text(&server.me, "/title") });
-    Ok(Said::new(with(answer, organization), words))
+    let answer = with(answer, organization);
+    if items(&answer, "/apps").iter().all(may_be_switched) {
+        Ok(Said::new(answer, words))
+    } else {
+        let words = words(&answer);
+        Err(Problem::not_yet(answer, words))
+    }
+}
+
+/// What the app would be told is known only to the server, which says of each whether it is the same as there.
+async fn known_again(
+    server: &Server,
+    moving: &Moving,
+    named: &BTreeMap<TheirApp, String>,
+    told: &ToldTo,
+    here: &Here,
+) -> Result<Again, Problem> {
+    let there = There::of(moving);
+    let mut again = Again::new();
+    for (id, app) in &moving.apps {
+        let Some(name) = named.get(id).filter(|name| here.apps.contains_key(*name)) else {
+            continue;
+        };
+        let told = match (&app.connection, told.get(id)) {
+            (Connection::Oidc(_), Some(Some(told))) => Ok(told),
+            (Connection::Oidc(_), _) => Err(Some(WhyNoIds::Fails)),
+            (Connection::FrontCheck { .. }, _) => Err(Some(WhyNoIds::Proxy)),
+            (Connection::Saml(_), _) => Err(Some(WhyNoIds::Saml)),
+            (Connection::None, _) => Err(None),
+        };
+        let told = match told {
+            Ok(told) => told,
+            Err(why) => {
+                again.insert(id.clone(), Err(why));
+                continue;
+            }
+        };
+        let mut known = BTreeMap::new();
+        for some in told_there(moving, told, &there, here).chunks(AT_ONCE) {
+            let path = ["apps", name, "people", "known-again"];
+            let ask = Ask::post(&path, json!({ "people": some }));
+            let answer = server.ask(ask.again("Nothing was changed. Check again."));
+            let answer = answer.await?;
+            let each = items(&answer, "/people").iter();
+            known.extend(each.map(|one| (text(one, "/person"), text(one, "/known"))));
+        }
+        again.insert(id.clone(), Ok(known));
+    }
+    Ok(again)
+}
+
+/// As many as the server takes at once.
+const AT_ONCE: usize = 100;
+
+/// What the app is told there today, of those who are here and can be told apart in both.
+fn told_there(moving: &Moving, told: &Told, there: &There, here: &Here) -> Vec<Value> {
+    let members = here.by_address();
+    let each = told.ids.iter().filter_map(|(person, id)| {
+        let member = members.get(&**there.people.get(person)?)?;
+        let login = &moving.people.get(person)?.known_as.login;
+        let mut one = json!({ "person": member, "id": id });
+        // Where authentik does not say whether the app is told it, it may be.
+        if told.login != Some(false)
+            && let Some(one) = one.as_object_mut()
+        {
+            one.insert("sign_in_name".to_owned(), login.as_str().into());
+        }
+        Some(one)
+    });
+    each.collect()
+}
+
+fn may_be_switched(app: &Value) -> bool {
+    text(app, "/switch") == "yes"
 }
 
 async fn ask(server: &Server, named: &BTreeMap<TheirApp, String>) -> Result<Here, Problem> {
@@ -94,12 +189,14 @@ async fn ask(server: &Server, named: &BTreeMap<TheirApp, String>) -> Result<Here
         let path = ["apps", &name, "people"];
         let ask = || Ask::get(&path).with("opens", Some("true"));
         let opens = server.list(ask, ALL).await?;
-        let opens = items(&opens, "/items");
-        let address = |one: &Value| here.people.get(&text(one, "/person/id")).cloned();
-        let known = opens.iter().filter(|one| flag(one, "/known_before"));
-        let known = known.filter_map(address).collect();
-        let opens = opens.iter().filter_map(address).collect();
-        here.known.insert(name.clone(), known);
+        let opens = items(&opens, "/items").iter();
+        let opens = opens.map(|one| text(one, "/person/id")).collect();
+        let path = ["apps", &name, "organizations"];
+        let open_to = server.list(|| Ask::get(&path), ALL).await?;
+        let own = text(&server.me, "/id");
+        let open_to = items(&open_to, "/items").iter();
+        let others = open_to.filter(|one| flag(one, "/open") && text(one, "/id") != own);
+        here.others.insert(name.clone(), others.count());
         here.apps.insert(name, opens);
     }
     Ok(here)
@@ -177,6 +274,7 @@ fn compared(
     named: &BTreeMap<TheirApp, String>,
     said: &TheySay,
     here: &Here,
+    again: &Again,
     all: bool,
 ) -> Value {
     let there = There::of(moving);
@@ -197,9 +295,9 @@ fn compared(
     let mut apps = Vec::new();
     for (id, app) in &moving.apps {
         let Some(name) = named.get(id) else { continue };
-        let could = said.opens.get(id).cloned().unwrap_or_default();
-        let mut not_compared = there.not_compared(&could);
-        let could = there.named(&could);
+        let open_there = said.opens.get(id).cloned().unwrap_or_default();
+        let mut not_compared = there.not_compared(&open_there);
+        let could = there.named(&open_there);
         // authentik's own answer says nothing of these.
         let not_counted: Vec<_> = match &app.access {
             Access::Nobody { because, .. } => because
@@ -209,15 +307,20 @@ fn compared(
                 .collect(),
             _ => Vec::new(),
         };
-        let Some(can) = here.apps.get(name) else {
+        let Some(open_here) = here.apps.get(name) else {
             same = false;
             apps.push(json!({
                 "app": id.0, "name": name, "is_here": false, "both": 0, "only_here": [],
                 "only_there": [], "not_members_yet": [], "not_compared": not_compared,
-                "not_counted": not_counted, "ids_kept": 0, "new_to_it": [],
+                "not_counted": not_counted, "switch": "no", "known_again": 0, "another": [],
+                "none_kept": [], "told_already": [], "not_looked_at": [], "not_known_why": null,
+                "other_organizations": 0,
             }));
             continue;
         };
+        let address = |id: &String| here.people.get(id).cloned();
+        let can: BTreeSet<String> = open_here.iter().filter_map(address).collect();
+        let can = &can;
         let only_here = can.difference(&could);
         let only_here: Vec<_> = only_here
             .map(|address| json!({ "address": address, "why": there.why(address) }))
@@ -228,21 +331,48 @@ fn compared(
         not_compared.extend(shared_among(&can.union(&could).cloned().collect()));
         same &= only_here.is_empty() && only_there.is_empty() && not_yet.is_empty();
         let both: BTreeSet<_> = can.intersection(&could).collect();
-        // One that is only a link is told of nobody.
-        let is_told = !matches!(app.connection, Connection::None);
-        let known = here.known.get(name);
-        let is_known = |one: &&String| known.is_some_and(|known| known.contains(*one));
-        let (known, new_to_it): (Vec<&String>, Vec<&String>) =
-            both.iter().copied().filter(|_| is_told).partition(is_known);
-        // What nobody can tell is not said to be the same.
-        same &= not_compared.is_empty() && not_counted.is_empty() && known.is_empty();
+        let (known, why) = match again.get(id) {
+            Some(Ok(known)) => (known.clone(), None),
+            Some(Err(why)) => (BTreeMap::new(), Some(*why)),
+            None => (BTreeMap::new(), Some(Some(WhyNoIds::Fails))),
+        };
+        let who = |is: KnownAgain| {
+            let who = known.iter().filter(|(_, known)| *known == is.as_str());
+            who.filter_map(|(id, _)| address(id)).collect::<Vec<_>>()
+        };
+        let (again, another) = (who(KnownAgain::Same), who(KnownAgain::Another));
+        let (none, told) = (who(KnownAgain::NoneKept), who(KnownAgain::ToldAlready));
+        // Whatever else the server says of somebody is no yes.
+        let is_known = !known.is_empty() && again.len() == known.len();
+        let switch = match why {
+            None if is_known => "yes",
+            None if !known.is_empty() => "no",
+            _ => "not_known",
+        };
+        let not_looked_at = not_looked_at(&there, here, open_here, &open_there, &known);
+        // What nobody can tell is not said to be the same. One that is only a link is told of nobody.
+        same &= not_compared.is_empty() && not_counted.is_empty();
+        same &= switch == "yes" && not_looked_at.is_empty() || why == Some(None);
+        let why = match why {
+            Some(why) => Some(why_not_known(why)),
+            None if known.is_empty() => Some(("nobody_was_looked_at", NOBODY.0, NOBODY.1)),
+            None => None,
+        };
+        let why =
+            why.map(|(code, detail, fix)| json!({ "code": code, "detail": detail, "fix": fix }));
         apps.push(json!({
             "app": id.0,
             "name": name,
             "is_here": true,
             "both": both.len(),
-            "ids_kept": known.len(),
-            "new_to_it": new_to_it,
+            "switch": switch,
+            "known_again": again.len(),
+            "another": another,
+            "none_kept": none,
+            "told_already": told,
+            "not_looked_at": not_looked_at,
+            "not_known_why": why,
+            "other_organizations": here.others.get(name),
             "only_here": only_here,
             "only_there": only_there,
             "not_members_yet": not_yet,
@@ -288,10 +418,57 @@ fn compared(
     with(answer, json!({ "same": same, "notes": notes }))
 }
 
-/// Whether some app here would take somebody for somebody new.
+/// Whether some app here would take somebody for somebody new, for whom an id can still be kept.
 fn lacks_ids(answer: &Value) -> bool {
     let mut apps = items(answer, "/apps").iter();
-    apps.any(|app| !flag(app, "/is_here") || !items(app, "/new_to_it").is_empty())
+    apps.any(|app| !flag(app, "/is_here") || !items(app, "/none_kept").is_empty())
+}
+
+/// Who can open the app here or there, and is in no answer of the server: a yes is not about them.
+fn not_looked_at(
+    there: &There,
+    here: &Here,
+    open_here: &BTreeSet<String>,
+    open_there: &BTreeSet<TheirPerson>,
+    known: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let known_here = known.keys().filter_map(|id| here.people.get(id));
+    let mut named: BTreeSet<&str> = known_here.map(String::as_str).collect();
+    let mut all = Vec::new();
+    // Two members with one address are two people.
+    for id in open_here.iter().filter(|id| !known.contains_key(*id)) {
+        let address = here.people.get(id).unwrap_or(id);
+        named.insert(address);
+        all.push(address.clone());
+    }
+    all.extend(open_there.iter().filter_map(|id| {
+        match (there.people.get(id), there.not_found.get(id)) {
+            (Some(address), _) => (!named.contains(&**address)).then(|| address.clone()),
+            (None, Some((called, _))) => Some(called.clone()),
+            (None, None) => Some(id.0.to_string()),
+        }
+    }));
+    all
+}
+
+const NOBODY: (&str, &str) = (
+    "Nobody who can open it was looked at.",
+    "Give it to somebody who can open it there as well, and check again.",
+);
+
+/// The code, what is so and what to do. Without a reason it is a mere link, or something else that is not here.
+fn why_not_known(why: Option<WhyNoIds>) -> (&'static str, &'static str, &'static str) {
+    let code = match why {
+        Some(WhyNoIds::Proxy) => "behind_a_proxy",
+        Some(WhyNoIds::Saml) => "uses_saml",
+        Some(_) => "authentik_fails",
+        None => "not_connected",
+    };
+    let (detail, fix) = why.and_then(WhyNoIds::says).unwrap_or((
+        "authentik has it as a mere link, or connects it in a way that Hallkeep has not.",
+        "Of a link there is nothing to switch. Otherwise see how the app knows people before you move it.",
+    ));
+    (code, detail, fix)
 }
 
 /// The groups that are not the same, among those who are members here.
@@ -437,7 +614,8 @@ fn is_open(answer: &Value) -> bool {
     let none = |value: &Value, at: &[&str]| at.iter().all(|at| items(value, at).is_empty());
     none(answer, &["/disabled_there", "/not_members_yet", "/groups"])
         && items(answer, "/apps").iter().all(|app| {
-            flag(app, "/is_here") && none(app, &["/only_here", "/only_there", "/not_members_yet"])
+            text(app, "/switch") != "no"
+                && none(app, &["/only_here", "/only_there", "/not_members_yet"])
         })
 }
 
@@ -446,18 +624,21 @@ fn app(app: &Value) -> String {
     let both = text(app, "/both");
     let people = if both == "1" { "person" } else { "people" };
     let mut said = format!("{name}: {both} {people} can open it in both.");
-    let new_to_it = names(app, "/new_to_it");
-    let kept = text(app, "/ids_kept");
-    if !new_to_it.is_empty() {
+    said.push_str(&format!("\n  {}", whether_to_switch(app)));
+    let not_looked_at = names(app, "/not_looked_at");
+    // Where nobody was looked at, that is said already.
+    if !not_looked_at.is_empty() && text(app, "/switch") != "not_known" {
         said.push_str(&format!(
-            "\n  Of {kept} of them an id is kept. These would start from nothing in it: {}",
-            some(&new_to_it)
+            "\n  Not looked at, so this says nothing of {} who can open it here or there: {}",
+            many(not_looked_at.len(), "other person", "others"),
+            some(&not_looked_at)
         ));
-    } else if kept != "0" {
-        said.push_str("\n  An id is kept of all of them.");
     }
-    if kept != "0" {
-        said.push_str("\n  Not compared. Whether an id that is kept is still the one that authentik tells the app. \"hallkeep import authentik people\" compares them, and the page that it makes names whoever has another by now.");
+    let others = text(app, "/other_organizations");
+    if !matches!(&*others, "" | "0") {
+        said.push_str(&format!(
+            "\n  It is open to other organizations too ({others}), and this says nothing of the people there."
+        ));
     }
     let only_here = items(app, "/only_here");
     for (why, told) in [
@@ -507,6 +688,52 @@ fn app(app: &Value) -> String {
             joined(app, "/not_counted", "")
         ));
     }
+    said
+}
+
+/// The answer to what the command is asked for, with whom it is about and what to do for them.
+fn whether_to_switch(app: &Value) -> String {
+    let again = text(app, "/known_again");
+    if may_be_switched(app) {
+        return format!(
+            "It can be switched: of {} looked at, it is told the same from here as from authentik, so it knows them again.",
+            match &*again {
+                "1" => "the 1 person".to_owned(),
+                all => format!("all {all} people"),
+            }
+        );
+    }
+    let why = text(app, "/not_known_why/detail");
+    if !why.is_empty() {
+        let fix = text(app, "/not_known_why/fix");
+        return format!(
+            "Whether it can be switched is not known: nobody can say here whether it would know people again. {why}\n    {fix}"
+        );
+    }
+    let mut said = "Do not switch this app. It would take people for somebody else:".to_owned();
+    for (at, told, fix) in [
+        (
+            "/none_kept",
+            "None is kept. The app was told nothing of them from here yet, so this can be put right",
+            "\"hallkeep import authentik people\" keeps the id of each. Let nobody open the app from here before.",
+        ),
+        (
+            "/another",
+            "Another id or sign-in name is kept than authentik tells it today. The app was not told it yet",
+            "\"hallkeep import authentik people\" makes a new page, which says of whom it is put right. Let nobody open the app from here before.",
+        ),
+        (
+            "/told_already",
+            "The app was told another one from here already, which cannot be put right here",
+            "Join the two that they have in the app by hand, if it can do that. Otherwise leave the app with authentik.",
+        ),
+    ] {
+        let who = names(app, at);
+        if !who.is_empty() {
+            said.push_str(&format!("\n    {told}: {}\n      {fix}", some(&who)));
+        }
+    }
+    said.push_str(&format!("\n    It would know {again} again."));
     said
 }
 

@@ -42,6 +42,7 @@ mod groups;
 mod invitations;
 mod json;
 mod keys;
+mod known_again;
 mod limits;
 mod log;
 mod looks;
@@ -174,6 +175,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         departures::routes(),
         mail::routes(),
         organization::routes(),
+        known_again::routes(),
         sign_ups::routes(),
         front_check::routes(),
         looks::routes(),

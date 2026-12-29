@@ -119,6 +119,39 @@ pub fn can_be_called(called: &str) -> bool {
         && called.trim() == called
 }
 
+/// What another login server tells an app of a member today.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ToldThere {
+    pub person: MembershipId,
+    pub id: String,
+    /// What they sign in as there, when the app is told that too.
+    pub sign_in_name: Option<String>,
+}
+
+/// Whether an app would know somebody again who comes from here, by what another login server tells it of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnownAgain {
+    /// It is told the same from here.
+    Same,
+    /// Another one is kept. The app was not told it yet, so it can still be put right.
+    Another,
+    /// None is kept, and the app was told nothing of them from here yet. One can still be kept.
+    NoneKept,
+    /// The app was told of them from here already, and by another one. That stays.
+    ToldAlready,
+}
+
+impl KnownAgain {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Same => "same",
+            Self::Another => "another",
+            Self::NoneKept => "none_kept",
+            Self::ToldAlready => "told_already",
+        }
+    }
+}
+
 /// As whom an app knows somebody who came.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdAtApp {

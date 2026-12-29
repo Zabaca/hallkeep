@@ -1,0 +1,129 @@
+//! Whether an app would know people again who come from here, before it is switched to Hallkeep (ticket 36).
+
+use axum::http::Method;
+use hallkeep_core::{AppId, MembershipId, Permission, Thing, ToldThere};
+use serde::Serialize;
+use serde_json::Value;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::Storage;
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::{Read, each, object, text, wrong};
+use crate::groups::PEOPLE;
+use crate::problem::Problem;
+use crate::route::{Answer, Call, Route, an_id};
+
+const MOST: usize = 100;
+/// An id has at most 255 of them where one is kept. A longer one is only never the same.
+const LONGEST: usize = 1000;
+/// For ids and names as long as other login servers make them.
+const LONGEST_BODY: usize = 512 * 1024;
+
+pub fn routes<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/people/known-again",
+            "are_known_again",
+            "Says whether an app would know people again who come from here, by what another login server tells it of them. Nothing is changed.",
+            Permission::ManageApps,
+            Shape::of::<AreKnownAgain>(),
+            known_again,
+        )
+        .more("Ask it before you switch an app from that login server to Hallkeep. \"hallkeep import authentik check\" does, for each who can open the app. What is kept is not told, only whether it is the same.")
+        .takes::<ToldThereOfAll>()
+        .longest(LONGEST_BODY),
+    ]
+}
+
+/// What the other login server tells the app today.
+#[derive(ToSchema)]
+#[schema(as = ToldThere, example = json!({ "people": [{ "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69", "sign_in_name": "robin" }] }))]
+#[allow(dead_code, reason = "it describes what `known_again` reads")]
+pub struct ToldThereOfAll {
+    /// Up to 100 people. Ask again for more.
+    #[schema(max_items = 100)]
+    people: Vec<ToldThereOf>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what `known_again` reads")]
+pub struct ToldThereOf {
+    /// Their id, from "people".
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    person: Uuid,
+    /// The id by which the app knows them there (`sub`).
+    #[schema(max_length = 1000, example = "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69")]
+    id: String,
+    /// What they sign in as there. Only for an app that is told it (`preferred_username`).
+    #[schema(max_length = 1000, nullable = false, example = "robin")]
+    sign_in_name: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AreKnownAgain {
+    /// In the order in which they were sent.
+    people: Vec<IsKnownAgain>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct IsKnownAgain {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    person: Uuid,
+    /// `same`: the app is told the same from here. `another`: another one is kept for them, which can still be put
+    /// right. `none_kept`: none is kept yet. `told_already`: the app was told another from here already, and that
+    /// stays. With all but the first the app would take them for somebody else.
+    #[schema(example = "same")]
+    known: &'static str,
+}
+
+fn told(value: &Value) -> Read<String> {
+    let told = text(value)?;
+    if told.is_empty() || told.contains('\0') || told.chars().count() > LONGEST {
+        return wrong(
+            format!("This has to be 1 to {LONGEST} characters."),
+            "Give it just as the app is told it.",
+        );
+    }
+    Ok(told.to_owned())
+}
+
+async fn known_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let app = call.reference("app", AppId::from_uuid, Thing::App)?;
+    let mut body = std::mem::take(&mut call.body);
+    let such_as = "[{\"person\": \"0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\", \"id\": \"5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69\"}]";
+    let people = body.need("people", such_as, |value| {
+        each(
+            value,
+            MOST,
+            "Ask for the rest of them after these.",
+            |one| {
+                object(one, |one| {
+                    let person =
+                        one.need("person", "\"0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\"", |id| {
+                            an_id(id, MembershipId::from_uuid, PEOPLE)
+                        });
+                    let id = one.need("id", "\"5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69\"", told);
+                    let sign_in_name = one.may("sign_in_name", told);
+                    Some(ToldThere {
+                        person: person?,
+                        id: id?,
+                        sign_in_name,
+                    })
+                })
+            },
+        )
+    });
+    let people = body.done(people)?;
+    let known = call.storage.known_again(&call.by, &app, &people).await;
+    let known = people.iter().zip(known.map_err(failed)?);
+    let each = known.map(|(one, known)| IsKnownAgain {
+        person: one.person.as_uuid(),
+        known: known.as_str(),
+    });
+    Ok(Answer::of(&AreKnownAgain {
+        people: each.collect(),
+    }))
+}

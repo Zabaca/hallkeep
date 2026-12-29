@@ -708,6 +708,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("end_saml_key", "It ends for good, and is done once."),
     ("read_saml_metadata", "It only looks."),
     ("check_saml_change", "It only looks."),
+    ("are_known_again", "It only looks."),
     (
         "set_saml_person_id",
         "Whose something at an app is, is said by somebody who knows, for one person at a time.",

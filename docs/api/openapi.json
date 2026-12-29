@@ -1822,6 +1822,21 @@
         ],
         "type": "object"
       },
+      "AreKnownAgain": {
+        "properties": {
+          "people": {
+            "description": "In the order in which they were sent.",
+            "items": {
+              "$ref": "#/components/schemas/IsKnownAgain"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "type": "object"
+      },
       "Asker": {
         "description": "Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address.",
         "properties": {
@@ -3912,6 +3927,25 @@
         ],
         "example": "open",
         "type": "string"
+      },
+      "IsKnownAgain": {
+        "properties": {
+          "known": {
+            "description": "`same`: the app is told the same from here. `another`: another one is kept for them, which can still be put\nright. `none_kept`: none is kept yet. `told_already`: the app was told another from here already, and that\nstays. With all but the first the app would take them for somebody else.",
+            "example": "same",
+            "type": "string"
+          },
+          "person": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person",
+          "known"
+        ],
+        "type": "object"
       },
       "Key": {
         "description": "A key, without the secret itself.",
@@ -8195,6 +8229,59 @@
         "required": [
           "error",
           "detail"
+        ],
+        "type": "object"
+      },
+      "ToldThere": {
+        "description": "What the other login server tells the app today.",
+        "example": {
+          "people": [
+            {
+              "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+              "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+              "sign_in_name": "robin"
+            }
+          ]
+        },
+        "properties": {
+          "people": {
+            "description": "Up to 100 people. Ask again for more.",
+            "items": {
+              "$ref": "#/components/schemas/ToldThereOf"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "type": "object"
+      },
+      "ToldThereOf": {
+        "properties": {
+          "id": {
+            "description": "The id by which the app knows them there (`sub`).",
+            "example": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "person": {
+            "description": "Their id, from \"people\".",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "sign_in_name": {
+            "description": "What they sign in as there. Only for an app that is told it (`preferred_username`).",
+            "example": "robin",
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "person",
+          "id"
         ],
         "type": "object"
       },
@@ -13833,6 +13920,144 @@
           }
         },
         "summary": "Lists the people with whether each can open an app, through which access, and why not."
+      }
+    },
+    "/api/v1/organizations/{organization}/apps/{app}/people/known-again": {
+      "post": {
+        "description": "Ask it before you switch an app from that login server to Hallkeep. \"hallkeep import authentik check\" does, for each who can open the app. What is kept is not told, only whether it is the same. Needs the permission `manage_apps`.",
+        "operationId": "are_known_again",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "people": [
+                  {
+                    "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+                    "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "sign_in_name": "robin"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ToldThere"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "people": [
+                    {
+                      "known": "same",
+                      "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AreKnownAgain"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says whether an app would know people again who come from here, by what another login server tells it of them. Nothing is changed."
       }
     },
     "/api/v1/organizations/{organization}/apps/{app}/roles": {
