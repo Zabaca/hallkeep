@@ -70,6 +70,12 @@ const namings = {
 /** The kinds of name that people can be given here. */
 const MADE = ["email", "unspecified", "persistent"];
 
+/** Whether an app asks for a kind that is made here. With `unspecified` it takes any, and that is no choice. */
+const asksForOne = (kinds: readonly string[]): boolean => {
+  const first = kinds.find((one) => MADE.includes(one));
+  return first === "email" || first === "persistent";
+};
+
 /** What an app says of itself, in the fields. What it does not say is left out, and stays as it was. */
 export const readFrom = (said: {
   id: string;
@@ -87,8 +93,8 @@ export const readFrom = (said: {
           one.number === null ? [] : [`${one.number} ${one.address}`],
         ),
       }),
-  // Where it asks for none that is made here, the API says what Hallkeep would take, and not the app.
-  ...(said.name_formats.some((one) => MADE.includes(one))
+  // Where it asks for none, the API says what Hallkeep would take, and not the app.
+  ...(asksForOne(said.name_formats)
     ? { naming: said.naming.from === "permanent_id" ? "permanent_id" : "address" }
     : {}),
   ...(said.certificates.length === 0
