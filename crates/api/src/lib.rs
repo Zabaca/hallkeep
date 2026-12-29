@@ -175,7 +175,6 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         sign_ups::routes(),
         customers::routes(),
         at_customer::routes(),
-        at_customer::routes(),
         front_check::routes(),
         plans::routes(),
         approvals::routes(),
