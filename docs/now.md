@@ -48,4 +48,6 @@ Rewritten by the lead at each step. Git wins where they disagree. After a new se
 
 **Held:** nothing.
 
+**45b** (`45b-reading`, `../hallkeep-wt/45b`, hk-b10b): the receiving side of `crates/saml` alone, as 44a was, no route and no table; half a page first.
+
 **The order in which what clashes goes in** (`setup.rs`, `TABLES`, `SHARES`, the made files): 201, 205, 199, 214, then 34c and `36d-name`; each joins the head of the one before it, also before that is on main, so that nobody joins twice.
