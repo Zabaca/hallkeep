@@ -203,7 +203,7 @@ Each can go to `main` alone. A second language is not in it.
 
 **Decided.** Setting a picture is a command of its own, `look picture`, not a flag of `look set`: one command stays one request, with one version and one yes. The page of somebody's apps shows no picture. A picture for dark screens alone is shown on dark screens alone. The same file sent twice is one picture.
 
-**With real files** (a turned photo, a wide logo, a transparent one, at 360 px): the photo stands upright. A photo at a phone's own size is refused, and so is one of 600 by 800 and 42 KB as a JPEG: drawn anew as a PNG it is over 200 KB. One of 300 by 400 is taken. The sentence that says so is right; its second line names only 512 KB and 1024 pixels.
+**With real files** (a turned photo, a wide logo, a transparent one, at 360 px): the photo stands upright. A photo at a phone's own size is refused, and so is one of 600 by 800 and 42 KB as a JPEG: drawn anew as a PNG it is over 200 KB. One of 300 by 400 is taken. The refusal says so, and to send a photo of some 300 by 400. Making it smaller ourselves is not done.
 
 **Ended.** Nothing of the look of an organization that has ended is shown or given out, its pictures included, and a page of a sign-in that was begun before takes no other organization's look.
 

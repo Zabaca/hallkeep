@@ -417,7 +417,7 @@ async fn draw(desks: &Desks, by: &Acting, sent: Vec<u8>) -> Result<Picture, Prob
         Problem::new(
             Code::PictureRefused,
             format!("{refused} Nothing was changed."),
-            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side.",
+            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side; of a photo, one of some 300 by 400.",
         )
     })
 }
